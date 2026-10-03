@@ -1,0 +1,60 @@
+"""Provider-neutral contract; adding a provider never changes wallet business commands."""
+import os,asyncio
+from abc import ABC,abstractmethod
+import stripe
+from core import fail
+
+class Gateway(ABC):
+    id:str
+    @abstractmethod
+    def is_live(self): ...
+    @abstractmethod
+    async def checkout(self,order,success_url,cancel_url,tax_mode): ...
+    @abstractmethod
+    async def retrieve(self,session_id): ...
+    @abstractmethod
+    def verify_event(self,payload,signature): ...
+
+class StripeGateway(Gateway):
+    id='stripe'
+    def key(self):
+        key=os.environ.get('STRIPE_SECRET_KEY')
+        if not key:fail(503,'PAYMENTS_NOT_CONFIGURED','Stripe has not been configured.')
+        return key
+    def is_live(self):
+        key=self.key()
+        if key.startswith(('sk_test_','rk_test_')):live=False
+        elif key.startswith(('sk_live_','rk_live_')):live=True
+        else:fail(503,'PAYMENT_MODE_MISMATCH','Unrecognized payment credential mode.')
+        configured=os.environ.get('STRIPE_MODE')
+        if configured not in ('test','live') or (configured=='live')!=live:
+            fail(503,'PAYMENT_MODE_MISMATCH','Payment credentials and configured mode disagree. Checkout is blocked.')
+        return live
+    async def checkout(self,order,success_url,cancel_url,tax_mode):
+        self.is_live()
+        # Stripe SDK amounts use integer currency minor units. No client price is trusted.
+        lines=[{'price_data':{'currency':'eur','unit_amount':i['price_minor'],'product_data':{'name':i['title'],'tax_code':'txcd_99999999'},'tax_behavior':'exclusive'},'quantity':i['quantity']} for i in order['items']]
+        kwargs={'api_key':self.key(),'line_items':lines,'mode':'payment','payment_method_types':['card'],
+            'success_url':success_url,'cancel_url':cancel_url,'client_reference_id':order['id'],
+            'metadata':{'rteq_order_id':order['id'],'customer_id':order['customer_id']},'idempotency_key':'checkout:'+order['id'],
+            'billing_address_collection':'required'}
+        if tax_mode=='calc_only':kwargs['automatic_tax']={'enabled':True}
+        elif tax_mode!='diy':fail(422,'TAX_MODE_UNSUPPORTED','The current physical-tool catalogue uses Stripe tax calculation.')
+        s=await asyncio.to_thread(stripe.checkout.Session.create,**kwargs)
+        return {'session_id':s.id,'checkout_url':s.url,'livemode':s.livemode}
+    async def retrieve(self,session_id):
+        s=await asyncio.to_thread(stripe.checkout.Session.retrieve,session_id,api_key=self.key())
+        return s.to_dict_recursive()
+    def verify_event(self,payload,signature):
+        secret=os.environ.get('STRIPE_WEBHOOK_SECRET')
+        if not secret:fail(503,'WEBHOOK_NOT_CONFIGURED','Payment verification is unavailable.')
+        try:return stripe.Webhook.construct_event(payload,signature,secret).to_dict_recursive()
+        except (ValueError,stripe.SignatureVerificationError):fail(400,'INVALID_SIGNATURE','Invalid payment event signature.')
+    async def tax_status(self):
+        s=await asyncio.to_thread(stripe.tax.Settings.retrieve,api_key=self.key())
+        return {'ready':s.status=='active','status':s.status}
+
+GATEWAYS={'stripe':StripeGateway()}
+def gateway(provider):
+    if provider not in GATEWAYS:fail(409,'PROVIDER_UNAVAILABLE','This provider adapter has not been implemented and verified.')
+    return GATEWAYS[provider]

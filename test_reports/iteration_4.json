@@ -1,0 +1,57 @@
+{
+  "summary": "Completed mandatory backend+frontend verification for Shop/Knowledge visibility, editorial workflow gates, SEO surface, and protected remote/file/payment safety behaviors on preview URL.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {
+        "component": "CatalogV2 brand filter option rendering",
+        "issue": "React hydration warning/error in console: invalid nested <span> inside <option> from dynamic rendering metadata; appears on /shop and /el/shop.",
+        "selector": "[data-testid='catalog-brand-filter']",
+        "priority": "MEDIUM"
+      }
+    ],
+    "integration_issues": [
+      {
+        "flow": "Browser console on public routes",
+        "issue": "Repeated CSP console errors for blocked inline/external scripts (including cloudflare beacon). Public UX remained functional, but noisy client errors persist.",
+        "affected_selectors": [
+          "public pages (/ , /shop, /knowledge, /el/*)"
+        ]
+      }
+    ],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration4_public_cms_workflows.py",
+    "/app/test_reports/pytest/pytest_results_iteration4.xml",
+    "/app/test_reports/artifacts/iteration4_home_desktop.jpeg",
+    "/app/test_reports/artifacts/iteration4_desktop_home.jpeg",
+    "/app/test_reports/artifacts/iteration4_mobile_menu.jpeg"
+  ],
+  "action_items": [
+    "Fix CatalogV2 option hydration markup issue causing console error on shop routes.",
+    "Review CSP policy vs injected/third-party scripts to reduce public-route console errors.",
+    "Continue gated implementation plan: financial posting/tax/provider approvals, authorized remote provider onboarding, and remaining PDF/legal workflow items (not validated as complete)."
+  ],
+  "critical_code_review_comments": [
+    "Legacy CMS mutation endpoints behave as intentionally blocked (410) when valid payloads are used; editorial reviewed APIs are authoritative.",
+    "Public product catalog remains intentionally empty (0 published products) and no fake prices were observed; approved QA products became visible only after submit+publish and were removed after cleanup.",
+    "Unknown public route returns HTTP 404 with NotFound content (no forced home redirect), and sitemap/robots/metadata endpoints respond correctly on tested paths."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration4_public_cms_workflows.py",
+    "/app/test_reports/iteration_4.json"
+  ],
+  "success_rate": {
+    "backend": "100% (6/6 pytest tests passed)",
+    "frontend": "88% (core Shop/Knowledge desktop+mobile+EN/EL flows passed; console regressions found)"
+  },
+  "seed_data_creation": "Created temporary QA owner (bootstrap setup), two QA customers, QA article/product/service/order/remote entities during tests; cleanup executed for tracked QA IDs. setup-status restored to setup_required=true.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Use /app/backend/tests/test_iteration4_public_cms_workflows.py serially (-n 0). This suite verifies: Shop/Knowledge reachability, SEO/404 behavior, legacy CMS 410, editorial publish/withdraw, quote/payment gates, remote authorization gate (REMOTE_NOT_CONFIGURED), and file-workflow safety checks. External Stripe tax/provider and financial transaction approvals remain intentionally gated.",
+  "rca of the issue": "User-reported missing Shop/Knowledge is NOT reproducible in current preview: sidebar Shop + Knowledge Base links are present and navigable on desktop/mobile; /knowledge renders published service-overview articles. Main frontend defect observed is hydration console error tied to invalid option child markup in catalog brand select."
+}

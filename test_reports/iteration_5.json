@@ -1,0 +1,50 @@
+{
+  "summary": "Completed mandatory iteration5 verification on preview URL for CMS site review/publish/restore, redirects/SEO, media handling, customer-owned device + remote consent flow, and rerun of iteration4 regression suite.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {
+        "flow": "Public route console network noise",
+        "issue": "Intermittent REQUEST FAILED net::ERR_ABORTED entries observed for Cloudflare /cdn-cgi/rum and in-flight API calls while navigating quickly; no functional break reproduced.",
+        "affected_selectors": [
+          "public pages (/ , /shop, /el/shop, /knowledge)"
+        ]
+      }
+    ],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration4_public_cms_workflows.py",
+    "/app/backend/tests/test_iteration5_cms_site_revision_redirects.py",
+    "/app/test_reports/pytest/pytest_results_iteration5_cms.xml",
+    "/app/test_reports/pytest/pytest_results_iteration5_iteration4rerun.xml"
+  ],
+  "action_items": [
+    "No blocking defects found in verified scope; proceed to remaining unimplemented launch gates (tax/legal/provider approvals, scanner, Android/RAG/email) separately.",
+    "Optional: investigate/quiet Cloudflare RUM abort noise if needed for cleaner console diagnostics."
+  ],
+  "critical_code_review_comments": [
+    "Editorial workflow gates are enforced correctly: draft content remains non-public until submit+publish, marketing role cannot publish, and legacy CMS mutation endpoints still return 410.",
+    "Site settings protection is effective: admin_nav and portal_nav path/permission integrity stayed intact through CMS site edits.",
+    "Payment and remote launch safeguards remain correctly blocked where expected (no fake success path): checkout auth/tax/provider gates and REMOTE_NOT_CONFIGURED start protection." 
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration5_cms_site_revision_redirects.py",
+    "/app/backend/tests/cleanup_iteration5_leftovers.py",
+    "/app/test_reports/iteration_5.json"
+  ],
+  "success_rate": {
+    "backend": "100% (13/13 total across iteration5 suite 7/7 + iteration4 rerun 6/6)",
+    "frontend": "95% (public EN/EL desktop/mobile + authenticated CMS layout/review + draft/publish/restore verified; no hydration/CSP regression reproduced)"
+  },
+  "seed_data_creation": "Temporary QA owner/session, QA marketing user, QA customers, QA articles, QA media, QA redirects, QA entitlement/device/ticket/remote request created during tests. Cleanup executed, and /api/v1/auth/setup-status restored to setup_required=true.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Verified mandatory scope on https://rteq-preview.preview.emergentagent.com using real APIs (no MOCKED APIs). CMS UI screenshots captured for Layout and Review Queue. Source-import TOPDON draft was not published/deleted. Stripe sandbox remains intentionally non-completable for live tax/legal gates; no successful charge claimed.",
+  "rca of the issue": "Iteration4-reported shop hydration/CSP regressions are not reproducible now: /shop and /el/shop loaded without option/span hydration warnings, CSP header includes per-response nonce, and reviewed CMS/site workflows behave as expected. Remaining noisy abort logs are edge/in-flight request interruptions, not functional route failures in this run.",
+  "test_credentials": "Read /app/memory/test_credentials.md. /app/auth_testing.md is missing in workspace (path not found)."
+}

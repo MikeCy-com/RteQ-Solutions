@@ -1,5 +1,7 @@
 # V1–V5 reconciliation and implementation traceability
 
+> **2026-10-03 expansion update:** current V1 CMS/SEO, V2 rendering/payment adapter, V3 publication/redirect data and V5 editor/remote/file-screen progress is detailed in [WEBSITE_CMS_SEO.md](WEBSITE_CMS_SEO.md). Original table rows below retain the earlier first-build disposition; they are not the current feature ledger. No whole-release/security-compliance approval is implied.
+
 2026-10-03. Sources/hashes: [implementation status](IMPLEMENTATION_STATUS.md). This document replaces the earlier “sources missing” state, not the requirement for owner approval.
 
 ## Precedence and resolved design conflicts

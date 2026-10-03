@@ -47,6 +47,7 @@ def validate_localized(data, fields, published=False):
 
 @router.put('/cms/config', response_model=Result)
 async def update_config(body: SiteUpdate, user=Depends(current_user)):
+    fail(410,'EDITORIAL_WORKFLOW_REQUIRED','Use the Website CMS draft and review workflow.')
     await require(user,'cms.write')
     data=body.model_dump(); validate_text_tree(data)
     old=await db.settings.find_one({'id':'site'},{'_id':0})
@@ -81,13 +82,13 @@ class PageInput(Input):
 
 @router.get('/public/pages', response_model=list[Result])
 async def published_pages():
-    return await db.cms_pages.find({'status':'published'},{'_id':0}).sort('created_at',-1).to_list(100)
+    from editorial import public_list
+    return await public_list('pages',limit=100)
 
 @router.get('/public/pages/{slug}', response_model=Result)
 async def published_page(slug: str):
-    page=await db.cms_pages.find_one({'slug':slug,'status':'published'},{'_id':0})
-    if not page: fail(404,'NOT_FOUND','Page not found.')
-    return page
+    from editorial import public_detail
+    return await public_detail('pages',slug)
 
 @router.get('/cms/pages', response_model=list[Result])
 async def pages(user=Depends(current_user)):
@@ -96,6 +97,7 @@ async def pages(user=Depends(current_user)):
 
 @router.post('/cms/pages', response_model=Result)
 async def create_page(body:PageInput,user=Depends(current_user)):
+    fail(410,'EDITORIAL_WORKFLOW_REQUIRED','Use the reviewed content editor.')
     await require(user,'cms.write'); data=body.model_dump(); validate_text_tree(data)
     validate_localized(data,('title','body','seo_title','seo_description'),body.status=='published')
     row=document(**data,created_by=user['id'])
@@ -104,6 +106,7 @@ async def create_page(body:PageInput,user=Depends(current_user)):
 
 @router.put('/cms/pages/{page_id}', response_model=Result)
 async def edit_page(page_id:str,body:PageInput,user=Depends(current_user)):
+    fail(410,'EDITORIAL_WORKFLOW_REQUIRED','Use the reviewed content editor.')
     await require(user,'cms.write'); data=body.model_dump(); validate_text_tree(data)
     validate_localized(data,('title','body','seo_title','seo_description'),body.status=='published')
     old=await db.cms_pages.find_one({'id':page_id},{'_id':0})
@@ -140,7 +143,8 @@ class Product(Input):
 
 @router.get('/public/products',response_model=list[Result])
 async def public_products():
-    return await db.products.find({'status':'published'},{'_id':0}).to_list(200)
+    from editorial import public_list
+    return await public_list('products',limit=100)
 
 @router.get('/cms/products',response_model=list[Result])
 async def products(user=Depends(current_user)):
@@ -149,6 +153,7 @@ async def products(user=Depends(current_user)):
 
 @router.post('/cms/products',response_model=Result)
 async def product_create(body:Product,user=Depends(current_user)):
+    fail(410,'EDITORIAL_WORKFLOW_REQUIRED','Use the reviewed product editor.')
     await require(user,'cms.write'); validate_text_tree(body.model_dump())
     validate_localized(body.model_dump(),('name','description'),body.status=='published')
     row=document(**body.model_dump()); await db.products.insert_one(row.copy())
@@ -156,6 +161,7 @@ async def product_create(body:Product,user=Depends(current_user)):
 
 @router.put('/cms/products/{item_id}',response_model=Result)
 async def product_update(item_id:str,body:Product,user=Depends(current_user)):
+    fail(410,'EDITORIAL_WORKFLOW_REQUIRED','Use the reviewed product editor.')
     await require(user,'cms.write'); validate_text_tree(body.model_dump())
     validate_localized(body.model_dump(),('name','description'),body.status=='published')
     result=await db.products.update_one({'id':item_id},{'$set':{**body.model_dump(),'updated_at':now()}})

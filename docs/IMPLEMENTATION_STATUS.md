@@ -1,5 +1,7 @@
 # RTEQ OS — internal implementation status
 
+> **Latest milestone:** [Website/CMS/SEO expansion](WEBSITE_CMS_SEO.md) supersedes the original build's CMS/SEO/Stripe/remote-request limitations below. The screenshot-matched public site, public Shop/Knowledge, reviewed CMS/media/real redirects and Stripe adapter are implemented; actual charges, transactional financial delivery and TeamViewer connection remain gated. The sections below describe the first internal build for traceability.
+
 Updated 2026-10-03 (workspace UTC). **This is an internal build, not first-public-release completion.**
 
 The user superseded the earlier planning-only instruction by explicitly asking to investigate `http://rteqsolutions.com/` and start building, then supplied all five PDFs. No legal, tax, provider or release approval is inferred from implementation authorization.

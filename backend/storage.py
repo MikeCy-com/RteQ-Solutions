@@ -40,7 +40,7 @@ async def upload(order_id:str,file:UploadFile=File(...),role:str=Form('input'),u
     order=await order_detail(order_id,user)
     if role not in ('input','output'):fail(422,'INVALID_FILE_ROLE','Invalid file role.')
     if role=='output' or staff(user):await require(user,'file.write')
-    if order['status'] not in ('draft','submitted','working'):fail(409,'INVALID_STATE','Files cannot be uploaded to this order.')
+    if order['status'] not in ('draft','submitted','working','partially_fulfilled'):fail(409,'INVALID_STATE','Files cannot be uploaded to this order.')
     filename=Path((file.filename or 'file').replace('\\','/')).name[:180]
     ext=Path(filename).suffix.lower()
     if ext not in ('.bin','.ori','.mod','.txt','.csv','.log','.pdf','.png','.jpg','.jpeg'):
@@ -65,7 +65,7 @@ async def download_file(file_id:str,user=Depends(current_user)):
     if not meta:fail(404,'NOT_FOUND','File not found.')
     order=await order_detail(meta['order_id'],user)
     if meta['status']!='clean':fail(403,'FILE_QUARANTINED','This file is not cleared for download.')
-    if not staff(user) and meta['role']=='output' and order['status']!='fulfilled':fail(404,'NOT_FOUND','File not found.')
+    if not staff(user) and meta['role']=='output' and not any(i.get('state')=='fulfilled' and i.get('delivery_asset_id')==file_id for i in order['items']):fail(404,'NOT_FOUND','File not found.')
     try:data=await asyncio.to_thread(get_object,meta['storage_path'])
     except requests.RequestException:fail(503,'STORAGE_UNAVAILABLE','File download is temporarily unavailable.')
     if hashlib.sha256(data).hexdigest()!=meta['sha256']:fail(503,'INTEGRITY_FAILED','File integrity verification failed.')

@@ -72,7 +72,9 @@ if (config.enableHealthCheck) {
 // Branded error overlay + preview health probe, dev server only. Fails open: a broken
 // overlay must degrade to "no overlay", never to "no dev server".
 let emergentOverlay;
-if (isDevServer && process.env.DISABLE_EMERGENT_OVERLAY !== "true") {
+// Optional preview overlays inject inline code; the RTEQ CMS is the editing surface.
+// Keep instrumentation opt-in so it cannot violate CSP or wrap text inside <option>.
+if (isDevServer && process.env.ENABLE_RTEQ_PREVIEW_OVERLAY === "true") {
   try {
     emergentOverlay = require("@emergentbase/overlay/craco").emergentOverlayCraco({
       root: __dirname,
@@ -159,7 +161,7 @@ webpackConfig.devServer = (devServerConfig) => {
 };
 
 // Wrap with visual edits (automatically adds babel plugin, dev server, and overlay in dev mode)
-if (isDevServer) {
+if (isDevServer && process.env.ENABLE_RTEQ_VISUAL_EDITS === "true") {
   try {
     const { withVisualEdits } = require("@emergentbase/visual-edits/craco");
     webpackConfig = withVisualEdits(webpackConfig);
@@ -224,6 +226,22 @@ if (emergentOverlay) {
 
 const configureDevServer = webpackConfig.devServer;
 webpackConfig.devServer = (devServerConfig) =>
-  makeDevServerV5Compatible(configureDevServer(devServerConfig));
+  {
+    const result=makeDevServerV5Compatible(configureDevServer(devServerConfig));
+    const previous=result.setupMiddlewares;
+    result.setupMiddlewares=(middlewares,server)=>{
+      const readTemplate=()=>new Promise((resolve,reject)=>{
+        server.middleware.waitUntilValid(()=>{
+          const compiler=server.compiler.compilers?.[0]||server.compiler;
+          const output=path.join(compiler.options.output.path,'index.html');
+          compiler.outputFileSystem.readFile(output,(err,data)=>err?reject(err):resolve(data.toString()));
+        });
+      });
+      const list=previous?previous(middlewares,server):middlewares;
+      list.unshift({name:'rteq-public-seo',middleware:require('./seo-middleware.cjs')(readTemplate)});
+      return list;
+    };
+    return result;
+  };
 
 module.exports = webpackConfig;

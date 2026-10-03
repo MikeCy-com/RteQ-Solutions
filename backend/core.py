@@ -73,6 +73,9 @@ PERMISSIONS = {
  'marketing': {'cms.write','marketing.write','knowledge.write'},
  'customer': {'self.read','self.write'}, 'dealer': {'self.read','self.write','dealer.read'}
 }
+for _role in ('super_admin','admin'):
+    PERMISSIONS[_role].update({'cms.publish','remote.manage','remote.start'})
+PERMISSIONS['technician'].update({'remote.manage','remote.start'})
 
 def permissions(user):
     grants = set().union(*(PERMISSIONS.get(role, set()) for role in user.get('roles', [])))

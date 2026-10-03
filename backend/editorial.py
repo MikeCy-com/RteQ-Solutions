@@ -1,0 +1,287 @@
+"""Drafts are never public. Publication is an explicit, audited, revision-checked action."""
+import re, copy, io, asyncio
+from typing import Literal
+from urllib.parse import urlsplit
+from fastapi import APIRouter, Depends, Query, UploadFile, File, Response
+from pydantic import Field, EmailStr
+from PIL import Image, UnidentifiedImageError
+from auth import current_user
+from core import db, Input, Result, document, now, fail, require, audit, permissions, rate_limit
+from cms import validate_text_tree, validate_localized
+
+router=APIRouter()
+COLLECTIONS={'pages':'cms_pages','products':'products','articles':'articles','training':'training','brands':'brands','categories':'content_categories'}
+PREFIX={'pages':'/pages/','products':'/products/','articles':'/knowledge/','training':'/training/','brands':'/brands/','categories':'/knowledge/category/'}
+EDITABLE=('title','slug','description','body','image','alt','seo_title','seo_description','noindex','category','source_url','price_minor','sku','brand','purchase_mode','order','tags')
+
+class Entry(Input):
+    title:dict=Field(default_factory=dict)
+    slug:str=Field(pattern=r'^[a-z0-9][a-z0-9-]{0,99}$')
+    description:dict=Field(default_factory=dict)
+    body:dict=Field(default_factory=dict)
+    image:str=''
+    alt:dict=Field(default_factory=dict)
+    seo_title:dict=Field(default_factory=dict)
+    seo_description:dict=Field(default_factory=dict)
+    noindex:bool=False
+    category:str=Field(default='',max_length=100)
+    source_url:str=Field(default='',max_length=1000)
+    price_minor:int=Field(default=0,ge=0,le=100000000)
+    sku:str=Field(default='',max_length=100)
+    brand:str=Field(default='',max_length=100)
+    purchase_mode:Literal['enquiry','purchase']='enquiry'
+    order:int=Field(default=0,ge=0,le=10000)
+    tags:list[str]=Field(default_factory=list,max_length=20)
+    revision:int=Field(default=1,ge=1)
+
+def collection(kind):
+    if kind not in COLLECTIONS:fail(404,'NOT_FOUND','Content type not found.')
+    return db[COLLECTIONS[kind]]
+
+def safe_url(value,internal_only=False):
+    if not isinstance(value,str):fail(422,'INVALID_URL','URL values must be text.')
+    if not value:return
+    if '\\' in value or any(ord(c)<32 for c in value):fail(422,'INVALID_URL','Invalid URL.')
+    if value.startswith('/') and not value.startswith('//'):return
+    if not internal_only and urlsplit(value).scheme=='https' and urlsplit(value).netloc:return
+    fail(422,'INVALID_URL','Use a site-relative path or an HTTPS URL.')
+
+def validate_entry(data,publishing=False):
+    validate_text_tree(data)
+    validate_localized(data,('title','description','body','alt','seo_title','seo_description'),False)
+    for key in ('image','source_url'):safe_url(data.get(key,''))
+    if publishing:
+        if any(not data.get('title',{}).get(l,'').strip() for l in ('en','el')):fail(422,'TRANSLATIONS_REQUIRED','English and Greek titles are required.')
+        if any(not (data.get('description',{}).get(l) or data.get('body',{}).get(l)) for l in ('en','el')):fail(422,'TRANSLATIONS_REQUIRED','English and Greek content is required.')
+        if data.get('image') and any(not data.get('alt',{}).get(l) for l in ('en','el')):fail(422,'ALT_REQUIRED','English and Greek image descriptions are required.')
+        if data.get('kind')=='products' and data.get('purchase_mode')=='purchase' and data.get('price_minor',0)<=0:fail(422,'PRICE_REQUIRED','A positive approved price is required for purchasing.')
+
+def public_entry(row):
+    return {'id':row['id'],**{k:v for k,v in row['publication'].items() if k in (*EDITABLE,'kind','published_at')},'path':PREFIX[row['publication']['kind']]+row['publication']['slug']}
+
+@router.get('/public/content/{kind}',response_model=list[Result])
+async def public_list(kind:str,q:str='',category:str='',brand:str='',limit:int=Query(100,ge=1,le=200)):
+    query={'publication':{'$type':'object'}}
+    if category:query['publication.category']=category
+    if brand:query['publication.brand']={'$regex':'^'+re.escape(brand)+'$','$options':'i'}
+    if q:
+        match={'$regex':re.escape(q[:100]),'$options':'i'}
+        query['$or']=[{f'publication.{field}.{lang}':match} for field in ('title','description','body') for lang in ('en','el')]
+    rows=await collection(kind).find(query,{'_id':0,'id':1,'publication':1}).sort('publication.order',1).limit(limit).to_list(limit)
+    return [public_entry(r) for r in rows]
+
+@router.get('/public/content/{kind}/{slug}',response_model=Result)
+async def public_detail(kind:str,slug:str):
+    row=await collection(kind).find_one({'publication.slug':slug},{'_id':0,'id':1,'publication':1})
+    if not row:fail(404,'NOT_FOUND','Content not found.')
+    return public_entry(row)
+
+@router.get('/cms/entries/{kind}',response_model=list[Result])
+async def entries(kind:str,user=Depends(current_user)):
+    await require(user,'cms.write')
+    return await collection(kind).find({},{'_id':0}).sort('updated_at',-1).to_list(300)
+
+@router.post('/cms/entries/{kind}',response_model=Result)
+async def create(kind:str,body:Entry,user=Depends(current_user)):
+    await require(user,'cms.write');data=body.model_dump(exclude={'revision'});data['kind']=kind;validate_entry(data)
+    row=document(**data,workflow='draft',publication=None,revision=1,created_by=user['id'])
+    # Sparse SKU index in old products cannot accept multiple empty values.
+    if kind=='products' and not row['sku']:row['sku']='RTEQ-'+row['id'][:8].upper()
+    await collection(kind).insert_one(row.copy());await audit(user,'cms.draft_created',kind,row['id']);return row
+
+@router.put('/cms/entries/{kind}/{entry_id}',response_model=Result)
+async def save(kind:str,entry_id:str,body:Entry,user=Depends(current_user)):
+    await require(user,'cms.write');data=body.model_dump(exclude={'revision'});data['kind']=kind;validate_entry(data)
+    old=await collection(kind).find_one({'id':entry_id},{'_id':0})
+    if not old:fail(404,'NOT_FOUND','Content not found.')
+    if kind=='products' and not data['sku']:data['sku']=old.get('sku') or 'RTEQ-'+entry_id[:8].upper()
+    result=await collection(kind).update_one({'id':entry_id,'revision':body.revision},{'$set':{**data,'workflow':'draft','updated_at':now(),'updated_by':user['id']},'$inc':{'revision':1}})
+    if not result.matched_count:fail(409,'VERSION_CONFLICT','Another editor changed this draft. Reload before saving.')
+    await db.cms_revisions.insert_one(document(entity_kind=kind,entity_id=entry_id,snapshot=old,actor_id=user['id']))
+    await audit(user,'cms.draft_saved',kind,entry_id)
+    return await collection(kind).find_one({'id':entry_id},{'_id':0})
+
+class Review(Input):
+    action:Literal['submit','publish','request_changes','withdraw','archive']
+    revision:int
+    reason:str=Field(min_length=3,max_length=2000)
+
+@router.post('/cms/entries/{kind}/{entry_id}/review',response_model=Result)
+async def review(kind:str,entry_id:str,body:Review,user=Depends(current_user)):
+    await require(user,'cms.write')
+    old=await collection(kind).find_one({'id':entry_id},{'_id':0})
+    if not old:fail(404,'NOT_FOUND','Content not found.')
+    if body.revision!=old['revision']:fail(409,'VERSION_CONFLICT','The draft has changed.')
+    update={'updated_at':now(),'review_note':body.reason}
+    if body.action=='submit':
+        validate_entry(old,True);update['workflow']='in_review'
+    else:
+        await require(user,'cms.publish')
+        if body.action=='publish':
+            if old['workflow']!='in_review':fail(409,'REVIEW_REQUIRED','Submit the draft for review before publishing.')
+            validate_entry(old,True)
+            snapshot={k:old.get(k) for k in EDITABLE};snapshot.update(kind=kind,published_at=now())
+            update.update(publication=snapshot,workflow='published',reviewed_by=user['id'],published_at=now())
+        elif body.action=='request_changes':update['workflow']='changes_requested'
+        else:update.update(workflow='archived' if body.action=='archive' else 'draft',publication=None)
+    result=await collection(kind).update_one({'id':entry_id,'revision':body.revision},{'$set':update,'$inc':{'revision':1}})
+    if not result.modified_count:fail(409,'VERSION_CONFLICT','The draft has changed.')
+    # Slug redirects refer only to actual formerly published URLs, not draft slugs.
+    oldpub=old.get('publication')
+    if body.action=='publish' and oldpub and oldpub['slug']!=old['slug']:
+        for prefix in ('','/el'):
+            path=prefix+PREFIX[kind]+oldpub['slug'];destination=prefix+PREFIX[kind]+old['slug']
+            await db.redirects.update_one({'old_path':path},{'$set':{'destination':destination,'status':301,'active':True,'created_source':'slug_change','updated_at':now()}},upsert=True)
+    await db.cms_revisions.insert_one(document(entity_kind=kind,entity_id=entry_id,snapshot=old,actor_id=user['id']))
+    await audit(user,'cms.'+body.action,kind,entry_id,after={'revision':body.revision,'reason':body.reason})
+    return await collection(kind).find_one({'id':entry_id},{'_id':0})
+
+@router.get('/cms/entries/{kind}/{entry_id}/history',response_model=list[Result])
+async def history(kind:str,entry_id:str,user=Depends(current_user)):
+    await require(user,'cms.write');collection(kind)
+    return await db.cms_revisions.find({'entity_kind':kind,'entity_id':entry_id},{'_id':0}).sort('created_at',-1).limit(30).to_list(30)
+
+class Restore(Input):
+    revision_id:str
+    current_revision:int
+
+@router.post('/cms/entries/{kind}/{entry_id}/restore',response_model=Result)
+async def restore(kind:str,entry_id:str,body:Restore,user=Depends(current_user)):
+    await require(user,'cms.write');old=await db.cms_revisions.find_one({'id':body.revision_id,'entity_kind':kind,'entity_id':entry_id},{'_id':0})
+    if not old:fail(404,'NOT_FOUND','Revision not found.')
+    payload={k:old['snapshot'].get(k) for k in EDITABLE};payload['revision']=body.current_revision
+    return await save(kind,entry_id,Entry(**payload),user)
+
+@router.get('/cms/site',response_model=Result)
+async def site_draft(user=Depends(current_user)):
+    await require(user,'cms.write')
+    draft=await db.site_drafts.find_one({'id':'site'},{'_id':0})
+    if draft:return draft
+    current=await db.settings.find_one({'id':'site'},{'_id':0})
+    return {'id':'site','revision':current['version'],'workflow':'published','data':current}
+
+class SiteDraft(Input):
+    revision:int
+    data:dict
+
+def validate_site(data):
+    allowed={'id','version','brand','content','labels','public_nav','admin_nav','portal_nav','categories','public_services','composition','updated_at'}
+    if set(data)-allowed:fail(422,'INVALID_FIELDS','Unsupported site settings.')
+    validate_text_tree(data)
+    def validate_links(value):
+        if isinstance(value,dict):
+            for key,item in value.items():
+                if key in ('link','path'):safe_url(item,True)
+                elif key in ('image','logo','hero_image','og_image','url'):safe_url(item)
+                else:validate_links(item)
+        elif isinstance(value,list):
+            for item in value:validate_links(item)
+    validate_links(data.get('composition',{}))
+    if not re.fullmatch(r'#[a-fA-F0-9]{6}',data.get('brand',{}).get('accent','')):fail(422,'INVALID_COLOR','Invalid accent color.')
+    for key in ('logo','hero_image'):safe_url(data['brand'].get(key,''))
+    nav=data.get('public_nav',[])
+    if len({n.get('id') for n in nav})!=len(nav):fail(422,'INVALID_NAVIGATION','Menu IDs must be unique.')
+    for item in nav:
+        safe_url(item.get('path',''),True)
+        if not item.get('path') or item.get('permission'):fail(422,'INVALID_NAVIGATION','Public navigation cannot assign permissions.')
+    sections=data.get('composition',{}).get('sections',[])
+    if len({s.get('id') for s in sections})!=len(sections):fail(422,'INVALID_SECTION','Section IDs must be unique.')
+    for s in sections:
+        if s.get('kind') not in ('hero','featured','solutions','ecosystem','training','insights','brands','text'):fail(422,'INVALID_SECTION','Unsupported section type.')
+        safe_url(s.get('image',''));safe_url(s.get('link',''),True)
+    for social in data.get('composition',{}).get('footer',{}).get('socials',[]):safe_url(social.get('url',''))
+
+@router.put('/cms/site',response_model=Result)
+async def save_site(body:SiteDraft,user=Depends(current_user)):
+    await require(user,'cms.write');validate_site(body.data)
+    live=await db.settings.find_one({'id':'site'},{'_id':0})
+    for nav in ('admin_nav','portal_nav'):
+        original={n['id']:n for n in live[nav]}
+        if set(n['id'] for n in body.data[nav])!=set(original):fail(422,'INVALID_NAVIGATION','Protected navigation destinations must be retained.')
+        for n in body.data[nav]:
+            if n.get('path')!=original[n['id']]['path'] or n.get('permission')!=original[n['id']].get('permission'):fail(422,'INVALID_NAVIGATION','Editorial settings cannot change protected paths or permissions.')
+    existing=await db.site_drafts.find_one({'id':'site'},{'_id':0})
+    if (existing and existing['revision']!=body.revision) or (not existing and live['version']!=body.revision):fail(409,'VERSION_CONFLICT','Site settings changed. Reload before saving.')
+    record={'id':'site','revision':body.revision+1,'workflow':'draft','data':body.data,'updated_at':now(),'updated_by':user['id']}
+    if existing:
+        result=await db.site_drafts.replace_one({'id':'site','revision':body.revision},record)
+        if not result.modified_count:fail(409,'VERSION_CONFLICT','Site settings changed.')
+    else:await db.site_drafts.insert_one(record.copy())
+    await audit(user,'cms.site_draft_saved','site','site');return record
+
+@router.post('/cms/site/review',response_model=Result)
+async def review_site(body:Review,user=Depends(current_user)):
+    await require(user,'cms.write');draft=await db.site_drafts.find_one({'id':'site','revision':body.revision},{'_id':0})
+    if not draft:fail(409,'VERSION_CONFLICT','Save or reload the site draft first.')
+    if body.action=='submit':
+        await db.site_drafts.update_one({'id':'site','revision':body.revision},{'$set':{'workflow':'in_review'}})
+    elif body.action=='publish':
+        await require(user,'cms.publish')
+        if draft['workflow']!='in_review':fail(409,'REVIEW_REQUIRED','Submit the site draft for review first.')
+        live=await db.settings.find_one({'id':'site'},{'_id':0})
+        await db.site_history.insert_one(document(snapshot=live,reviewed_by=user['id'],reason=body.reason))
+        data={**draft['data'],'id':'site','version':max(live['version']+1,draft['revision']+1),'updated_at':now()}
+        result=await db.settings.replace_one({'id':'site','version':live['version']},data)
+        if not result.modified_count:fail(409,'VERSION_CONFLICT','Another publication changed the site.')
+        await db.site_drafts.delete_one({'id':'site','revision':body.revision})
+    elif body.action=='request_changes':
+        await require(user,'cms.publish');await db.site_drafts.update_one({'id':'site','revision':body.revision},{'$set':{'workflow':'changes_requested','review_note':body.reason}})
+    else:fail(422,'INVALID_ACTION','This action is unavailable for the site.')
+    await audit(user,'cms.site_'+body.action,'site','site',after={'reason':body.reason})
+    return await site_draft(user)
+
+@router.get('/cms/media',response_model=list[Result])
+async def media_list(user=Depends(current_user)):
+    await require(user,'cms.write');return await db.media_assets.find({'archived':False},{'_id':0,'storage_path':0}).sort('created_at',-1).to_list(300)
+
+@router.post('/cms/media',response_model=Result)
+async def upload_media(file:UploadFile=File(...),user=Depends(current_user)):
+    await require(user,'cms.write');await rate_limit('cms-upload:'+user['id'],15,300)
+    raw=await file.read(10*1024*1024+1)
+    if len(raw)>10*1024*1024:fail(422,'FILE_SIZE_REJECTED','Images must be under 10 MB.')
+    try:
+        with Image.open(io.BytesIO(raw)) as im:
+            if im.width*im.height>30000000:raise ValueError()
+            im.thumbnail((2400,2400));out=io.BytesIO();im.convert('RGB').save(out,format='WEBP',quality=88);clean=out.getvalue();size=[im.width,im.height]
+    except (UnidentifiedImageError,ValueError,OSError):fail(422,'INVALID_IMAGE','Upload a valid JPEG, PNG or WebP image.')
+    from storage import put_object
+    import os
+    row=document(name=(file.filename or 'image')[:180],alt={'en':'','el':''},size=len(clean),width=size[0],height=size[1],archived=False,created_by=user['id'])
+    try:stored=await asyncio.to_thread(put_object,f"{os.environ['STORAGE_APP_NAME']}/cms/{row['id']}.webp",clean,'image/webp')
+    except Exception:fail(503,'STORAGE_UNAVAILABLE','Media storage is temporarily unavailable.')
+    row['storage_path']=stored['path'];row['url']='/api/v1/media/'+row['id']
+    await db.media_assets.insert_one(row.copy());await audit(user,'cms.media_uploaded','media',row['id'])
+    return {k:v for k,v in row.items() if k!='storage_path'}
+
+@router.get('/media/{media_id}')
+async def media_get(media_id:str):
+    from storage import get_object
+    row=await db.media_assets.find_one({'id':media_id,'archived':False},{'_id':0})
+    if not row:fail(404,'NOT_FOUND','Image not found.')
+    try:data=await asyncio.to_thread(get_object,row['storage_path'])
+    except Exception:fail(503,'STORAGE_UNAVAILABLE','Image unavailable.')
+    return Response(data,media_type='image/webp',headers={'Cache-Control':'public, max-age=3600'})
+
+class MediaEdit(Input):
+    name:str=Field(min_length=1,max_length=180)
+    alt:dict
+    archived:bool=False
+
+@router.put('/cms/media/{media_id}',response_model=Result)
+async def media_edit(media_id:str,body:MediaEdit,user=Depends(current_user)):
+    await require(user,'cms.write');validate_localized(body.model_dump(),('alt',))
+    r=await db.media_assets.update_one({'id':media_id},{'$set':body.model_dump()})
+    if not r.matched_count:fail(404,'NOT_FOUND','Image not found.')
+    await audit(user,'cms.media_updated','media',media_id);return {'ok':True}
+
+class Newsletter(Input):
+    email:EmailStr
+    consent:bool
+    language:Literal['en','el']='en'
+
+@router.post('/public/newsletter',response_model=Result)
+async def newsletter(body:Newsletter):
+    if not body.consent:fail(422,'CONSENT_REQUIRED','Explicit marketing consent is required.')
+    await rate_limit('newsletter:'+body.email.lower(),3,300)
+    await db.newsletter_subscriptions.update_one({'email':body.email.lower()},{'$set':{'consent':True,'language':body.language,'source':'public_footer','purpose':'marketing','sender_org_id':'rteq','updated_at':now()},'$setOnInsert':{'id':document()['id'],'created_at':now()}},upsert=True)
+    return {'ok':True,'delivery_enabled':False}

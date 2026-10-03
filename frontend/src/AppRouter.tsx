@@ -1,17 +1,32 @@
 import React from 'react';
-import {BrowserRouter,Routes,Route,Navigate} from 'react-router-dom';
+import {BrowserRouter,Routes,Route} from 'react-router-dom';
 import {Toaster} from './components/ui/sonner';
 import {AppProvider} from './context';
-import {PublicLayout,WorkspaceLayout} from './components/Layouts';
-import HomePage,{ServicesPage,CompanyPage,ContactPage,ShopPage,ContentPage} from './pages/PublicPages';
+import {CartProvider} from './shop-context';
+import {WorkspaceLayout} from './components/Layouts';
+import PublicLayoutV2 from './components/PublicLayoutV2';
+import HomeV2,{CatalogV2,LibraryV2,PublicDetailV2,SupportPublic,SearchV2,CartPage,PaymentResult,NotFound,PublicSEO} from './pages/PublicV2';
+import {ServicesPage,CompanyPage,ContactPage} from './pages/PublicPages';
 import AuthPage from './pages/AuthPage';
 import Dashboard from './pages/Dashboard';
 import Customers,{CustomerDetail,PortalRecords} from './pages/Customers';
 import Support,{TicketDetail} from './pages/Support';
-import Cms from './pages/Cms';
-import FileServices,{FileOrderDetail} from './pages/FileServices';
+import CmsV2 from './pages/CmsV2';
+import FileServices from './pages/FileServices';
 import WalletPage,{Accounting} from './pages/Finance';
 import Messages from './pages/Messages';
 import {Knowledge,Marketing,Reports,Settings,Profile} from './pages/Management';
+import {RemoteRequests,PaymentsAdmin,FinancialWorkspace,FileOrderWorkspace} from './pages/WorkflowPages';
 import './App.css';
-export default function AppRouter(){return <BrowserRouter><AppProvider><Routes><Route element={<PublicLayout/>}><Route path="/" element={<HomePage/>}/><Route path="/services" element={<ServicesPage/>}/><Route path="/shop" element={<ShopPage/>}/><Route path="/company" element={<CompanyPage/>}/><Route path="/contact" element={<ContactPage/>}/><Route path="/pages/:slug" element={<ContentPage/>}/></Route><Route path="/login" element={<AuthPage key="login"/>}/><Route path="/register" element={<AuthPage mode="register" key="register"/>}/><Route path="/setup" element={<AuthPage mode="setup" key="setup"/>}/><Route path="/workspace" element={<WorkspaceLayout/>}><Route index element={<Dashboard/>}/><Route path="customers" element={<Customers/>}/><Route path="customers/:id" element={<CustomerDetail/>}/><Route path="support" element={<Support/>}/><Route path="support/:id" element={<TicketDetail/>}/><Route path="files" element={<FileServices/>}/><Route path="files/:id" element={<FileOrderDetail/>}/><Route path="accounting" element={<Accounting/>}/><Route path="messages" element={<Messages/>}/><Route path="cms" element={<Cms/>}/><Route path="marketing" element={<Marketing/>}/><Route path="knowledge" element={<Knowledge/>}/><Route path="reports" element={<Reports/>}/><Route path="settings" element={<Settings/>}/></Route><Route path="/portal" element={<WorkspaceLayout/>}><Route index element={<Dashboard/>}/><Route path="vehicles" element={<PortalRecords kind="vehicles"/>}/><Route path="tools" element={<PortalRecords kind="tools"/>}/><Route path="support" element={<Support/>}/><Route path="support/:id" element={<TicketDetail/>}/><Route path="files" element={<FileServices/>}/><Route path="files/:id" element={<FileOrderDetail/>}/><Route path="wallet" element={<WalletPage/>}/><Route path="invoices" element={<Accounting portal/>}/><Route path="messages" element={<Messages/>}/><Route path="knowledge" element={<Knowledge/>}/><Route path="profile" element={<Profile/>}/></Route><Route path="*" element={<Navigate to="/" replace/>}/></Routes><Toaster position="bottom-right" richColors/></AppProvider></BrowserRouter>;}
+const withSEO=(element:React.ReactNode)=><><PublicSEO/>{element}</>;
+const publicRoutes=()=> <>
+ <Route index element={<HomeV2/>}/><Route path="products" element={<CatalogV2/>}/><Route path="shop" element={<CatalogV2 shop/>}/><Route path="products/:slug" element={<PublicDetailV2 kind="products"/>}/><Route path="brands/:slug" element={<PublicDetailV2 kind="brands"/>}/>
+ <Route path="knowledge" element={<LibraryV2/>}/><Route path="knowledge/:slug" element={<PublicDetailV2 kind="articles"/>}/><Route path="knowledge/category/:slug" element={<LibraryV2/>}/><Route path="training" element={<LibraryV2 kind="training"/>}/><Route path="training/:slug" element={<PublicDetailV2 kind="training"/>}/>
+ <Route path="partners" element={<LibraryV2 kind="brands"/>}/><Route path="services" element={withSEO(<ServicesPage/>)}/><Route path="support" element={<SupportPublic/>}/><Route path="company" element={withSEO(<CompanyPage/>)}/><Route path="contact" element={withSEO(<ContactPage/>)}/><Route path="pages/:slug" element={<PublicDetailV2 kind="pages"/>}/><Route path="search" element={<SearchV2/>}/><Route path="cart" element={<CartPage/>}/><Route path="*" element={<NotFound/>}/>
+ </>;
+export default function AppRouter(){return <BrowserRouter><AppProvider><CartProvider><Routes>
+ <Route path="/" element={<PublicLayoutV2/>}>{publicRoutes()}</Route><Route path="/el" element={<PublicLayoutV2/>}>{publicRoutes()}</Route>
+ <Route path="/login" element={<AuthPage key="login"/>}/><Route path="/register" element={<AuthPage mode="register" key="register"/>}/><Route path="/setup" element={<AuthPage mode="setup" key="setup"/>}/><Route path="/payment/success" element={<PaymentResult/>}/>
+ <Route path="/workspace" element={<WorkspaceLayout/>}><Route index element={<Dashboard/>}/><Route path="customers" element={<Customers/>}/><Route path="customers/:id" element={<CustomerDetail/>}/><Route path="support" element={<Support/>}/><Route path="support/:id" element={<TicketDetail/>}/><Route path="remote" element={<RemoteRequests/>}/><Route path="files" element={<FileServices/>}/><Route path="files/:id" element={<FileOrderWorkspace/>}/><Route path="accounting" element={<FinancialWorkspace/>}/><Route path="payments" element={<PaymentsAdmin/>}/><Route path="messages" element={<Messages/>}/><Route path="cms" element={<CmsV2/>}/><Route path="marketing" element={<Marketing/>}/><Route path="knowledge" element={<Knowledge/>}/><Route path="reports" element={<Reports/>}/><Route path="settings" element={<Settings/>}/></Route>
+ <Route path="/portal" element={<WorkspaceLayout/>}><Route index element={<Dashboard/>}/><Route path="vehicles" element={<PortalRecords kind="vehicles"/>}/><Route path="tools" element={<PortalRecords kind="tools"/>}/><Route path="devices" element={<PortalRecords kind="devices"/>}/><Route path="support" element={<Support/>}/><Route path="support/:id" element={<TicketDetail/>}/><Route path="remote" element={<RemoteRequests/>}/><Route path="files" element={<FileServices/>}/><Route path="files/:id" element={<FileOrderWorkspace/>}/><Route path="wallet" element={<WalletPage/>}/><Route path="invoices" element={<Accounting portal/>}/><Route path="messages" element={<Messages/>}/><Route path="knowledge" element={<Knowledge/>}/><Route path="profile" element={<Profile/>}/></Route>
+ </Routes><Toaster position="bottom-right" richColors/></CartProvider></AppProvider></BrowserRouter>;}

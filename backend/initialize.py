@@ -52,3 +52,35 @@ async def initialize():
         await db.command({'collMod':name,'validator':{'$jsonSchema':{'bsonType':'object',**schema}},'validationLevel':'strict','validationAction':'error'})
     await db.settings.update_one({'id':'site'},{'$setOnInsert':initial_config()},upsert=True)
     await db.organizations.update_one({'id':'rteq'},{'$setOnInsert':document(id='rteq',name='RTEQ Solutions',type='rteq')},upsert=True)
+    from site_v2 import migrate_site
+    await migrate_site()
+    from editorial import COLLECTIONS
+    for name in COLLECTIONS.values():
+        await db[name].create_index('publication.slug',unique=True,partialFilterExpression={'publication.slug':{'$type':'string'}})
+    for name in ('site_drafts','media_assets','payment_settings','checkout_orders','remote_authorizations','refund_requests'):
+        await db[name].create_index('id',unique=True)
+    await db.payment_events.create_index([('provider',1),('event_id',1)],unique=True)
+    await db.checkout_orders.create_index([('customer_id',1),('idempotency_key',1)],unique=True)
+    await db.newsletter_subscriptions.create_index('email',unique=True)
+    await db.settings.update_one({'id':'site','admin_nav.id':{'$ne':'remote_sessions'}},{'$push':{'admin_nav':{'$each':[{'id':'remote_sessions','label_key':'remote_sessions','path':'/workspace/remote','icon':'monitor','visible':True,'permission':'remote.manage'}],'$position':3}}})
+    await db.settings.update_one({'id':'site','portal_nav.id':{'$ne':'remote_sessions'}},{'$push':{'portal_nav':{'$each':[{'id':'remote_sessions','label_key':'remote_sessions','path':'/portal/remote','icon':'monitor','visible':True,'permission':None},{'id':'devices','label_key':'devices','path':'/portal/devices','icon':'monitor','visible':True,'permission':None}],'$position':4}}})
+    if not await db.schema_versions.find_one({'id':'public-v2-taxonomy-metadata'}):
+        from site_v2 import tr
+        from core import now
+        cat={'title':tr('Service overviews','Επισκόπηση υπηρεσιών'),'slug':'service-overviews','description':tr('Learn about RTEQ file services, tools and technical support.','Μάθετε για τις υπηρεσίες αρχείων, τα εργαλεία και την τεχνική υποστήριξη RTEQ.'),'body':tr('',''),'image':'','alt':tr('',''),'seo_title':tr('',''),'seo_description':tr('',''),'noindex':False,'category':'','source_url':'https://rteqsolutions.com/','price_minor':0,'sku':'','brand':'','purchase_mode':'enquiry','kind':'categories','order':0,'tags':[]}
+        await db.content_categories.update_one({'slug':cat['slug']},{'$setOnInsert':document(**cat,workflow='published',revision=1,publication={**cat,'published_at':now()})},upsert=True)
+        from seo import STATIC
+        await db.settings.update_one({'id':'site'},{'$set':{'composition.seo.page_metadata':{path:{'title':tr('',''),'description':tr('',''),'noindex':path in ('/cart','/search')} for path in STATIC},'labels.en.devices':'Devices','labels.el.devices':'Συσκευές'}})
+        await db.schema_versions.insert_one({'id':'public-v2-taxonomy-metadata','applied_at':now()})
+    if not await db.schema_versions.find_one({'id':'public-v2-verified-product-draft'}):
+        from site_v2 import tr
+        p={'title':tr('TOPDON Phoenix Smart','TOPDON Phoenix Smart'),'slug':'topdon-phoenix-smart',
+           'description':tr('Professional diagnostic tablet with a 10.1-inch HD touchscreen.','Επαγγελματικό διαγνωστικό tablet με οθόνη αφής HD 10,1 ιντσών.'),
+           'body':tr('The Phoenix Smart is part of TOPDON’s diagnostic tool range. The manufacturer specifies a quad-core processor and a 10.1-inch HD touchscreen.\n\nContact RTEQ to confirm current availability, vehicle coverage, licensing and a quote for your workshop. No price or stock availability has been approved for this listing.',
+                     'Το Phoenix Smart ανήκει στη σειρά διαγνωστικών εργαλείων TOPDON. Ο κατασκευαστής αναφέρει τετραπύρηνο επεξεργαστή και οθόνη αφής HD 10,1 ιντσών.\n\nΕπικοινωνήστε με την RTEQ για επιβεβαίωση διαθεσιμότητας, κάλυψης οχημάτων, αδειών και προσφοράς. Δεν έχει εγκριθεί τιμή ή διαθεσιμότητα αποθέματος για αυτή την καταχώριση.'),
+           'image':'/brand/phoenix-smart.png','alt':tr('TOPDON Phoenix Smart diagnostic tablet','Διαγνωστικό tablet TOPDON Phoenix Smart'),
+           'seo_title':tr('TOPDON Phoenix Smart diagnostic tool','Διαγνωστικό εργαλείο TOPDON Phoenix Smart'),'seo_description':tr('Explore the TOPDON Phoenix Smart and request a verified quote from RTEQ.','Δείτε το TOPDON Phoenix Smart και ζητήστε επαληθευμένη προσφορά από την RTEQ.'),
+           'noindex':False,'category':'diagnostic-tools','source_url':'https://www.topdon.com/products/phoenix-smart',
+           'price_minor':0,'sku':'TOPDON-PHOENIX-SMART','brand':'topdon','purchase_mode':'enquiry','kind':'products','order':0,'tags':['diagnostics','topdon']}
+        await db.products.update_one({'sku':p['sku']},{'$setOnInsert':document(**p,workflow='draft',publication=None,revision=1,created_by='source_import')},upsert=True)
+        await db.schema_versions.insert_one({'id':'public-v2-verified-product-draft','applied_at':document()['created_at']})
