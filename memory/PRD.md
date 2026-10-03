@@ -1,8 +1,38 @@
 # RTEQ OS — product requirements and planning memory
 
 **Updated:** 2026-10-03
-**Mode:** PLANNING ONLY. No implementation authorization. No release approval.
+**Mode:** INTERNAL IMPLEMENTATION AUTHORIZED by subsequent user instruction. No public-release approval.
 **Planning pack:** [docs/planning/README.md](../docs/planning/README.md)
+
+## Current status — supersedes historical planning-only statements below
+
+The user subsequently requested: “investigate this website: http://rteqsolutions.com/ is just the treq website not os. you can take the logo, colors from there, as well and content. enything in the front end must be controled from the back end. After seeing this website start building, implement database as provided pdf, secutiry as provided pdf or even better.” They confirmed **all website and portal content/configuration** should be backend-managed, then supplied V1–V5 PDFs. Owner identity explicitly **malin.petkov@outlook.com**.
+
+All 61 pages were extracted/read and representative pages rendered/viewed. Live website brand/logo/vehicle images and homepage copy were inspected/imported; some external source subpages failed with HTTP 500. No change was made to the original external website. Original PDF URLs, hashes, actual clause mapping and outstanding requirements: [PDF_RECONCILIATION.md](../docs/PDF_RECONCILIATION.md). Current architecture/features/gates/evidence: [IMPLEMENTATION_STATUS.md](../docs/IMPLEMENTATION_STATUS.md).
+
+### Implemented 2026-10-03 — first connected internal build
+
+- React TypeScript public EN/EL website, database-backed editable CMS brand/homepage/translation/navigation ordering and visibility, bilingual pages/product catalogue and contact persistence.
+- Modular FastAPI `/api/v1` + MongoDB entities/indexes/selected native validators, scoped customer/dealer-contract/grant access, live capabilities/deny overrides, audit and structured request IDs/errors. Explicit MongoDB replacement, no PostgreSQL/Supabase/RLS dependency/client credentials.
+- Owner one-time password/TOTP setup and secure staff/customer sessions; CRM/vehicles/tools/devices/contacts/entitlements; technical entitlement gate, support tickets/internal notes, portal conversations, Operations summaries.
+- Service builder/dynamic text fields, draft file order snapshots, real private quarantined uploads with integrity hash; zero wallets/pending bank/cash funding; marketing consent/draft campaigns, reviewed human knowledge, scoped basic reports/CSV, user/session revocation.
+- Tests: iteration 2 exposed proxy-origin CSRF mismatch; fixed with an explicit trusted-origin allowlist (CSRF token still mandatory). Iteration 3 passed 12/12 serial API tests and real-auth UI checks. TypeScript and final build pass without warnings. Final browser verification of owner MFA → Operations → CMS save/restore → Greek labels → logout passed; contrast fixed and route-wide fade removed.
+- Final re-run after seven native MongoDB validators: 12/12 tests passed (`test_reports/pytest/pytest_final.xml`); TypeScript and optimized build clean. Identified QA owner/customer/campaign/enquiry records removed, audit preserved; no business demo records remain and genuine owner setup is available. Private object storage remains real; unscanned files remain quarantined.
+
+### Current mandatory remaining work, all before first public release
+
+**P0:** owner setup and review; qualified tax/legal/catalogue/wallet/cancellation/reversal/remote/privacy sign-offs; transaction-capable production-intended MongoDB topology; provider accounts/compatibility; malware scanning; recovery/budget/date approvals. Complete wallet reserve/capture/delivery/refund and true authorized TeamViewer flow under approved rules. Current environment is standalone: financial posting explicitly refuses. Email/payment/remote/AI are not connected, not simulated as success.
+
+**P1:** native Android app; verified payments/checkout, legal invoices/credit notes/accounting; full file fulfilment/refunds; tool/product-scoped entitlement lifecycle, routing/SLA; dealer management/delegation/pricing, full CRM tabs/search; email/inbox/push/outbox consumers; auth verification/reset/recovery/trusted devices; comprehensive field/contact permissions and negative tests.
+
+**P2 (still PRE-LAUNCH):** complete CMS blog/media/SEO/redirect serving/public navigation expansion and all backend configuration; marketing sending, reviewed RAG/AI, advanced reports/filter/export, full EL/EN/accessibility/device matrix, infrastructure monitoring/restores/incident exercises/security reviews and all release gates. No known source module has been moved to a post-launch substitute.
+
+**Limitations to communicate:** this is a working internal foundation, not the complete OS. Whole source specifications/security compliance/Android/provider operations are not complete. Detailed restrictions and source-by-source statuses are in the implementation ledger. Some technical labels/layout structure remain code-defined; global business/policy configurability is not finished. Never claim “everything implemented” or “production ready.”
+
+Owner account is unclaimed after temporary QA-owner cleanup: `/setup?key=<BOOTSTRAP_TOKEN from private backend env>`. User chooses their own password/authenticator; no preset admin password. Never place secrets/passwords in PRD or test reports. Existing backend env keys remain intact and `.env*` explicitly ignored by Git. Use the external URL from frontend `.env` for tests.
+
+---
+The remaining sections retain the original brief and **historical planning snapshot** for traceability. Earlier “missing sources,” “no implementation” and “wait for authorization” statements below have been superseded by the current status above; unresolved launch approvals have not.
 
 Date provenance: workspace UTC clock observed on 2026-10-03 and rechecked at 15:26:06Z. Preparation timestamps are not approved launch dates. See planning README for documentation-review disposition.
 

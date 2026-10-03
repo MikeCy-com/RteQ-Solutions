@@ -1,5 +1,7 @@
 # 04 — Decisions, sign-offs and launch gates
 
+> Source availability and implementation authorization have changed since this planning snapshot: V1–V5 are available and internal work has begun at the user's request. See [current status](../IMPLEMENTATION_STATUS.md). **No legal, provider, financial-policy or public-release approval was inferred.**
+
 **Date:** 2026-10-03 · **All listed launch gates: UNAPPROVED.** Owner labels are proposed responsibilities, not people who have agreed to sign.
 
 Owner abbreviations match the checklist: PO (Product owner), ENG (Engineering), QA (Quality lead), FIN (Finance), TAX (Cyprus tax adviser), LEGAL (Legal/privacy adviser), OPS (Operations), MKT (Marketing), CONTENT (Bilingual/content owner). Technical security accountability is assigned to ENG and privacy/legal approval to LEGAL; named individuals still require nomination.

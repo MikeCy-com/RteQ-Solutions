@@ -1,0 +1,79 @@
+{
+  "summary": "Executed first internal implementation testing on preview URL across backend APIs and frontend flows. Public pages and registration load/work, but authenticated write flows are broadly blocked by CSRF verification failures.",
+  "backend_issues": {
+    "critical": [
+      {
+        "endpoint": "/api/v1/cms/config",
+        "issue": "Returns 403 CSRF_REJECTED for authenticated owner mutation even with valid session cookie + valid CSRF token + Origin header.",
+        "priority": "CRITICAL"
+      },
+      {
+        "endpoint": "/api/v1/cms/pages, /api/v1/file-services, /api/v1/funding, /api/v1/customers/{id}/consent, /api/v1/customers/{id}/records/*",
+        "issue": "Authenticated POST/PUT/PATCH/DELETE operations consistently fail with CSRF_REJECTED, blocking CMS/CRM/File Services/Wallet/Marketing operational workflows.",
+        "priority": "CRITICAL"
+      }
+    ],
+    "minor": [
+      {
+        "endpoint": "/api/v1/auth/me (unauthenticated startup calls)",
+        "issue": "Expected 401 appears in browser console during public pages boot; no user-visible break observed."
+      }
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {
+        "component": "Customer Portal Vehicles modal submit",
+        "issue": "Submit action shows failure toast 'Request verification failed. Refresh and try again.' and does not persist vehicle.",
+        "selector": "[data-testid='form-submit'] in /portal/vehicles",
+        "priority": "CRITICAL"
+      }
+    ],
+    "integration_issues": [
+      {
+        "flow": "Authenticated admin/customer mutations",
+        "issue": "Frontend is integrated but blocked by backend CSRF rejection on write calls.",
+        "affected_selectors": [
+          "[data-testid='cms-save-config']",
+          "[data-testid='form-submit']",
+          "[data-testid='request-funding']",
+          "[data-testid='new-service']"
+        ]
+      }
+    ],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_rteq_internal_impl.py",
+    "/app/test_reports/pytest/pytest_results_iteration2.xml",
+    "/app/test_reports/artifacts/homepage_load.jpg",
+    "/app/test_reports/artifacts/public_flows_desktop.jpg",
+    "/app/test_reports/artifacts/mobile_services.jpg",
+    "/app/test_reports/artifacts/portal_vehicles_after_submit.jpg"
+  ],
+  "action_items": [
+    "Fix CSRF enforcement path for authenticated mutations (header/origin verification path) and retest all admin/customer write flows.",
+    "After CSRF fix, re-run CMS save/restore, pages/products publish, entitlement-gated tickets, file-order upload quarantine, funding pending/self-approval, marketing consent/campaign, reports export.",
+    "Review ingress/proxy header forwarding for X-CSRF-Token and Origin to backend service.",
+    "Address React hook dependency warnings to reduce stale-data risk in workspace pages."
+  ],
+  "critical_code_review_comments": [
+    "CSRF gate in auth.current_user currently blocks core operational write flows end-to-end; this is a release blocker.",
+    "CSRF error message itself is clear, but failure is systemic across modules and not isolated to one feature.",
+    "Build succeeds, but many useEffect exhaustive-deps warnings indicate potential stale state/side-effect behavior."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_rteq_internal_impl.py",
+    "/app/test_reports/iteration_2.json"
+  ],
+  "success_rate": {
+    "backend": "42% (5/12 pytest tests passed)",
+    "frontend": "65% (public navigation, EN/EL toggle, contact submit, mobile layout passed; portal write flow failed)"
+  },
+  "seed_data_creation": "Created temporary QA owner ('QA Owner Validation') and QA customer records during tests; cleanup script removed detected qa.* users/customers plus temporary owner and linked sessions/challenges.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Major blocker is CSRF_REJECTED on authenticated mutations. Public pages and registration work. localStorage check passed (language key only). No horizontal overflow found on tested desktop/mobile routes. Continue from CSRF fix then rerun full matrix.",
+  "rca of the issue": "Reproduction: 1) Complete owner setup + MFA or customer registration/login. 2) Perform authenticated mutation (e.g., PUT /api/v1/cms/config, POST /api/v1/customers/{id}/records/vehicles). 3) Receive 403 CSRF_REJECTED. Verified that session cookie exists and CSRF token matches stored session value in MongoDB, yet requests still reject. Likely root cause in request verification path (Origin/X-CSRF-Token handling through ingress/proxy or backend header comparison path). Mitigation: instrument/log incoming origin and x-csrf-token presence server-side, verify ingress forwards both headers unchanged, then revalidate auth.current_user CSRF comparison behavior.",
+  "test_credentials": "BLOCKER: /app/memory/test_credentials.md exists but contains no credentials; auth tests proceeded using mandated temporary owner setup and generated QA customer accounts only."
+}

@@ -1,5 +1,7 @@
 # 02 — MongoDB redesign, authorization and critical flows
 
+> Original proposed architecture, not an implementation-completion claim. Actual V1–V5 have since been reviewed: [source mapping](../PDF_RECONCILIATION.md), [implemented versus pending](../IMPLEMENTATION_STATUS.md).
+
 **Date:** 2026-10-03 · **Design status:** proposed; not implemented, audited or approved.
 
 ## 1. Target architecture

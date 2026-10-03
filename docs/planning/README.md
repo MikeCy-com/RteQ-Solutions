@@ -1,5 +1,7 @@
 # RTEQ OS — first public release planning pack
 
+> **Historical planning snapshot. Superseded status:** the user subsequently authorized implementation and uploaded V1–V5. All five sources have now been read. See [current implementation status](../IMPLEMENTATION_STATUS.md) and [PDF reconciliation](../PDF_RECONCILIATION.md). References below to missing PDFs/no implementation describe the earlier planning stage, not the current workspace. Legal/provider/release gates remain unapproved.
+
 **Prepared:** 2026-10-03 · **Status:** provisional, planning only · **Release authorization:** NOT GRANTED
 
 **Date provenance:** preparation dates in this pack come from the workspace UTC clock, observed at `2026-10-03T15:18:24Z` and rechecked at `2026-10-03T15:26:06Z`. They are document-preparation timestamps, not approved launch dates or evidence that an account/legal gate has been approved.

@@ -1,5 +1,7 @@
 # 01 — Release plan and navigation
 
+> Historical stage plan. Implementation was subsequently authorized and PDFs supplied. Current source/build status: [implementation ledger](../IMPLEMENTATION_STATUS.md). All original launch gates remain in force.
+
 **Date:** 2026-10-03 · **Status:** proposed planning baseline; all launch gates unapproved.
 
 ## 1. Product boundary and users

@@ -1,89 +1,56 @@
-from fastapi import FastAPI, APIRouter
-from dotenv import load_dotenv
+import logging,secrets
+from contextlib import asynccontextmanager
+from fastapi import FastAPI,APIRouter,Request,HTTPException
+from fastapi.responses import JSONResponse
+from fastapi.exceptions import RequestValidationError
 from starlette.middleware.cors import CORSMiddleware
-from motor.motor_asyncio import AsyncIOMotorClient
-import os
-import logging
-from pathlib import Path
-from pydantic import BaseModel, Field, ConfigDict
-from typing import List
-import uuid
-from datetime import datetime, timezone
+from pymongo.errors import DuplicateKeyError
+from core import db,client,ORIGIN,ALLOWED_ORIGINS,Result
+from initialize import initialize
+import auth,cms,crm,support,finance_files,storage,admin
 
-
-ROOT_DIR = Path(__file__).parent
-load_dotenv(ROOT_DIR / '.env')
-
-# MongoDB connection
-mongo_url = os.environ['MONGO_URL']
-client = AsyncIOMotorClient(mongo_url)
-db = client[os.environ['DB_NAME']]
-
-# Create the main app without a prefix
-app = FastAPI()
-
-# Create a router with the /api prefix
-api_router = APIRouter(prefix="/api")
-
-
-# Define Models
-class StatusCheck(BaseModel):
-    model_config = ConfigDict(extra="ignore")  # Ignore MongoDB's _id field
-    
-    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    client_name: str
-    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-
-class StatusCheckCreate(BaseModel):
-    client_name: str
-
-# Add your routes to the router instead of directly to app
-@api_router.get("/")
-async def root():
-    return {"message": "Hello World"}
-
-@api_router.post("/status", response_model=StatusCheck)
-async def create_status_check(input: StatusCheckCreate):
-    status_dict = input.model_dump()
-    status_obj = StatusCheck(**status_dict)
-    
-    # Convert to dict and serialize datetime to ISO string for MongoDB
-    doc = status_obj.model_dump()
-    doc['timestamp'] = doc['timestamp'].isoformat()
-    
-    _ = await db.status_checks.insert_one(doc)
-    return status_obj
-
-@api_router.get("/status", response_model=List[StatusCheck])
-async def get_status_checks():
-    # Exclude MongoDB's _id field from the query results
-    status_checks = await db.status_checks.find({}, {"_id": 0}).to_list(1000)
-    
-    # Convert ISO string timestamps back to datetime objects
-    for check in status_checks:
-        if isinstance(check['timestamp'], str):
-            check['timestamp'] = datetime.fromisoformat(check['timestamp'])
-    
-    return status_checks
-
-# Include the router in the main app
-app.include_router(api_router)
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_credentials=True,
-    allow_origins=os.environ.get('CORS_ORIGINS', '*').split(','),
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
-logger = logging.getLogger(__name__)
-
-@app.on_event("shutdown")
-async def shutdown_db_client():
+@asynccontextmanager
+async def lifespan(app):
+    await initialize()
+    yield
     client.close()
+
+app=FastAPI(title='RTEQ OS API',version='0.1.0',lifespan=lifespan,docs_url=None,redoc_url=None)
+app.add_middleware(CORSMiddleware,allow_origins=ALLOWED_ORIGINS,allow_credentials=True,allow_methods=['GET','POST','PUT','PATCH','DELETE','OPTIONS'],allow_headers=['Content-Type','X-CSRF-Token','Idempotency-Key','X-Request-ID'])
+
+@app.middleware('http')
+async def secure_request(request:Request,call_next):
+    request.state.request_id=secrets.token_hex(12)
+    response=await call_next(request)
+    for key,value in {'X-Request-ID':request.state.request_id,'X-Content-Type-Options':'nosniff','Referrer-Policy':'strict-origin-when-cross-origin','X-Frame-Options':'DENY','Strict-Transport-Security':'max-age=31536000; includeSubDomains','Cache-Control':'no-store'}.items():response.headers[key]=value
+    return response
+
+def error_response(request,status,code,message):
+    return JSONResponse(status_code=status,content={'error':{'code':code,'message':message,'request_id':getattr(request.state,'request_id','')}})
+
+@app.exception_handler(HTTPException)
+async def http_error(request,exc):
+    detail=exc.detail if isinstance(exc.detail,dict) else {'code':'REQUEST_FAILED','message':str(exc.detail)}
+    return error_response(request,exc.status_code,detail.get('code','REQUEST_FAILED'),detail.get('message','Request failed.'))
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request,exc):
+    return error_response(request,422,'VALIDATION_ERROR','Please check the required fields and their values.')
+
+@app.exception_handler(DuplicateKeyError)
+async def duplicate_error(request,exc):
+    return error_response(request,409,'DUPLICATE_RECORD','A record with these details already exists.')
+
+@app.exception_handler(Exception)
+async def unexpected_error(request,exc):
+    logging.error('request_failed type=%s request_id=%s',type(exc).__name__,getattr(request.state,'request_id',''))
+    return error_response(request,500,'INTERNAL_ERROR','The request could not be completed. Please try again.')
+
+api=APIRouter(prefix='/api/v1')
+for module in (auth,cms,crm,support,finance_files,storage,admin):api.include_router(module.router)
+app.include_router(api)
+
+@app.get('/api/health',response_model=Result)
+async def health():
+    await db.command('ping')
+    return {'status':'ok','service':'rteq-os','release_approved':False}

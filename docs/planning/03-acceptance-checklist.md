@@ -1,5 +1,7 @@
 # 03 — Unified provisional acceptance checklist
 
+> This original top-level checklist is not a release-results report. Uploaded PDF clauses are now mapped in [PDF reconciliation](../PDF_RECONCILIATION.md); actual internal tests/build status are in [implementation status](../IMPLEMENTATION_STATUS.md). No whole-release acceptance has been granted.
+
 **Date:** 2026-10-03 · **Baseline source:** supplied brief only; V1–V5 mapping pending.
 
 **Current state of every row: NOT RUN / NOT APPROVED.** No checkbox below represents implemented functionality. Stage labels describe future internal verification. This document is an acceptance specification, not a test-results report.

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="7" skipped="0" tests="12" time="4.034" timestamp="2026-10-03T16:09:55.384745+00:00" hostname="agent-env-0ae7723b-e9b5-4d48-8250-185abcd31265"><testcase classname="tests.test_rteq_internal_impl" name="test_health_and_public_routes" time="0.990" /><testcase classname="tests.test_rteq_internal_impl" name="test_owner_auth_setup_mfa_and_csrf" time="0.423" /><testcase classname="tests.test_rteq_internal_impl" name="test_register_two_customers_and_reserved_email_rejected" time="0.491" /><testcase classname="tests.test_rteq_internal_impl" name="test_customer_data_isolation_and_forbidden_admin" time="0.196" /><testcase classname="tests.test_rteq_internal_impl" name="test_cms_update_and_restore" time="0.158"><failure message="assert 403 == 200&#10; +  where 403 = &lt;Response [403]&gt;.status_code">backend/tests/test_rteq_internal_impl.py:255: in test_cms_update_and_restore
+    assert save.status_code == 200
+E   assert 403 == 200
+E    +  where 403 = &lt;Response [403]&gt;.status_code</failure></testcase><testcase classname="tests.test_rteq_internal_impl" name="test_cms_page_publish_and_product_publish" time="0.067"><failure message="assert 403 == 422&#10; +  where 403 = &lt;Response [403]&gt;.status_code">backend/tests/test_rteq_internal_impl.py:279: in test_cms_page_publish_and_product_publish
+    assert invalid_page.status_code == 422
+E   assert 403 == 422
+E    +  where 403 = &lt;Response [403]&gt;.status_code</failure></testcase><testcase classname="tests.test_rteq_internal_impl" name="test_crm_entitlement_gate_and_sales_ticket" time="0.065"><failure message="assert 403 == 409&#10; +  where 403 = &lt;Response [403]&gt;.status_code">backend/tests/test_rteq_internal_impl.py:333: in test_crm_entitlement_gate_and_sales_ticket
+    assert technical.status_code == 409
+E   assert 403 == 409
+E    +  where 403 = &lt;Response [403]&gt;.status_code</failure></testcase><testcase classname="tests.test_rteq_internal_impl" name="test_file_service_order_upload_quarantine_and_download_denied" time="0.062"><failure message="assert 403 == 200&#10; +  where 403 = &lt;Response [403]&gt;.status_code">backend/tests/test_rteq_internal_impl.py:377: in test_file_service_order_upload_quarantine_and_download_denied
+    assert service.status_code == 200
+E   assert 403 == 200
+E    +  where 403 = &lt;Response [403]&gt;.status_code</failure></testcase><testcase classname="tests.test_rteq_internal_impl" name="test_wallet_pending_and_self_approval_forbidden_no_balance_change" time="0.131"><failure message="assert 403 == 200&#10; +  where 403 = &lt;Response [403]&gt;.status_code">backend/tests/test_rteq_internal_impl.py:424: in test_wallet_pending_and_self_approval_forbidden_no_balance_change
+    assert funding.status_code == 200
+E   assert 403 == 200
+E    +  where 403 = &lt;Response [403]&gt;.status_code</failure></testcase><testcase classname="tests.test_rteq_internal_impl" name="test_marketing_knowledge_reports_and_capabilities" time="0.066"><failure message="assert 403 == 200&#10; +  where 403 = &lt;Response [403]&gt;.status_code">backend/tests/test_rteq_internal_impl.py:455: in test_marketing_knowledge_reports_and_capabilities
+    assert consent_on.status_code == 200
+E   assert 403 == 200
+E    +  where 403 = &lt;Response [403]&gt;.status_code</failure></testcase><testcase classname="tests.test_rteq_internal_impl" name="test_restore_cms_config" time="0.140"><failure message="assert 403 == 200&#10; +  where 403 = &lt;Response [403]&gt;.status_code">backend/tests/test_rteq_internal_impl.py:536: in test_restore_cms_config
+    assert restored.status_code == 200
+E   assert 403 == 200
+E    +  where 403 = &lt;Response [403]&gt;.status_code</failure></testcase><testcase classname="tests.test_rteq_internal_impl" name="test_cleanup_created_data_and_owner" time="0.013" /></testsuite></testsuites>
