@@ -1,0 +1,50 @@
+{
+  "summary": "Executed targeted iteration8 API + UI coverage on preview for customer onboarding/profile/security with exact-ID QA fixtures. Backend regression for remaining gaps passed (8/8). UI confirmed customer filter reset and modal order, profile page load, and EL/mobile label rendering. One syntax-blocking frontend issue in ProfilePage was reproduced and minimally fixed to restore UI compilation.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {
+        "flow": "VIES valid UI save using live provider evidence",
+        "issue": "Could not complete deterministic UI save with real provider-generated valid evidence in this run; intercepted valid UI response without corresponding DB-valid state was rejected by server as expected."
+      }
+    ],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration8_customer_profile_remaining.py",
+    "/app/test_reports/pytest/pytest_results_iteration8.xml"
+  ],
+  "action_items": [
+    "Main agent should add a deterministic QA fixture path for actor-owned VIES state=valid evidence to fully close UI valid-save branch without extra live probing.",
+    "Optionally add a dedicated non-owner UI seed helper for iteration8 branch scenarios (including predictable MFA state) to avoid setup-enrollment detours during retries."
+  ],
+  "critical_code_review_comments": [
+    "Frontend was temporarily non-functional due to TSX syntax error in ProfileMarketing input handler in /app/frontend/src/pages/ProfilePage.tsx; minimal syntax correction was applied and verified by successful build and browser flow.",
+    "Security controls in tested scope behaved correctly: avatar endpoint remained self-only/private, SVG rejected, non-MFA sensitive change revokes sibling sessions, stale MFA login challenge invalid after security_version change.",
+    "Provider boundary tests were executed as TEST-ONLY with MOCKED adapter responses for deterministic mapping branches; production adapter behavior to reject synthetic test endpoint remained enforced."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration8_customer_profile_remaining.py",
+    "/app/frontend/src/pages/ProfilePage.tsx",
+    "/app/test_reports/iteration_8.json"
+  ],
+  "success_rate": {
+    "backend": "100% (8/8)",
+    "frontend": "85% (core requested UI checks passed; one VIES-valid deterministic UI-save branch remains partially uncovered)"
+  },
+  "seed_data_creation": "Created exact-ID QA backend users/customers via pytest fixture and temporary UI QA super_admin via /app/backend/tests/iteration7_ui_seed.py. Cleanup executed for tracked exact IDs (users/sessions/challenges/customers/wallets/vies_checks/consents) and temp state file removed.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Do not reuse owner account. QA UI run artifacts are in /app/test_reports/artifacts/iteration8/. Verified: customer search reset after manual create and row visibility without extra search, popup order (VIES top/manual below), profile page rendering, EL/mobile labels, and clean yarn tsc/build. Partial gap: deterministic UI VIES valid-save with corresponding DB-valid evidence fixture.",
+  "rca of the issue": "Root cause of temporary UI outage: malformed JSX in ProfileMarketing checkbox onChange closure (missing closing brace) caused compile failure, preventing auth form rendering and all browser flows. Reproduction: open /login -> CRA overlay shows syntax error in ProfilePage.tsx. Mitigation applied: corrected onChange closure in ProfileMarketing. Additional branch gap RCA: UI interception alone cannot force VIES-valid save because backend correctly validates persisted actor-owned vies_checks state; if DB state is invalid, save is rejected even when UI mock says valid.",
+  "test_credentials": "Read /app/memory/test_credentials.md. No owner credentials were used. Temporary secrets remained only in /tmp and were removed.",
+  "screenshots": [
+    "/app/test_reports/artifacts/iteration8/iteration8_customer_choice_popup.jpeg",
+    "/app/test_reports/artifacts/iteration8/iteration8_profile_basic.jpeg"
+  ],
+  "mocked_api": "YES - TEST-ONLY / MOCKED provider boundary responses used in deterministic adapter/UI branch checks; production business verification was not claimed from mocked responses."
+}

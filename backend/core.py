@@ -112,7 +112,7 @@ async def customer_scope(user, permission='customer.read'):
 
 async def customer_record(user, customer_id, permission='customer.read'):
     scope = await customer_scope(user, permission)
-    record = await db.customers.find_one({'$and': [scope, {'id': customer_id}]}, {'_id': 0})
+    record = await db.customers.find_one({'$and': [scope, {'id': customer_id,'onboarding_state':{'$ne':'pending'}}]}, {'_id': 0})
     if not record:
         await audit(user, 'access.denied', 'customer', customer_id)
         fail(404, 'NOT_FOUND', 'Record not found.')

@@ -7,7 +7,7 @@ from starlette.middleware.cors import CORSMiddleware
 from pymongo.errors import DuplicateKeyError
 from core import db,client,ORIGIN,ALLOWED_ORIGINS,Result
 from initialize import initialize
-import auth,cms,crm,support,finance_files,storage,admin,editorial,seo,payments,remote_workflow,file_workflow
+import auth,cms,crm,support,finance_files,storage,admin,editorial,seo,payments,remote_workflow,file_workflow,vies,profile
 
 @asynccontextmanager
 async def lifespan(app):
@@ -35,7 +35,9 @@ async def http_error(request,exc):
 
 @app.exception_handler(RequestValidationError)
 async def validation_error(request,exc):
-    return error_response(request,422,'VALIDATION_ERROR','Please check the required fields and their values.')
+    # Never serialize error input/ctx: authentication bodies contain secrets.
+    issues=[{'field':'.'.join(str(x) for x in e['loc'] if x!='body'),'message':e['msg']} for e in exc.errors()]
+    return JSONResponse(status_code=422,content={'error':{'code':'VALIDATION_ERROR','message':'Please check the highlighted fields.','details':issues,'request_id':getattr(request.state,'request_id','')}})
 
 @app.exception_handler(DuplicateKeyError)
 async def duplicate_error(request,exc):
@@ -47,7 +49,7 @@ async def unexpected_error(request,exc):
     return error_response(request,500,'INTERNAL_ERROR','The request could not be completed. Please try again.')
 
 api=APIRouter(prefix='/api/v1')
-for module in (auth,cms,crm,support,finance_files,storage,admin,editorial,seo,payments,remote_workflow,file_workflow):api.include_router(module.router)
+for module in (auth,cms,crm,support,finance_files,storage,admin,editorial,seo,payments,remote_workflow,file_workflow,vies,profile):api.include_router(module.router)
 app.include_router(api)
 app.include_router(payments.webhook_router)
 

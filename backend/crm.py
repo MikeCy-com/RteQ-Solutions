@@ -1,8 +1,10 @@
 import re
 from datetime import datetime, timezone
 from typing import Literal
-from fastapi import APIRouter, Depends, Query
-from pydantic import Field, EmailStr
+from fastapi import APIRouter, Depends, Query, Header
+from pydantic import Field, EmailStr, field_validator
+from pymongo.errors import DuplicateKeyError
+import hashlib,json
 from auth import current_user
 from core import db, Input, Result, document, now, fail, audit, require, customer_scope, customer_record, permissions, staff
 
@@ -16,27 +18,83 @@ class Customer(Input):
     country_code:str=Field(default='CY',pattern=r'^[A-Z]{2}$')
     city:str=Field(default='',max_length=100)
     vat_number:str=Field(default='',max_length=40)
+    legal_name:str=Field(default='',max_length=250)
+    address:str=Field(default='',max_length=1000)
+    postal_code:str=Field(default='',max_length=30)
     customer_type:Literal['business','individual']='business'
     status:Literal['active','inactive','suspended']='active'
     reason:str=Field(default='',max_length=1000)
+    creation_method:Literal['manual','vies']='manual'
+    vies_lookup_id:str|None=Field(default=None,max_length=100)
+    vies_fallback_acknowledged:bool=False
+    @field_validator('country_code',mode='before')
+    @classmethod
+    def normalize_country(cls,v):
+        if isinstance(v,str):return v.strip().upper()
+        return v
+    @field_validator('email',mode='after')
+    @classmethod
+    def normalize_email(cls,v):return str(v).lower()
+
+def normalized_customer(data):
+    vat=re.sub(r'[\s.\-/]','',data['vat_number']).upper();country=data['country_code']
+    prefix='EL' if country=='GR' else country
+    if vat:
+        if country=='GR' and vat.startswith('GR'):vat='EL'+vat[2:]
+        elif country=='GB' and vat.startswith('XI'):pass
+        elif not vat.startswith(prefix):vat=prefix+vat
+    data['vat_number']=vat
+    return data
 
 @router.get('/customers',response_model=list[Result])
 async def customers(search:str='',limit:int=Query(100,ge=1,le=200),user=Depends(current_user)):
     scope=await customer_scope(user)
-    query={'$and':[scope]}
+    query={'$and':[scope,{'onboarding_state':{'$ne':'pending'}}]}
     if search:
         q={'$regex':re.escape(search[:100]),'$options':'i'}
         query['$and'].append({'$or':[{k:q} for k in ('business_name','name','email','vat_number','city','phone','country_code')]})
     return await db.customers.find(query,{'_id':0}).sort('created_at',-1).limit(limit).to_list(limit)
 
 @router.post('/customers',response_model=Result)
-async def create_customer(body:Customer,user=Depends(current_user)):
+async def create_customer(body:Customer,user=Depends(current_user),idempotency_key:str|None=Header(default=None,alias='Idempotency-Key')):
     await require(user,'customer.write')
-    data=body.model_dump();reason=data.pop('reason')
+    from vies import evidence_for_save
+    data=normalized_customer(body.model_dump(exclude={'creation_method','vies_lookup_id','vies_fallback_acknowledged'}));reason=data.pop('reason')
     if body.status=='suspended' and not reason:fail(422,'REASON_REQUIRED','A reason is required to suspend a customer.')
-    row=document(**data,owner_org_id='rteq',source='admin',created_by=user['id'],marketing_consent=False)
-    await db.customers.insert_one(row.copy())
-    await db.wallets.insert_one(document(customer_id=row['id'],available=0,reserved=0))
+    if body.creation_method=='vies' and body.customer_type!='business':fail(422,'VIES_BUSINESS_REQUIRED','VIES onboarding creates a business customer.')
+    if body.creation_method=='manual' and body.vies_lookup_id and not body.vies_fallback_acknowledged:
+        fail(422,'MANUAL_FALLBACK_ACKNOWLEDGEMENT','Confirm manual entry without VIES verification.')
+    request_hash=hashlib.sha256(json.dumps(body.model_dump(),sort_keys=True).encode()).hexdigest()
+    creation_key=None
+    if idempotency_key:
+        if not 8<=len(idempotency_key)<=120:fail(422,'INVALID_IDEMPOTENCY_KEY','Invalid create request identifier.')
+        creation_key=hashlib.sha256((user['id']+idempotency_key).encode()).hexdigest()
+        existing=await db.customers.find_one({'creation_request_key':creation_key},{'_id':0})
+        if existing:
+            if existing.get('creation_request_hash')!=request_hash:fail(409,'IDEMPOTENCY_CONFLICT','The saved request has different details. Reopen the new-customer form.')
+            if existing.get('onboarding_state')!='ready':fail(409,'ONBOARDING_PENDING','Customer setup is still in progress. Please retry shortly.')
+            return existing
+    evidence=await evidence_for_save(user,body.vies_lookup_id,data['country_code'],data['vat_number'],body.creation_method)
+    if data['vat_number']:
+        duplicate=await db.customers.find_one({'country_code':data['country_code'],'vat_number':data['vat_number'],'onboarding_state':{'$ne':'pending'}},{'_id':0,'id':1})
+        if duplicate:fail(409,'CUSTOMER_VAT_EXISTS','A customer with this VAT number already exists. Search for the existing customer before creating a duplicate.')
+    row=document(**data,owner_org_id='rteq',source='vies' if body.creation_method=='vies' else 'admin',created_by=user['id'],marketing_consent=False,
+        vat_validation=evidence,onboarding_state='pending')
+    if creation_key:row.update(creation_request_key=creation_key,creation_request_hash=request_hash)
+    try:
+        await db.customers.insert_one(row.copy())
+    except DuplicateKeyError:
+        existing=await db.customers.find_one({'creation_request_key':creation_key},{'_id':0}) if creation_key else None
+        if existing and existing.get('creation_request_hash')==request_hash and existing.get('onboarding_state')=='ready':return existing
+        fail(409,'CUSTOMER_CREATE_CONFLICT','This customer is being created. Refresh before retrying.')
+    try:
+        await db.wallets.update_one({'customer_id':row['id']},{'$setOnInsert':document(customer_id=row['id'],available=0,reserved=0)},upsert=True)
+        await db.customers.update_one({'id':row['id']},{'$set':{'onboarding_state':'ready'}})
+    except Exception:
+        await db.customers.delete_one({'id':row['id'],'onboarding_state':'pending'})
+        await db.wallets.delete_one({'customer_id':row['id'],'available':0,'reserved':0})
+        raise
+    row['onboarding_state']='ready'
     await audit(user,'customer.created','customer',row['id'],after={'status':body.status,'reason':reason})
     return row
 
@@ -53,7 +111,12 @@ async def customer_detail(customer_id:str,user=Depends(current_user)):
 @router.put('/customers/{customer_id}',response_model=Result)
 async def update_customer(customer_id:str,body:Customer,user=Depends(current_user)):
     await require(user,'customer.write');old=await customer_record(user,customer_id)
-    data=body.model_dump();reason=data.pop('reason')
+    data=normalized_customer(body.model_dump(exclude={'creation_method','vies_lookup_id','vies_fallback_acknowledged'}));reason=data.pop('reason')
+    if body.vies_lookup_id:
+        from vies import evidence_for_save
+        data['vat_validation']=await evidence_for_save(user,body.vies_lookup_id,data['country_code'],data['vat_number'],body.creation_method)
+    elif old.get('country_code')!=data['country_code'] or old.get('vat_number','')!=data['vat_number']:
+        data['vat_validation']={'state':'unverified','source':'manual','previous_verification_superseded':True}
     if old['status']!=body.status and body.status=='suspended' and not reason:
         fail(422,'REASON_REQUIRED','A reason is required to suspend a customer.')
     await db.customers.update_one({'id':customer_id},{'$set':{**data,'updated_at':now()},'$inc':{'record_version':1}})

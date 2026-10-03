@@ -51,6 +51,8 @@ async def initialize():
     for name, schema in validators.items():
         await db.command({'collMod':name,'validator':{'$jsonSchema':{'bsonType':'object',**schema}},'validationLevel':'strict','validationAction':'error'})
     await db.settings.update_one({'id':'site'},{'$setOnInsert':initial_config()},upsert=True)
+    from profile_migration import migrate_profile
+    await migrate_profile()
     await db.organizations.update_one({'id':'rteq'},{'$setOnInsert':document(id='rteq',name='RTEQ Solutions',type='rteq')},upsert=True)
     from site_v2 import migrate_site
     await migrate_site()

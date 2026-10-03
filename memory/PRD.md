@@ -6,6 +6,22 @@
 
 ## Current status — supersedes historical planning-only statements below
 
+### Latest milestone — customer onboarding and all-role profile security (2026-10-03)
+
+User reported “Unable to add New customer” and requested a popup with **Add via VIES automatically first**, **Add manually below**, plus editable super-admin profile/password/authenticator/name/phone/email. Clarified: country+VAT lookup, review then complete missing fields; manual unverified fallback on VIES outage; same self-profile behavior for every role, with password+MFA step-up where an authenticator is enabled and no OTP requirement for ordinary non-MFA profile editing. Email ownership verification is deliberately separate.
+
+Implemented `CustomerOnboarding.tsx` method picker, official EC REST VIES adapter/evidence cache (`backend/vies.py`), safe missing/unavailable/invalid states, required contact completion, field-level errors, idempotent zero-wallet CRM creation, and clearing stale customer-list filters after save. Server trusts only matching current actor-owned evidence; manual fallback never claims VAT verified and no tax exemption is inferred. API URL is in backend env; no VIES key is required. Existing customer editing preserved.
+
+Shared `ProfilePage.tsx` at **/workspace/profile** and **/portal/profile**, accessible by header avatar/sidebar name/My profile. All roles edit their own name, phone, photo, job/bio/address/country/postcode, language/timezone. Existing customer marketing consent preserved. Server rejects roles/grants/ownership/security-field mass assignment. Photo stored privately/reencoded with authenticated self-only access.
+
+`backend/profile.py`: password/email changes and authenticator replacement require current password + fresh current TOTP when enabled/required. Old authenticator remains valid until the new setup is confirmed. Optional customer/dealer MFA enroll/disable works; staff cannot disable mandatory MFA. Sensitive changes increment user.security_version, immediately invalidate older sessions/challenges and rotate the initiating browser cookie/CSRF. Temporary MFA secrets encrypted/session-bound/expiring/attempt-limited. New login email remains explicitly unverified; no email delivery/ownership proof invented. Lost-factor/forgotten-password recovery remains separate unfinished scope.
+
+**Owner now exists:** do NOT use bootstrap owner setup or touch the genuine owner's password/email/MFA/session/profile in testing. Original owner email was malin.petkov@outlook.com; future self-service email changes are intentional, so persistent owner identity is `bootstrap_owner` + user ID, not an assumption that env OWNER_EMAIL must always remain the login address.
+
+Verification: testing agents iteration7 **12/12**, iteration8 **8/8**, iteration9 **1/1** API checks passed. Actual manual onboarding/filter reset and profile UI verified by agents. Iteration8 corrected a JSX closure error in the added marketing preference; final build/typecheck clean. Iteration9's valid-VIES browser automation stalled on tooling, while API evidence-save passed; main-agent screenshot pass then completed full valid-evidence autofill/review/save/persist using the same strictly QA actor-owned fixture. **VIES deterministic provider tests used MOCKED/seeded test evidence only; runtime official integration is not mocked.** Official synthetic endpoint smoke was separate and never treated as genuine business verification. Final exact-ID cleanup confirmed owner preserved and QA users/checks/customer/wallet/session residues zero. Full detail and boundaries: `docs/CUSTOMER_ONBOARDING_PROFILE.md`.
+
+Next relevant task: actual email ownership verification and approved account recovery. Preserve original financial/remote/legal/public-release safeguards and do not confuse profile completion with whole-platform release readiness.
+
 ### Latest milestone — screenshot matching, public Shop/Knowledge and expanded CMS (2026-10-03)
 
 User reported mismatch with uploaded full-page reference, missing obvious Shop and public Knowledge, requested full-content CMS control, reviewed publication, documented SEO URL structure and continued financial/file/remote work. User chose **Stripe through future-switchable provider adapters**, **remote consent/authorization now but actual TeamViewer blocked until verified**, and **verified existing public content only; new entries/prices/articles in review**.

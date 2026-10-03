@@ -1,13 +1,13 @@
 export const API = `${process.env.REACT_APP_BACKEND_URL}/api/v1`;
 let csrf = '';
 export const setCsrf = (value: string) => { csrf = value; };
-export class ApiError extends Error { code: string; status: number; constructor(message:string, code:string, status:number){super(message);this.code=code;this.status=status;} }
+export class ApiError extends Error { code: string; status: number; details:any[]; constructor(message:string, code:string, status:number,details:any[]=[]){super(message);this.code=code;this.status=status;this.details=details;} }
 export async function api<T = any>(path:string, method='GET', body?:unknown, extraHeaders:Record<string,string>={}):Promise<T> {
   let response:Response;
   try { response = await fetch(`${API}${path}`, {method, credentials:'include', headers:{'Content-Type':'application/json','X-CSRF-Token':csrf,...extraHeaders}, ...(body !== undefined ? {body:JSON.stringify(body)} : {})}); }
   catch { throw new ApiError('Connection unavailable. Please try again.','NETWORK',0); }
   const data = await response.json();
-  if(!response.ok) { const e=data.error || data.detail || data; throw new ApiError(e.message || (typeof e==='string'?e:'Please check the form and try again.'), e.code || 'REQUEST_FAILED', response.status); }
+  if(!response.ok) { const e=data.error || data.detail || data; throw new ApiError(e.message || (typeof e==='string'?e:'Please check the form and try again.'), e.code || 'REQUEST_FAILED', response.status,e.details||[]); }
   return data;
 }
 export async function download(path:string, filename:string) {

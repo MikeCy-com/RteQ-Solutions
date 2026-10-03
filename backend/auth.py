@@ -18,7 +18,10 @@ crypto = Fernet(os.environ['ENCRYPTION_KEY'].encode())
 COOKIE = '__Host-rteq-session'
 
 def safe_user(user):
-    return {k: user.get(k) for k in ('id','name','email','roles','status','language','customer_ids','organization_id','mfa_enabled')} | {'permissions': sorted(permissions(user))}
+    public={k:user.get(k) for k in ('id','name','email','phone','job_title','bio','country_code','city','address','postal_code','timezone','roles','status','language','customer_ids','organization_id','mfa_enabled')}
+    public.update(permissions=sorted(permissions(user)),email_verified=bool(user.get('email_verified')),
+        avatar_url='/api/v1/auth/profile/avatar?v='+user['avatar_version'] if user.get('avatar_version') else None)
+    return public
 
 async def current_user(request: Request):
     token = request.cookies.get(COOKIE)
@@ -28,6 +31,8 @@ async def current_user(request: Request):
     user = await db.users.find_one({'id': session['user_id'], 'status': 'active'}, {'_id': 0})
     if not user:
         fail(401, 'SESSION_REVOKED', 'Your session has been revoked.')
+    if session.get('security_version',0)!=user.get('security_version',0):
+        fail(401,'SESSION_REVOKED','Account security changed. Please sign in again.')
     privileged = any(r not in ('customer','dealer') for r in user['roles'])
     idle_limit = timedelta(minutes=30 if privileged else 120)
     last_active = datetime.fromisoformat(session.get('last_active', session['created_at']))
@@ -37,7 +42,7 @@ async def current_user(request: Request):
     if request.method not in ('GET','HEAD','OPTIONS'):
         if request.headers.get('origin') not in ALLOWED_ORIGINS or not hmac.compare_digest(request.headers.get('x-csrf-token',''), session['csrf']):
             fail(403, 'CSRF_REJECTED', 'Request verification failed. Refresh and try again.')
-    if any(r not in ('customer','dealer') for r in user['roles']) and not session.get('mfa_verified'):
+    if (any(r not in ('customer','dealer') for r in user['roles']) or user.get('mfa_enabled')) and not session.get('mfa_verified'):
         fail(403, 'MFA_REQUIRED', 'Multi-factor authentication is required.')
     await db.sessions.update_one({'id': session['id']}, {'$set': {'last_active': now()}})
     user['_session'] = session
@@ -47,7 +52,7 @@ async def issue_session(user, response, mfa=False):
     token, csrf = secrets.token_urlsafe(40), secrets.token_urlsafe(24)
     hours = 4 if any(r not in ('customer','dealer') for r in user['roles']) else 12
     await db.sessions.insert_one(document(user_id=user['id'], token_hash=digest(token), csrf=csrf,
-        expires_at=(datetime.now(timezone.utc)+timedelta(hours=hours)).isoformat(), revoked=False, mfa_verified=mfa))
+        expires_at=(datetime.now(timezone.utc)+timedelta(hours=hours)).isoformat(), revoked=False, mfa_verified=mfa,security_version=user.get('security_version',0)))
     response.set_cookie(COOKIE, token, httponly=True, secure=True, samesite='lax', max_age=hours*3600, path='/')
     await audit(user, 'auth.login_success')
     return {'user': safe_user(user), 'csrf': csrf}
@@ -77,7 +82,7 @@ def password_policy(password):
 async def challenge_for(user, enroll=False):
     key = secrets.token_urlsafe(32)
     await db.auth_challenges.insert_one(document(token_hash=digest(key), user_id=user['id'], attempts=0, used=False,
-        expires_at=(datetime.now(timezone.utc)+timedelta(minutes=5)).isoformat()))
+        expires_at=(datetime.now(timezone.utc)+timedelta(minutes=5)).isoformat(),security_version=user.get('security_version',0)))
     result = {'mfa_required': True, 'challenge': key, 'enrollment': enroll}
     if enroll:
         secret = crypto.decrypt(user['mfa_secret'].encode()).decode()
@@ -155,6 +160,8 @@ async def verify_mfa(body: MFA, request: Request, response: Response):
     if not challenge:
         fail(401, 'CHALLENGE_EXPIRED', 'This verification expired. Please sign in again.')
     user = await db.users.find_one({'id': challenge['user_id'], 'status': {'$in': ['active','pending_mfa']}}, {'_id': 0})
+    if user and challenge.get('security_version',0)!=user.get('security_version',0):
+        fail(401,'SESSION_REVOKED','Account security changed. Start a new sign-in.')
     if not user or not pyotp.TOTP(crypto.decrypt(user['mfa_secret'].encode()).decode()).verify(body.code, valid_window=1):
         await audit(user, 'auth.mfa_failed')
         fail(401, 'INVALID_CODE', 'Verification code is incorrect.')
@@ -167,7 +174,11 @@ async def verify_mfa(body: MFA, request: Request, response: Response):
             {'$set': {'until': (datetime.now(timezone.utc)+timedelta(seconds=90)).isoformat()}}, upsert=True)
     except DuplicateKeyError:
         fail(401, 'CODE_USED', 'Wait for the next authenticator code and sign in again.')
-    await db.users.update_one({'id': user['id']}, {'$set': {'mfa_enabled': True, 'status': 'active'}})
+    version=user.get('security_version',0)
+    condition={'id':user['id'],'status':{'$in':['active','pending_mfa']}}
+    condition.update({'$or':[{'security_version':0},{'security_version':{'$exists':False}}]} if version==0 else {'security_version':version})
+    updated=await db.users.update_one(condition, {'$set': {'mfa_enabled': True, 'status': 'active'}})
+    if not updated.matched_count:fail(401,'SESSION_REVOKED','Account security changed. Start a new sign-in.')
     user.update(mfa_enabled=True, status='active')
     return await issue_session(user, response, True)
 
