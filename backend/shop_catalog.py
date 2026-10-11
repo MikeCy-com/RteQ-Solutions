@@ -1,0 +1,228 @@
+"""Single authoritative catalogue in existing products/brands; no CMS commerce writer."""
+import csv,io,json,re,copy
+from typing import Literal
+from fastapi import APIRouter,Depends,Query,Response,UploadFile,File
+from pydantic import Field,model_validator
+from core import db,Input,Result,document,now,uid,fail,audit,event,permissions,require
+from auth import current_user
+from editorial import safe_url
+from shop_policy import action,product_projection
+
+router=APIRouter(prefix='/shop')
+TYPES=['physical','software','digital','update_license','support_license','subscription','accessory','service','unclassified']
+
+class Variant(Input):
+    id:str|None=None
+    sku:str=Field(min_length=2,max_length=80)
+    name:dict=Field(default_factory=dict)
+    attributes:dict[str,str]=Field(default_factory=dict)
+    price_minor:int=Field(ge=0,le=100000000)
+    cost_price_minor:int|None=Field(default=None,ge=0,le=100000000)
+    stock_tracking:bool=False
+    low_stock_threshold:int=Field(default=2,ge=0,le=1000000)
+    status:Literal['active','archived']='active'
+
+class Product(Input):
+    title:dict
+    slug:str=Field(pattern=r'^[a-z0-9][a-z0-9-]{0,99}$')
+    sku:str=Field(min_length=2,max_length=80)
+    barcode:str=Field(default='',max_length=100)
+    product_type:Literal['physical','software','digital','update_license','support_license','subscription','accessory','service','unclassified']='physical'
+    brand_id:str|None=None
+    category_ids:list[str]=Field(default_factory=list,max_length=20)
+    description:dict=Field(default_factory=dict)
+    body:dict=Field(default_factory=dict)
+    image:str=''
+    gallery:list[str]=Field(default_factory=list,max_length=15)
+    alt:dict=Field(default_factory=dict)
+    specifications:list[dict]=Field(default_factory=list,max_length=50)
+    package_contents:dict=Field(default_factory=dict)
+    price_minor:int=Field(default=0,ge=0,le=100000000)
+    cost_price_minor:int|None=Field(default=None,ge=0,le=100000000)
+    currency:str=Field(default='EUR',pattern=r'^[A-Z]{3}$')
+    tax_category_id:str|None=None
+    price_includes_tax:bool=False
+    purchase_mode:Literal['enquiry','purchase']='enquiry'
+    stock_tracking:bool=False
+    low_stock_threshold:int=Field(default=2,ge=0,le=1000000)
+    weight_g:int|None=Field(default=None,ge=0,le=100000000)
+    dimensions_mm:dict=Field(default_factory=dict)
+    warranty_terms:dict=Field(default_factory=dict)
+    channels:list[Literal['website','dealer','staff']]=Field(default_factory=lambda:['website','dealer','staff'])
+    featured:bool=False
+    related_ids:list[str]=Field(default_factory=list,max_length=30)
+    cross_sell_ids:list[str]=Field(default_factory=list,max_length=30)
+    upsell_ids:list[str]=Field(default_factory=list,max_length=30)
+    variants:list[Variant]=Field(default_factory=list,max_length=50)
+    license_definition_ids:list[str]=Field(default_factory=list,max_length=10)
+    fulfilment_mode:Literal['shipping','manual','digital','license']='manual'
+    internal_supplier_notes:str=Field(default='',max_length=2000)
+    seo_title:dict=Field(default_factory=dict)
+    seo_description:dict=Field(default_factory=dict)
+    noindex:bool=False
+    revision:int=Field(default=1,ge=1)
+    @model_validator(mode='after')
+    def product_types(self):
+        if self.product_type not in ('physical','accessory') and (self.stock_tracking or self.weight_g or any(v.stock_tracking for v in self.variants)):
+            raise ValueError('Physical stock and shipping fields are not valid for this product type.')
+        return self
+
+def localized_validate(data,publish=False):
+    for key in ('title','description','body','alt','seo_title','seo_description','warranty_terms','package_contents'):
+        value=data.get(key,{})
+        if not isinstance(value,dict) or set(value)-{'en','el'} or any(not isinstance(x,str) or len(x)>20000 for x in value.values()):fail(422,'INVALID_TRANSLATION','Use English/Greek text fields.')
+    if publish:
+        for lang in ('en','el'):
+            if not data['title'].get(lang) or not (data['description'].get(lang) or data['body'].get(lang)):fail(422,'TRANSLATIONS_REQUIRED','Complete English and Greek product content before publication.')
+            if data.get('image') and not data['alt'].get(lang):fail(422,'ALT_REQUIRED','Add image descriptions in both languages.')
+
+async def prepare(data,user,old=None):
+    localized_validate(data)
+    for value in [data.get('image','')]+data.get('gallery',[]):safe_url(value)
+    if data['brand_id'] and not await db.brands.find_one({'id':data['brand_id']},{'_id':0,'id':1}):fail(422,'BRAND_NOT_FOUND','Select a valid brand.')
+    for id in data['category_ids']:
+        if not await db.product_categories.find_one({'id':id,'status':{'$ne':'archived'}},{'_id':0,'id':1}):fail(422,'CATEGORY_NOT_FOUND','Select valid product categories.')
+    for id in set(data['related_ids']+data['cross_sell_ids']+data['upsell_ids']):
+        if old and id==old['id']:fail(422,'SELF_REFERENCE','A product cannot reference itself as a related product.')
+        if not await db.products.find_one({'id':id},{'_id':0,'id':1}):fail(422,'PRODUCT_NOT_FOUND','A related product was not found.')
+    for id in data['license_definition_ids']:
+        if not await db.license_definitions.find_one({'id':id},{'_id':0,'id':1}):fail(422,'LICENSE_DEFINITION_REQUIRED','Select an existing license definition.')
+    sensitive_price=['price_minor','currency','price_includes_tax','tax_category_id']
+    if any(data.get(k)!=(old or {}).get(k) for k in sensitive_price):
+        # An unpriced enquiry draft is allowed for catalog-only staff.
+        if old or data.get('price_minor'):await action(user,'shop.pricing.edit')
+    if data.get('cost_price_minor')!=(old or {}).get('cost_price_minor') or data.get('internal_supplier_notes')!=(old or {}).get('internal_supplier_notes',''):
+        await action(user,'shop.cost.view')
+    if data.get('stock_tracking')!=(old or {}).get('stock_tracking',False):await action(user,'shop.inventory.adjust')
+    if old and old.get('product_type') not in (None,'unclassified',data['product_type']):
+        if await db.checkout_orders.find_one({'items.product_id':old['id']},{'_id':0,'id':1}):fail(409,'HISTORICAL_PRODUCT_TYPE','Create a new product rather than changing the type of an already ordered item.')
+    existing={v['id']:v for v in (old or {}).get('variants',[]) if v.get('id')};variants=[];sku_keys=[]
+    def sku(value):
+        value=value.strip().upper()
+        if not re.fullmatch(r'[A-Z0-9][A-Z0-9._-]{1,79}',value):fail(422,'INVALID_SKU','Use a 2–80 character SKU with letters, digits, dots, hyphens or underscores.')
+        return value
+    data['sku']=sku(data['sku']);sku_keys.append(data['sku'])
+    for v in data['variants']:
+        if v.get('id') and v['id'] not in existing:fail(422,'VARIANT_NOT_FOUND','Variant does not belong to this product.')
+        v['id']=v.get('id') or uid();v['sku']=sku(v['sku']);sku_keys.append(v['sku'])
+        oldv=existing.get(v['id'],{})
+        if v['price_minor']!=oldv.get('price_minor') or v.get('cost_price_minor')!=oldv.get('cost_price_minor'):
+            await action(user,'shop.pricing.edit')
+            if v.get('cost_price_minor')!=oldv.get('cost_price_minor'):await action(user,'shop.cost.view')
+        if v['stock_tracking']!=oldv.get('stock_tracking',False):await action(user,'shop.inventory.adjust')
+        variants.append(v)
+    if len(sku_keys)!=len(set(sku_keys)):fail(422,'DUPLICATE_SKU','Base and variant SKUs must be distinct.')
+    for id,v in existing.items():
+        if not any(x['id']==id for x in variants):
+            if await db.checkout_orders.find_one({'items.variant_id':id},{'_id':0,'id':1}):variants.append({**v,'status':'archived'});sku_keys.append(v['sku'])
+    duplicate=await db.products.find_one({'sku_keys':{'$in':sku_keys},'id':{'$ne':(old or {}).get('id')}},{'_id':0,'id':1})
+    if duplicate:fail(409,'DUPLICATE_SKU','A product or variant already uses one of these SKUs.')
+    data.update(variants=variants,sku_keys=sku_keys)
+    if data['brand_id']:
+        b=await db.brands.find_one({'id':data['brand_id']},{'_id':0,'slug':1,'title':1})
+        data['brand']=b.get('slug') or b.get('title',{}).get('en','')
+    if data['category_ids']:
+        c=await db.product_categories.find_one({'id':data['category_ids'][0]},{'_id':0,'slug':1});data['category']=c['slug']
+    else:data['category']=''
+    return data
+
+@router.get('/products',response_model=Result)
+async def products(q:str='',status:str='',product_type:str='',brand_id:str='',category_id:str='',page:int=Query(1,ge=1),page_size:int=Query(25,ge=1,le=100),sort:Literal['updated','name','sku']='updated',user=Depends(current_user)):
+    await action(user,'shop.products.view');query={}
+    if q:
+        term={'$regex':re.escape(q[:100]),'$options':'i'};query['$or']=[{'title.en':term},{'title.el':term},{'sku':term},{'variants.sku':term}]
+    if status:query['status']=status
+    if product_type:query['product_type']=product_type
+    if brand_id:query['brand_id']=brand_id
+    if category_id:query['category_ids']=category_id
+    field,direction={'updated':('updated_at',-1),'name':('title.en',1),'sku':('sku',1)}[sort]
+    total=await db.products.count_documents(query)
+    rows=await db.products.find(query,{'_id':0}).sort(field,direction).skip((page-1)*page_size).limit(page_size).to_list(page_size)
+    return {'items':[product_projection(r,user) for r in rows],'total':total,'page':page,'page_size':page_size}
+
+@router.get('/products/select',response_model=list[Result])
+async def selectors(user=Depends(current_user)):
+    if not {'shop.products.view','shop.presentation.edit','customer.write'}&permissions(user):await action(user,'shop.products.view')
+    return await db.products.find({'status':{'$nin':['archived','discontinued']}},{'_id':0,'id':1,'title':1,'sku':1,'brand_id':1,'brand':1,'image':1,'status':1,'publication.title':1}).limit(500).to_list(500)
+
+@router.get('/products/{id}',response_model=Result)
+async def product(id:str,user=Depends(current_user)):
+    await action(user,'shop.products.view');row=await db.products.find_one({'id':id},{'_id':0})
+    if not row:fail(404,'NOT_FOUND','Product not found.')
+    return product_projection(row,user)
+
+@router.post('/products',response_model=Result)
+async def create_product(body:Product,user=Depends(current_user)):
+    await action(user,'shop.products.create');data=await prepare(body.model_dump(exclude={'revision'}),user)
+    row=document(**data,status='draft',workflow='draft',publication=None,revision=1,created_by=user['id'],commerce_schema_version=1)
+    await db.products.insert_one(row.copy());await audit(user,'shop.product_created','product',row['id'])
+    await event('catalogue.draft_created',None,row['id']);return product_projection(row,user)
+
+@router.put('/products/{id}',response_model=Result)
+async def update_product(id:str,body:Product,user=Depends(current_user)):
+    await action(user,'shop.products.edit');old=await db.products.find_one({'id':id},{'_id':0})
+    if not old:fail(404,'NOT_FOUND','Product not found.')
+    data=await prepare(body.model_dump(exclude={'revision'}),user,old)
+    if old.get('stock_tracking') and not data['stock_tracking'] and await db.inventory_accounts.find_one({'product_id':id,'reserved':{'$gt':0}},{'_id':0,'id':1}):fail(409,'ACTIVE_STOCK_RESERVATION','Resolve existing stock reservations before disabling tracking.')
+    result=await db.products.update_one({'id':id,'revision':body.revision},{'$set':{**data,'status':'draft','workflow':'draft','updated_at':now(),'updated_by':user['id']},'$inc':{'revision':1}})
+    if not result.modified_count:fail(409,'VERSION_CONFLICT','Product changed. Reload before saving.')
+    await db.product_revisions.insert_one(document(product_id=id,snapshot=old,actor_id=user['id']))
+    await audit(user,'shop.product_updated','product',id,after={'changed_fields':[k for k in data if data[k]!=old.get(k)]})
+    return await product(id,user)
+
+class ProductAction(Input):
+    action:Literal['publish','unpublish','archive','discontinue']
+    revision:int
+    reason:str=Field(min_length=5,max_length=1000)
+
+@router.post('/products/{id}/action',response_model=Result)
+async def product_action(id:str,body:ProductAction,user=Depends(current_user)):
+    await action(user,'shop.products.publish' if body.action in ('publish','unpublish') else 'shop.products.edit')
+    old=await db.products.find_one({'id':id},{'_id':0})
+    if not old:fail(404,'NOT_FOUND','Product not found.')
+    values={'updated_at':now()}
+    if body.action=='publish':
+        localized_validate(old,True)
+        if not old.get('brand_id') or not old.get('category_ids'):fail(422,'TAXONOMY_REQUIRED','Select a brand and product category before publication.')
+        if old.get('product_type')=='unclassified':fail(422,'PRODUCT_TYPE_REQUIRED','Classify this legacy product before publication.')
+        if old.get('purchase_mode')=='purchase' and old.get('price_minor',0)<=0 and not old.get('variants'):fail(422,'PRICE_REQUIRED','Set an approved sale price or use enquiry-only availability.')
+        if old.get('product_type') in ('update_license','support_license','subscription') and not old.get('license_definition_ids'):fail(422,'LICENSE_DEFINITION_REQUIRED','Select what this license/subscription product grants before publication.')
+        published={k:v for k,v in old.items() if k not in ('_id','publication','sku_keys','cost_price_minor','internal_supplier_notes','created_by','updated_by')}
+        published['variants']=[{k:v for k,v in item.items() if k!='cost_price_minor'} for item in old.get('variants',[])]
+        published.update(kind='products',published_at=now())
+        values.update(status='published',workflow='published',publication=published,reviewed_by=user['id'],published_at=now())
+    else:values.update(status={'unpublish':'draft','archive':'archived','discontinue':'discontinued'}[body.action],workflow='draft' if body.action=='unpublish' else 'archived',publication=None)
+    result=await db.products.update_one({'id':id,'revision':body.revision},{'$set':values,'$inc':{'revision':1}})
+    if not result.modified_count:fail(409,'VERSION_CONFLICT','Product changed. Reload before applying this action.')
+    if body.action=='publish' and old.get('publication') and old['publication']['slug']!=old['slug']:
+        for prefix in ('','/el'):await db.redirects.update_one({'old_path':prefix+'/products/'+old['publication']['slug']},{'$set':{'destination':prefix+'/products/'+old['slug'],'status':301,'active':True,'updated_at':now()}},upsert=True)
+    await db.product_revisions.insert_one(document(product_id=id,snapshot=old,actor_id=user['id'],action=body.action))
+    await audit(user,'shop.product_'+body.action,'product',id,after={'reason':body.reason})
+    await event('catalogue.published' if body.action=='publish' else 'catalogue.withdrawn',None,id)
+    return await product(id,user)
+
+class Duplicate(Input):
+    sku:str=Field(min_length=2,max_length=80)
+    slug:str=Field(pattern=r'^[a-z0-9][a-z0-9-]{0,99}$')
+
+@router.post('/products/{id}/duplicate',response_model=Result)
+async def duplicate(id:str,body:Duplicate,user=Depends(current_user)):
+    await action(user,'shop.products.create');old=await product(id,user)
+    data={k:old[k] for k in Product.model_fields if k in old};data.update(sku=body.sku,slug=body.slug,revision=1,variants=[])
+    return await create_product(Product(**data),user)
+
+@router.get('/products/{id}/history',response_model=list[Result])
+async def history(id:str,user=Depends(current_user)):
+    await action(user,'shop.audit.view');await product(id,user)
+    rows=await db.product_revisions.find({'product_id':id},{'_id':0}).sort('created_at',-1).limit(100).to_list(100)
+    return [{**r,'snapshot':product_projection(r['snapshot'],user)} for r in rows]
+
+@router.get('/export/products.csv')
+async def export_products(user=Depends(current_user)):
+    await action(user,'shop.products.view');rows=await db.products.find({},{'_id':0}).limit(10000).to_list(10000)
+    out=io.StringIO();w=csv.writer(out);w.writerow(['id','sku','name_en','name_el','product_type','brand_id','price_minor','currency','status'])
+    for p in rows:
+        vals=[p['id'],p['sku'],p.get('title',{}).get('en',''),p.get('title',{}).get('el',''),p.get('product_type'),p.get('brand_id'),p.get('price_minor',0),p.get('currency','EUR'),p.get('status')]
+        w.writerow(["'"+str(v) if str(v).startswith(('=','+','-','@')) else v for v in vals])
+    await audit(user,'shop.products_exported','products',after={'count':len(rows)})
+    return Response('\ufeff'+out.getvalue(),media_type='text/csv',headers={'Content-Disposition':'attachment; filename=rteq-products.csv'})

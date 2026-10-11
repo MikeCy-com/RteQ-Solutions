@@ -87,16 +87,13 @@ class Draft(Input):
     status:Literal['draft','published']='draft'
 
 @router.get('/knowledge',response_model=list[Result])
-async def knowledge(user=Depends(current_user)):
-    from ai_knowledge import scope_filter
-    cid=next(iter(user.get('customer_ids',[])),None)
-    if cid:await customer_record(user,cid)
-    query=scope_filter(user,cid)
-    if 'knowledge.write' not in permissions(user):query={'$and':[query,{'status':'published'}]}
-    return await db.knowledge_articles.find(query,{'_id':0}).sort('updated_at',-1).to_list(200)
+async def knowledge(customer_id:str|None=None,user=Depends(current_user)):
+    from ai_knowledge import list_readable
+    return await list_readable(user,customer_id)
 
 @router.post('/knowledge',response_model=Result)
 async def create_article(body:Draft,user=Depends(current_user)):
+    fail(410,'UNIFIED_KNOWLEDGE_REQUIRED','Use the single Knowledge Base editor and approval workflow.')
     await require(user,'knowledge.write')
     if body.status=='published' and not set(user['roles'])&{'admin','super_admin'}:fail(403,'APPROVAL_REQUIRED','Administrator approval is required for publication.')
     row=document(**body.model_dump(),content=body.body,category='general',tags=[],revision=1,ai_approval=None,created_by=user['id'],visibility='customer',approved_by=user['id'] if body.status=='published' else None)
@@ -104,6 +101,7 @@ async def create_article(body:Draft,user=Depends(current_user)):
 
 @router.put('/knowledge/{article_id}',response_model=Result)
 async def edit_article(article_id:str,body:Draft,user=Depends(current_user)):
+    fail(410,'UNIFIED_KNOWLEDGE_REQUIRED','Use the single Knowledge Base editor and approval workflow.')
     await require(user,'knowledge.write')
     from ai_knowledge import authorize_scope
     old=await db.knowledge_articles.find_one({'id':article_id},{'_id':0})
@@ -120,7 +118,7 @@ async def edit_article(article_id:str,body:Draft,user=Depends(current_user)):
 @router.get('/marketing',response_model=Result)
 async def marketing(user=Depends(current_user)):
     await require(user,'marketing.write')
-    eligible=await db.customers.count_documents({'marketing_consent':True,'status':'active'})
+    eligible=await db.customers.count_documents({'marketing_consent':True,'status':'active','owner_org_id':'rteq'})
     return {'eligible':eligible,'excluded':await db.customers.count_documents({})-eligible,'campaigns':await db.campaigns.find({},{'_id':0}).to_list(200)}
 
 @router.post('/marketing/campaigns',response_model=Result)

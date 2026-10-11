@@ -88,3 +88,5 @@ async def initialize():
            'price_minor':0,'sku':'TOPDON-PHOENIX-SMART','brand':'topdon','purchase_mode':'enquiry','kind':'products','order':0,'tags':['diagnostics','topdon']}
         await db.products.update_one({'sku':p['sku']},{'$setOnInsert':document(**p,workflow='draft',publication=None,revision=1,created_by='source_import')},upsert=True)
         await db.schema_versions.insert_one({'id':'public-v2-verified-product-draft','applied_at':document()['created_at']})
+    from knowledge_migration import unify_knowledge
+    await unify_knowledge()

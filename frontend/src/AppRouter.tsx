@@ -1,5 +1,5 @@
 import React from 'react';
-import {BrowserRouter,Routes,Route} from 'react-router-dom';
+import {BrowserRouter,Routes,Route,Navigate} from 'react-router-dom';
 import {Toaster} from './components/ui/sonner';
 import {AppProvider} from './context';
 import {CartProvider} from './shop-context';
@@ -15,7 +15,8 @@ import CmsV2 from './pages/CmsV2';
 import FileServices from './pages/FileServices';
 import WalletPage,{Accounting} from './pages/Finance';
 import Messages from './pages/Messages';
-import {Knowledge,Marketing,Reports,Settings} from './pages/Management';
+import {Marketing,Reports} from './pages/Management';
+import Settings from './pages/Administration';
 import Profile from './pages/ProfilePage';
 import {RemoteRequests,PaymentsAdmin,FinancialWorkspace,FileOrderWorkspace} from './pages/WorkflowPages';
 import AiAssistant from './pages/AiAssistant';
@@ -23,6 +24,8 @@ import AiReadiness from './pages/AiReadiness';
 import AiKnowledge from './pages/AiKnowledge';
 import AiSettings from './pages/AiSettings';
 import AiConnectors from './pages/AiConnectors';
+import AiLegacyRedirect from './components/AiLegacyRedirect';
+import {AI_ADMIN_ROOT} from './ai-paths';
 import './App.css';
 const withSEO=(element:React.ReactNode)=><><PublicSEO/>{element}</>;
 const publicRoutes=()=> <>
@@ -33,8 +36,9 @@ const publicRoutes=()=> <>
 export default function AppRouter(){return <BrowserRouter><AppProvider><CartProvider><Routes>
  <Route path="/" element={<PublicLayoutV2/>}>{publicRoutes()}</Route><Route path="/el" element={<PublicLayoutV2/>}>{publicRoutes()}</Route>
  <Route path="/login" element={<AuthPage key="login"/>}/><Route path="/register" element={<AuthPage mode="register" key="register"/>}/><Route path="/setup" element={<AuthPage mode="setup" key="setup"/>}/><Route path="/payment/success" element={<PaymentResult/>}/>
- <Route path="/workspace/ai" element={<WorkspaceLayout/>}><Route index element={<AiAssistant/>}/><Route path="readiness" element={<AiReadiness/>}/><Route path="knowledge" element={<AiKnowledge/>}/><Route path="settings" element={<AiSettings/>}/><Route path="connectors" element={<AiConnectors/>}/></Route>
+ <Route path="/workspace/ai/*" element={<AiLegacyRedirect/>}/>
+ <Route path={AI_ADMIN_ROOT} element={<WorkspaceLayout/>}><Route index element={<AiAssistant/>}/><Route path="readiness" element={<AiReadiness/>}/><Route path="knowledge" element={<Navigate to="/workspace/knowledge" replace/>}/><Route path="providers" element={<AiSettings/>}/><Route path="settings" element={<Navigate to={AI_ADMIN_ROOT+'/providers'} replace/>}/><Route path="connectors" element={<AiConnectors/>}/></Route>
  <Route path="/portal/assistant" element={<WorkspaceLayout/>}><Route index element={<AiAssistant/>}/><Route path="readiness" element={<AiReadiness/>}/></Route>
- <Route path="/workspace" element={<WorkspaceLayout/>}><Route index element={<Dashboard/>}/><Route path="profile" element={<Profile/>}/><Route path="customers" element={<Customers/>}/><Route path="customers/:id" element={<CustomerDetail/>}/><Route path="support" element={<Support/>}/><Route path="support/:id" element={<TicketDetail/>}/><Route path="remote" element={<RemoteRequests/>}/><Route path="files" element={<FileServices/>}/><Route path="files/:id" element={<FileOrderWorkspace/>}/><Route path="accounting" element={<FinancialWorkspace/>}/><Route path="payments" element={<PaymentsAdmin/>}/><Route path="messages" element={<Messages/>}/><Route path="cms" element={<CmsV2/>}/><Route path="marketing" element={<Marketing/>}/><Route path="knowledge" element={<Knowledge/>}/><Route path="reports" element={<Reports/>}/><Route path="settings" element={<Settings/>}/></Route>
- <Route path="/portal" element={<WorkspaceLayout/>}><Route index element={<Dashboard/>}/><Route path="vehicles" element={<PortalRecords kind="vehicles"/>}/><Route path="tools" element={<PortalRecords kind="tools"/>}/><Route path="devices" element={<PortalRecords kind="devices"/>}/><Route path="support" element={<Support/>}/><Route path="support/:id" element={<TicketDetail/>}/><Route path="remote" element={<RemoteRequests/>}/><Route path="files" element={<FileServices/>}/><Route path="files/:id" element={<FileOrderWorkspace/>}/><Route path="wallet" element={<WalletPage/>}/><Route path="invoices" element={<Accounting portal/>}/><Route path="messages" element={<Messages/>}/><Route path="knowledge" element={<Knowledge/>}/><Route path="profile" element={<Profile/>}/></Route>
+ <Route path="/workspace" element={<WorkspaceLayout/>}><Route index element={<Dashboard/>}/><Route path="profile" element={<Profile/>}/><Route path="customers" element={<Customers/>}/><Route path="customers/:id" element={<CustomerDetail/>}/><Route path="support" element={<Support/>}/><Route path="support/:id" element={<TicketDetail/>}/><Route path="remote" element={<RemoteRequests/>}/><Route path="files" element={<FileServices/>}/><Route path="files/:id" element={<FileOrderWorkspace/>}/><Route path="accounting" element={<FinancialWorkspace/>}/><Route path="payments" element={<PaymentsAdmin/>}/><Route path="messages" element={<Messages/>}/><Route path="cms" element={<CmsV2/>}/><Route path="marketing" element={<Marketing/>}/><Route path="knowledge" element={<AiKnowledge/>}/><Route path="reports" element={<Reports/>}/><Route path="settings" element={<Settings/>}/></Route>
+ <Route path="/portal" element={<WorkspaceLayout/>}><Route index element={<Dashboard/>}/><Route path="vehicles" element={<PortalRecords kind="vehicles"/>}/><Route path="tools" element={<PortalRecords kind="tools"/>}/><Route path="devices" element={<PortalRecords kind="devices"/>}/><Route path="support" element={<Support/>}/><Route path="support/:id" element={<TicketDetail/>}/><Route path="remote" element={<RemoteRequests/>}/><Route path="files" element={<FileServices/>}/><Route path="files/:id" element={<FileOrderWorkspace/>}/><Route path="wallet" element={<WalletPage/>}/><Route path="invoices" element={<Accounting portal/>}/><Route path="messages" element={<Messages/>}/><Route path="knowledge" element={<AiKnowledge/>}/><Route path="profile" element={<Profile/>}/></Route>
  </Routes><Toaster position="bottom-right" richColors/></CartProvider></AppProvider></BrowserRouter>;}

@@ -73,7 +73,9 @@ async def readiness(user,cid,include_values=False):
     fieldmap={f['key']:f for f in fields}
     identity_ok=all(fieldmap[k]['verified'] for k in critical)
     marketing_event=await db.customer_consents.find_one({'customer_id':cid,'sender_org_id':'rteq','channel':'email','purpose':'marketing'},{'_id':0,'allowed':1},sort=[('created_at',-1)])
-    rteq_marketing=bool(marketing_event and marketing_event.get('allowed') is True and customer.get('marketing_consent') is True)
+    # Consent alone does not override a partner's marketing ownership. No automatic
+    # transfer of rights occurs when a dealer contract expires.
+    rteq_marketing=bool(customer.get('owner_org_id')=='rteq' and marketing_event and marketing_event.get('allowed') is True and customer.get('marketing_consent') is True)
     snapshot={'customer':[(f['key'],value_hash(customer.get(f['key'])),f['verified']) for f in fields]}
     for kind,rows in all_records.items():snapshot[kind]=[(r['id'],r.get('record_version'),[(k,value_hash(r.get(k)),current_verification(r,k)) for k in FIELDS[kind]]) for r in rows]
     core_fields=[f for f in main if f['required']]

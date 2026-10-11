@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="5" skipped="0" tests="8" time="92.582" timestamp="2026-10-11T10:34:27.997002+00:00" hostname="agent-env-0ae7723b-e9b5-4d48-8250-185abcd31265"><testcase classname="test_iteration11_ai_acceptance_paths" name="test_provider_lifecycle_encryption_stepup_validation_enablement" time="18.039"><failure message="assert 409 == 200&#10; +  where 409 = &lt;Response [409 Conflict]&gt;.status_code">backend/tests/test_iteration11_ai_acceptance_paths.py:377: in test_provider_lifecycle_encryption_stepup_validation_enablement
+    assert saved.status_code == 200
+E   assert 409 == 200
+E    +  where 409 = &lt;Response [409 Conflict]&gt;.status_code</failure></testcase><testcase classname="test_iteration11_ai_acceptance_paths" name="test_provider_invalidations_url_guards_and_unknown_provider" time="14.090"><failure message="assert (&lt;Response [401 Unauthorized]&gt; is not None and 401 == 200)&#10; +  where 401 = &lt;Response [401 Unauthorized]&gt;.status_code">backend/tests/test_iteration11_ai_acceptance_paths.py:419: in test_provider_invalidations_url_guards_and_unknown_provider
+    csrf = await _login(asgi_client, admin["email"], admin["password"], admin["secret"])
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+backend/tests/test_iteration11_ai_acceptance_paths.py:322: in _login
+    assert last is not None and last.status_code == 200
+E   assert (&lt;Response [401 Unauthorized]&gt; is not None and 401 == 200)
+E    +  where 401 = &lt;Response [401 Unauthorized]&gt;.status_code</failure></testcase><testcase classname="test_iteration11_ai_acceptance_paths" name="test_stream_transport_contracts_openai_anthropic_gemini_compatible" time="0.002" /><testcase classname="test_iteration11_ai_acceptance_paths" name="test_stream_failures_and_validate_credentials_mocked" time="0.002" /><testcase classname="test_iteration11_ai_acceptance_paths" name="test_knowledge_scope_filters_approval_and_withdrawal" time="25.302"><failure message="assert (&lt;Response [401 Unauthorized]&gt; is not None and 401 == 200)&#10; +  where 401 = &lt;Response [401 Unauthorized]&gt;.status_code">backend/tests/test_iteration11_ai_acceptance_paths.py:703: in test_knowledge_scope_filters_approval_and_withdrawal
+    csrf3 = await _login(admin_client2, admin["email"], admin["password"], admin["secret"])
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+backend/tests/test_iteration11_ai_acceptance_paths.py:322: in _login
+    assert last is not None and last.status_code == 200
+E   assert (&lt;Response [401 Unauthorized]&gt; is not None and 401 == 200)
+E    +  where 401 = &lt;Response [401 Unauthorized]&gt;.status_code</failure></testcase><testcase classname="test_iteration11_ai_acceptance_paths" name="test_knowledge_internal_visibility_and_sensitive_content_and_greek_query" time="4.213" /><testcase classname="test_iteration11_ai_acceptance_paths" name="test_readiness_verification_revoke_revision_and_scope_denials" time="17.089"><failure message="assert (&lt;Response [401 Unauthorized]&gt; is not None and 401 == 200)&#10; +  where 401 = &lt;Response [401 Unauthorized]&gt;.status_code">backend/tests/test_iteration11_ai_acceptance_paths.py:829: in test_readiness_verification_revoke_revision_and_scope_denials
+    csrf = await _login(admin_client, admin["email"], admin["password"], admin["secret"])
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+backend/tests/test_iteration11_ai_acceptance_paths.py:322: in _login
+    assert last is not None and last.status_code == 200
+E   assert (&lt;Response [401 Unauthorized]&gt; is not None and 401 == 200)
+E    +  where 401 = &lt;Response [401 Unauthorized]&gt;.status_code</failure></testcase><testcase classname="test_iteration11_ai_acceptance_paths" name="test_ask_sse_positive_negative_and_escalation_flow" time="13.067"><failure message="assert (&lt;Response [401 Unauthorized]&gt; is not None and 401 == 200)&#10; +  where 401 = &lt;Response [401 Unauthorized]&gt;.status_code">backend/tests/test_iteration11_ai_acceptance_paths.py:1031: in test_ask_sse_positive_negative_and_escalation_flow
+    csrf = await _login(admin_client, admin["email"], admin["password"], admin["secret"])
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+backend/tests/test_iteration11_ai_acceptance_paths.py:322: in _login
+    assert last is not None and last.status_code == 200
+E   assert (&lt;Response [401 Unauthorized]&gt; is not None and 401 == 200)
+E    +  where 401 = &lt;Response [401 Unauthorized]&gt;.status_code</failure></testcase></testsuite></testsuites>

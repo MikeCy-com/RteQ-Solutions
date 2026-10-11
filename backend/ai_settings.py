@@ -61,6 +61,7 @@ async def save_provider(id:str,body:ProviderEdit,user=Depends(current_user)):
     if not re.fullmatch(r'[A-Za-z0-9_./:-]{1,160}',body.model) or '://' in body.model:fail(422,'INVALID_MODEL','Enter a model identifier, not a URL.')
     if body.api_key and any(c.isspace() for c in body.api_key):fail(422,'INVALID_API_KEY','API keys cannot contain whitespace or header delimiters.')
     base=os.environ[PROFILES[id]['env']] if id in PROFILES and PROFILES[id]['env'] else body.base_url.rstrip('/')
+    if body.api_key and body.api_key in base:fail(422,'UNSAFE_PROVIDER_URL','Provider credentials must not be embedded in an API URL.')
     try:await validate_destination(base)
     except ProviderFailure as e:fail(422,e.code,'Use a public HTTPS API endpoint without query strings, credentials or private-network addresses.')
     if base!=old['base_url'] and old.get('encrypted_key') and not body.api_key and not body.clear_key:

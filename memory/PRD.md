@@ -6,6 +6,15 @@
 
 ## Current status — supersedes historical planning-only statements below
 
+### Active work — separate Shop and Customer 360° requirements recovery
+
+- User approved P0: finish Shop/CMS separation, preserve existing product IDs/URLs, then implement Customer 360° and remove duplicate customer navigation; test frontend and backend. P1: legacy-device migration review and managed Resend transactional emails. P2: full verified TeamViewer workflow.
+- Saved prior audit: `docs/SHOP_CUSTOMER360_AUDIT.md`. Partial untested catalogue/policy files exist (`backend/shop_catalog.py`, `backend/shop_policy.py`); this is not a completed Shop implementation.
+- Complete Customer 360° brief has now been supplied again and preserved in `docs/CUSTOMER360_REQUIREMENTS.md`. It is the authoritative detailed requirement source, including 15 customer domains and 18 acceptance tests. The separate **Complete Shop Module Implementation Brief is still awaited**, per the user's choice to resend both briefs instead of implementing from the audit alone.
+- No application behavior or database records changed during requirements recovery. Next: receive/preserve Shop brief, inspect actual code/schema/permissions against both documents, report reuse/consolidation/migrations, then implement controlled stages.
+- Keep Shop a separate main module; Customer 360° references authoritative domain records. Guest checkout stays disabled. Financial posting/transaction-dependent checkout remain blocked pending approved Cyprus tax/invoice/wallet policies and transaction-capable infrastructure. No simulated provider success.
+- Testing caveat: iteration12 passed 8/8 isolated AI checks but authenticated preview UI checks were blocked by missing disposable credentials; it also identified a malformed-staff-record MFA error for follow-up. Do not describe all previous work as fully verified. Preserve the real owner account and credentials.
+
 ### Latest milestone — customer onboarding and all-role profile security (2026-10-03)
 
 User reported “Unable to add New customer” and requested a popup with **Add via VIES automatically first**, **Add manually below**, plus editable super-admin profile/password/authenticator/name/phone/email. Clarified: country+VAT lookup, review then complete missing fields; manual unverified fallback on VIES outage; same self-profile behavior for every role, with password+MFA step-up where an authenticator is enabled and no OTP requirement for ordinary non-MFA profile editing. Email ownership verification is deliberately separate.

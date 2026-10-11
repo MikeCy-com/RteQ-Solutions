@@ -1,6 +1,6 @@
 # RTEQ OS — mandatory AI dependency and gateway standard
 
-Version 1.0 · 2026-10-03 · **Mandatory for every existing and future AI-connected module.**
+Version 1.0 · 2026-10-11 (workspace UTC) · **Mandatory for every existing and future AI-connected module.**
 
 ## 1. Architectural principle
 

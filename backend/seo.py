@@ -5,6 +5,7 @@ from pydantic import Field
 from core import db,Input,Result,ORIGIN,now,document,fail,require,audit
 from auth import current_user
 from editorial import COLLECTIONS,PREFIX,public_list,public_detail,safe_url
+from knowledge_store import public_article,public_slugs
 
 router=APIRouter()
 STATIC={'/':('Home','Αρχική'),'/products':('Products','Προϊόντα'),'/shop':('Shop','Κατάστημα'),'/services':('Services','Υπηρεσίες'),'/support':('Technical support','Τεχνική υποστήριξη'),'/training':('Training','Εκπαίδευση'),'/knowledge':('Knowledge Base','Βάση γνώσεων'),'/partners':('Technology brands','Μάρκες τεχνολογίας'),'/company':('About RTEQ','Σχετικά με την RTEQ'),'/contact':('Contact','Επικοινωνία'),'/search':('Search','Αναζήτηση'),'/cart':('Your cart','Το καλάθι σας')}
@@ -21,8 +22,10 @@ async def metadata(path):
     if path=='/en' or path.startswith('/en/'):return {'status':301,'location':path[3:] or '/'}
     redirect=await db.redirects.find_one({'old_path':path,'active':{'$ne':False}},{'_id':0})
     if redirect:
-        await db.redirects.update_one({'old_path':path},{'$inc':{'hit_count':1}})
-        return {'status':redirect.get('status',301),'location':redirect['destination']}
+        target=re.fullmatch(r'/(?:el/)?knowledge/([^/]+)',urlsplit(redirect['destination']).path)
+        if not target or await public_article(target.group(1)):
+            await db.redirects.update_one({'old_path':path},{'$inc':{'hit_count':1}})
+            return {'status':redirect.get('status',301),'location':redirect['destination']}
     lang='el' if path=='/el' or path.startswith('/el/') else 'en';bare=path[3:] or '/' if lang=='el' else path
     cfg=await db.settings.find_one({'id':'site'},{'_id':0});seo=cfg['composition']['seo']
     title='';body='';description=loc(seo['default_description'],lang);image=seo['og_image'];status=200;noindex=not seo['index_enabled'];schema={};links=[]
@@ -42,7 +45,9 @@ async def metadata(path):
         found=None
         for kind,prefix in PREFIX.items():
             if bare.startswith(prefix) and '/' not in bare[len(prefix):]:
-                row=await db[COLLECTIONS[kind]].find_one({'publication.slug':bare[len(prefix):]},{'_id':0,'publication':1,'id':1})
+                if kind=='articles':
+                    projected=await public_article(bare[len(prefix):]);row={'publication':projected} if projected else None
+                else:row=await db[COLLECTIONS[kind]].find_one({'publication.slug':bare[len(prefix):]},{'_id':0,'publication':1,'id':1})
                 if row:
                     entry=row['publication'];found=entry;title=loc(entry.get('seo_title'),lang) or loc(entry['title'],lang);description=loc(entry.get('seo_description'),lang) or loc(entry.get('description'),lang);body=loc(entry.get('body'),lang);image=entry.get('image') or image;noindex=noindex or entry.get('noindex',False)
                     if kind=='articles':schema={'@type':'Article','headline':loc(entry['title'],lang),'datePublished':entry.get('published_at'),'publisher':{'@type':'Organization','name':cfg['brand']['name']}}
@@ -78,6 +83,8 @@ async def sitemap():
     overrides=cfg['composition']['seo'].get('page_metadata',{})
     paths=[p for p in STATIC if p not in ('/search','/cart') and not overrides.get(p,{}).get('noindex',False)]
     for kind,coll in COLLECTIONS.items():
+        if kind=='articles':
+            paths.extend('/knowledge/'+slug for slug in await public_slugs());continue
         async for r in db[coll].find({'publication':{'$type':'object'},'publication.noindex':{'$ne':True}},{'_id':0,'publication.slug':1}):paths.append(PREFIX[kind]+r['publication']['slug'])
     entries=[]
     for path in paths:

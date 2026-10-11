@@ -61,6 +61,9 @@ def public_entry(row):
 
 @router.get('/public/content/{kind}',response_model=list[Result])
 async def public_list(kind:str,q:str='',category:str='',brand:str='',limit:int=Query(100,ge=1,le=200)):
+    if kind=='articles':
+        from knowledge_store import public_articles
+        return await public_articles(q,category,limit)
     query={'publication':{'$type':'object'}}
     if category:query['publication.category']=category
     if brand:query['publication.brand']={'$regex':'^'+re.escape(brand)+'$','$options':'i'}
@@ -72,6 +75,11 @@ async def public_list(kind:str,q:str='',category:str='',brand:str='',limit:int=Q
 
 @router.get('/public/content/{kind}/{slug}',response_model=Result)
 async def public_detail(kind:str,slug:str):
+    if kind=='articles':
+        from knowledge_store import public_article
+        result=await public_article(slug)
+        if not result:fail(404,'NOT_FOUND','Content not found.')
+        return result
     row=await collection(kind).find_one({'publication.slug':slug},{'_id':0,'id':1,'publication':1})
     if not row:fail(404,'NOT_FOUND','Content not found.')
     return public_entry(row)
@@ -79,10 +87,12 @@ async def public_detail(kind:str,slug:str):
 @router.get('/cms/entries/{kind}',response_model=list[Result])
 async def entries(kind:str,user=Depends(current_user)):
     await require(user,'cms.write')
+    if kind=='articles':fail(410,'UNIFIED_KNOWLEDGE_REQUIRED','Manage articles in the single Knowledge Base.')
     return await collection(kind).find({},{'_id':0}).sort('updated_at',-1).to_list(300)
 
 @router.post('/cms/entries/{kind}',response_model=Result)
 async def create(kind:str,body:Entry,user=Depends(current_user)):
+    if kind=='articles':fail(410,'UNIFIED_KNOWLEDGE_REQUIRED','Use the Knowledge Base editor and approval workflow.')
     await require(user,'cms.write');data=body.model_dump(exclude={'revision'});data['kind']=kind;validate_entry(data)
     row=document(**data,workflow='draft',publication=None,revision=1,created_by=user['id'])
     # Sparse SKU index in old products cannot accept multiple empty values.
@@ -91,6 +101,7 @@ async def create(kind:str,body:Entry,user=Depends(current_user)):
 
 @router.put('/cms/entries/{kind}/{entry_id}',response_model=Result)
 async def save(kind:str,entry_id:str,body:Entry,user=Depends(current_user)):
+    if kind=='articles':fail(410,'UNIFIED_KNOWLEDGE_REQUIRED','Use the Knowledge Base editor and approval workflow.')
     await require(user,'cms.write');data=body.model_dump(exclude={'revision'});data['kind']=kind;validate_entry(data)
     old=await collection(kind).find_one({'id':entry_id},{'_id':0})
     if not old:fail(404,'NOT_FOUND','Content not found.')
@@ -108,6 +119,7 @@ class Review(Input):
 
 @router.post('/cms/entries/{kind}/{entry_id}/review',response_model=Result)
 async def review(kind:str,entry_id:str,body:Review,user=Depends(current_user)):
+    if kind=='articles':fail(410,'UNIFIED_KNOWLEDGE_REQUIRED','Use the Knowledge Base approval workflow.')
     await require(user,'cms.write')
     old=await collection(kind).find_one({'id':entry_id},{'_id':0})
     if not old:fail(404,'NOT_FOUND','Content not found.')
@@ -139,6 +151,7 @@ async def review(kind:str,entry_id:str,body:Review,user=Depends(current_user)):
 @router.get('/cms/entries/{kind}/{entry_id}/history',response_model=list[Result])
 async def history(kind:str,entry_id:str,user=Depends(current_user)):
     await require(user,'cms.write');collection(kind)
+    if kind=='articles':fail(410,'UNIFIED_KNOWLEDGE_REQUIRED','Article history belongs to the Knowledge Base.')
     return await db.cms_revisions.find({'entity_kind':kind,'entity_id':entry_id},{'_id':0}).sort('created_at',-1).limit(30).to_list(30)
 
 class Restore(Input):
@@ -147,6 +160,7 @@ class Restore(Input):
 
 @router.post('/cms/entries/{kind}/{entry_id}/restore',response_model=Result)
 async def restore(kind:str,entry_id:str,body:Restore,user=Depends(current_user)):
+    if kind=='articles':fail(410,'UNIFIED_KNOWLEDGE_REQUIRED','Use the Knowledge Base editor.')
     await require(user,'cms.write');old=await db.cms_revisions.find_one({'id':body.revision_id,'entity_kind':kind,'entity_id':entry_id},{'_id':0})
     if not old:fail(404,'NOT_FOUND','Revision not found.')
     payload={k:old['snapshot'].get(k) for k in EDITABLE};payload['revision']=body.current_revision

@@ -1,0 +1,47 @@
+{
+  "summary": "Completed targeted backend+frontend verification for RTEQ AI Gateway foundation on preview plus isolated DB/provider contract checks. Core milestone behaviors passed: provider settings redaction, generation-disabled gating, readiness non-auto-verification, customer permission boundaries, reserved connector fail-closed behavior, draft knowledge exclusion from approved retrieval, and integrated AI workspace/portal routing/UI checks.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration10_ai_gateway_isolated.py",
+    "/app/backend/tests/test_iteration10_ai_preview_api.py",
+    "/app/backend/tests/iteration10_isolated_probe.py",
+    "/app/backend/tests/iteration10_ai_seed.py",
+    "/app/test_reports/pytest/pytest_results_iteration10.xml"
+  ],
+  "action_items": [
+    "When genuine owner keys are available, run a follow-up native-provider validation/generation suite (OpenAI/Claude/Gemini/compatible) against non-mocked live credentials.",
+    "Keep AI generation disabled until owner explicitly validates and enables provider settings in production flow."
+  ],
+  "critical_code_review_comments": [
+    "AI settings GET response correctly redacts provider secrets and exposes only key_configured metadata; encrypted keys are not returned.",
+    "Gateway fail-closed behavior is correct in tested scope: disabled/unready provider blocks ask flow with 503 and no fallback behavior observed.",
+    "Structured readiness behavior aligns with requirement: newly populated QA customer data remains unverified by default (no implicit auto-verification).",
+    "Knowledge pipeline behavior aligns with requirement: draft/unapproved article is excluded from approved search retrieval."
+  ],
+  "updated_files": [
+    "/app/backend/tests/iteration10_ai_seed.py",
+    "/app/backend/tests/iteration10_isolated_probe.py",
+    "/app/backend/tests/test_iteration10_ai_gateway_isolated.py",
+    "/app/backend/tests/test_iteration10_ai_preview_api.py",
+    "/app/test_reports/iteration_10.json"
+  ],
+  "success_rate": {
+    "backend": "100% (12/12 targeted tests)",
+    "frontend": "95% (admin+customer AI workspace/settings/readiness/knowledge/connectors + mobile route checks passed)"
+  },
+  "seed_data_creation": "Created exact-ID temporary QA super_admin and QA customer/user via /app/backend/tests/iteration10_ai_seed.py for preview API/UI tests; cleanup executed with owner_exists=true.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Iteration10 finished with no functional blockers in targeted scope. Real provider inference was not executed (no live keys). QA fixtures were cleaned; /tmp/iteration10_ai_state.json removed by cleanup. Owner account was not used or modified.",
+  "rca of the issue": "No product defect reproduced in this targeted run. One initial UI automation failure came from a test-selector assumption (readiness shortcut renders only when customer context is selected), not an application bug.",
+  "test_credentials": "Read /app/memory/test_credentials.md before auth tests. Used exact-ID temporary QA fixtures only; never used owner credentials.",
+  "mocked_api": "YES (MOCKED/isolated validation in provider contract tests and isolated DB probe). NO live native provider inference was executed due absent genuine keys."
+}

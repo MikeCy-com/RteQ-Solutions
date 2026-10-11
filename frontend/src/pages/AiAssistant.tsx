@@ -8,6 +8,7 @@ import {useResourceEffect} from '../hooks';
 import {PageHeading,Button,Field,Modal,Badge,Notice,Empty} from '../components/Elements';
 import {InlineError} from '../components/InlineError';
 import {AiNav,ScoreBar,AiEmpty} from '../components/AiShared';
+import {AI_ADMIN_ROOT,AI_PROVIDER_SETTINGS} from '../ai-paths';
 import '../ai.css';
 
 export default function AiAssistant(){
@@ -19,7 +20,7 @@ export default function AiAssistant(){
  useResourceEffect(()=>{api('/ai/status').then(setStatus).catch(setFailure);api('/ai/customers').then(setCustomers).catch(setFailure);reloadHistory();},[user.id]);
  useResourceEffect(()=>{let active=true;setLoadingContext(true);api('/ai/context?'+new URLSearchParams({...cid?{customer_id:cid}:{},...tool?{tool_id:tool}:{}})).then(c=>{if(active)setContext(c);}).catch(e=>{if(active){setContext(null);setFailure(e);}}).finally(()=>{if(active)setLoadingContext(false);});return()=>{active=false;};},[cid,tool,user.id]);
  useEffect(()=>()=>{abort.current?.abort();},[]);
- useEffect(()=>{bottom.current?.scrollIntoView({behavior:'smooth',block:'nearest'});},[messages.length,draftText]);
+ useEffect(()=>{if(messages.length||draftText){const scroller=bottom.current?.parentElement;scroller?.scrollTo({top:scroller.scrollHeight,behavior:'smooth'});}},[messages.length,draftText]);
  const reset=()=>{abort.current?.abort();requestEpoch.current++;setConversation(null);setMessages([]);setQuestion('');setDraftText('');setBusy(false);setFailure(null);};
  const ask=async(e:React.FormEvent)=>{
   e.preventDefault();if(busy||question.trim().length<3||!status?.enabled)return;
@@ -40,9 +41,9 @@ export default function AiAssistant(){
  };
  const openHistory=async(id:string)=>{reset();try{const c=await api('/ai/conversations/'+id);setCid(c.customer_id||'');setTool(c.tool_id||'');setConversation(c.id);setMessages(c.messages);}catch(e){setFailure(e);}};
  const latest=[...messages].reverse().find(m=>m.role==='assistant'&&m.status==='complete');
- const root=portal?'/portal/assistant':'/workspace/ai';
+ const root=portal?'/portal/assistant':AI_ADMIN_ROOT;
  return <><PageHeading title={t('ai_assistant')} subtitle={t('ai_assistant_subtitle')} action={<Button variant="secondary" data-testid="ai-new-enquiry" onClick={reset}><Plus size={16}/>{t('ai_new_case')}</Button>}/><AiNav/>
- {!status?.enabled&&<div className="ai-off-banner" data-testid="ai-generation-disabled"><LockKeyhole size={21}/><div><strong>{t('ai_disabled')}</strong><p>{t('ai_disabled_help')}</p></div>{status?.can_manage&&<Link data-testid="ai-open-provider-settings" className="btn secondary small" to="/workspace/ai/settings">{t('settings')}<ArrowUpRight size={15}/></Link>}</div>}
+ {!status?.enabled&&<div className="ai-off-banner" data-testid="ai-generation-disabled"><LockKeyhole size={21}/><div><strong>{t('ai_disabled')}</strong><p>{t('ai_disabled_help')}</p></div>{status?.can_manage&&<Link data-testid="ai-open-provider-settings" className="btn secondary small" to={AI_PROVIDER_SETTINGS}>{t('settings')}<ArrowUpRight size={15}/></Link>}</div>}
  <div className="ai-context-toolbar"><Field label={t('ai_customer_context')}><select data-testid="ai-customer-select" value={cid} disabled={busy} onChange={e=>{reset();setCid(e.target.value);setTool('');}}><option value="" label={t('ai_knowledge_only')}/>{customers.map(c=><option key={c.id} value={c.id} label={c.business_name||c.name}/>)}</select></Field><Field label={t('ai_selected_tool')}><select data-testid="ai-tool-select" value={tool} disabled={!cid||busy||loadingContext} onChange={e=>{reset();setTool(e.target.value);}}><option value="" label={t('ai_no_tool')}/>{context?.tools.map((x:any)=><option key={x.id} value={x.id} label={`${x.name}${x.verified?' ✓':' · '+t('status.unverified')}`}/>)}</select></Field>{cid&&<Link className="text-link" data-testid="ai-open-readiness" to={root+'/readiness?customer='+cid}>{t('ai_readiness')}<ArrowUpRight size={15}/></Link>}</div>
  <div className="ai-workspace"><aside className="ai-context-panel"><div className="ai-panel-heading"><ShieldCheck size={18}/><h2>{t('ai_verified_snapshot')}</h2></div>{loadingContext?<div className="ai-small-loading"><span className="loader"/></div>:context?.readiness?<><ScoreBar label={t('ai_completeness')} value={context.readiness.profile_completeness}/><ScoreBar label={t('ai_verified_data')} value={context.readiness.overall_readiness} verified/><div className="ai-context-checks">{context.checks.map((check:any,i:number)=><div key={i} data-testid={`ai-check-${check.key}`}><span>{t(check.key)}</span><Badge value={check.state}/></div>)}</div><p className="ai-context-note">{t('ai_readiness_note')}</p></>:<p className="ai-context-note">{t('ai_knowledge_only')}</p>}<div className="ai-panel-heading ai-recent-heading"><Clock size={17}/><h2>{t('ai_recent')}</h2></div><div className="ai-history">{history.map(h=><button key={h.id} data-testid={`ai-history-${h.id}`} className={conversation===h.id?'active':''} onClick={()=>openHistory(h.id)}><span>{h.title||t('ai_new_case')}</span><ChevronRight size={14}/></button>)}</div></aside>
  <section className="ai-case-panel"><div className="ai-case-heading"><span className="ai-brand-icon"><BrainCircuit size={22}/></span><div><strong>RTEQ AI Assistant</strong><span>{context?.customer_name||t('ai_knowledge_only')}</span></div><Badge value={status?.enabled?'active':'inactive'}/></div><div className="ai-transcript" data-testid="ai-conversation">

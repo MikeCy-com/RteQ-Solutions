@@ -13,6 +13,7 @@ def source(id,title,data):
 
 async def read_context(user,cid=None,tool_id=None):
     await require(user,'ai.use')
+    if tool_id and not cid:fail(422,'CUSTOMER_REQUIRED','A registered tool requires an authorized customer context.')
     if not cid:
         return {'customer_id':None,'customer_name':None,'readiness':None,'sources':[],'facts':{'scope':'approved_shared_knowledge_only'},
             'tools':[],'checks':[],'can_escalate':False,'escalation_reason':'customer_required','snapshot_hash':value_hash({'customer':None,'permissions':sorted(permissions(user))})}
@@ -39,10 +40,10 @@ async def read_context(user,cid=None,tool_id=None):
         if tool_ok:
             # Serial number verifies identity, but only a suffix is disclosed to the model.
             data=safe_fields(chosen,['brand','model','purchase_date','warranty_date','support_status','technician_group'])
-            data['serial_suffix']=str(chosen['serial_number'])[-4:]
+            serial=str(chosen['serial_number']);data['serial_suffix']=serial[-4:] if redact(serial)==serial else '[redacted]'
             result['sources'].append(source('tool:'+chosen['id'],'Verified registered tool',data))
     else:
-        registered=[{**safe_fields(r,['brand','model','support_status']),'serial_suffix':str(r['serial_number'])[-4:]} for r in tools if verified(r,['brand','model','serial_number'])]
+        registered=[{**safe_fields(r,['brand','model','support_status']),'serial_suffix':str(r['serial_number'])[-4:] if redact(r['serial_number'])==str(r['serial_number']) else '[redacted]'} for r in tools if verified(r,['brand','model','serial_number'])]
         if registered:result['sources'].append(source('tools:registered','Verified registered tools',{'tools':registered[:5],'choose_a_tool_for_model_specific_checks':True}))
     licenses=await db.entitlements.find({'customer_id':cid},{'_id':0}).sort('ends_at',-1).limit(100).to_list(100)
     eligible=False;license_data=[]

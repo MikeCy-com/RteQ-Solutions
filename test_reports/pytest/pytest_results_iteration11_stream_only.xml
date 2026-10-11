@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="2" failures="0" skipped="0" tests="2" time="1.714" timestamp="2026-10-11T09:51:58.792918+00:00" hostname="agent-env-0ae7723b-e9b5-4d48-8250-185abcd31265"><testcase classname="tests.test_iteration11_ai_acceptance_paths" name="test_stream_transport_contracts_openai_anthropic_gemini_compatible" time="0.787"><error message="failed on setup with &quot;pymongo.errors.AutoReconnect: localhost:27017: connection closed (configured timeouts: connectTimeoutMS: 20000.0ms)&quot;">/root/.venv/lib/python3.11/site-packages/pymongo/pool.py:968: in command
+    return command(
+/root/.venv/lib/python3.11/site-packages/pymongo/network.py:182: in command
+    reply = receive_message(conn, request_id)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/root/.venv/lib/python3.11/site-packages/pymongo/network.py:257: in receive_message
+    length, _, response_to, op_code = _UNPACK_HEADER(_receive_data_on_socket(conn, 16, deadline))
+                                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/root/.venv/lib/python3.11/site-packages/pymongo/network.py:348: in _receive_data_on_socket
+    raise OSError("connection closed")
+E   OSError: connection closed
+
+The above exception was the direct cause of the following exception:
+backend/tests/test_iteration11_ai_acceptance_paths.py:53: in isolated_db_lifecycle
+    await initialize()
+backend/initialize.py:10: in initialize
+    if name not in existing:await db.create_collection(name)
+                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/root/.venv/lib/python3.11/site-packages/motor/frameworks/asyncio/__init__.py:148: in _wrapper
+    result = await f(self, *args, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.11/concurrent/futures/thread.py:58: in run
+    result = self.fn(*self.args, **self.kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/root/.venv/lib/python3.11/site-packages/pymongo/_csot.py:107: in csot_wrapper
+    return func(self, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/root/.venv/lib/python3.11/site-packages/pymongo/database.py:468: in create_collection
+    return Collection(
+/root/.venv/lib/python3.11/site-packages/pymongo/collection.py:255: in __init__
+    self.__create(name, kwargs, collation, session)
+/root/.venv/lib/python3.11/site-packages/pymongo/collection.py:351: in __create
+    self._command(
+/root/.venv/lib/python3.11/site-packages/pymongo/collection.py:308: in _command
+    return conn.command(
+/root/.venv/lib/python3.11/site-packages/pymongo/helpers.py:322: in inner
+    return func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+/root/.venv/lib/python3.11/site-packages/pymongo/pool.py:996: in command
+    self._raise_connection_failure(error)
+/root/.venv/lib/python3.11/site-packages/pymongo/pool.py:1171: in _raise_connection_failure
+    _raise_connection_failure(self.address, error, timeout_details=details)
+/root/.venv/lib/python3.11/site-packages/pymongo/pool.py:411: in _raise_connection_failure
+    raise AutoReconnect(msg) from error
+E   pymongo.errors.AutoReconnect: localhost:27017: connection closed (configured timeouts: connectTimeoutMS: 20000.0ms)</error></testcase><testcase classname="tests.test_iteration11_ai_acceptance_paths" name="test_stream_failures_and_validate_credentials_mocked" time="0.001"><error message="failed on setup with &quot;pymongo.errors.AutoReconnect: localhost:27017: connection closed (configured timeouts: connectTimeoutMS: 20000.0ms)&quot;">/root/.venv/lib/python3.11/site-packages/pymongo/pool.py:968: in command
+    return command(
+/root/.venv/lib/python3.11/site-packages/pymongo/network.py:182: in command
+    reply = receive_message(conn, request_id)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/root/.venv/lib/python3.11/site-packages/pymongo/network.py:257: in receive_message
+    length, _, response_to, op_code = _UNPACK_HEADER(_receive_data_on_socket(conn, 16, deadline))
+                                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/root/.venv/lib/python3.11/site-packages/pymongo/network.py:348: in _receive_data_on_socket
+    raise OSError("connection closed")
+E   OSError: connection closed
+
+The above exception was the direct cause of the following exception:
+backend/tests/test_iteration11_ai_acceptance_paths.py:53: in isolated_db_lifecycle
+    await initialize()
+backend/initialize.py:10: in initialize
+    if name not in existing:await db.create_collection(name)
+                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/root/.venv/lib/python3.11/site-packages/motor/frameworks/asyncio/__init__.py:148: in _wrapper
+    result = await f(self, *args, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.11/concurrent/futures/thread.py:58: in run
+    result = self.fn(*self.args, **self.kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/root/.venv/lib/python3.11/site-packages/pymongo/_csot.py:107: in csot_wrapper
+    return func(self, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/root/.venv/lib/python3.11/site-packages/pymongo/database.py:468: in create_collection
+    return Collection(
+/root/.venv/lib/python3.11/site-packages/pymongo/collection.py:255: in __init__
+    self.__create(name, kwargs, collation, session)
+/root/.venv/lib/python3.11/site-packages/pymongo/collection.py:351: in __create
+    self._command(
+/root/.venv/lib/python3.11/site-packages/pymongo/collection.py:308: in _command
+    return conn.command(
+/root/.venv/lib/python3.11/site-packages/pymongo/helpers.py:322: in inner
+    return func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+/root/.venv/lib/python3.11/site-packages/pymongo/pool.py:996: in command
+    self._raise_connection_failure(error)
+/root/.venv/lib/python3.11/site-packages/pymongo/pool.py:1171: in _raise_connection_failure
+    _raise_connection_failure(self.address, error, timeout_details=details)
+/root/.venv/lib/python3.11/site-packages/pymongo/pool.py:411: in _raise_connection_failure
+    raise AutoReconnect(msg) from error
+E   pymongo.errors.AutoReconnect: localhost:27017: connection closed (configured timeouts: connectTimeoutMS: 20000.0ms)</error></testcase></testsuite></testsuites>

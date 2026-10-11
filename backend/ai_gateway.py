@@ -12,6 +12,7 @@ from ai_data import value_hash
 from ai_readiness import readiness
 from ai_connectors import read_context,catalogue_sources
 from ai_knowledge import retrieve,approval_hash,scope_filter
+from knowledge_store import approved_view
 from ai_registry import describe,authorize_operation
 from ai_settings import active_provider
 from ai_providers import stream as provider_stream,ProviderFailure
@@ -80,9 +81,10 @@ async def connector_read(connector:str,operation:str,customer_id:str|None=None,t
             if len(q)<2 or len(q)>500:fail(422,'QUERY_REQUIRED','Supply a search question of 2–500 characters.')
             data=await retrieve(user,q,customer_id)
         else:
-            row=await db.knowledge_articles.find_one({'$and':[{'id':source_id.removeprefix('kb:'),'status':'published','ai_approval.state':'approved'},scope_filter(user,customer_id)]},{'_id':0})
-            if not row or row['ai_approval'].get('content_hash')!=approval_hash(row):fail(404,'NOT_FOUND','Approved source not found.')
-            data=[{'id':'kb:'+row['id'],'title':redact(row['title']),'text':redact(row['content'])[:6000]}]
+            row=await db.knowledge_articles.find_one({'$and':[{'id':source_id.removeprefix('kb:'),'ai_approval.state':'approved'},scope_filter(user,customer_id,approved=True)]},{'_id':0})
+            live=approved_view(row)
+            if not live:fail(404,'NOT_FOUND','Approved source not found.')
+            data=[{'id':'kb:'+live['id'],'title':redact(live['title']),'text':redact(live['content'])[:6000]}]
         return {'connector':connector,'operation':operation,'version':'1.0','customer_id':customer_id,'availability':'ready' if data else 'data_incomplete','data':data,'missing_fields':[],'checked_at':now()}
     if not customer_id:fail(422,'CUSTOMER_REQUIRED','An authorized customer context is required.')
     c=await read_context(user,customer_id,tool_id)
@@ -125,8 +127,9 @@ async def sources_current(user,conversation,sources):
     cid=conversation.get('customer_id')
     for s in sources:
         if s['kind']=='knowledge':
-            row=await db.knowledge_articles.find_one({'$and':[{'id':s['article_id'],'status':'published','ai_approval.state':'approved'},scope_filter(user,cid)]},{'_id':0})
-            if not row or approval_hash(row)!=s['content_hash'] or row.get('ai_approval',{}).get('content_hash')!=s['content_hash']:return False
+            row=await db.knowledge_articles.find_one({'$and':[{'id':s['article_id'],'ai_approval.state':'approved'},scope_filter(user,cid,approved=True)]},{'_id':0})
+            live=approved_view(row)
+            if not live or approval_hash(live)!=s['content_hash']:return False
         elif s['kind']=='catalogue':
             row=await db.products.find_one({'id':s['product_id'],'publication':{'$type':'object'}},{'_id':0,'publication':1})
             if not row or value_hash(row['publication'])!=s['content_hash']:return False

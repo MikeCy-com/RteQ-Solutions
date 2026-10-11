@@ -2,6 +2,9 @@ from core import db,document,now
 from ai_settings import initialize_settings
 
 LABELS={
+ 'ai_dimension_customer':('Customer data','Στοιχεία πελάτη'),'ai_dimension_tools':('Tool & device data','Στοιχεία εργαλείων & συσκευών'),
+ 'ai_dimension_licenses':('License data','Στοιχεία αδειών'),'ai_dimension_communications':('Communication data','Στοιχεία επικοινωνίας'),
+ 'ai_dimension_vehicles':('Vehicle data','Στοιχεία οχημάτων'),'ai_dimension_devices':('Device registration','Καταχώριση συσκευών'),
  'ai_customer_wide_license':('Customer-wide (no specific tool)','Για όλο τον πελάτη (χωρίς συγκεκριμένο εργαλείο)'),
  'change_reason':('Reason for status change','Αιτιολογία αλλαγής κατάστασης'),'status.blocked':('Blocked','Αποκλεισμένο'),
  'yes':('Yes','Ναι'),'no':('No','Όχι'),'allowed':('Allowed','Επιτρέπεται'),'blocked':('Blocked','Αποκλεισμένο'),
@@ -96,7 +99,10 @@ async def migrate_ai():
     navs={}
     for key,path in [('admin_nav','/workspace/ai'),('portal_nav','/portal/assistant')]:
         nav=list(cfg[key])
-        if not any(x['id']=='ai_assistant' for x in nav):
+        if key=='admin_nav':
+            nav=[x for x in nav if x['id']!='ai_assistant']
+            if nav!=cfg[key]:changed=True
+        elif not any(x['id']=='ai_assistant' for x in nav):
             nav.insert(1,{'id':'ai_assistant','label_key':'ai_assistant','path':path,'icon':'brain','visible':True,'permission':'ai.use'});changed=True
         navs[key]=nav
     if changed:await db.settings.update_one({'id':'site','version':cfg['version']},{'$set':{'labels':labels,**navs},'$inc':{'version':1}})

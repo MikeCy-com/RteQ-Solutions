@@ -1,0 +1,54 @@
+{
+  "summary": "Completed isolated critical AI acceptance rerun with harness fixes and preview smoke checks. Backend isolated suite now passes 8/8. Preview public KB and legacy route redirects verified; authenticated staff/portal UI replacement flows could not be fully validated because no non-owner test credentials were provided.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {
+        "endpoint": "/api/v1/auth/login",
+        "issue": "Code path can raise KeyError if a staff record lacks mfa_secret while MFA is required; observed during earlier invalid fixture seeding before harness correction. Recommend defensive fail(401/409) instead of uncaught key access."
+      }
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {
+        "flow": "Staff navigation/tile replacement and portal assistant authenticated verification",
+        "issue": "Blocked in preview due missing disposable staff/customer credentials in /app/memory/test_credentials.md (owner is protected and was not used). Only unauthenticated redirects to /login were verifiable.",
+        "affected_selectors": [
+          "[data-testid='integration-rteq-ai-assistant']",
+          "[data-testid='workspace-nav-knowledge']",
+          "[data-testid='integration-open-rteq-ai']"
+        ]
+      }
+    ],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration11_ai_acceptance_paths.py",
+    "/app/test_reports/pytest/pytest_results_iteration12.xml"
+  ],
+  "action_items": [
+    "Provide temporary non-owner staff + customer preview credentials for complete authenticated UI verification of Administration→Integrations and portal assistant entry.",
+    "Optionally harden auth.challenge_for/login to gracefully handle malformed staff records missing mfa_secret without 500-class traces.",
+    "Re-run authenticated browser checks after credentials are available; confirm absence of old Knowledge AI tile and sidebar AI entry removal in live UI session."
+  ],
+  "critical_code_review_comments": [
+    "Harness blockers were test-side (MFA replay handling, DNS mock scope, stale revision assumptions, protocol assertion mismatch), not production DB architecture changes.",
+    "Isolated provider contract checks are MOCKED transport only (no live provider calls) and now validate OpenAI/Anthropic/Gemini/Compatible SSE contracts plus failure sanitization.",
+    "Unified KB expectations should avoid asserting absolute empty search results after hash invalidation; assert scoped article suppression to prevent false negatives from unrelated approved content."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration11_ai_acceptance_paths.py",
+    "/app/test_reports/iteration_12.json"
+  ],
+  "success_rate": {
+    "backend": "100% (8/8 isolated critical acceptance tests passed)",
+    "frontend": "45% (public + unauth route checks passed; authenticated scope blocked by missing credentials)"
+  },
+  "seed_data_creation": "Created TEST-ONLY isolated namespace rteq_ai_test_<uuid>; seeded temporary QA users/customers/tools/licenses/knowledge and dropped only that namespace after tests.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Use: pytest -c /app/backend/tests/pytest_ai.ini -n 0 /app/backend/tests/test_iteration11_ai_acceptance_paths.py. Current isolated suite is green. Remaining gap is authenticated preview UI verification due unavailable disposable credentials in memory file.",
+  "rca of the issue": "Primary prior blocker was harness-level: MFA replay-protected codes reused too quickly, over-broad DNS monkeypatch, stale revision assumptions, and mismatched Gemini/OpenAI stream expectations. After targeted harness fixes, isolated acceptance passed end-to-end without modifying production runtime architecture or real provider settings."
+}

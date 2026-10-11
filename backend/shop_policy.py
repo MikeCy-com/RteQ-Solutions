@@ -1,0 +1,70 @@
+"""Shop capability/row/field policy reuses the platform principal and customer relationships."""
+from core import db,permissions,require,staff,customer_scope,customer_record,fail
+
+SHOP_PERMISSIONS={
+ 'shop.view','shop.products.view','shop.products.create','shop.products.edit','shop.products.publish',
+ 'shop.pricing.view','shop.pricing.edit','shop.pricing.override','shop.cost.view','shop.inventory.view','shop.inventory.adjust',
+ 'shop.orders.view','shop.orders.place','shop.orders.manage','shop.orders.cancel','shop.orders.fulfil',
+ 'shop.refunds.view','shop.refunds.create','shop.refunds.approve','shop.licenses.view','shop.licenses.assign','shop.licenses.revoke',
+ 'shop.promotions.manage','shop.reports.view','shop.settings.manage','shop.permissions.manage','shop.audit.view','shop.presentation.edit',
+}
+PROFILES={
+ 'shop_manager':SHOP_PERMISSIONS-{'shop.permissions.manage','shop.refunds.approve','shop.pricing.override','shop.cost.view'},
+ 'catalog_manager':{'shop.view','shop.products.view','shop.products.create','shop.products.edit','shop.products.publish','shop.presentation.edit','shop.audit.view'},
+ 'sales_support':{'shop.view','shop.products.view','shop.pricing.view','shop.orders.view','shop.orders.place','shop.orders.manage','shop.licenses.view'},
+ 'license_operator':{'shop.view','shop.products.view','shop.orders.view','shop.licenses.view','shop.licenses.assign'},
+ 'finance':{'shop.view','shop.products.view','shop.pricing.view','shop.cost.view','shop.orders.view','shop.refunds.view','shop.refunds.create','shop.refunds.approve','shop.reports.view','shop.audit.view'},
+ 'cms_editor':{'shop.presentation.edit'},
+ 'auditor':{'shop.view','shop.products.view','shop.pricing.view','shop.inventory.view','shop.orders.view','shop.refunds.view','shop.licenses.view','shop.reports.view','shop.audit.view'},
+}
+
+async def action(user,permission):
+    await require(user,permission)
+    if permission not in ('shop.view','shop.products.view','shop.pricing.view','shop.orders.view','shop.licenses.view','shop.orders.place') and not staff(user):
+        fail(403,'STAFF_REQUIRED','This Shop operation is restricted to authorized RTEQ staff.')
+
+async def order_scope(user,permission='shop.orders.view'):
+    await action(user,permission)
+    if staff(user):
+        if user.get('shop_scope')=='assigned' or ('technician' in user['roles'] and not set(user['roles'])&{'super_admin','admin','finance'}):
+            ids=await db.fulfilment_tasks.distinct('order_id',{'assigned_user_id':user['id']})
+            return {'$or':[{'assigned_user_id':user['id']},{'id':{'$in':ids}}]}
+        return {}
+    if 'dealer' in user['roles']:
+        return {'dealer_org_id':user.get('organization_id'),'buyer_customer_id':{'$in':user.get('customer_ids',[])}}
+    return {'customer_id':{'$in':user.get('customer_ids',[])},'dealer_org_id':None}
+
+async def order_record(user,id,permission='shop.orders.view'):
+    scope=await order_scope(user,permission)
+    row=await db.checkout_orders.find_one({'$and':[scope,{'id':id}]},{'_id':0})
+    if not row:fail(404,'NOT_FOUND','Order not found.')
+    return row
+
+def product_projection(row,user=None,public=False):
+    if public:
+        p=row.get('publication')
+        if not p:return None
+        allowed=('title','slug','description','body','image','gallery','alt','seo_title','seo_description','noindex','category','category_ids','brand','brand_id','price_minor','currency','purchase_mode','product_type','specifications','package_contents','warranty_terms','related_ids','variant_options','published_at','tax_category_id')
+        out={'id':row['id'],**{k:p.get(k) for k in allowed},'path':'/products/'+p['slug'],'kind':'products','sku':p.get('sku'),'variants':[]}
+        for v in p.get('variants',[]):
+            if v.get('status','active')!='active':continue
+            out['variants'].append({k:v.get(k) for k in ('id','sku','name','attributes','price_minor','status')})
+        return out
+    result=dict(row)
+    if not user or 'shop.cost.view' not in permissions(user):
+        result.pop('cost_price_minor',None)
+        result['variants']=[{k:v for k,v in item.items() if k!='cost_price_minor'} for item in row.get('variants',[])]
+        if result.get('publication'):result['publication']={k:v for k,v in result['publication'].items() if k!='cost_price_minor'}
+        result.pop('internal_supplier_notes',None)
+    result.pop('sku_keys',None)
+    return result
+
+def order_projection(row,user):
+    allowed={'id','order_no','customer_id','buyer_customer_id','beneficiary_customer_id','dealer_org_id','created_at','updated_at','items','currency','payment_status','fulfilment_status','status','assigned_user_id','invoice_id','payment_id','shipment_ids','customer_note','internal_note','billing_address','shipping_address'}
+    financial={'subtotal_minor','discount_minor','tax_minor','shipping_minor','total_minor','amount_total_minor','refunded_minor'}
+    out={k:v for k,v in row.items() if k in allowed|financial}
+    if 'shop.pricing.view' not in permissions(user) and staff(user):
+        for k in financial:out.pop(k,None)
+        out['items']=[{k:v for k,v in i.items() if k not in ('price_minor','unit_price_minor','discount_minor','tax_minor','line_total_minor','pricing_trace')} for i in row.get('items',[])]
+    if not staff(user):out.pop('internal_note',None)
+    return out
