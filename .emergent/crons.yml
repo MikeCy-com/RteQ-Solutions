@@ -1,0 +1,8 @@
+crons:
+  - name: customer-expiry
+    description: "Creates customer in-app license expiry alerts according to notification preferences"
+    cron: "0 7 * * *"
+    endpoint: "{{BASE_URL}}/api/v1/cron/customer-expiry"
+    method: POST
+    enabled: true
+    # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.

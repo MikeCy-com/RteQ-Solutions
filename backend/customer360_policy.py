@@ -1,0 +1,39 @@
+"""Customer domain authorization and safe response projections, shared by old/new APIs."""
+from core import db,permissions,staff,customer_record,require,fail
+
+DOMAINS={
+ 'business':'customer.read','contacts':'customer.read','tools':'tools.read',
+ 'licenses':'licenses.read','files':'file.read','accounting':'finance.read',
+ 'support':'support.read','remote':'remote.read','communications':'message.read',
+ 'vehicles':'tools.read','documents':'customer.documents.read',
+ 'consent':'customer.consent.read','notes':'customer.notes.read',
+ 'activity':'customer.activity.read','settings':'customer.settings.write'}
+
+async def authorize(user,cid,permission):
+    if permission in ('licenses.write','finance.write') and not staff(user):
+        fail(403,'STAFF_ONLY','This administrative action is restricted to authorized staff.')
+    if permission.startswith(('customer.notes.','customer.settings.','customer.activity.','customer.consent.')) and not staff(user):
+        fail(403,'STAFF_ONLY','This customer section is restricted to authorized staff.')
+    if staff(user):await require(user,permission)
+    return await customer_record(user,cid,permission)
+
+async def allowed(user,cid,permission):
+    if staff(user):return permission in permissions(user)
+    if permission.startswith(('customer.notes.','customer.settings.','customer.activity.','customer.consent.')):return False
+    from core import customer_scope
+    scope=await customer_scope(user,permission)
+    return bool(await db.customers.find_one({'$and':[scope,{'id':cid}]},{'_id':0,'id':1}))
+
+def customer_view(row,user):
+    if staff(user) and 'customer.write' in permissions(user):return row
+    fields=('id','business_name','legal_name','name','email','phone','country_code','city','address','postal_code','vat_number','vat_validation','customer_type','status','owner_org_id','source','created_at','updated_at','record_version','billing_address','shipping_address')
+    return {k:row[k] for k in fields if k in row}
+
+def technical_view(row,user):
+    r={k:v for k,v in row.items() if k not in ('_id','dedupe_key','active_key')}
+    if not staff(user):
+        for key in ('internal_notes','history','created_by','activation_reference','reminder_at','mention_user_id'):r.pop(key,None)
+    if staff(user) and 'finance.read' not in permissions(user) and 'licenses.write' not in permissions(user):
+        r.pop('renewal_price_minor',None)
+    if staff(user) and 'remote.read' not in permissions(user):r.pop('remote_endpoints',None)
+    return r

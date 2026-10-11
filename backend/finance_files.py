@@ -24,8 +24,9 @@ async def wallet(customer_id:str,user=Depends(current_user)):
 async def funding(body:Funding,user=Depends(current_user)):
     cid=body.customer_id or next(iter(user.get('customer_ids',[])),None)
     if not cid:fail(422,'CUSTOMER_REQUIRED','Select a customer.')
-    c=await customer_record(user,cid,'finance.read')
+    c=await customer_record(user,cid,'finance.write')
     if c['status']!='active':fail(403,'CUSTOMER_INACTIVE','Customer account is inactive.')
+    if c.get('wallet_enabled') is False:fail(403,'WALLET_DISABLED','Wallet operations are disabled for this customer.')
     row=document(**body.model_dump(exclude={'customer_id'}),customer_id=cid,customer_name=c['business_name'],status='pending',created_by=user['id'])
     await db.funding_requests.insert_one(row.copy());await audit(user,'wallet.funding_requested','funding',row['id'])
     return row
@@ -104,6 +105,7 @@ async def update_service(service_id:str,body:Service,user=Depends(current_user))
 
 class FileOrder(Input):
     customer_id:str|None=None
+    vehicle_id:str|None=None
     service_ids:list[str]=Field(min_length=1,max_length=20)
     vehicle:str=Field(min_length=2,max_length=200)
     ecu:str=Field(default='',max_length=120)
@@ -120,8 +122,10 @@ async def order_create(body:FileOrder,user=Depends(current_user)):
     if not cid:fail(422,'CUSTOMER_REQUIRED','Select a customer.')
     c=await customer_record(user,cid,'file.write')
     if c['status']!='active':fail(403,'CUSTOMER_INACTIVE','This customer account is inactive.')
+    if c.get('file_services_enabled') is False:fail(403,'FILE_SERVICES_DISABLED','File services are disabled for this customer.')
     if staff(user):await require(user,'file.write')
     services=await db.file_services.find({'id':{'$in':body.service_ids},'status':'active'},{'_id':0}).to_list(20)
+    if body.vehicle_id and not await db.vehicles.find_one({'id':body.vehicle_id,'customer_id':cid},{'_id':0,'id':1}):fail(404,'NOT_FOUND','Vehicle not found for this customer.')
     if len(services)!=len(set(body.service_ids)):fail(422,'INVALID_SERVICE','One or more selected services are unavailable.')
     for s in services:
         for field in s['fields']:
@@ -132,6 +136,7 @@ async def order_create(body:FileOrder,user=Depends(current_user)):
     row=document(customer_id=cid,customer_name=c['business_name'],vehicle=body.vehicle,ecu=body.ecu,notes=body.notes,answers=body.answers,
         items=items,token_total=sum(s['token_price'] for s in services),status='draft',assigned_user_id=None,created_by=user['id'])
     row['order_no']='FS-'+row['id'][:8].upper()
+    row['vehicle_id']=body.vehicle_id
     await db.file_orders.insert_one(row.copy());await audit(user,'file_order.draft_created','file_order',row['id']);return row
 
 @router.get('/file-orders/{order_id}',response_model=Result)
@@ -144,6 +149,8 @@ async def order_detail(order_id:str,user=Depends(current_user)):
 @router.post('/file-orders/{order_id}/submit',response_model=Result)
 async def submit_order(order_id:str,user=Depends(current_user)):
     order=await order_detail(order_id,user)
+    c=await customer_record(user,order['customer_id'],'file.write')
+    if c['status']!='active' or c.get('file_services_enabled') is False or c.get('wallet_enabled') is False:fail(403,'CUSTOMER_RESTRICTED','New file-service submission is disabled for this customer.')
     if staff(user):await require(user,'file.write')
     if any(i['requires_file'] for i in order['items']) and not any(f['status']=='clean' and f['role']=='input' for f in order['assets']):
         fail(409,'CLEAN_FILE_REQUIRED','A scanned original file is required before submission.')

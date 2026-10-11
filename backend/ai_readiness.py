@@ -47,11 +47,21 @@ async def readiness(user,cid,include_values=False):
         'revision':customer.get('record_version',1),'fields':main}]),'communications':group_score([{'id':cid,'kind':'customer','title':'Communication preferences','revision':customer.get('record_version',1),'fields':comm}])}
     all_records={}
     for kind in ('tools','licenses','devices','vehicles'):
-        records=await db[COLLECTIONS[kind]].find({'customer_id':cid},{'_id':0}).limit(100).to_list(100)
+        from customer360_policy import allowed
+        permitted=await allowed(user,cid,'licenses.read' if kind=='licenses' else 'remote.read' if kind=='devices' else 'tools.read')
+        records=[]
+        if permitted:
+            if kind=='devices':
+                async for tool in db.customer_tools.find({'customer_id':cid},{'_id':0,'remote_endpoints':1,'record_version':1}):
+                    records.extend([{**e,'record_version':tool.get('record_version',1)} for e in tool.get('remote_endpoints',[])])
+            else:
+                query={'customer_id':cid}
+                if kind=='licenses':query.update(type={'$in':['support','Support']},migrated_to={'$exists':False})
+                records=await db[COLLECTIONS[kind]].find(query,{'_id':0}).limit(100).to_list(100)
         all_records[kind]=records
         rows=[{'id':r['id'],'kind':kind,'title':r.get('name') or ' '.join(str(r.get(k,'')) for k in ('brand','model','make')).strip() or kind,
             'revision':r.get('record_version',1),'fields':fields_for(r,kind,False,include_values)} for r in records]
-        groups[kind]=group_score(rows,applicable=bool(records) if kind in ('vehicles','devices') else True)
+        groups[kind]=group_score(rows,applicable=permitted and (bool(records) if kind in ('vehicles','devices') else True))
     # Devices are an explicit subdimension. Live connection claims remain unavailable,
     # rather than treating absent provider integration as "offline" or verified.
     groups['devices']['provider_status']='not_connected'

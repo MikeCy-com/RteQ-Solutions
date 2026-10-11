@@ -16,6 +16,7 @@ class Ticket(Input):
     category:Literal['technical','sales']='technical'
     priority:Literal['normal','high','urgent']='normal'
     tool_id:str|None=None
+    vehicle_id:str|None=None
 
 class Message(Input):
     body:str=Field(min_length=1,max_length=5000)
@@ -49,6 +50,8 @@ async def open_ticket(body:Ticket,user,idempotency_key=None,source='portal',ai_r
     customer=await customer_record(user,cid,'support.write')
     if staff(user):await require(user,'support.write')
     if body.tool_id and not await db.customer_tools.find_one({'id':body.tool_id,'customer_id':cid},{'_id':0,'id':1}):fail(404,'NOT_FOUND','Tool not found.')
+    if body.vehicle_id and not await db.vehicles.find_one({'id':body.vehicle_id,'customer_id':cid},{'_id':0,'id':1}):fail(404,'NOT_FOUND','Vehicle not found.')
+    if customer.get('support_enabled') is False:fail(403,'SUPPORT_DISABLED','Support access is disabled for this customer.')
     if body.category=='technical' and not await entitlement(cid,body.tool_id):
         fail(409,'ENTITLEMENT_REQUIRED','Active support entitlement required. Contact RTEQ for activation or renewal.')
     if customer['status']!='active':fail(403,'CUSTOMER_INACTIVE','This customer account is not active.')
@@ -76,16 +79,17 @@ async def ticket_detail(ticket_id:str,user=Depends(current_user)):
     if not staff(user):query['internal']=False
     messages=await db.ticket_messages.find(query,{'_id':0}).sort('created_at',1).to_list(300)
     customer=await customer_record(user,ticket['customer_id'],'support.read')
-    return {**ticket,'customer_name':customer['business_name'],'messages':messages,'eligible':await entitlement(ticket['customer_id'])}
+    return {**ticket,'customer_name':customer['business_name'],'messages':messages,'eligible':await entitlement(ticket['customer_id'],ticket.get('tool_id'))}
 
 @router.post('/support/tickets/{ticket_id}/messages',response_model=Result)
 async def ticket_message(ticket_id:str,body:Message,user=Depends(current_user)):
     ticket=await get_ticket(user,ticket_id)
+    await customer_record(user,ticket['customer_id'],'support.write')
     if staff(user):await require(user,'support.write')
     elif body.internal:fail(403,'FORBIDDEN','Only staff can create internal notes.')
     if ticket['status']=='closed':fail(409,'TICKET_CLOSED','This request is closed.')
     # Conservative boundary until DEC-16 is approved: no new paid-support work after expiry.
-    if ticket['category']=='technical' and not await entitlement(ticket['customer_id']) and not body.internal:
+    if ticket['category']=='technical' and not await entitlement(ticket['customer_id'],ticket.get('tool_id')) and not body.internal:
         fail(409,'ENTITLEMENT_REQUIRED','Active support entitlement required.')
     await rate_limit('message:'+user['id'],40,60)
     row=document(**body.model_dump(),ticket_id=ticket_id,customer_id=ticket['customer_id'],author_id=user['id'],author_name=user['name'])
@@ -109,6 +113,19 @@ async def claim(ticket_id:str,user=Depends(current_user)):
     await event('support.ticket.assigned',updated['customer_id'],ticket_id)
     return await ticket_detail(ticket_id,user)
 
+class Assignment(Input):
+    assigned_user_id:str|None=None
+
+@router.post('/support/tickets/{ticket_id}/assign',response_model=Result)
+async def assign_ticket(ticket_id:str,body:Assignment,user=Depends(current_user)):
+    await require(user,'customer.write');await require(user,'support.write')
+    ticket=await get_ticket(user,ticket_id)
+    if body.assigned_user_id and not await db.users.find_one({'id':body.assigned_user_id,'status':'active','roles':{'$in':['technician','admin','super_admin']}},{'_id':0,'id':1}):fail(422,'INVALID_TECHNICIAN','Select an active technician.')
+    await db.tickets.update_one({'id':ticket_id},{'$set':{'assigned_user_id':body.assigned_user_id,'updated_at':now()},'$inc':{'record_version':1}})
+    await audit(user,'support.assigned','ticket',ticket_id,after={'customer_id':ticket['customer_id'],'assigned_user_id':body.assigned_user_id})
+    await event('support.ticket.assigned',ticket['customer_id'],ticket_id)
+    return await ticket_detail(ticket_id,user)
+
 @router.post('/support/tickets/{ticket_id}/remote',response_model=Result)
 async def remote(ticket_id:str,user=Depends(current_user)):
     ticket=await get_ticket(user,ticket_id)
@@ -119,6 +136,7 @@ class Conversation(Input):
     customer_id:str|None=None
     subject:str=Field(min_length=3,max_length=200)
     body:str=Field(min_length=1,max_length=5000)
+    ticket_id:str|None=None
 
 @router.get('/conversations',response_model=list[Result])
 async def conversations(user=Depends(current_user)):
@@ -131,7 +149,11 @@ async def create_conversation(body:Conversation,user=Depends(current_user)):
     if not cid:fail(422,'CUSTOMER_REQUIRED','Select a customer.')
     c=await customer_record(user,cid,'message.write')
     if c['status']!='active':fail(403,'CUSTOMER_INACTIVE','This customer account is inactive.')
+    if body.ticket_id:
+        ticket=await get_ticket(user,body.ticket_id)
+        if ticket['customer_id']!=cid:fail(404,'NOT_FOUND','Ticket not found for this customer.')
     row=document(customer_id=cid,customer_name=c['business_name'],subject=body.subject,status='open',channel='portal',created_by=user['id'])
+    row['ticket_id']=body.ticket_id
     await db.conversations.insert_one(row.copy())
     await db.communications.insert_one(document(conversation_id=row['id'],customer_id=cid,body=body.body,author_name=user['name'],author_id=user['id'],channel='portal',internal=False))
     await audit(user,'message.conversation_created','conversation',row['id']);return row
@@ -146,6 +168,7 @@ async def conversation_detail(conversation_id:str,user=Depends(current_user)):
 async def conversation_message(conversation_id:str,body:Message,user=Depends(current_user)):
     if staff(user):await require(user,'message.write')
     conversation=await conversation_detail(conversation_id,user)
+    await customer_record(user,conversation['customer_id'],'message.write')
     if body.internal:fail(422,'INVALID_CHANNEL','Use the ticket workspace for internal notes.')
     row=document(conversation_id=conversation_id,customer_id=conversation['customer_id'],body=body.body,author_name=user['name'],author_id=user['id'],channel='portal',internal=False)
     await db.communications.insert_one(row.copy());await audit(user,'message.sent','conversation',conversation_id)

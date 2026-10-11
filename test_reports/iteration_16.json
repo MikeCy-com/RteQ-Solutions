@@ -1,0 +1,57 @@
+{
+  "summary": "Completed iteration16 backend + UI testing for Shop phase1/2 and catalogue-pricing foundation of phase3 only. Added reusable pytest suite and validated navigation, product draft flow, pricing preview, permissions, CSV import, taxonomy, storefront toggle, and shop presentation publish/restore.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {
+        "component": "ProductEditor slug field",
+        "issue": "Browser console logs runtime validation error when product modal renders: pattern attribute `[a-z0-9][a-z0-9-]*` is treated as invalid regex in current browser runtime.",
+        "selector": "[data-testid=\"shop-product-slug\"]",
+        "priority": "MEDIUM"
+      }
+    ],
+    "integration_issues": [
+      {
+        "flow": "Commerce checkout integration with pricing engine",
+        "issue": "Checkout/payment/paid-fulfilment remains gated and not wired as final commerce flow (verified by dashboard/settings gates and checkout_enabled=false in pricing preview).",
+        "affected_selectors": [
+          "[data-testid=\"shop-commerce-gate\"]",
+          "[data-testid=\"shop-settings-gates\"]",
+          "[data-testid=\"shop-price-result\"]"
+        ]
+      }
+    ],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration16_shop_foundation.py",
+    "/app/test_reports/pytest/pytest_results_iteration16.xml"
+  ],
+  "action_items": [
+    "Fix slug input pattern/runtime regex issue in ProductEditor to eliminate console error.",
+    "Keep staged-commerce messaging explicit; do not imply phases 4-7 are implemented.",
+    "After fix, rerun focused UI console regression for product create/edit modal and responsive breakpoints."
+  ],
+  "critical_code_review_comments": [
+    "shop_catalog history projection correctly redacts cost/internal supplier notes for actor with shop.audit.view but without shop.cost.view (validated with temporary admin fixture).",
+    "Server-side permission enforcement is effective on tested paths: restricted catalog actor can create unpriced drafts but cannot set price/stock/cost; finance cannot mutate product authority; manager-level actor cannot activate pricing rule without override.",
+    "CMS->Shop authority separation is correctly enforced for tested endpoints: /cms/entries/products writes return 410 and Shop remains authoritative for commerce data."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration16_shop_foundation.py",
+    "/app/memory/test_credentials.md",
+    "/app/test_reports/iteration_16.json"
+  ],
+  "success_rate": {
+    "backend": "100% (11/11 pytest)",
+    "frontend": "92% (critical Shop UI flows passed; one console/runtime defect found)"
+  },
+  "seed_data_creation": "Created exact-ID temporary QA users/records inside pytest fixtures (qa-it16-*), with teardown cleanup; no persistent disposable credentials remain active.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Use serial execution for this suite to avoid auth rate-limit noise: pytest -n 0 /app/backend/tests/test_iteration16_shop_foundation.py. Suite already restores storefront setting and republished original shop presentation snapshot. One UI console issue remains in product slug input pattern.",
+  "rca of the issue": "Frontend slug field uses HTML pattern `[a-z0-9][a-z0-9-]*`; in the current browser regex mode this pattern is rejected at runtime, producing console error during product modal render. Mitigation: replace with browser-safe equivalent (e.g., escaped hyphen/range-safe pattern) and re-verify create/edit forms."
+}

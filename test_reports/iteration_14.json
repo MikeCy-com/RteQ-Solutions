@@ -1,0 +1,50 @@
+{
+  "summary": "Executed iteration14 backend+browser validation for new Customer360 migration, notifications, finance privacy, legacy 410 paths, documents quarantine, and core persisted UI CRUD. Added reusable pytest extension suite and reran iteration13 baseline regression.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {
+        "flow": "File-order creation with required service fields/history",
+        "issue": "No active file services configured in current environment; modal shows no configurable services, so required field + history-link creation path cannot be fully executed from UI.",
+        "affected_selectors": [
+          "[data-testid=\"c360-quick-file\"]",
+          "[data-testid=\"c360-no-services\"]"
+        ]
+      }
+    ],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration14_customer360_extensions.py",
+    "/app/backend/tests/test_iteration13_customer360_regression.py",
+    "/app/test_reports/pytest/pytest_results_iteration14.xml",
+    "/app/test_reports/pytest/pytest_results_iteration14_regression13.xml"
+  ],
+  "action_items": [
+    "Complete remaining uncovered acceptance matrix: dealer grant/revocation matrix, portal object-ID reachability matrix (A vs B across wallet/invoice/file/support/doc), and technician assigned-only file/ticket object-level assertions in browser.",
+    "Add an active file service fixture for browser run so file-order required-field flow and file-history link can be fully validated end-to-end.",
+    "Run dedicated browser/API scenarios for migration review UI mapping dialog and cron notice read-state per distinct portal users across separate sessions."
+  ],
+  "critical_code_review_comments": [
+    "Finance privacy hardening is effective on tested paths: nonstaff /360/finance excludes drafts/pending/funding_requests and strips internal fields.",
+    "Legacy enforcement is consistent on tested paths: /customers/{id}/records/devices and /ai/customers/{id}/assets/{kind} writes return 410 while unified Customer360 routes remain operational.",
+    "Document scanner fallback behaves safely: with scanner unconfigured, uploads are quarantined and blocked from download (no fake clean state)."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration14_customer360_extensions.py",
+    "/app/test_reports/iteration_14.json"
+  ],
+  "success_rate": {
+    "backend": "100% (16/16; iteration14 extension 8/8 + iteration13 regression 8/8)",
+    "frontend": "88% (core persisted CRUD/integration paths passed; one env-gated file-service flow blocked; remaining matrix partially uncovered)"
+  },
+  "seed_data_creation": "Created isolated API fixtures via pytest (qa-it14-* users/customers) and one browser QA customer id=f2d20e89-bc0f-4f13-bd03-62ee37813f5e for reproducible UI flows.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Reusable suite added: /app/backend/tests/test_iteration14_customer360_extensions.py. UI run validated persisted create/edit actions for tools (2 endpoints windows/android), licenses (renew/suspend/reactivate/cancel), contacts, vehicles, notes, finance draft/payment/token-request, settings persistence, communications create/reply, support ticket status/priority/internal note, document upload metadata/quarantine listing. File-order browser flow is currently blocked by no active file services in this environment.",
+  "rca of the issue": "Uncovered file-order workflow is environment/config-state driven, not a functional regression: Linked file-order modal depends on active entries from /file-services. In this run, none were active, so required service-field capture and history-link validation could not proceed. Mitigation: seed at least one active service with required fields before browser execution."
+}

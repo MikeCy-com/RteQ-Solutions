@@ -15,8 +15,9 @@ export async function download(path:string, filename:string) {
   if(!r.ok) throw new ApiError('Download unavailable.','DOWNLOAD_FAILED',r.status);
   const url=URL.createObjectURL(await r.blob());const a=document.createElement('a');a.href=url;a.download=filename;a.click();URL.revokeObjectURL(url);
 }
-export async function uploadFile(path:string,file:File,role?:string) {
+export async function uploadFile(path:string,file:File,role?:string,metadata:Record<string,string>={}) {
  const form=new FormData();form.append('file',file);if(role!==undefined||path.includes('file-orders'))form.append('role',role||'input');
+ Object.entries(metadata).forEach(([key,value])=>form.append(key,value));
  const r=await fetch(`${API}${path}`,{method:'POST',credentials:'include',headers:{'X-CSRF-Token':csrf},body:form});
  const data=await r.json();if(!r.ok)throw new ApiError(data.error?.message||'Upload failed.',data.error?.code||'UPLOAD_FAILED',r.status);return data;
 }

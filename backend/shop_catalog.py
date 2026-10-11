@@ -68,6 +68,7 @@ class Product(Input):
         return self
 
 def localized_validate(data,publish=False):
+    if not any(data.get('title',{}).get(lang,'').strip() for lang in ('en','el')):fail(422,'TITLE_REQUIRED','Enter a product name.')
     for key in ('title','description','body','alt','seo_title','seo_description','warranty_terms','package_contents'):
         value=data.get(key,{})
         if not isinstance(value,dict) or set(value)-{'en','el'} or any(not isinstance(x,str) or len(x)>20000 for x in value.values()):fail(422,'INVALID_TRANSLATION','Use English/Greek text fields.')
@@ -78,6 +79,11 @@ def localized_validate(data,publish=False):
 
 async def prepare(data,user,old=None):
     localized_validate(data)
+    config=await db.shop_settings.find_one({'id':'shop'},{'_id':0,'currency':1})
+    if data['currency']!=config['currency']:fail(422,'UNSUPPORTED_CURRENCY','Only the configured Shop currency is enabled.')
+    if 'shop.cost.view' not in permissions(user):
+        if data.get('cost_price_minor') is not None or data.get('internal_supplier_notes'):await action(user,'shop.cost.view')
+        data['cost_price_minor']=(old or {}).get('cost_price_minor');data['internal_supplier_notes']=(old or {}).get('internal_supplier_notes','')
     for value in [data.get('image','')]+data.get('gallery',[]):safe_url(value)
     if data['brand_id'] and not await db.brands.find_one({'id':data['brand_id']},{'_id':0,'id':1}):fail(422,'BRAND_NOT_FOUND','Select a valid brand.')
     for id in data['category_ids']:
@@ -87,7 +93,7 @@ async def prepare(data,user,old=None):
         if not await db.products.find_one({'id':id},{'_id':0,'id':1}):fail(422,'PRODUCT_NOT_FOUND','A related product was not found.')
     for id in data['license_definition_ids']:
         if not await db.license_definitions.find_one({'id':id},{'_id':0,'id':1}):fail(422,'LICENSE_DEFINITION_REQUIRED','Select an existing license definition.')
-    sensitive_price=['price_minor','currency','price_includes_tax','tax_category_id']
+    sensitive_price=['price_minor','currency','price_includes_tax','tax_category_id','purchase_mode']
     if any(data.get(k)!=(old or {}).get(k) for k in sensitive_price):
         # An unpriced enquiry draft is allowed for catalog-only staff.
         if old or data.get('price_minor'):await action(user,'shop.pricing.edit')
@@ -106,6 +112,9 @@ async def prepare(data,user,old=None):
         if v.get('id') and v['id'] not in existing:fail(422,'VARIANT_NOT_FOUND','Variant does not belong to this product.')
         v['id']=v.get('id') or uid();v['sku']=sku(v['sku']);sku_keys.append(v['sku'])
         oldv=existing.get(v['id'],{})
+        if 'shop.cost.view' not in permissions(user):
+            if v.get('cost_price_minor') is not None:await action(user,'shop.cost.view')
+            v['cost_price_minor']=oldv.get('cost_price_minor')
         if v['price_minor']!=oldv.get('price_minor') or v.get('cost_price_minor')!=oldv.get('cost_price_minor'):
             await action(user,'shop.pricing.edit')
             if v.get('cost_price_minor')!=oldv.get('cost_price_minor'):await action(user,'shop.cost.view')
@@ -226,3 +235,59 @@ async def export_products(user=Depends(current_user)):
         w.writerow(["'"+str(v) if str(v).startswith(('=','+','-','@')) else v for v in vals])
     await audit(user,'shop.products_exported','products',after={'count':len(rows)})
     return Response('\ufeff'+out.getvalue(),media_type='text/csv',headers={'Content-Disposition':'attachment; filename=rteq-products.csv'})
+
+class Bulk(Input):
+    items:list[dict]=Field(min_length=1,max_length=100)
+    action:Literal['publish','unpublish','archive']
+    reason:str=Field(min_length=5,max_length=1000)
+
+@router.post('/products/bulk',response_model=Result)
+async def bulk(body:Bulk,user=Depends(current_user)):
+    from fastapi import HTTPException
+    await action(user,'shop.products.edit' if body.action=='archive' else 'shop.products.publish')
+    result=[]
+    for item in body.items:
+        if set(item)!={'id','revision'} or not isinstance(item['id'],str) or not isinstance(item['revision'],int):fail(422,'INVALID_ITEM','Each bulk item needs an ID and revision.')
+    for item in body.items:
+        try:await product_action(item['id'],ProductAction(action=body.action,reason=body.reason,revision=item['revision']),user);result.append({'id':item['id'],'ok':True})
+        except HTTPException as e:result.append({'id':item['id'],'ok':False,'error':e.detail})
+    return {'results':result}
+
+@router.post('/import/products/preview',response_model=Result)
+async def import_preview(file:UploadFile=File(...),user=Depends(current_user)):
+    await action(user,'shop.products.create');raw=await file.read(2*1024*1024+1)
+    if len(raw)>2*1024*1024:fail(422,'IMPORT_TOO_LARGE','CSV imports are limited to 2 MB.')
+    try:records=list(csv.DictReader(io.StringIO(raw.decode('utf-8-sig'))))
+    except (UnicodeError,csv.Error):fail(422,'INVALID_CSV','Upload a UTF-8 CSV file.')
+    if not records or len(records)>100:fail(422,'IMPORT_ROW_LIMIT','Import 1–100 products per batch.')
+    candidates=[];errors=[];seen=set()
+    from fastapi import HTTPException
+    for index,r in enumerate(records,2):
+        try:
+            if r.get('id'):raise ValueError('Imports create new drafts only; remove existing IDs and use new SKUs/slugs.')
+            p=Product(title={'en':r.get('name_en',''),'el':r.get('name_el','')},slug=r.get('slug',''),sku=r.get('sku',''),product_type=r.get('product_type') or 'physical',brand_id=r.get('brand_id') or None,category_ids=[v.strip() for v in (r.get('category_ids') or '').split('|') if v.strip()],price_minor=int(r.get('price_minor') or 0))
+            data=await prepare(p.model_dump(exclude={'revision'}),user)
+            if data['sku'] in seen:raise ValueError('Duplicate SKU within the import.')
+            if await db.products.find_one({'$or':[{'sku':data['sku']},{'slug':data['slug']}]},{'_id':0,'id':1}):raise ValueError('SKU or slug already exists.')
+            seen.add(data['sku']);candidates.append(p.model_dump())
+        except (ValueError,HTTPException) as e:errors.append({'row':index,'message':str(e.detail.get('message')) if isinstance(e,HTTPException) else str(e)[:300]})
+    batch=document(created_by=user['id'],rows=candidates,errors=errors,status='preview')
+    await db.shop_imports.insert_one(batch.copy())
+    return {'id':batch['id'],'valid_count':len(candidates),'errors':errors,'preview':[{'sku':r['sku'],'title':r['title']} for r in candidates]}
+
+@router.post('/import/products/{id}/commit',response_model=Result)
+async def import_commit(id:str,user=Depends(current_user)):
+    await action(user,'shop.products.create');batch=await db.shop_imports.find_one({'id':id,'created_by':user['id']},{'_id':0})
+    if not batch:fail(404,'NOT_FOUND','Import preview not found.')
+    if batch['errors']:fail(422,'IMPORT_HAS_ERRORS','Correct every validation error before importing.')
+    if batch['status']!='preview':fail(409,'IMPORT_ALREADY_HANDLED','This import batch was already submitted.')
+    lock=await db.shop_imports.update_one({'id':id,'status':'preview'},{'$set':{'status':'processing'}})
+    if not lock.modified_count:fail(409,'IMPORT_ALREADY_HANDLED','This batch is already processing.')
+    results=[]
+    from fastapi import HTTPException
+    from pymongo.errors import DuplicateKeyError
+    for r in batch['rows']:
+        try:p=await create_product(Product(**r),user);results.append({'sku':r['sku'],'id':p['id'],'ok':True})
+        except (HTTPException,DuplicateKeyError):results.append({'sku':r['sku'],'ok':False,'error':'Record changed or conflicted after preview; this row was not imported.'})
+    await db.shop_imports.update_one({'id':id},{'$set':{'status':'completed','results':results,'completed_at':now()}})
+    return {'results':results}

@@ -20,7 +20,8 @@ async def read_context(user,cid=None,tool_id=None):
     c=await customer_record(user,cid,'customer.read')
     if c['status'] in ('blocked','suspended','inactive'):fail(403,'CUSTOMER_INACTIVE','Account-specific AI is unavailable for this customer status.')
     report=await readiness(user,cid)
-    tools=await db.customer_tools.find({'customer_id':cid},{'_id':0}).limit(100).to_list(100)
+    from customer360_policy import allowed
+    tools=await db.customer_tools.find({'customer_id':cid},{'_id':0}).limit(100).to_list(100) if await allowed(user,cid,'tools.read') else []
     chosen=next((r for r in tools if r['id']==tool_id),None) if tool_id else None
     if tool_id and not chosen:fail(404,'NOT_FOUND','Tool not found in this customer account.')
     tool_choices=[{'id':r['id'],'name':r.get('name') or ((r.get('brand') or '')+' '+(r.get('model') or '')).strip() or 'Registered tool',
@@ -45,7 +46,7 @@ async def read_context(user,cid=None,tool_id=None):
     else:
         registered=[{**safe_fields(r,['brand','model','support_status']),'serial_suffix':str(r['serial_number'])[-4:] if redact(r['serial_number'])==str(r['serial_number']) else '[redacted]'} for r in tools if verified(r,['brand','model','serial_number'])]
         if registered:result['sources'].append(source('tools:registered','Verified registered tools',{'tools':registered[:5],'choose_a_tool_for_model_specific_checks':True}))
-    licenses=await db.entitlements.find({'customer_id':cid},{'_id':0}).sort('ends_at',-1).limit(100).to_list(100)
+    licenses=await db.entitlements.find({'customer_id':cid,'type':{'$in':['support','Support']},'migrated_to':{'$exists':False}},{'_id':0}).sort('ends_at',-1).limit(100).to_list(100) if await allowed(user,cid,'licenses.read') else []
     eligible=False;license_data=[]
     for lic in licenses:
         if lic.get('tool_id') and (not chosen or lic['tool_id']!=chosen['id']):continue
@@ -60,7 +61,7 @@ async def read_context(user,cid=None,tool_id=None):
         if lic['type']=='support' and effective=='active':eligible=True
     if license_data:result['sources'].append(source('licenses:current','Verified RTEQ entitlements',{'licenses':license_data[:5],'active_support_found':eligible}))
     checks.append({'key':'support_license','state':'active' if eligible else 'expired' if license_data and all(x['effective_status']=='expired' for x in license_data) else 'not_active' if license_data else 'needs_verification','missing':[] if eligible else ['verified_active_support_entitlement']})
-    vehicles=await db.vehicles.find({'customer_id':cid},{'_id':0}).limit(100).to_list(100)
+    vehicles=await db.vehicles.find({'customer_id':cid},{'_id':0}).limit(100).to_list(100) if await allowed(user,cid,'tools.read') else []
     verified_vehicles=[safe_fields(v,['make','model','year','engine','fuel_type']) for v in vehicles if verified(v,['make','model','year','engine','fuel_type'])]
     if verified_vehicles:result['sources'].append(source('vehicles:current','Verified vehicle records',verified_vehicles[:5]))
     support_flag=current_verification(c,'support_enabled') and c.get('support_enabled') is True

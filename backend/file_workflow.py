@@ -7,6 +7,12 @@ from finance_files import order_detail
 
 router=APIRouter()
 
+@router.get('/file-orders/{id}/history',response_model=list[Result])
+async def file_history(id:str,user=Depends(current_user)):
+    order=await order_detail(id,user)
+    ids=[id]+[a['id'] for a in order.get('assets',[])]
+    return await db.audit_events.find({'entity_id':{'$in':ids},'action':{'$regex':'^(file_order\\.|file\\.|wallet\\.)'}},{'_id':0,'id':1,'created_at':1,'actor_user_id':1,'actor_name':1,'action':1,'entity_type':1,'entity_id':1}).sort('created_at',-1).limit(300).to_list(300)
+
 @router.post('/file-orders/{id}/claim',response_model=Result)
 async def claim(id:str,user=Depends(current_user)):
     await require(user,'file.write');order=await order_detail(id,user)

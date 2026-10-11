@@ -148,8 +148,8 @@ async def public_products():
 
 @router.get('/cms/products',response_model=list[Result])
 async def products(user=Depends(current_user)):
-    await require(user,'cms.write')
-    return await db.products.find({},{'_id':0}).to_list(200)
+    from shop_catalog import selectors
+    return await selectors(user)
 
 @router.post('/cms/products',response_model=Result)
 async def product_create(body:Product,user=Depends(current_user)):

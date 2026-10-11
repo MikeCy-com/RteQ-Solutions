@@ -34,6 +34,10 @@ async def current_user(request: Request):
     if session.get('security_version',0)!=user.get('security_version',0):
         fail(401,'SESSION_REVOKED','Account security changed. Please sign in again.')
     privileged = any(r not in ('customer','dealer') for r in user['roles'])
+    if not privileged and user.get('customer_ids'):
+        disabled=await db.customer_contacts.distinct('customer_id',{'portal_user_id':user['id'],'portal_enabled':False})
+        accessible=await db.customers.find_one({'id':{'$in':[cid for cid in user['customer_ids'] if cid not in disabled]},'portal_enabled':{'$ne':False}}, {'_id':0,'id':1})
+        if not accessible:fail(403,'PORTAL_DISABLED','Portal access is disabled for this customer account.')
     idle_limit = timedelta(minutes=30 if privileged else 120)
     last_active = datetime.fromisoformat(session.get('last_active', session['created_at']))
     if datetime.now(timezone.utc) - last_active > idle_limit:
@@ -80,6 +84,8 @@ def password_policy(password):
         fail(422, 'PASSWORD_POLICY', 'Use a unique password of at least 12 characters.')
 
 async def challenge_for(user, enroll=False):
+    if not user.get('mfa_secret'):
+        fail(401,'MFA_UNAVAILABLE','Authenticator configuration is unavailable. Contact an authorized administrator.')
     key = secrets.token_urlsafe(32)
     await db.auth_challenges.insert_one(document(token_hash=digest(key), user_id=user['id'], attempts=0, used=False,
         expires_at=(datetime.now(timezone.utc)+timedelta(minutes=5)).isoformat(),security_version=user.get('security_version',0)))
@@ -162,7 +168,7 @@ async def verify_mfa(body: MFA, request: Request, response: Response):
     user = await db.users.find_one({'id': challenge['user_id'], 'status': {'$in': ['active','pending_mfa']}}, {'_id': 0})
     if user and challenge.get('security_version',0)!=user.get('security_version',0):
         fail(401,'SESSION_REVOKED','Account security changed. Start a new sign-in.')
-    if not user or not pyotp.TOTP(crypto.decrypt(user['mfa_secret'].encode()).decode()).verify(body.code, valid_window=1):
+    if not user or not user.get('mfa_secret') or not pyotp.TOTP(crypto.decrypt(user['mfa_secret'].encode()).decode()).verify(body.code, valid_window=1):
         await audit(user, 'auth.mfa_failed')
         fail(401, 'INVALID_CODE', 'Verification code is incorrect.')
     consumed = await db.auth_challenges.update_one({'id': challenge['id'], 'used': False}, {'$set': {'used': True}})

@@ -1,0 +1,39 @@
+{
+  "summary": "Executed Customer360 regression across preview API and real browser. UI login+MFA worked in actual browser session (no /login loop). Added reusable backend pytest suite for Customer360 core records, permissions, finance idempotency and cron auth; suite passed 8/8.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration13_customer360_regression.py",
+    "/app/test_reports/pytest/pytest_results_iteration13.xml"
+  ],
+  "action_items": [
+    "Run remaining acceptance areas not fully covered in this iteration: document upload/download quarantine paths, dealer scoping matrix, full contacts portal-link restriction permutations, and complete license lifecycle UI (renew/suspend/reactivate/cancel/history) with cross-tool eligibility checks.",
+    "Add dedicated browser regression for create/edit flows per domain (tools/licenses/contacts/vehicles/notes/finance forms) with persisted assertions after page refresh.",
+    "Add explicit API coverage for legacy delegation routes (/customers/{id}/records/* compat paths, AI legacy write 410 behavior) and portal read-only restrictions by object IDs."
+  ],
+  "critical_code_review_comments": [
+    "Customer360 nav/domain rendering is aligned in UI for tested superadmin path: exactly 15 sections, no duplicate Devices entry.",
+    "Backend RBAC checks validated for tested paths: technician denied finance read; customer denied admin finance mutations; technical ticket entitlement gate and sales exemption behavior are enforced.",
+    "Financial posting remains correctly gated in tested paths (draft/payment request states and pending verification), with idempotency conflict protection working."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration13_customer360_regression.py",
+    "/app/test_reports/iteration_13.json"
+  ],
+  "success_rate": {
+    "backend": "100% (8/8 pytest tests passed)",
+    "frontend": "85% (critical login + Customer360 nav/forms/responsive smoke passed; not all acceptance domains executed)"
+  },
+  "seed_data_creation": "Created exact-ID ephemeral QA fixtures during pytest (2 customers, finance/technician/customer users, 1 file service). Cleanup executed in fixture teardown; no persistent production records modified.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Browser MFA login is working with disposable non-owner superadmin. Reuse /app/backend/tests/test_iteration13_customer360_regression.py for quick regression. Extend from this suite for remaining acceptance criteria (docs/quarantine/dealer/portal-object-scoping/full UI CRUD matrix).",
+  "rca of the issue": "Primary previously suspected auth navigation issue (request-level login succeeded but browser stayed /login) was not reproducible in true UI flow. Root cause is likely test-harness/session-context mismatch from page.request path rather than runtime auth binding bug; full browser login+MFA produced authenticated /workspace navigation consistently in this iteration."
+}

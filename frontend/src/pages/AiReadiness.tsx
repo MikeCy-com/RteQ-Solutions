@@ -1,5 +1,5 @@
 import React,{useState} from 'react';
-import {useSearchParams} from 'react-router-dom';
+import {useSearchParams,useNavigate} from 'react-router-dom';
 import {ShieldCheck,Plus,Pencil,Check,AlertCircle,Globe2,ChevronDown,Database} from 'lucide-react';
 import {toast} from 'sonner';
 import {api} from '../api';
@@ -11,7 +11,7 @@ import {InlineError} from '../components/InlineError';
 import {CustomerForm,countryName} from '../components/CustomerOnboarding';
 import '../ai.css';
 
-const kinds=['customer','tools','licenses','devices','vehicles','communications'];
+const kinds=['customer','tools','licenses','vehicles','communications'];
 const defaults:any={customer:{customer_type:'business',business_name:'',legal_name:'',vat_number:'',tax_office:'',country_code:'CY',city:'',address:'',postal_code:'',website:'',industry:'',primary_first_name:'',primary_last_name:'',email:'',phone:'',mobile:'',status:'active',support_enabled:null,preferred_language:'en',communication_channel:'portal',secondary_contact:{}},
  tools:{brand:'',model:'',serial_number:'',purchase_date:'',warranty_date:'',support_status:'unknown',technician_group:''},
  licenses:{name:'',type:'support',tier:'',starts_at:'',ends_at:'',status:'active',issuer:'rteq',tool_id:null},
@@ -19,12 +19,13 @@ const defaults:any={customer:{customer_type:'business',business_name:'',legal_na
  vehicles:{make:'',model:'',year:null,engine:'',fuel_type:'unknown',vin:'',license_plate:''}};
 
 export default function AiReadiness(){
+ const navigate=useNavigate();
  const{user,t,error}=useApp();const[params]=useSearchParams();const[customers,setCustomers]=useState<any[]>([]),[cid,setCid]=useState(params.get('customer')||user.customer_ids?.[0]||''),[report,setReport]=useState<any>(null),[tab,setTab]=useState('customer'),[schemas,setSchemas]=useState<any>(null),[editing,setEditing]=useState<any>(null),[verify,setVerify]=useState<any>(null),[selected,setSelected]=useState<Record<string,string[]>>({}),[reference,setReference]=useState(''),[days,setDays]=useState(90),[busy,setBusy]=useState(false),[failure,setFailure]=useState<any>(null),[vies,setVies]=useState<any>(null),[countries,setCountries]=useState<string[]>([]),[toolOptions,setToolOptions]=useState<any[]>([]);
  const load=()=>cid&&api(`/ai/customers/${cid}/readiness`).then(setReport).catch(setFailure);
  useResourceEffect(()=>{api('/ai/customers').then(setCustomers).catch(setFailure);api('/ai/schemas').then(setSchemas).catch(setFailure);api('/auth/profile/options').then(x=>setCountries(x.countries)).catch(setFailure);},[]);
  useResourceEffect(()=>{setToolOptions([]);if(cid)api(`/ai/customers/${cid}/assets/tools`).then(setToolOptions).catch(setFailure);},[cid,editing?.id]);
  useResourceEffect(()=>{setReport(null);setSelected({});if(cid)load();},[cid]);
- const edit=async(kind:string,id?:string)=>{setFailure(null);try{if(kind==='customer'||kind==='communications'){const r=await api(`/ai/customers/${cid}/structured`);const value={...defaults.customer,...Object.fromEntries(Object.entries(r.customer).filter(([,v])=>v!==null&&v!==undefined)),secondary_contact:r.secondary_contact,revision:r.revision};setEditing({kind:'customer',id:cid,values:value});}else{const rows=id?await api(`/ai/customers/${cid}/assets/${kind}`):[];const r=rows.find((x:any)=>x.id===id);const v={...defaults[kind],...r};setEditing({kind,id,values:Object.fromEntries(Object.keys(defaults[kind]).map(k=>[k,v[k]]))});}}catch(e){setFailure(e);}};
+ const edit=async(kind:string,id?:string)=>{navigate(`/workspace/customers/${cid}?section=${kind==='customer'?'business':kind==='devices'?'tools':kind}`);};
  const rows=report?.groups[tab]?.records||[];
  return <><PageHeading title={t('ai_readiness')} subtitle={t('ai_readiness_note')}/><AiNav/><InlineError error={!editing&&!verify?failure:null} id="ai-readiness-error"/><div className="ai-readiness-customer"><Field label={t('customer')}><select data-testid="readiness-customer" value={cid} onChange={e=>setCid(e.target.value)}><option value="" label="—"/>{customers.map(c=><option value={c.id} key={c.id} label={c.business_name||c.name}/>)}</select></Field></div>
  {!cid?<AiEmpty title={t('customer')} detail={t('ai_customer_context')}/>:report&&<><div className="ai-readiness-overview"><div><span className="eyebrow">{report.customer_name}</span><h2>{t('ai_completeness')}</h2><strong data-testid="profile-completeness-score">{report.profile_completeness}<small>%</small></strong></div><div><span className="eyebrow">{report.policy_version}</span><h2>{t('ai_verified_data')}</h2><strong data-testid="ai-readiness-score">{report.overall_readiness}<small>%</small></strong></div><div className="ai-readiness-permissions"><ShieldCheck size={24}/><span data-testid="ai-relationship-type">{report.relationship.type==='partner'?t('partner_customer'):t('direct')}</span><span data-testid="ai-marketing-permission">RTEQ Marketing: {t(report.relationship.rteq_marketing_allowed?'allowed':'blocked')}</span><small>{t('ai_readiness_note')}</small></div></div>

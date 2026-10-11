@@ -1,0 +1,54 @@
+{
+  "summary": "Executed targeted iteration15 backend+browser validation for remote permission hardening, dealer grant matrix, technician assignment scope, file-order browser flow with seeded temporary service, migration mapping dialog, notification read-state isolation, and sticky header responsive check.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {
+        "flow": "Migration review mapping dialog",
+        "issue": "After successful-looking submit (Save toast), map button for the same device remained visible in the list during immediate post-submit check; possible stale refresh or mapping persistence issue.",
+        "affected_selectors": [
+          "[data-testid=\"c360-map-device-qa-it15-ui-device-a043e416\"]",
+          "[data-testid=\"c360-mapping-tool_id\"]",
+          "[data-testid=\"form-submit\"]"
+        ]
+      }
+    ],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration15_customer360_targeted.py",
+    "/app/test_reports/pytest/pytest_results_iteration15.xml",
+    "/app/backend/tests/iteration15_ui_seed.py",
+    "/app/backend/tests/iteration15_ui_cleanup.py"
+  ],
+  "action_items": [
+    "Investigate migration mapping UI/API post-submit state transition for pending device rows (button remained visible after save).",
+    "Re-run browser mapping dialog once main agent confirms expected mapped state behavior and refresh timing.",
+    "Keep current remote boundary behavior unchanged: support-only/dealer cannot read remote endpoints or grant consent; provider start remains 503 by design."
+  ],
+  "critical_code_review_comments": [
+    "remote_workflow boundary update is effective in targeted tests: support-only restricted contact/dealer cannot access remote list/detail or consent/revoke paths, while authorized own-customer consent still works.",
+    "Dealer contract+grant gating is enforced object-level: customer A allowed with active grants; revoke/contract-expire denies immediately; B remains inaccessible across CRM/360, support, file and legacy alias probes.",
+    "Technician scope enforcement works on targeted paths: only assigned tickets/files are visible, and finance section access is blocked.",
+    "Customer360 sticky identity header responsive quick check passed at 320px and desktop with no overlap found in this run."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration15_customer360_targeted.py",
+    "/app/backend/tests/iteration15_ui_seed.py",
+    "/app/backend/tests/iteration15_ui_cleanup.py",
+    "/app/test_reports/iteration_15.json"
+  ],
+  "success_rate": {
+    "backend": "100% (6/6 targeted tests passed)",
+    "frontend": "Targeted flows largely passed; 1 migration mapping follow-up required"
+  },
+  "seed_data_creation": "Created temporary exact-ID UI fixtures (active file service, migration review device/tool, two portal users, one notification) via iteration15_ui_seed.py; cleaned exact service/order/user/device/tool/notice IDs via iteration15_ui_cleanup.py.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Backend targeted suite is reusable and passing: /app/backend/tests/test_iteration15_customer360_targeted.py (run with -n 0). Browser validated full file-order creation from Customer360 using temporary seeded service (required text/select/checkbox, token cost 123, history event, canonical workspace link) and financial submission gate remains blocked message. Notification read-state isolation across two separate user sessions verified (user1 read does not mark user2).",
+  "rca of the issue": "Potential migration dialog defect or delayed refresh: after submit on mapped device dialog, immediate list still showed map action button. This can be caused by (a) update not persisting due server-side validation/conflict not surfaced clearly, or (b) stale list state refresh race in SettingsPanel. Reproduction: Customer360 -> Settings -> Legacy migration review -> Map to purchased tool -> select tool/reason -> Save -> observe same map button still present."
+}

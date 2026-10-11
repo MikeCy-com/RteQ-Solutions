@@ -11,11 +11,12 @@ router=APIRouter()
 class RemoteRequest(Input):
     ticket_id:str
     device_id:str
+    tool_id:str|None=None
     mode:Literal['attended','unattended']='attended'
     purpose:str=Field(min_length=5,max_length=1000)
 
 async def get_remote(user,id):
-    rows=await scoped_rows(user,'remote_authorizations','support.read',{'id':id},1)
+    rows=await scoped_rows(user,'remote_authorizations','remote.read',{'id':id},1)
     if not rows:fail(404,'NOT_FOUND','Remote request not found.')
     r=rows[0]
     if staff(user) and 'technician' in user['roles'] and not set(user['roles'])&{'admin','super_admin'} and r.get('technician_id')!=user['id']:
@@ -24,24 +25,30 @@ async def get_remote(user,id):
 
 @router.get('/remote/requests',response_model=list[Result])
 async def remote_requests(user=Depends(current_user)):
-    rows=await scoped_rows(user,'remote_authorizations','support.read')
+    rows=await scoped_rows(user,'remote_authorizations','remote.read')
     if 'technician' in user['roles'] and not set(user['roles'])&{'admin','super_admin'}:rows=[r for r in rows if r.get('technician_id')==user['id']]
     return rows
 
 @router.post('/remote/requests',response_model=Result)
 async def create_remote(body:RemoteRequest,user=Depends(current_user)):
     ticket=await get_ticket(user,body.ticket_id)
+    await customer_record(user,ticket['customer_id'],'support.write')
     if staff(user):await require(user,'remote.manage')
+    else:await customer_record(user,ticket['customer_id'],'remote.write')
     if ticket['status'] in ('resolved','closed'):fail(409,'TICKET_CLOSED','Reopen or create an eligible support request first.')
-    if not await entitlement(ticket['customer_id']):fail(409,'ENTITLEMENT_REQUIRED','An active support entitlement is required.')
-    device=await db.devices.find_one({'id':body.device_id,'customer_id':ticket['customer_id']},{'_id':0})
-    if not device:fail(404,'NOT_FOUND','Device not found.')
+    tool=await db.customer_tools.find_one({'customer_id':ticket['customer_id'],'remote_endpoints.id':body.device_id,'status':{'$nin':['retired','transferred']}},{'_id':0})
+    if not tool or (body.tool_id and body.tool_id!=tool['id']):fail(404,'NOT_FOUND','Tool remote endpoint not found.')
+    if ticket.get('tool_id') and ticket['tool_id']!=tool['id']:fail(409,'TOOL_MISMATCH','Select an endpoint belonging to the ticket tool.')
+    if not await entitlement(ticket['customer_id'],tool['id'],remote=True):fail(409,'ENTITLEMENT_REQUIRED','Remote-eligible support coverage for this tool is required.')
+    device=next(e for e in tool['remote_endpoints'] if e['id']==body.device_id)
+    if not device.get('enabled',True):fail(409,'ENDPOINT_DISABLED','This remote endpoint is disabled.')
     if body.mode=='unattended':
         enrollment=await db.device_enrollments.find_one({'device_id':body.device_id,'customer_id':ticket['customer_id'],'status':'verified','revoked':False,'provider_compatible':True},{'_id':0})
         if not enrollment:fail(409,'ENROLLMENT_REQUIRED','Unattended access requires verified compatible enrollment. Use attended support.')
     row=document(customer_id=ticket['customer_id'],ticket_id=ticket['id'],ticket_no=ticket['ticket_no'],device_id=device['id'],device_name=device['name'],
         mode=body.mode,purpose=body.purpose,state='awaiting_consent',technician_id=ticket.get('assigned_user_id'),created_by=user['id'],provider='teamviewer',provider_session_id=None,
         consent_version=None,consented_by=None,consented_at=None,revoked_at=None)
+    row.update(tool_id=tool['id'],tool_name=tool['name'],teamviewer_id=device['teamviewer_id'],platform=device['platform'])
     await db.remote_authorizations.insert_one(row.copy());await audit(user,'remote.requested','remote_request',row['id']);return row
 
 class Consent(Input):
@@ -52,8 +59,9 @@ class Consent(Input):
 async def remote_consent(id:str,body:Consent,user=Depends(current_user)):
     r=await get_remote(user,id)
     if r['customer_id'] not in user.get('customer_ids',[]):fail(403,'CUSTOMER_CONSENT_REQUIRED','Only a member of the customer account can grant remote consent.')
+    await customer_record(user,r['customer_id'],'remote.write')
     if not body.consent:fail(422,'CONSENT_REQUIRED','Confirm the request scope explicitly or cancel the request.')
-    if not await entitlement(r['customer_id']):fail(409,'ENTITLEMENT_REQUIRED','An active support entitlement is required.')
+    if not await entitlement(r['customer_id'],r.get('tool_id'),remote=True):fail(409,'ENTITLEMENT_REQUIRED','Remote-eligible support coverage is required.')
     result=await db.remote_authorizations.update_one({'id':id,'state':'awaiting_consent'},{'$set':{'state':'ready','consent_version':body.version,'consented_by':user['id'],'consented_at':now()}})
     if not result.modified_count:fail(409,'INVALID_STATE','This request no longer awaits consent.')
     await db.remote_session_events.insert_one(document(remote_request_id=id,customer_id=r['customer_id'],kind='consent.granted',actor_id=user['id'],version=body.version,device_id=r['device_id'],purpose=r['purpose']))
@@ -71,7 +79,7 @@ async def remote_authorize(id:str,user=Depends(current_user)):
     await require(user,'remote.start');r=await get_remote(user,id)
     if r.get('technician_id')!=user['id']:fail(403,'TECHNICIAN_REQUIRED','Only the assigned technician may authorize this request.')
     if not user['_session'].get('mfa_verified'):fail(403,'MFA_REQUIRED','Staff MFA is required.')
-    if not await entitlement(r['customer_id']):fail(409,'ENTITLEMENT_REQUIRED','Entitlement expired. New authorizations are blocked.')
+    if not await entitlement(r['customer_id'],r.get('tool_id'),remote=True):fail(409,'ENTITLEMENT_REQUIRED','Entitlement expired. New authorizations are blocked.')
     if r['state']!='assigned' or not r.get('consented_at') or r.get('revoked_at'):fail(409,'CONSENT_REQUIRED','Current customer consent is required.')
     expires=(datetime.now(timezone.utc)+timedelta(minutes=5)).isoformat()
     result=await db.remote_authorizations.update_one({'id':id,'state':'assigned','revoked_at':None},{'$set':{'state':'authorized','authorized_by':user['id'],'expires_at':expires,'authorized_at':now()}})
@@ -83,7 +91,7 @@ async def remote_authorize(id:str,user=Depends(current_user)):
 async def remote_start(id:str,user=Depends(current_user)):
     await require(user,'remote.start');r=await get_remote(user,id)
     if r.get('technician_id')!=user['id']:fail(403,'TECHNICIAN_REQUIRED','Only the assigned technician can start this session.')
-    if not await entitlement(r['customer_id']):fail(409,'ENTITLEMENT_REQUIRED','New sessions require current entitlement.')
+    if not await entitlement(r['customer_id'],r.get('tool_id'),remote=True):fail(409,'ENTITLEMENT_REQUIRED','New sessions require current entitlement.')
     if r['state']!='authorized' or r.get('expires_at','')<=now() or r.get('revoked_at'):fail(409,'AUTHORIZATION_EXPIRED','A current authorization is required.')
     # The user explicitly requires the actual provider to remain blocked until verified.
     fail(503,'REMOTE_NOT_CONFIGURED','Authorization recorded. TeamViewer account and device verification are required before a real connection can start.')
@@ -93,6 +101,7 @@ async def remote_revoke(id:str,user=Depends(current_user)):
     r=await get_remote(user,id)
     if staff(user):await require(user,'remote.manage')
     elif r['customer_id'] not in user.get('customer_ids',[]):fail(403,'FORBIDDEN','Only the customer can revoke this consent.')
+    else:await customer_record(user,r['customer_id'],'remote.write')
     await db.remote_authorizations.update_one({'id':id},{'$set':{'state':'revoked','revoked_at':now(),'revoked_by':user['id']}})
     await db.remote_session_events.insert_one(document(remote_request_id=id,customer_id=r['customer_id'],kind='consent.revoked',actor_id=user['id']))
     await audit(user,'remote.revoked','remote_request',id);return {'ok':True,'state':'revoked'}

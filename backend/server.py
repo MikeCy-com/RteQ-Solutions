@@ -8,6 +8,10 @@ from pymongo.errors import DuplicateKeyError
 from core import db,client,ORIGIN,ALLOWED_ORIGINS,Result
 from initialize import initialize
 import auth,cms,crm,support,finance_files,storage,admin,editorial,seo,payments,remote_workflow,file_workflow,vies,profile,ai_data,ai_settings,ai_knowledge,ai_gateway
+import customer360,customer360_records,customer360_finance,customer360_documents
+import customer360_notifications
+import customer360_review
+import shop_catalog,shop_taxonomy,shop_presentation,shop_pricing,shop_management
 
 @asynccontextmanager
 async def lifespan(app):
@@ -50,6 +54,10 @@ async def unexpected_error(request,exc):
 
 api=APIRouter(prefix='/api/v1')
 for module in (auth,cms,crm,support,finance_files,storage,admin,editorial,seo,payments,remote_workflow,file_workflow,vies,profile,ai_data,ai_settings,ai_knowledge,ai_gateway):api.include_router(module.router)
+for module in (customer360,customer360_records,customer360_finance,customer360_documents):api.include_router(module.router)
+api.include_router(customer360_notifications.router)
+api.include_router(customer360_review.router)
+for module in (shop_catalog,shop_taxonomy,shop_presentation,shop_pricing,shop_management):api.include_router(module.router)
 app.include_router(api)
 app.include_router(payments.webhook_router)
 

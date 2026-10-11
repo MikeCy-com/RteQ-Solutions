@@ -1,0 +1,34 @@
+import React,{useState} from 'react';
+import {Plus,Upload,Download,Save} from 'lucide-react';
+import {toast} from 'sonner';
+import {useApp} from '../../context';
+import {api,uploadFile,download} from '../../api';
+import {useResourceEffect} from '../../hooks';
+import {Button,Modal,FormActions,Badge,DateText} from '../Elements';
+import {InlineError} from '../InlineError';
+import {Fields,Spec} from './RecordForm';
+import {cLabel} from '../../customer360-labels';
+import {MigrationReview} from './ReviewAndAlerts';
+
+const settingsSpecs:Spec[]=[{key:'status',type:'select',options:['active','inactive','suspended','blocked']},...['portal_enabled','mobile_enabled','support_enabled','file_services_enabled','wallet_enabled','notification_in_app','notification_email'].map(key=>({key,type:'checkbox'})),{key:'account_manager_id',type:'staff'},{key:'default_technician_group'},{key:'relationship_source',type:'select',options:['direct','dealer']},{key:'owner_org_id',type:'organization',required:true},{key:'reason',type:'textarea',required:true}];
+export const SettingsPanel=({cid,customer,options,refresh,version}:{cid:string;customer:any;options:any;refresh:()=>void;version:number})=>{
+ const{language}=useApp();const L=(k:string)=>cLabel(k,language);const[f,setF]=useState<any>({});const[busy,setBusy]=useState(false),[error,setError]=useState<any>(null),[review,setReview]=useState<any[]>([]);
+ useResourceEffect(()=>{setF({...Object.fromEntries(settingsSpecs.map(s=>[s.key,customer[s.key]??(s.type==='checkbox'?true:s.key==='owner_org_id'?'rteq':s.key==='relationship_source'?(customer.owner_org_id==='rteq'?'direct':'dealer'):s.key==='account_manager_id'?null:'')])),reason:''});},[cid,customer.record_version]);
+ useResourceEffect(()=>{api(`/customers/${cid}/360/linked/migration`).then(setReview).catch(setError);},[cid,version]);
+ return <section><h2>{L('settings')}</h2><form className="c360-settings-form" onSubmit={async e=>{e.preventDefault();setBusy(true);setError(null);try{await api(`/customers/${cid}/360/settings`,'PUT',{...f,record_version:customer.record_version});toast.success(L('save'));refresh();}catch(e){setError(e);}finally{setBusy(false);}}}>
+ <InlineError id="c360-settings-error" error={error}/><Fields prefix="c360-settings" specs={settingsSpecs} f={f} setF={setF} options={{...options,staff:options.staff?.filter((p:any)=>p.roles.some((r:string)=>['admin','super_admin'].includes(r)))}}/>
+ <Button disabled={busy} data-testid="c360-save-settings"><Save size={15}/>{L('save')}</Button></form>
+ <MigrationReview cid={cid} rows={review} tools={options.tools||[]} refresh={refresh}/></section>;
+};
+export const ConsentPanel=({cid,version,options,refresh,canWrite}:{cid:string;version:number;options:any;refresh:()=>void;canWrite:boolean})=>{
+ const{language,error}=useApp();const L=(k:string)=>cLabel(k,language);const[rows,setRows]=useState<any[]>([]),[open,setOpen]=useState(false),[busy,setBusy]=useState(false),[failure,setFailure]=useState<any>(null),[f,setF]=useState({sender_org_id:'rteq',channel:'email',purpose:'marketing',allowed:false,source:'',evidence_reference:''});
+ useResourceEffect(()=>{api(`/customers/${cid}/360/linked/consent`).then(setRows).catch(error);},[cid,version]);
+ return <section><div className="c360-section-top"><h2>{L('consent')}</h2>{canWrite&&<Button data-testid="c360-add-consent" variant="secondary small" onClick={()=>setOpen(true)}><Plus size={15}/>{L('add')}</Button>}</div>{rows.length?<div className="c360-record-list">{rows.map(r=><article className="c360-record" data-testid={`c360-consent-${r.id}`} key={r.id}><strong>{r.sender_org_id} · {r.channel} · {r.purpose}</strong><Badge value={r.allowed?'active':'cancelled'}/><p>{r.source}</p><small><DateText value={r.created_at}/></small></article>)}</div>:<div className="c360-empty" data-testid="c360-consent-empty">{L('no_records')}</div>}{open&&<Modal open onClose={()=>setOpen(false)} title={L('consent')}><form onSubmit={async e=>{e.preventDefault();setBusy(true);try{await api(`/customers/${cid}/360/consent`,'POST',f);setOpen(false);refresh();toast.success(L('save'));}catch(e){setFailure(e);}finally{setBusy(false);}}}><InlineError id="c360-consent-error" error={failure}/><Fields prefix="c360-consent" specs={[{key:'sender_org_id',type:'organization',required:true},{key:'channel',type:'select',options:['email','sms','phone','portal']},{key:'allowed',type:'checkbox'},{key:'source',required:true},{key:'evidence_reference',required:true}]} f={f} setF={setF} options={options}/><FormActions busy={busy} onClose={()=>setOpen(false)}/></form></Modal>}</section>;
+};
+export const DocumentsPanel=({cid,version,refresh,canWrite}:{cid:string;version:number;refresh:()=>void;canWrite:boolean})=>{
+ const{language,error}=useApp();const L=(k:string)=>cLabel(k,language);const[rows,setRows]=useState<any[]>([]),[busy,setBusy]=useState(false),[metadata,setMetadata]=useState({category:'other',visibility:'staff'});
+ useResourceEffect(()=>{api(`/customers/${cid}/360/documents`).then(setRows).catch(error);},[cid,version]);
+ return <section><div className="c360-section-top"><h2>{L('documents')}</h2>{canWrite&&<label className="btn secondary small c360-upload"><Upload size={15}/>{busy?'…':L('upload')}<input data-testid="c360-document-upload" type="file" accept=".pdf,.png,.jpg,.jpeg,.txt,.csv" disabled={busy} onChange={async e=>{const input=e.currentTarget;const file=input.files?.[0];if(!file)return;setBusy(true);try{await uploadFile(`/customers/${cid}/360/documents`,file,undefined,metadata);refresh();toast.success(L('save'));}catch(e){error(e);}finally{setBusy(false);input.value='';}}}/></label>}</div>
+ {canWrite&&<Fields prefix="c360-document" specs={[{key:'category',type:'select',options:['invoice','credit_note','purchase','warranty','agreement','support','payment','other']},{key:'visibility',type:'select',options:['staff','customer']}]} f={metadata} setF={setMetadata}/>}
+ <p className="c360-gate" data-testid="c360-document-gate">{L('document_gate')}</p>{rows.length?<div className="c360-record-list">{rows.map(r=><article className="c360-record" data-testid={`c360-document-${r.id}`} key={r.id}><strong>{r.original_filename}</strong><p>{L(r.category)} · {L(r.visibility)} · {(r.size/1024).toFixed(1)} KB</p><Badge value={r.status}/>{r.status==='clean'&&<Button data-testid={`c360-document-download-${r.id}`} variant="secondary small" onClick={()=>download(`/customers/${cid}/360/documents/${r.id}/download`,r.original_filename).catch(error)}><Download size={15}/>{L('download')}</Button>}</article>)}</div>:<div className="c360-empty" data-testid="c360-documents-empty">{L('no_records')}</div>}</section>;
+};

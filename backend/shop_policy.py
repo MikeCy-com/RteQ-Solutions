@@ -54,7 +54,9 @@ def product_projection(row,user=None,public=False):
     if not user or 'shop.cost.view' not in permissions(user):
         result.pop('cost_price_minor',None)
         result['variants']=[{k:v for k,v in item.items() if k!='cost_price_minor'} for item in row.get('variants',[])]
-        if result.get('publication'):result['publication']={k:v for k,v in result['publication'].items() if k!='cost_price_minor'}
+        if result.get('publication'):
+            result['publication']={k:v for k,v in result['publication'].items() if k not in ('cost_price_minor','internal_supplier_notes')}
+            result['publication']['variants']=[{k:v for k,v in item.items() if k!='cost_price_minor'} for item in result['publication'].get('variants',[])]
         result.pop('internal_supplier_notes',None)
     result.pop('sku_keys',None)
     return result

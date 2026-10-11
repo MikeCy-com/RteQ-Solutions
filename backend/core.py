@@ -87,6 +87,11 @@ for _role in ('super_admin','admin'):
     PERMISSIONS[_role].update({'ai.verify','ai.knowledge.approve','ai.knowledge.internal'})
 PERMISSIONS['super_admin'].add('ai.manage')
 PERMISSIONS['technician'].add('ai.knowledge.internal')
+CUSTOMER360_ADMIN={'tools.read','tools.write','licenses.read','licenses.write','remote.read','customer.documents.read','customer.documents.write','customer.notes.read','customer.notes.write','customer.consent.read','customer.consent.write','customer.activity.read','customer.settings.write'}
+for _role in ('super_admin','admin'):PERMISSIONS[_role].update(CUSTOMER360_ADMIN)
+PERMISSIONS['super_admin'].add('finance.write')
+PERMISSIONS['finance'].update({'finance.write','customer.documents.read','customer.activity.read'})
+PERMISSIONS['technician'].update({'tools.read','licenses.read','remote.read','customer.notes.read','customer.notes.write'})
 
 def permissions(user):
     grants = set().union(*(PERMISSIONS.get(role, set()) for role in user.get('roles', [])))
@@ -114,6 +119,12 @@ async def customer_scope(user, permission='customer.read'):
         return {'id': {'$in': list(set(tickets + files))}}
     own_permission='self.write' if permission.endswith('.write') else 'self.read'
     ids = list(user.get('customer_ids', [])) if own_permission in permissions(user) else []
+    if ids:
+        enabled_ids=await db.customers.distinct('id',{'id':{'$in':ids},'portal_enabled':{'$ne':False}})
+        ids=[cid for cid in ids if cid in enabled_ids]
+        contacts=await db.customer_contacts.find({'customer_id':{'$in':ids},'portal_user_id':user['id']},{'_id':0,'customer_id':1,'portal_enabled':1,'portal_permissions':1}).to_list(1000)
+        restricted={c['customer_id'] for c in contacts if not c.get('portal_enabled',False) or permission not in c.get('portal_permissions',[])}
+        ids=[cid for cid in ids if cid not in restricted]
     if 'dealer' in roles and 'dealer.read' in permissions(user):
         contracts = await db.dealer_contracts.distinct('id', {'dealer_org_id': user.get('organization_id'),
             'status': 'active', 'starts_at': {'$lte': now()}, 'ends_at': {'$gt': now()}})
@@ -129,6 +140,8 @@ async def customer_record(user, customer_id, permission='customer.read'):
     if not record:
         await audit(user, 'access.denied', 'customer', customer_id)
         fail(404, 'NOT_FOUND', 'Record not found.')
+    if not staff(user) and record.get('portal_enabled') is False:
+        fail(403,'PORTAL_DISABLED','Portal access is disabled for this customer account.')
     return record
 
 async def scoped_rows(user, collection, permission, extra=None, limit=200):

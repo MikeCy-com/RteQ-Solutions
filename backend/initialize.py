@@ -90,3 +90,7 @@ async def initialize():
         await db.schema_versions.insert_one({'id':'public-v2-verified-product-draft','applied_at':document()['created_at']})
     from knowledge_migration import unify_knowledge
     await unify_knowledge()
+    from customer360_migration import migrate_customer360
+    await migrate_customer360()
+    from shop_foundation import initialize_shop
+    await initialize_shop()

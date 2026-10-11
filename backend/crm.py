@@ -21,6 +21,13 @@ class Customer(Input):
     legal_name:str=Field(default='',max_length=250)
     address:str=Field(default='',max_length=1000)
     postal_code:str=Field(default='',max_length=30)
+    region:str=Field(default='',max_length=100)
+    tax_identification:str=Field(default='',max_length=120)
+    billing_address:str=Field(default='',max_length=1000)
+    shipping_address:str=Field(default='',max_length=1000)
+    website:str=Field(default='',max_length=250)
+    internal_reference:str=Field(default='',max_length=120)
+    internal_description:str=Field(default='',max_length=5000)
     customer_type:Literal['business','individual']='business'
     status:Literal['active','inactive','suspended','blocked']='active'
     reason:str=Field(default='',max_length=1000)
@@ -53,7 +60,8 @@ async def customers(search:str='',limit:int=Query(100,ge=1,le=200),user=Depends(
     if search:
         q={'$regex':re.escape(search[:100]),'$options':'i'}
         query['$and'].append({'$or':[{k:q} for k in ('business_name','name','email','vat_number','city','phone','country_code')]})
-    return await db.customers.find(query,{'_id':0}).sort('created_at',-1).limit(limit).to_list(limit)
+    from customer360_policy import customer_view
+    return [customer_view(r,user) for r in await db.customers.find(query,{'_id':0}).sort('created_at',-1).limit(limit).to_list(limit)]
 
 @router.post('/customers',response_model=Result)
 async def create_customer(body:Customer,user=Depends(current_user),idempotency_key:str|None=Header(default=None,alias='Idempotency-Key')):
@@ -106,13 +114,20 @@ async def customer_detail(customer_id:str,user=Depends(current_user)):
     for key,collection in [('vehicles','vehicles'),('tools','customer_tools'),('entitlements','entitlements'),('tickets','tickets'),('files','file_orders')]:
         query={'customer_id':customer_id}
         if key=='tickets':query['status']={'$nin':['resolved','closed']}
+        if key in ('tickets','files') and 'technician' in user['roles'] and not set(user['roles'])&{'admin','super_admin'}:query['assigned_user_id']=user['id']
         counts[key]=await db[collection].count_documents(query)
-    return {**row,'counts':counts}
+    from customer360_policy import customer_view,allowed
+    domain={'vehicles':'tools.read','tools':'tools.read','entitlements':'licenses.read','tickets':'support.read','files':'file.read'}
+    counts={k:v for k,v in counts.items() if await allowed(user,customer_id,domain[k])}
+    return {**customer_view(row,user),'counts':counts}
 
 @router.put('/customers/{customer_id}',response_model=Result)
 async def update_customer(customer_id:str,body:Customer,user=Depends(current_user)):
     await require(user,'customer.write');old=await customer_record(user,customer_id)
+    if body.status!=old['status']:await require(user,'customer.settings.write')
     data=normalized_customer(body.model_dump(exclude={'creation_method','vies_lookup_id','vies_fallback_acknowledged'}));reason=data.pop('reason')
+    for key in ('region','tax_identification','billing_address','shipping_address','website','internal_reference','internal_description'):
+        if key not in body.model_fields_set:data.pop(key,None)
     if body.vies_lookup_id:
         from vies import evidence_for_save
         data['vat_validation']=await evidence_for_save(user,body.vies_lookup_id,data['country_code'],data['vat_number'],body.creation_method)
@@ -127,45 +142,23 @@ async def update_customer(customer_id:str,body:Customer,user=Depends(current_use
     await event('customer.updated',customer_id,customer_id)
     return await customer_detail(customer_id,user)
 
-KINDS={'vehicles':'vehicles','tools':'customer_tools','entitlements':'entitlements','devices':'devices','contacts':'customer_contacts','documents':'file_assets'}
-FIELDS={
- 'vehicles':{'make','model','year','engine'},'tools':{'name','brand','serial_number'},
- 'devices':{'name','platform','teamviewer_id'},'contacts':{'name','email','phone'},
- 'entitlements':{'name','starts_at','ends_at','status','tier'}
-}
-
 @router.get('/customers/{customer_id}/records/{kind}',response_model=list[Result])
 async def records(customer_id:str,kind:str,user=Depends(current_user)):
-    await customer_record(user,customer_id)
-    if kind not in KINDS:fail(404,'NOT_FOUND','Record type not found.')
-    return await db[KINDS[kind]].find({'customer_id':customer_id},{'_id':0,'storage_path':0}).sort('created_at',-1).to_list(200)
+    from customer360_records import list_records
+    if kind=='devices':
+        from customer360 import endpoints
+        return await endpoints(customer_id,user)
+    if kind=='documents':
+        from customer360_documents import list_documents
+        return await list_documents(customer_id,user)
+    return await list_records(customer_id,'support-licenses' if kind=='entitlements' else kind,0,200,user)
 
 @router.post('/customers/{customer_id}/records/{kind}',response_model=Result)
 async def create_record(customer_id:str,kind:str,body:dict,user=Depends(current_user)):
-    row=await customer_record(user,customer_id,'customer.write' if customer_id not in user.get('customer_ids',[]) else 'customer.read')
-    if kind not in FIELDS:fail(404,'NOT_FOUND','Record type not found.')
-    if staff(user) or kind not in ('vehicles','devices'):
-        await require(user,'customer.write')
-    if row['status']!='active':fail(403,'CUSTOMER_INACTIVE','This customer account is not active.')
-    if set(body)-FIELDS[kind]:fail(422,'INVALID_FIELDS','Unexpected fields are not permitted.')
-    if any(not isinstance(v,(str,int)) or len(str(v))>500 for v in body.values()):
-        fail(422,'INVALID_FIELDS','Invalid record values.')
-    required={'vehicles':['make','model'],'tools':['name','serial_number'],'devices':['name','platform'],'contacts':['name','email'],'entitlements':['name','starts_at','ends_at']}
-    if any(not str(body.get(k,'')).strip() for k in required[kind]):fail(422,'REQUIRED_FIELDS','Complete the required fields.')
-    if kind=='vehicles' and body.get('year') and not 1900<=int(body['year'])<=datetime.now().year+2:
-        fail(422,'INVALID_YEAR','Enter a valid model year.')
-    if kind=='entitlements':
-        try:
-            start=datetime.fromisoformat(body['starts_at']).replace(tzinfo=timezone.utc)
-            end=datetime.fromisoformat(body['ends_at']).replace(tzinfo=timezone.utc)
-            if end<=start:raise ValueError()
-            body.update(starts_at=start.isoformat(),ends_at=end.isoformat(),status='active',type='support')
-        except (ValueError,TypeError):fail(422,'INVALID_DATES','Choose valid start and expiry dates.')
-    record=document(**body,customer_id=customer_id,created_by=user['id'])
-    await db[KINDS[kind]].insert_one(record.copy())
-    await audit(user,f'{kind}.created',kind,record['id'],after={'customer_id':customer_id})
-    await event('licenses.updated' if kind=='entitlements' else f'{kind}.updated',customer_id,record['id'])
-    return record
+    from customer360_records import save_record
+    if kind=='devices':fail(410,'TOOL_ENDPOINT_REQUIRED','Manage remote access inside the purchased tool.')
+    if kind=='entitlements' and body.pop('type','support') not in ('support','Support'):fail(410,'CUSTOMER360_REQUIRED','Register update licenses in the dedicated Customer 360 section.')
+    return await save_record(customer_id,'support-licenses' if kind=='entitlements' else kind,body,user)
 
 class Consent(Input):
     allowed:bool
@@ -180,11 +173,15 @@ async def consent(customer_id:str,body:Consent,user=Depends(current_user)):
     await event('consent.updated',customer_id,customer_id)
     return {'ok':True}
 
-async def entitlement(customer_id,tool_id=None):
+async def entitlement(customer_id,tool_id=None,remote=False,category='technical'):
     customer=await db.customers.find_one({'id':customer_id,'status':'active'},{'_id':0,'id':1})
     if not customer:return False
     c=await db.customers.find_one({'id':customer_id},{'_id':0,'support_enabled':1})
     if c and c.get('support_enabled') is False:return False
     query={'customer_id':customer_id,'status':'active','type':{'$in':['support','Support']},'issuer':{'$ne':'manufacturer'},'starts_at':{'$lte':now()},'ends_at':{'$gt':now()}}
+    query['migrated_to']={'$exists':False}
+    if remote:query['remote_eligible']=True
+    query['$and']=[{'$or':[{'categories':{'$exists':False}},{'categories':category}]}]
     if tool_id:query['$or']=[{'tool_id':None},{'tool_id':tool_id}]
+    else:query['tool_id']=None
     return bool(await db.entitlements.find_one(query,{'_id':0,'id':1}))

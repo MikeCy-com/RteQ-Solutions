@@ -57,10 +57,16 @@ def validate_entry(data,publishing=False):
         if data.get('kind')=='products' and data.get('purchase_mode')=='purchase' and data.get('price_minor',0)<=0:fail(422,'PRICE_REQUIRED','A positive approved price is required for purchasing.')
 
 def public_entry(row):
+    if row['publication'].get('kind')=='products':
+        from shop_policy import product_projection
+        return product_projection(row,public=True)
     return {'id':row['id'],**{k:v for k,v in row['publication'].items() if k in (*EDITABLE,'kind','published_at')},'path':PREFIX[row['publication']['kind']]+row['publication']['slug']}
 
 @router.get('/public/content/{kind}',response_model=list[Result])
 async def public_list(kind:str,q:str='',category:str='',brand:str='',limit:int=Query(100,ge=1,le=200)):
+    if kind=='products':
+        cfg=await db.shop_settings.find_one({'id':'shop'},{'_id':0,'storefront_enabled':1})
+        if cfg and not cfg['storefront_enabled']:return []
     if kind=='articles':
         from knowledge_store import public_articles
         return await public_articles(q,category,limit)
@@ -75,6 +81,9 @@ async def public_list(kind:str,q:str='',category:str='',brand:str='',limit:int=Q
 
 @router.get('/public/content/{kind}/{slug}',response_model=Result)
 async def public_detail(kind:str,slug:str):
+    if kind=='products':
+        cfg=await db.shop_settings.find_one({'id':'shop'},{'_id':0,'storefront_enabled':1})
+        if cfg and not cfg['storefront_enabled']:fail(404,'NOT_FOUND','Product not found.')
     if kind=='articles':
         from knowledge_store import public_article
         result=await public_article(slug)
@@ -87,11 +96,13 @@ async def public_detail(kind:str,slug:str):
 @router.get('/cms/entries/{kind}',response_model=list[Result])
 async def entries(kind:str,user=Depends(current_user)):
     await require(user,'cms.write')
+    if kind in ('products','brands'):fail(410,'SHOP_AUTHORITY_REQUIRED','Manage catalogue records in Shop; CMS manages presentation only.')
     if kind=='articles':fail(410,'UNIFIED_KNOWLEDGE_REQUIRED','Manage articles in the single Knowledge Base.')
     return await collection(kind).find({},{'_id':0}).sort('updated_at',-1).to_list(300)
 
 @router.post('/cms/entries/{kind}',response_model=Result)
 async def create(kind:str,body:Entry,user=Depends(current_user)):
+    if kind in ('products','brands'):fail(410,'SHOP_AUTHORITY_REQUIRED','Create catalogue records in the Shop module.')
     if kind=='articles':fail(410,'UNIFIED_KNOWLEDGE_REQUIRED','Use the Knowledge Base editor and approval workflow.')
     await require(user,'cms.write');data=body.model_dump(exclude={'revision'});data['kind']=kind;validate_entry(data)
     row=document(**data,workflow='draft',publication=None,revision=1,created_by=user['id'])
@@ -101,6 +112,7 @@ async def create(kind:str,body:Entry,user=Depends(current_user)):
 
 @router.put('/cms/entries/{kind}/{entry_id}',response_model=Result)
 async def save(kind:str,entry_id:str,body:Entry,user=Depends(current_user)):
+    if kind in ('products','brands'):fail(410,'SHOP_AUTHORITY_REQUIRED','Edit catalogue records in the Shop module.')
     if kind=='articles':fail(410,'UNIFIED_KNOWLEDGE_REQUIRED','Use the Knowledge Base editor and approval workflow.')
     await require(user,'cms.write');data=body.model_dump(exclude={'revision'});data['kind']=kind;validate_entry(data)
     old=await collection(kind).find_one({'id':entry_id},{'_id':0})
@@ -119,6 +131,7 @@ class Review(Input):
 
 @router.post('/cms/entries/{kind}/{entry_id}/review',response_model=Result)
 async def review(kind:str,entry_id:str,body:Review,user=Depends(current_user)):
+    if kind in ('products','brands'):fail(410,'SHOP_AUTHORITY_REQUIRED','Publish catalogue records through Shop permissions.')
     if kind=='articles':fail(410,'UNIFIED_KNOWLEDGE_REQUIRED','Use the Knowledge Base approval workflow.')
     await require(user,'cms.write')
     old=await collection(kind).find_one({'id':entry_id},{'_id':0})
@@ -150,6 +163,7 @@ async def review(kind:str,entry_id:str,body:Review,user=Depends(current_user)):
 
 @router.get('/cms/entries/{kind}/{entry_id}/history',response_model=list[Result])
 async def history(kind:str,entry_id:str,user=Depends(current_user)):
+    if kind in ('products','brands'):fail(410,'SHOP_AUTHORITY_REQUIRED','Catalogue history is managed in Shop.')
     await require(user,'cms.write');collection(kind)
     if kind=='articles':fail(410,'UNIFIED_KNOWLEDGE_REQUIRED','Article history belongs to the Knowledge Base.')
     return await db.cms_revisions.find({'entity_kind':kind,'entity_id':entry_id},{'_id':0}).sort('created_at',-1).limit(30).to_list(30)
@@ -160,6 +174,7 @@ class Restore(Input):
 
 @router.post('/cms/entries/{kind}/{entry_id}/restore',response_model=Result)
 async def restore(kind:str,entry_id:str,body:Restore,user=Depends(current_user)):
+    if kind in ('products','brands'):fail(410,'SHOP_AUTHORITY_REQUIRED','Catalogue revisions are managed in Shop.')
     if kind=='articles':fail(410,'UNIFIED_KNOWLEDGE_REQUIRED','Use the Knowledge Base editor.')
     await require(user,'cms.write');old=await db.cms_revisions.find_one({'id':body.revision_id,'entity_kind':kind,'entity_id':entry_id},{'_id':0})
     if not old:fail(404,'NOT_FOUND','Revision not found.')

@@ -43,6 +43,9 @@ def field_valid(kind,key,value):
 
 async def entity(user,cid,kind,id=None):
     customer=await customer_record(user,cid,'customer.read')
+    from customer360_policy import authorize
+    if kind=='devices':fail(410,'TOOL_ENDPOINT_REQUIRED','Remote access is managed inside purchased tools.')
+    if kind!='customer':await authorize(user,cid,'licenses.read' if kind=='licenses' else 'tools.read')
     if kind not in COLLECTIONS:fail(404,'NOT_FOUND','Record type not found.')
     if kind=='customer':return customer
     record=await db[COLLECTIONS[kind]].find_one({'id':id,'customer_id':cid},{'_id':0})
@@ -153,37 +156,16 @@ async def schemas(user=Depends(current_user)):
 
 @router.get('/customers/{cid}/assets/{kind}',response_model=list[Result])
 async def assets(cid:str,kind:str,user=Depends(current_user)):
-    await customer_record(user,cid,'customer.read')
-    if kind not in ASSET_MODELS:fail(404,'NOT_FOUND','Record type not found.')
-    return await db[COLLECTIONS[kind]].find({'customer_id':cid},{'_id':0,'ai_verification':0}).sort('created_at',-1).to_list(100)
+    from customer360_records import list_records
+    if kind=='devices':
+        from customer360 import endpoints
+        return await endpoints(cid,user)
+    if kind=='licenses':return await list_records(cid,'support-licenses',0,200,user)+await list_records(cid,'updates',0,200,user)
+    return await list_records(cid,kind,0,200,user)
 
 async def save_asset(cid,kind,body,user,id=None):
     await require(user,'customer.write');await customer_record(user,cid)
-    if kind not in ASSET_MODELS:fail(404,'NOT_FOUND','Record type not found.')
-    from pydantic import ValidationError
-    try:data=ASSET_MODELS[kind].model_validate(body).model_dump()
-    except ValidationError:fail(422,'VALIDATION_ERROR','Check the structured record fields and values.')
-    for k in ('purchase_date','warranty_date','starts_at','ends_at'):
-        if data.get(k):
-            try:
-                parsed=datetime.fromisoformat(data[k].replace('Z','+00:00'))
-                data[k]=(parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed.astimezone(timezone.utc)).isoformat()
-            except ValueError:fail(422,'INVALID_DATES','Enter valid dates.')
-    if kind=='licenses':
-        if data['ends_at']<=data['starts_at']:fail(422,'INVALID_DATES','Expiry must follow the start date.')
-        if data.get('tool_id') and not await db.customer_tools.find_one({'id':data['tool_id'],'customer_id':cid},{'_id':0,'id':1}):fail(404,'NOT_FOUND','Tool not found.')
-        data['provider_status']='unknown' # No manufacturer activation provider is connected.
-    if kind=='devices':data.update(connection_status='unknown',last_connection=None)
-    if kind=='tools':data['name']=data['brand']+' '+data['model']
-    if id:
-        old=await entity(user,cid,kind,id)
-        if kind=='licenses' and old.get('tool_id')!=data.get('tool_id'):data['ai_verification']={}
-        await db[COLLECTIONS[kind]].update_one({'id':id,'customer_id':cid},{'$set':{**data,'updated_at':now()},'$inc':{'record_version':1}})
-    else:
-        row=document(**data,customer_id=cid,created_by=user['id']);id=row['id'];await db[COLLECTIONS[kind]].insert_one(row.copy())
-    await audit(user,'ai.structured_asset_saved',kind,id,after={'customer_id':cid})
-    await event(f'{kind}.updated',cid,id)
-    return await db[COLLECTIONS[kind]].find_one({'id':id,'customer_id':cid},{'_id':0,'ai_verification':0})
+    fail(410,'CUSTOMER360_REQUIRED','Manage tools, licenses, remote endpoints and vehicles in the Customer 360 workspace.')
 
 @router.post('/customers/{cid}/assets/{kind}',response_model=Result)
 async def create_asset(cid:str,kind:str,body:dict,user=Depends(current_user)):return await save_asset(cid,kind,body,user)
