@@ -1,0 +1,122 @@
+import os,re
+from fastapi import APIRouter,Depends
+from pydantic import Field
+from typing import Literal
+from cryptography.fernet import InvalidToken
+from core import db,Input,Result,document,now,fail,require,audit,rate_limit
+from auth import current_user,crypto
+from profile import StepUp,step_up,version_condition
+from ai_providers import validate_destination,validate_credentials,ProviderFailure
+
+router=APIRouter(prefix='/ai/settings')
+PROFILES={
+ 'openai':{'name':'OpenAI','protocol':'openai','model':'gpt-6-astra','env':'AI_OPENAI_BASE_URL'},
+ 'anthropic':{'name':'Anthropic Claude','protocol':'anthropic','model':'claude-sonnet-4-6','env':'AI_ANTHROPIC_BASE_URL'},
+ 'gemini':{'name':'Google Gemini','protocol':'gemini','model':'gemini-2.5-flash','env':'AI_GEMINI_BASE_URL'},
+ 'compatible':{'name':'OpenAI-compatible','protocol':'compatible','model':'','env':None},
+ 'emergent':{'name':'Emergent (optional compatible endpoint)','protocol':'compatible','model':'','env':None},
+}
+
+async def initialize_settings():
+    await db.ai_settings.update_one({'id':'gateway'},{'$setOnInsert':{'id':'gateway','active_provider':'openai','enabled':False,'revision':1,'daily_limit':int(os.environ['RTEQ_AI_DAILY_REQUESTS']),'max_output_tokens':int(os.environ['RTEQ_AI_MAX_OUTPUT_TOKENS']),'timeout_seconds':int(os.environ['RTEQ_AI_TIMEOUT_SECONDS'])}},upsert=True)
+    for id,p in PROFILES.items():
+        await db.ai_provider_configs.update_one({'id':id},{'$setOnInsert':{'id':id,'name':p['name'],'protocol':p['protocol'],'model':p['model'],'base_url':os.environ[p['env']] if p['env'] else '',
+            'encrypted_key':None,'validated':False,'validated_at':None,'revision':1,'structured_output':True,'usage_stream':True}},upsert=True)
+    # Upgrade only the untouched, keyless scaffold default after checking current
+    # official OpenAI model documentation. Never replace an administrator's choice.
+    await db.ai_provider_configs.update_one({'id':'openai','model':'gpt-4.1','revision':1,'encrypted_key':None,'validated':False},{'$set':{'model':'gpt-6-astra'}})
+
+def safe_config(row):return {k:row.get(k) for k in ('id','name','protocol','model','base_url','validated','validated_at','revision','structured_output','usage_stream')}|{'key_configured':bool(row.get('encrypted_key'))}
+
+async def admin(user):
+    await require(user,'ai.manage');await require(user,'settings.write')
+    if not user['_session'].get('mfa_verified'):fail(403,'MFA_REQUIRED','Provider settings require a verified staff MFA session.')
+
+async def still_authorized(user):
+    fresh=await db.users.find_one({**version_condition(user),'status':'active'},{'_id':0})
+    if not fresh:fail(401,'SESSION_REVOKED','Account security changed. Sign in again.')
+    await require(fresh,'ai.manage');await require(fresh,'settings.write')
+
+@router.get('',response_model=Result)
+async def settings(user=Depends(current_user)):
+    await admin(user)
+    config=await db.ai_settings.find_one({'id':'gateway'},{'_id':0})
+    providers=await db.ai_provider_configs.find({},{'_id':0}).to_list(20)
+    return {**config,'providers':[safe_config(p) for p in providers],'protocols':['openai','anthropic','gemini','compatible']}
+
+class ProviderEdit(StepUp):
+    model:str=Field(min_length=1,max_length=160)
+    base_url:str=Field(default='',max_length=500)
+    api_key:str|None=Field(default=None,min_length=10,max_length=1000)
+    clear_key:bool=False
+    revision:int=Field(ge=1)
+    structured_output:bool=True
+    usage_stream:bool=True
+
+@router.put('/providers/{id}',response_model=Result)
+async def save_provider(id:str,body:ProviderEdit,user=Depends(current_user)):
+    await admin(user)
+    old=await db.ai_provider_configs.find_one({'id':id},{'_id':0})
+    if not old:fail(404,'PROVIDER_NOT_FOUND','Provider not found.')
+    if not re.fullmatch(r'[A-Za-z0-9_./:-]{1,160}',body.model) or '://' in body.model:fail(422,'INVALID_MODEL','Enter a model identifier, not a URL.')
+    if body.api_key and any(c.isspace() for c in body.api_key):fail(422,'INVALID_API_KEY','API keys cannot contain whitespace or header delimiters.')
+    base=os.environ[PROFILES[id]['env']] if id in PROFILES and PROFILES[id]['env'] else body.base_url.rstrip('/')
+    try:await validate_destination(base)
+    except ProviderFailure as e:fail(422,e.code,'Use a public HTTPS API endpoint without query strings, credentials or private-network addresses.')
+    if base!=old['base_url'] and old.get('encrypted_key') and not body.api_key and not body.clear_key:
+        fail(422,'NEW_ENDPOINT_NEEDS_KEY','Supply a new key when changing endpoints; existing secrets are never forwarded to a new destination.')
+    await step_up(user,body)
+    await still_authorized(user)
+    key=None if body.clear_key else crypto.encrypt(body.api_key.encode()).decode() if body.api_key else old.get('encrypted_key')
+    r=await db.ai_provider_configs.update_one({'id':id,'revision':body.revision},{'$set':{'model':body.model,'base_url':base,'encrypted_key':key,'validated':False,'validated_at':None,'structured_output':body.structured_output,'usage_stream':body.usage_stream,'updated_at':now()},'$inc':{'revision':1}})
+    if not r.modified_count:fail(409,'VERSION_CONFLICT','Provider settings changed. Reload before saving.')
+    await db.ai_settings.update_one({'id':'gateway','active_provider':id},{'$set':{'enabled':False},'$inc':{'revision':1}})
+    await audit(user,'ai.provider_configuration_changed','ai_provider',id,after={'key_configured':bool(key),'validated':False})
+    return await settings(user)
+
+@router.post('/providers/{id}/validate',response_model=Result)
+async def validate_provider(id:str,user=Depends(current_user)):
+    await admin(user);await rate_limit('ai-provider-test:'+user['id'],5,300)
+    p=await db.ai_provider_configs.find_one({'id':id},{'_id':0})
+    if not p or not p.get('encrypted_key'):fail(409,'PROVIDER_KEY_REQUIRED','Save this provider’s own API key first.')
+    try:await validate_credentials(p,crypto.decrypt(p['encrypted_key'].encode()).decode())
+    except (ProviderFailure,ValueError,InvalidToken) as e:
+        await db.ai_provider_configs.update_one({'id':id,'revision':p['revision']},{'$set':{'validated':False,'validated_at':None}})
+        await db.ai_settings.update_one({'id':'gateway','active_provider':id},{'$set':{'enabled':False}})
+        await audit(user,'ai.provider_validation_failed','ai_provider',id,after={'code':getattr(e,'code','VALIDATION_FAILED')})
+        fail(502,getattr(e,'code','VALIDATION_FAILED'),'Provider validation failed. Check the key, model and endpoint. Generation remains disabled.')
+    r=await db.ai_provider_configs.update_one({'id':id,'revision':p['revision']},{'$set':{'validated':True,'validated_at':now()}})
+    if not r.matched_count:fail(409,'VERSION_CONFLICT','Provider changed during validation. Test the current configuration again.')
+    await audit(user,'ai.provider_validated','ai_provider',id)
+    return await settings(user)
+
+class GatewayEdit(StepUp):
+    active_provider:str
+    enabled:bool
+    revision:int
+    daily_limit:int=Field(ge=1,le=500)
+    max_output_tokens:int=Field(ge=300,le=4000)
+    timeout_seconds:int=Field(ge=15,le=120)
+
+@router.put('',response_model=Result)
+async def set_gateway(body:GatewayEdit,user=Depends(current_user)):
+    await admin(user)
+    p=await db.ai_provider_configs.find_one({'id':body.active_provider},{'_id':0})
+    if not p:fail(422,'PROVIDER_NOT_FOUND','Choose a configured provider profile.')
+    if body.enabled and (not p.get('encrypted_key') or not p.get('validated')):fail(409,'PROVIDER_NOT_VALIDATED','Configure and validate the selected provider before enabling generation.')
+    await step_up(user,body)
+    await still_authorized(user)
+    values=body.model_dump(exclude={'current_password','current_code','revision'})
+    r=await db.ai_settings.update_one({'id':'gateway','revision':body.revision},{'$set':{**values,'updated_at':now()},'$inc':{'revision':1}})
+    if not r.modified_count:fail(409,'VERSION_CONFLICT','Gateway settings changed. Reload before saving.')
+    await audit(user,'ai.gateway_settings_changed','ai_settings','gateway',after={'active_provider':body.active_provider,'enabled':body.enabled})
+    return await settings(user)
+
+async def active_provider():
+    g=await db.ai_settings.find_one({'id':'gateway'},{'_id':0})
+    if not g or not g.get('enabled'):fail(503,'AI_DISABLED','AI generation is disabled. An administrator must configure, validate and enable a provider.')
+    p=await db.ai_provider_configs.find_one({'id':g['active_provider']},{'_id':0})
+    if not p or not p.get('validated') or not p.get('encrypted_key'):fail(503,'AI_PROVIDER_NOT_READY','The selected AI provider is not ready.')
+    try:key=crypto.decrypt(p['encrypted_key'].encode()).decode()
+    except InvalidToken:fail(503,'AI_PROVIDER_NOT_READY','The stored provider key cannot be read. Replace it and validate again.')
+    return g,p,key

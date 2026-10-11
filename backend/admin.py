@@ -2,7 +2,7 @@ import os,io,csv
 from fastapi import APIRouter,Depends,Response
 from pydantic import Field
 from typing import Literal
-from core import db,client,Input,Result,document,now,fail,audit,require,customer_scope,scoped_rows,permissions,staff
+from core import db,client,Input,Result,document,now,fail,audit,require,customer_scope,scoped_rows,permissions,staff,customer_record
 from auth import current_user,safe_user
 
 router=APIRouter()
@@ -11,7 +11,7 @@ router=APIRouter()
 async def capabilities(user=Depends(current_user)):
     hello=await client.admin.command('hello')
     return {'transactions':bool(hello.get('setName') or hello.get('msg')=='isdbgrid'),'remote':False,'card_payments':False,
-        'email':False,'ai':False,'scanner':bool(os.environ.get('MALWARE_SCANNER')),'private_storage':True,'release_approved':False}
+        'email':False,'ai':bool((await db.ai_settings.find_one({'id':'gateway'},{'_id':0,'enabled':1}) or {}).get('enabled')),'scanner':bool(os.environ.get('MALWARE_SCANNER')),'private_storage':True,'release_approved':False}
 
 @router.get('/operations',response_model=Result)
 async def operations(user=Depends(current_user)):
@@ -88,23 +88,33 @@ class Draft(Input):
 
 @router.get('/knowledge',response_model=list[Result])
 async def knowledge(user=Depends(current_user)):
-    query={} if 'knowledge.write' in permissions(user) else {'status':'published','visibility':'customer'}
+    from ai_knowledge import scope_filter
+    cid=next(iter(user.get('customer_ids',[])),None)
+    if cid:await customer_record(user,cid)
+    query=scope_filter(user,cid)
+    if 'knowledge.write' not in permissions(user):query={'$and':[query,{'status':'published'}]}
     return await db.knowledge_articles.find(query,{'_id':0}).sort('updated_at',-1).to_list(200)
 
 @router.post('/knowledge',response_model=Result)
 async def create_article(body:Draft,user=Depends(current_user)):
     await require(user,'knowledge.write')
     if body.status=='published' and not set(user['roles'])&{'admin','super_admin'}:fail(403,'APPROVAL_REQUIRED','Administrator approval is required for publication.')
-    row=document(**body.model_dump(),created_by=user['id'],visibility='customer',approved_by=user['id'] if body.status=='published' else None)
+    row=document(**body.model_dump(),content=body.body,category='general',tags=[],revision=1,ai_approval=None,created_by=user['id'],visibility='customer',approved_by=user['id'] if body.status=='published' else None)
     await db.knowledge_articles.insert_one(row.copy());await audit(user,'knowledge.article_created','knowledge_article',row['id'],after={'status':body.status});return row
 
 @router.put('/knowledge/{article_id}',response_model=Result)
 async def edit_article(article_id:str,body:Draft,user=Depends(current_user)):
     await require(user,'knowledge.write')
+    from ai_knowledge import authorize_scope
+    old=await db.knowledge_articles.find_one({'id':article_id},{'_id':0})
+    if not old:fail(404,'NOT_FOUND','Article not found.')
+    await authorize_scope(user,old.get('customer_id'),old.get('visibility','customer'))
     if body.status=='published' and not set(user['roles'])&{'admin','super_admin'}:fail(403,'APPROVAL_REQUIRED','Administrator approval is required.')
-    result=await db.knowledge_articles.update_one({'id':article_id},{'$set':{**body.model_dump(),'updated_at':now(),'approved_by':user['id'] if body.status=='published' else None}})
+    result=await db.knowledge_articles.update_one({'id':article_id},{'$set':{**body.model_dump(),'content':body.body,'ai_approval':None,'updated_at':now(),'approved_by':user['id'] if body.status=='published' else None},'$inc':{'revision':1}})
     if not result.matched_count:fail(404,'NOT_FOUND','Article not found.')
     await audit(user,'knowledge.article_updated','knowledge_article',article_id,after={'status':body.status})
+    from ai_events import emit
+    await emit('knowledge.updated',old.get('customer_id'),article_id)
     return await db.knowledge_articles.find_one({'id':article_id},{'_id':0})
 
 @router.get('/marketing',response_model=Result)

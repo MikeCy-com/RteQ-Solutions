@@ -7,7 +7,7 @@ from starlette.middleware.cors import CORSMiddleware
 from pymongo.errors import DuplicateKeyError
 from core import db,client,ORIGIN,ALLOWED_ORIGINS,Result
 from initialize import initialize
-import auth,cms,crm,support,finance_files,storage,admin,editorial,seo,payments,remote_workflow,file_workflow,vies,profile
+import auth,cms,crm,support,finance_files,storage,admin,editorial,seo,payments,remote_workflow,file_workflow,vies,profile,ai_data,ai_settings,ai_knowledge,ai_gateway
 
 @asynccontextmanager
 async def lifespan(app):
@@ -49,7 +49,7 @@ async def unexpected_error(request,exc):
     return error_response(request,500,'INTERNAL_ERROR','The request could not be completed. Please try again.')
 
 api=APIRouter(prefix='/api/v1')
-for module in (auth,cms,crm,support,finance_files,storage,admin,editorial,seo,payments,remote_workflow,file_workflow,vies,profile):api.include_router(module.router)
+for module in (auth,cms,crm,support,finance_files,storage,admin,editorial,seo,payments,remote_workflow,file_workflow,vies,profile,ai_data,ai_settings,ai_knowledge,ai_gateway):api.include_router(module.router)
 app.include_router(api)
 app.include_router(payments.webhook_router)
 

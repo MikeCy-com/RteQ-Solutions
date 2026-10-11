@@ -53,6 +53,8 @@ async def initialize():
     await db.settings.update_one({'id':'site'},{'$setOnInsert':initial_config()},upsert=True)
     from profile_migration import migrate_profile
     await migrate_profile()
+    from ai_migration import migrate_ai
+    await migrate_ai()
     await db.organizations.update_one({'id':'rteq'},{'$setOnInsert':document(id='rteq',name='RTEQ Solutions',type='rteq')},upsert=True)
     from site_v2 import migrate_site
     await migrate_site()

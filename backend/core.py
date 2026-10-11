@@ -44,8 +44,14 @@ async def audit(actor, action, entity_type='', entity_id='', before=None, after=
         entity_type=entity_type, entity_id=entity_id, before=before, after=after), session=session)
 
 async def event(kind, customer_id=None, entity_id=None, session=None):
-    await db.outbox_events.insert_one(document(kind=kind, customer_id=customer_id, entity_id=entity_id,
-        state='pending', attempts=0), session=session)
+    row=document(kind=kind,customer_id=customer_id,entity_id=entity_id,state='pending',attempts=0)
+    await db.outbox_events.insert_one(row.copy(),session=session)
+    if session is None:
+        try:
+            from ai_events import consume
+            await consume(row)
+        except Exception:
+            await db.outbox_events.update_one({'id':row['id']},{'$set':{'consumers.ai':{'status':'pending_retry'}}})
 
 async def transaction(callback):
     hello = await client.admin.command('hello')
@@ -76,6 +82,11 @@ PERMISSIONS = {
 for _role in ('super_admin','admin'):
     PERMISSIONS[_role].update({'cms.publish','remote.manage','remote.start'})
 PERMISSIONS['technician'].update({'remote.manage','remote.start'})
+for _role in PERMISSIONS:PERMISSIONS[_role].add('ai.use')
+for _role in ('super_admin','admin'):
+    PERMISSIONS[_role].update({'ai.verify','ai.knowledge.approve','ai.knowledge.internal'})
+PERMISSIONS['super_admin'].add('ai.manage')
+PERMISSIONS['technician'].add('ai.knowledge.internal')
 
 def permissions(user):
     grants = set().union(*(PERMISSIONS.get(role, set()) for role in user.get('roles', [])))
@@ -92,6 +103,7 @@ def staff(user):
 async def customer_scope(user, permission='customer.read'):
     """Query predicate derived only from current server-side principal/relationships."""
     roles = set(user.get('roles', []))
+    if permission in user.get('denials',[]):await require(user,permission)
     if roles & {'super_admin','admin','finance'}:
         await require(user, permission)
         return {}
@@ -100,8 +112,9 @@ async def customer_scope(user, permission='customer.read'):
         tickets = await db.tickets.distinct('customer_id', {'assigned_user_id': user['id']})
         files = await db.file_orders.distinct('customer_id', {'assigned_user_id': user['id']})
         return {'id': {'$in': list(set(tickets + files))}}
-    ids = list(user.get('customer_ids', []))
-    if 'dealer' in roles:
+    own_permission='self.write' if permission.endswith('.write') else 'self.read'
+    ids = list(user.get('customer_ids', [])) if own_permission in permissions(user) else []
+    if 'dealer' in roles and 'dealer.read' in permissions(user):
         contracts = await db.dealer_contracts.distinct('id', {'dealer_org_id': user.get('organization_id'),
             'status': 'active', 'starts_at': {'$lte': now()}, 'ends_at': {'$gt': now()}})
         grants = await db.dealer_grants.find({'dealer_org_id': user.get('organization_id'), 'active': True,

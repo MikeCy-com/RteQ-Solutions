@@ -10,9 +10,9 @@ import {InlineError} from './InlineError';
 const blank={business_name:'',legal_name:'',name:'',email:'',phone:'',country_code:'CY',city:'',address:'',postal_code:'',vat_number:'',customer_type:'business',status:'active',reason:''};
 export const countryName=(code:string,language:string)=>{try{return new Intl.DisplayNames([language==='el'?'el':'en'],{type:'region'}).of(code==='EL'?'GR':code==='XI'?'GB':code)||code;}catch{return code;}};
 
-export const CustomerForm=({open,onClose,onSaved,initial}:{open:boolean;onClose:()=>void;onSaved:()=>void;initial?:any})=>{
+export const CustomerForm=({open,onClose,onSaved,initial,initialStep}:{open:boolean;onClose:()=>void;onSaved:()=>void;initial?:any;initialStep?:'vies'|'details'})=>{
  const{t,language}=useApp();const[f,setF]=useState<any>(initial?Object.fromEntries(Object.keys(blank).map(k=>[k,initial[k]??(blank as any)[k]])):{...blank});
- const[step,setStep]=useState<'choice'|'vies'|'details'>(initial?'details':'choice'),[mode,setMode]=useState<'manual'|'vies'>('manual'),[options,setOptions]=useState<any>({countries:['CY','GR','GB','US'],vies_countries:['CY']}),[lookupInput,setLookupInput]=useState({country_code:'CY',vat_number:''}),[lookup,setLookup]=useState<any>(null),[busy,setBusy]=useState(false),[failure,setFailure]=useState<any>(null),[fieldErrors,setFieldErrors]=useState<Record<string,string>>({});
+ const[step,setStep]=useState<'choice'|'vies'|'details'>(initialStep||(initial?'details':'choice')),[mode,setMode]=useState<'manual'|'vies'>('manual'),[options,setOptions]=useState<any>({countries:['CY','GR','GB','US'],vies_countries:['CY']}),[lookupInput,setLookupInput]=useState({country_code:initial?.country_code==='GR'?'EL':initial?.country_code||'CY',vat_number:initial?.vat_number||''}),[lookup,setLookup]=useState<any>(null),[busy,setBusy]=useState(false),[failure,setFailure]=useState<any>(null),[fieldErrors,setFieldErrors]=useState<Record<string,string>>({});
  const[requestKey]=useState(()=>crypto.randomUUID());
  useResourceEffect(()=>{api('/crm/onboarding-options').then(setOptions).catch(setFailure);},[]);
  const update=(key:string,value:any)=>{setF({...f,[key]:value});setFieldErrors({...fieldErrors,[key]:''});if(mode==='manual'&&['country_code','vat_number'].includes(key))setLookup(null);};

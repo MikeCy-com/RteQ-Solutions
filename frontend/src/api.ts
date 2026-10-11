@@ -20,3 +20,12 @@ export async function uploadFile(path:string,file:File,role?:string) {
  const r=await fetch(`${API}${path}`,{method:'POST',credentials:'include',headers:{'X-CSRF-Token':csrf},body:form});
  const data=await r.json();if(!r.ok)throw new ApiError(data.error?.message||'Upload failed.',data.error?.code||'UPLOAD_FAILED',r.status);return data;
 }
+export async function streamApi(path:string,body:unknown,onEvent:(type:string,data:any)=>void,signal?:AbortSignal){
+ const r=await fetch(API+path,{method:'POST',credentials:'include',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify(body),signal});
+ if(!r.ok){const d=await r.json();throw new ApiError(d.error?.message||'AI request unavailable.',d.error?.code||'AI_REQUEST_FAILED',r.status);}
+ if(!r.body)throw new ApiError('AI stream unavailable.','AI_REQUEST_FAILED',502);
+ const reader=r.body.getReader(),decoder=new TextDecoder();let buffer='';
+ try{while(true){const{value,done}=await reader.read();if(done)break;buffer+=decoder.decode(value,{stream:true});let end;
+  while((end=buffer.indexOf('\n\n'))>=0){const block=buffer.slice(0,end);buffer=buffer.slice(end+2);let type='message',data='';for(const line of block.split('\n')){if(line.startsWith('event:'))type=line.slice(6).trim();if(line.startsWith('data:'))data+=line.slice(5).trim();}if(data)onEvent(type,JSON.parse(data));}
+ }}finally{reader.releaseLock();}
+}

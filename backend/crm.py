@@ -6,7 +6,7 @@ from pydantic import Field, EmailStr, field_validator
 from pymongo.errors import DuplicateKeyError
 import hashlib,json
 from auth import current_user
-from core import db, Input, Result, document, now, fail, audit, require, customer_scope, customer_record, permissions, staff
+from core import db, Input, Result, document, now, fail, audit, require, customer_scope, customer_record, permissions, staff,event
 
 router=APIRouter()
 
@@ -22,7 +22,7 @@ class Customer(Input):
     address:str=Field(default='',max_length=1000)
     postal_code:str=Field(default='',max_length=30)
     customer_type:Literal['business','individual']='business'
-    status:Literal['active','inactive','suspended']='active'
+    status:Literal['active','inactive','suspended','blocked']='active'
     reason:str=Field(default='',max_length=1000)
     creation_method:Literal['manual','vies']='manual'
     vies_lookup_id:str|None=Field(default=None,max_length=100)
@@ -60,7 +60,7 @@ async def create_customer(body:Customer,user=Depends(current_user),idempotency_k
     await require(user,'customer.write')
     from vies import evidence_for_save
     data=normalized_customer(body.model_dump(exclude={'creation_method','vies_lookup_id','vies_fallback_acknowledged'}));reason=data.pop('reason')
-    if body.status=='suspended' and not reason:fail(422,'REASON_REQUIRED','A reason is required to suspend a customer.')
+    if body.status in ('suspended','blocked') and not reason:fail(422,'REASON_REQUIRED','A reason is required to block or suspend a customer.')
     if body.creation_method=='vies' and body.customer_type!='business':fail(422,'VIES_BUSINESS_REQUIRED','VIES onboarding creates a business customer.')
     if body.creation_method=='manual' and body.vies_lookup_id and not body.vies_fallback_acknowledged:
         fail(422,'MANUAL_FALLBACK_ACKNOWLEDGEMENT','Confirm manual entry without VIES verification.')
@@ -96,6 +96,7 @@ async def create_customer(body:Customer,user=Depends(current_user),idempotency_k
         raise
     row['onboarding_state']='ready'
     await audit(user,'customer.created','customer',row['id'],after={'status':body.status,'reason':reason})
+    await event('customer.created',row['id'],row['id'])
     return row
 
 @router.get('/customers/{customer_id}',response_model=Result)
@@ -117,12 +118,13 @@ async def update_customer(customer_id:str,body:Customer,user=Depends(current_use
         data['vat_validation']=await evidence_for_save(user,body.vies_lookup_id,data['country_code'],data['vat_number'],body.creation_method)
     elif old.get('country_code')!=data['country_code'] or old.get('vat_number','')!=data['vat_number']:
         data['vat_validation']={'state':'unverified','source':'manual','previous_verification_superseded':True}
-    if old['status']!=body.status and body.status=='suspended' and not reason:
+    if old['status']!=body.status and body.status in ('suspended','blocked') and not reason:
         fail(422,'REASON_REQUIRED','A reason is required to suspend a customer.')
     await db.customers.update_one({'id':customer_id},{'$set':{**data,'updated_at':now()},'$inc':{'record_version':1}})
     if old['status']!=body.status:
         await db.customer_status_history.insert_one(document(customer_id=customer_id,old_status=old['status'],new_status=body.status,reason=reason,actor_id=user['id']))
     await audit(user,'customer.updated','customer',customer_id,before={'status':old['status']},after={'status':body.status,'reason':reason})
+    await event('customer.updated',customer_id,customer_id)
     return await customer_detail(customer_id,user)
 
 KINDS={'vehicles':'vehicles','tools':'customer_tools','entitlements':'entitlements','devices':'devices','contacts':'customer_contacts','documents':'file_assets'}
@@ -162,6 +164,7 @@ async def create_record(customer_id:str,kind:str,body:dict,user=Depends(current_
     record=document(**body,customer_id=customer_id,created_by=user['id'])
     await db[KINDS[kind]].insert_one(record.copy())
     await audit(user,f'{kind}.created',kind,record['id'],after={'customer_id':customer_id})
+    await event('licenses.updated' if kind=='entitlements' else f'{kind}.updated',customer_id,record['id'])
     return record
 
 class Consent(Input):
@@ -174,9 +177,14 @@ async def consent(customer_id:str,body:Consent,user=Depends(current_user)):
     await db.customer_consents.insert_one(document(customer_id=customer_id,contact_user_id=user['id'],sender_org_id='rteq',channel='email',purpose='marketing',allowed=body.allowed,source='portal'))
     await db.customers.update_one({'id':customer_id},{'$set':{'marketing_consent':body.allowed}})
     await audit(user,'consent.updated','customer',customer_id,after={'purpose':'marketing','allowed':body.allowed})
+    await event('consent.updated',customer_id,customer_id)
     return {'ok':True}
 
-async def entitlement(customer_id):
+async def entitlement(customer_id,tool_id=None):
     customer=await db.customers.find_one({'id':customer_id,'status':'active'},{'_id':0,'id':1})
     if not customer:return False
-    return bool(await db.entitlements.find_one({'customer_id':customer_id,'status':'active','starts_at':{'$lte':now()},'ends_at':{'$gt':now()}},{'_id':0,'id':1}))
+    c=await db.customers.find_one({'id':customer_id},{'_id':0,'support_enabled':1})
+    if c and c.get('support_enabled') is False:return False
+    query={'customer_id':customer_id,'status':'active','type':{'$in':['support','Support']},'issuer':{'$ne':'manufacturer'},'starts_at':{'$lte':now()},'ends_at':{'$gt':now()}}
+    if tool_id:query['$or']=[{'tool_id':None},{'tool_id':tool_id}]
+    return bool(await db.entitlements.find_one(query,{'_id':0,'id':1}))

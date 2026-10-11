@@ -4,6 +4,8 @@ from pydantic import Field
 from core import db,Input,Result,document,now,fail,audit,event,require,customer_record,scoped_rows,staff,permissions,rate_limit
 from auth import current_user
 from crm import entitlement
+from pymongo.errors import DuplicateKeyError
+from core import digest
 
 router=APIRouter()
 
@@ -13,6 +15,7 @@ class Ticket(Input):
     description:str=Field(min_length=5,max_length=5000)
     category:Literal['technical','sales']='technical'
     priority:Literal['normal','high','urgent']='normal'
+    tool_id:str|None=None
 
 class Message(Input):
     body:str=Field(min_length=1,max_length=5000)
@@ -37,18 +40,31 @@ async def tickets(user=Depends(current_user)):
 
 @router.post('/support/tickets',response_model=Result)
 async def create_ticket(body:Ticket,user=Depends(current_user)):
+    return await open_ticket(body,user)
+
+async def open_ticket(body:Ticket,user,idempotency_key=None,source='portal',ai_run_id=None):
     await rate_limit('ticket:'+user['id'],15,300)
     cid=body.customer_id or next(iter(user.get('customer_ids',[])),None)
     if not cid:fail(422,'CUSTOMER_REQUIRED','Select a customer.')
     customer=await customer_record(user,cid,'support.write')
     if staff(user):await require(user,'support.write')
-    if body.category=='technical' and not await entitlement(cid):
+    if body.tool_id and not await db.customer_tools.find_one({'id':body.tool_id,'customer_id':cid},{'_id':0,'id':1}):fail(404,'NOT_FOUND','Tool not found.')
+    if body.category=='technical' and not await entitlement(cid,body.tool_id):
         fail(409,'ENTITLEMENT_REQUIRED','Active support entitlement required. Contact RTEQ for activation or renewal.')
     if customer['status']!='active':fail(403,'CUSTOMER_INACTIVE','This customer account is not active.')
     data=body.model_dump(exclude={'customer_id'})
     row=document(**data,customer_id=cid,status='open',assigned_user_id=None,created_by=user['id'])
+    if idempotency_key:
+        key=digest(user['id']+':'+cid+':'+idempotency_key)
+        existing=await db.tickets.find_one({'ai_request_key':key,'customer_id':cid},{'_id':0})
+        if existing:return existing
+        row.update(ai_request_key=key,source=source,ai_run_id=ai_run_id)
     row['ticket_no']='RT-'+row['id'][:8].upper()
-    await db.tickets.insert_one(row.copy())
+    try:await db.tickets.insert_one(row.copy())
+    except DuplicateKeyError:
+        existing=await db.tickets.find_one({'ai_request_key':row.get('ai_request_key'),'customer_id':cid},{'_id':0})
+        if existing:return existing
+        raise
     await audit(user,'support.ticket_created','ticket',row['id'],after={'customer_id':cid})
     await event('support.ticket.created',cid,row['id'])
     return row
@@ -81,6 +97,7 @@ async def change_ticket(ticket_id:str,body:TicketChange,user=Depends(current_use
     await require(user,'support.write');old=await get_ticket(user,ticket_id)
     await db.tickets.update_one({'id':ticket_id},{'$set':{**body.model_dump(),'updated_at':now()},'$inc':{'record_version':1}})
     await audit(user,'support.status_changed','ticket',ticket_id,before={'status':old['status']},after={'status':body.status})
+    await event('support.ticket.updated',old['customer_id'],ticket_id)
     return await ticket_detail(ticket_id,user)
 
 @router.post('/support/tickets/{ticket_id}/claim',response_model=Result)
@@ -88,6 +105,8 @@ async def claim(ticket_id:str,user=Depends(current_user)):
     await require(user,'support.write');await get_ticket(user,ticket_id)
     await db.tickets.update_one({'id':ticket_id},{'$set':{'assigned_user_id':user['id'],'status':'working','updated_at':now()}})
     await audit(user,'support.assigned','ticket',ticket_id)
+    updated=await get_ticket(user,ticket_id)
+    await event('support.ticket.assigned',updated['customer_id'],ticket_id)
     return await ticket_detail(ticket_id,user)
 
 @router.post('/support/tickets/{ticket_id}/remote',response_model=Result)
