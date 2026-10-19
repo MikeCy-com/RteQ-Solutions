@@ -51,17 +51,154 @@ def normalized_customer(data):
         elif country=='GB' and vat.startswith('XI'):pass
         elif not vat.startswith(prefix):vat=prefix+vat
     data['vat_number']=vat
+    data['phone_normalized']=re.sub(r'\D','',data.get('phone',''))
     return data
 
-@router.get('/customers',response_model=list[Result])
-async def customers(search:str='',limit:int=Query(100,ge=1,le=200),user=Depends(current_user)):
+def _crm_filters(status,owner_org_id,country_code,assigned_technician_id,customer_type):
+    filters={}
+    if status:filters['status']=status
+    if owner_org_id:filters['owner_org_id']=owner_org_id
+    if country_code:filters['country_code']=country_code.upper()
+    if assigned_technician_id:filters['assigned_technician_id']=assigned_technician_id
+    if customer_type:filters['customer_type']=customer_type
+    return filters
+
+def _prefix_query(query,prefix):
+    return {f'{prefix}.{key}':value for key,value in query.items()}
+
+def _customer_search_conditions(search):
+    q=search.strip()[:100]
+    if not q:return []
+    regex={'$regex':re.escape(q),'$options':'i'}
+    conditions=[{key:regex} for key in ('business_name','legal_name','name','email','vat_number','city','country_code')]
+    digits=re.sub(r'\D','',q)
+    if len(digits)>=4:
+        conditions.extend([
+            {'phone_normalized':{'$regex':re.escape(digits)}},
+            {'phone':{'$regex':r'\D*'.join(re.escape(digit) for digit in digits),'$options':'i'}},
+        ])
+    return conditions
+
+async def _related_customer_matches(collection,permission,fields,search,filters,user,limit=100,row_scope=None):
+    if permission not in permissions(user):return []
+    q=search.strip()[:100]
+    if not q:return []
+    regex={'$regex':re.escape(q),'$options':'i'}
+    conditions=[{field:regex} for field in fields]
+    digits=re.sub(r'\D','',q)
+    if 'teamviewer_id' in fields and len(digits)>=6:
+        normalized={'$regex':r'\D*'.join(re.escape(digit) for digit in digits),'$options':'i'}
+        conditions.extend([{'teamviewer_id':normalized},{'remote_endpoints.teamviewer_id':normalized}])
+    match={'$or':conditions}
+    if row_scope:match={'$and':[match,row_scope]}
+    scope=await customer_scope(user,permission)
+    parent_match=[_prefix_query(scope,'crm_customer'),{'crm_customer.onboarding_state':{'$ne':'pending'}}]
+    if filters:parent_match.append(_prefix_query(filters,'crm_customer'))
+    pipeline=[
+        {'$match':match},
+        {'$lookup':{'from':'customers','localField':'customer_id','foreignField':'id','as':'crm_customer'}},
+        {'$unwind':'$crm_customer'},
+        {'$match':{'$and':parent_match}},
+        {'$sort':{'created_at':-1}},
+        {'$group':{'_id':'$customer_id','entity_id':{'$first':'$id'}}},
+        {'$limit':limit},
+    ]
+    return [{'customer_id':row['_id'],'entity_id':row.get('entity_id')} for row in await db[collection].aggregate(pipeline).to_list(length=limit)]
+
+async def _crm_summary_by_customer(customer_ids,user):
+    summary={cid:{} for cid in customer_ids}
+    if not customer_ids:return summary
+    if 'licenses.read' in permissions(user):
+        scope=await customer_scope(user,'licenses.read')
+        allowed_ids=await db.customers.distinct('id',{'$and':[scope,{'id':{'$in':customer_ids}},{'onboarding_state':{'$ne':'pending'}}]})
+        if allowed_ids:
+            for cid in allowed_ids:summary[cid]['active_licenses']=0
+            for collection,extra in (('update_licenses',{}),('entitlements',{'type':{'$in':['support','Support']},'migrated_to':{'$exists':False}})):
+                query={'customer_id':{'$in':allowed_ids},'status':'active','starts_at':{'$lte':now()},'ends_at':{'$gt':now()},**extra}
+                counts=await db[collection].aggregate([{'$match':query},{'$group':{'_id':'$customer_id','count':{'$sum':1}}}]).to_list(length=len(allowed_ids))
+                for row in counts:summary[row['_id']]['active_licenses']+=row['count']
+    if 'support.read' in permissions(user):
+        scope=await customer_scope(user,'support.read')
+        allowed_ids=await db.customers.distinct('id',{'$and':[scope,{'id':{'$in':customer_ids}},{'onboarding_state':{'$ne':'pending'}}]})
+        if allowed_ids:
+            for cid in allowed_ids:summary[cid]['open_tickets']=0
+            query={'customer_id':{'$in':allowed_ids},'status':{'$nin':['resolved','closed']}}
+            if 'technician' in user.get('roles',[]) and not set(user.get('roles',[]))&{'admin','super_admin'}:query['assigned_user_id']=user['id']
+            counts=await db.tickets.aggregate([{'$match':query},{'$group':{'_id':'$customer_id','count':{'$sum':1}}}]).to_list(length=len(allowed_ids))
+            for row in counts:summary[row['_id']]['open_tickets']=row['count']
+    return summary
+
+@router.get('/crm/search-options',response_model=Result)
+async def customer_search_options(user=Depends(current_user)):
     scope=await customer_scope(user)
-    query={'$and':[scope,{'onboarding_state':{'$ne':'pending'}}]}
-    if search:
-        q={'$regex':re.escape(search[:100]),'$options':'i'}
-        query['$and'].append({'$or':[{k:q} for k in ('business_name','name','email','vat_number','city','phone','country_code')]})
+    visible={'$and':[scope,{'onboarding_state':{'$ne':'pending'}}]}
+    owner_ids=await db.customers.distinct('owner_org_id',{**visible,'owner_org_id':{'$type':'string'}})
+    orgs=await db.organizations.find({'id':{'$in':owner_ids}},{'_id':0,'id':1,'name':1}).to_list(200) if owner_ids else []
+    org_names={row['id']:row.get('name') or row['id'] for row in orgs}
+    owners=[{'id':org_id,'name':org_names.get(org_id,'RTEQ' if org_id=='rteq' else org_id)} for org_id in sorted(owner_ids)]
+    technician_ids=await db.customers.distinct('assigned_technician_id',{**visible,'assigned_technician_id':{'$type':'string','$ne':''}})
+    tech_rows=await db.users.find({'id':{'$in':technician_ids}},{'_id':0,'id':1,'name':1}).sort('name',1).to_list(200) if technician_ids else []
+    countries=await db.customers.distinct('country_code',{**visible,'country_code':{'$type':'string'}})
+    return {'owners':owners,'technicians':tech_rows,'countries':sorted(countries)}
+
+@router.get('/customers',response_model=list[Result])
+async def customers(
+    search:str=Query(default='',max_length=100),
+    limit:int=Query(100,ge=1,le=200),
+    include_summary:bool=Query(default=False),
+    status:Literal['lead','prospect','active','inactive','suspended','blocked','archived']|None=None,
+    owner_org_id:str|None=Query(default=None,max_length=120),
+    country_code:str|None=Query(default=None,min_length=2,max_length=2,pattern=r'^[A-Za-z]{2}$'),
+    assigned_technician_id:str|None=Query(default=None,max_length=120),
+    customer_type:Literal['business','individual']|None=None,
+    user=Depends(current_user),
+):
+    scope=await customer_scope(user)
+    filters=_crm_filters(status,owner_org_id,country_code,assigned_technician_id,customer_type)
+    base={'$and':[scope,{'onboarding_state':{'$ne':'pending'}},filters]}
+    q=search.strip()[:100]
+    matched_by={}
+    matched_targets={}
+    if not q:
+        rows=await db.customers.find(base,{'_id':0}).sort('created_at',-1).limit(limit).to_list(limit)
+    else:
+        candidates=set()
+        direct=await db.customers.find({'$and':[base,{'$or':_customer_search_conditions(q)}]},{'_id':0,'id':1}).sort('created_at',-1).limit(limit).to_list(limit)
+        for row in direct:candidates.add(row['id'])
+        if len(q)>=3:
+            related=[
+                ('customer_tools','tools.read',['serial_number'],'tool_serial',None),
+                ('devices','tools.read',['serial_number','device_identifier'],'device_serial',None),
+                ('customer_tools','remote.read',['remote_endpoints.device_identifier'],'device_serial',None),
+                ('devices','remote.read',['teamviewer_id'],'remote_id',None),
+                ('customer_tools','remote.read',['teamviewer_id','remote_endpoints.teamviewer_id'],'remote_id',None),
+                ('invoices','finance.read',['invoice_no','invoice_number','number'],'invoice_number',None),
+                ('tickets','support.read',['ticket_no','ticket_number','number'],'ticket_number',
+                    {'assigned_user_id':user['id']} if 'technician' in user.get('roles',[]) and not set(user.get('roles',[]))&{'admin','super_admin'} else None),
+            ]
+            for collection,permission,fields,kind,row_scope in related:
+                matches=await _related_customer_matches(collection,permission,fields,q,filters,user,limit,row_scope)
+                for match in matches:
+                    cid=match['customer_id']
+                    candidates.add(cid)
+                    matched_by.setdefault(cid,set()).add(kind)
+                    matched_targets.setdefault(cid,[]).append({'kind':kind,'id':match['entity_id']})
+        if not candidates:return []
+        query={'$and':[base,{'id':{'$in':list(candidates)}}]}
+        rows=await db.customers.find(query,{'_id':0}).sort('created_at',-1).limit(limit).to_list(limit)
     from customer360_policy import customer_view
-    return [customer_view(r,user) for r in await db.customers.find(query,{'_id':0}).sort('created_at',-1).limit(limit).to_list(limit)]
+    summaries=await _crm_summary_by_customer([row['id'] for row in rows],user) if include_summary else {}
+    result=[]
+    for row in rows:
+        view=customer_view(row,user)
+        if include_summary and staff(user) and 'assigned_technician_id' in row:view['assigned_technician_id']=row.get('assigned_technician_id')
+        if summaries.get(row['id']):view['crm_summary']=summaries[row['id']]
+        if q and matched_by.get(row['id']):
+            view['matched_by']=sorted(matched_by[row['id']])
+            ticket_targets=[target for target in matched_targets.get(row['id'],[]) if target['kind']=='ticket_number']
+            if ticket_targets:view['matched_targets']=ticket_targets
+        result.append(view)
+    return result
 
 @router.post('/customers',response_model=Result)
 async def create_customer(body:Customer,user=Depends(current_user),idempotency_key:str|None=Header(default=None,alias='Idempotency-Key')):

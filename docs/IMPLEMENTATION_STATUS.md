@@ -2,7 +2,7 @@
 
 > **Latest milestone:** [Website/CMS/SEO expansion](WEBSITE_CMS_SEO.md) supersedes the original build's CMS/SEO/Stripe/remote-request limitations below. The screenshot-matched public site, public Shop/Knowledge, reviewed CMS/media/real redirects and Stripe adapter are implemented; actual charges, transactional financial delivery and TeamViewer connection remain gated. The sections below describe the first internal build for traceability.
 
-Updated 2026-10-03 (workspace UTC). **This is an internal build, not first-public-release completion.**
+Updated 2026-10-19 (workspace local date). **This is an internal build, not first-public-release completion.**
 
 The user superseded the earlier planning-only instruction by explicitly asking to investigate `http://rteqsolutions.com/` and start building, then supplied all five PDFs. No legal, tax, provider or release approval is inferred from implementation authorization.
 
@@ -27,7 +27,7 @@ Logo and photos are copied into `frontend/public/brand/`. Their published use on
 - React + TypeScript web experience: branded bilingual public website, service/category pages, company page, product catalogue with enquiry flow, public contact capture and custom published CMS pages.
 - MongoDB-backed CMS: EN/EL homepage copy, logo/image URLs/accent, vehicle images/labels, public service descriptions, global interface translation dictionary, existing navigation ordering/visibility, page drafts/publication, product drafts/publication and prices. Published pages/products require both languages. Server-side access permissions are not editable through menu visibility.
 - Fixed owner identity `malin.petkov@outlook.com`, one-time owner setup with user-chosen password and mandatory authenticator MFA. Customer registration/sign-in; hashed session cookies, session viewing/revocation, idle expiry, live permissions and CSRF checks.
-- CRM create/search/edit/status history, customer details with linked contacts, vehicles, tools, devices and support entitlements. Customer-owned vehicles and records are scoped. No seed business/customer/revenue claims.
+- CRM create/edit/status history and the 15-domain Customer 360 workspace. CRM search is permission-scoped across customer identity/location, tool and device serials, TeamViewer IDs, invoice numbers and ticket numbers; the list includes status, owner/dealer, country, technician and customer-type filters, plus permission-aware active-license and open-ticket counts. Customer-owned records remain scoped. No seed business/customer/revenue claims.
 - Support: technical entitlement checks, separate product enquiry, tickets, assigned-work visibility, staff claim/status updates, replies/internal notes (hidden from customers), portal conversations and persisted website enquiries.
 - File Services: configurable bilingual catalogue, token prices, original-file requirements and required dynamic text fields; draft order snapshots; private object upload with SHA256 and opaque keys. **Uploads remain quarantined without a scanner.** No UI or API claims clean delivery.
 - Wallet: pending bank/cash funding requests, Finance visibility, zero-value new wallet and ledger read surface; protected transaction command implementation cannot post money/tokens on this standalone environment. No direct wallet-edit endpoint.
@@ -57,7 +57,7 @@ Frontend CSP restricts sources and rejects objects/base/form exfiltration. Devel
 3. TeamViewer sessions, enrollment/revocation/provider handoff and Android native application/package. The remote endpoint explicitly refuses to start; a stored device ID does not authorize access.
 4. Email integration, inbound shared mailbox matching/threading, push notifications, campaign sending/scheduling, durable outbox processing/operational retry UI.
 5. AI model/RAG/vector retrieval, approved de-identification workflow and AI leakage evaluations. The implemented knowledge library is human-authored/published, not AI.
-6. Full dealer contract/ownership transfer/delegation/pricing UI, multi-contact permissions, technician skills/SLA/routing, full Customer 360 tabs and cross-object CRM identifier search.
+6. Full dealer contract/ownership transfer/delegation/pricing UI, multi-contact permissions, technician skills/SLA/routing, and CRM cursor pagination/performance tuning.
 7. Full CMS blog/category/media/redirect management, public navigation expansion, layout builder and SEO server rendering/sitemap/robots/301 serving. A redirect record currently persists when a page slug changes; actual HTTP redirect serving remains to implement.
 8. Whole-platform backend-managed business/security configuration. Current editorial content, branding and navigation visibility are editable; not every UI string/structural layout or policy setting is yet editable. Protected security/financial constraints must remain server-enforced.
 9. Verified Hostinger staging/production topology, replica-set failover/backup recovery, full accessibility/localization/penetration testing and all legal/provider/commercial sign-offs.

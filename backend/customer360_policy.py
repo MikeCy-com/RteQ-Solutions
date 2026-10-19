@@ -25,7 +25,8 @@ async def allowed(user,cid,permission):
     return bool(await db.customers.find_one({'$and':[scope,{'id':cid}]},{'_id':0,'id':1}))
 
 def customer_view(row,user):
-    if staff(user) and 'customer.write' in permissions(user):return row
+    if staff(user) and 'customer.write' in permissions(user):
+        return {k:v for k,v in row.items() if k not in ('phone_normalized','creation_request_key','creation_request_hash')}
     fields=('id','business_name','legal_name','name','email','phone','country_code','city','address','postal_code','vat_number','vat_validation','customer_type','status','owner_org_id','source','created_at','updated_at','record_version','billing_address','shipping_address')
     return {k:row[k] for k in fields if k in row}
 

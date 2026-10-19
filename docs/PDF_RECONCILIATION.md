@@ -2,7 +2,7 @@
 
 > **2026-10-03 expansion update:** current V1 CMS/SEO, V2 rendering/payment adapter, V3 publication/redirect data and V5 editor/remote/file-screen progress is detailed in [WEBSITE_CMS_SEO.md](WEBSITE_CMS_SEO.md). Original table rows below retain the earlier first-build disposition; they are not the current feature ledger. No whole-release/security-compliance approval is implied.
 
-2026-10-03. Sources/hashes: [implementation status](IMPLEMENTATION_STATUS.md). This document replaces the earlier “sources missing” state, not the requirement for owner approval.
+Updated 2026-10-19. Sources/hashes: [implementation status](IMPLEMENTATION_STATUS.md). This document replaces the earlier “sources missing” state, not the requirement for owner approval.
 
 ## Precedence and resolved design conflicts
 
@@ -30,7 +30,7 @@ Source IDs below are preserved exactly; they are not the same IDs as the earlier
 | V1 pp2–3 | BUS-001, BUS-002, BUS-003, BUS-004 | Customer links/status/history, independent consent, branded dialogs implemented. Full historical integrations/dealer workflow partial. `crm.py`, `Elements.tsx` |
 | V1 p4 | USR-001, USR-002, USR-003 | Server role unions/direct grants/deny precedence, assigned technician and contract/grant-based dealer predicate implemented. Role UI and full dealer matrix pending. `core.py` |
 | V1 p5 | OPS-001, OPS-002, OPS-003 | Task summary/deep links/profile and real zero/record counts implemented; automatic 30-second event refresh/workload/appointment/expiry panels pending. `Dashboard.tsx` |
-| V1 p6 | CRM-001, CRM-002, CRM-003 | Customer list/detail/edit/reason history and six linked record tabs implemented; complete 14-tab Customer 360 and financial metrics pending. `crm.py`, `Customers.tsx` |
+| V1 p6 | CRM-001, CRM-002, CRM-003 | Customer list/status/edit and the 15-domain Customer 360 are implemented. Protected CRM search now spans customer identity/location, tool/device serials, TeamViewer IDs, invoice numbers and ticket numbers; status, owner/dealer, country, assigned technician and customer-type filters are available. Permission-aware active-license and open-ticket counts appear in results; remaining financial summary reconciliation is partial. `crm.py`, `Customers.tsx` |
 | V1 p7 | TOL-001, LIC-001, DEV-001 | Tool/device/entitlement records and support date checks implemented; global serial policy overrides/product-tier resolution and Android readiness pending. |
 | V1 pp8–9 | SUP-001, SUP-002, SUP-003, SUP-004 | Entitlement gate and tickets/internal notes/status/claim work. Skill routing, remote popup/session/provider integration pending; no remote credentials collected. `support.py` |
 | V1 p10 | FIL-001, FIL-002, WAL-001, WAL-002, FIL-003 | Service builder, dynamic required text validation, price/schema snapshot drafts, real private quarantined upload implemented. Rich field UI, paid submission, immutable posting/fulfilment/refund/versioned delivery blocked/pending. `finance_files.py`, `storage.py` |
@@ -46,6 +46,7 @@ Source IDs below are preserved exactly; they are not the same IDs as the earlier
 | V1 pp17–18 | ADM-001, ADM-002, ADM-003 | Editorial config audit/session/user status and masked integration status implemented; secret inputs/rotation and complete business/security configuration pending. No raw provider secret response. |
 | V2 pp2–3 | ARC-001, ARC-002, ARC-003 | Server authority and modular typed web/FastAPI contracts implemented. Asynchronous durable file-scan/email workers not completed; bounded upload uses thread offload. |
 | V2 p5 | EVT-001, EVT-002, EVT-003 | Outbox collection and some event writes exist; transactional financial outbox gated. Durable dispatch, idempotent consumers and dead-letter UI pending. |
+| V2 p6 | Search architecture | CRM search now returns only customers in the caller's server-derived scope and checks each related domain permission before searching linked records. Exact identifier indexes and normalized phone search support the query path; cursor pagination and scale/performance acceptance remain pending. `crm.py`, `initialize.py` |
 | V2 p7 | REM-001, REM-002, REM-003 | Provider secrets server-only rule retained, remote launch unavailable. Complete provider adapter/session state/events pending. |
 | V2 p10 | OBS-001, OBS-002, OBS-003 | Request IDs/structured errors and no raw credential request logging; infrastructure alerts, automated sensitive-log scans and monitoring acceptance pending. |
 | V4 pp3–4 | SEC-AUTH-001, SEC-AUTH-002, SEC-AUTH-003, SEC-AUTH-004 | Argon2/TOTP staff MFA, limited challenges, hashed secure sessions, revocation and idle expiry implemented; trusted devices/recovery/reset/email verification pending. `auth.py` |
@@ -54,6 +55,7 @@ Source IDs below are preserved exactly; they are not the same IDs as the earlier
 | V4 p6 | SEC-FIN-001, SEC-FIN-002, SEC-FIN-003 | Client cannot credit wallet from funding request; Finance/MFA/self-approval guards and transaction gate implemented. Full verified provider/compensating financial flow and thresholds pending. |
 | V4 p7 | SEC-REM-001, SEC-REM-002 | No remote session is falsely issued; no remote credentials exposed. Real token replay/closed-session/consent enforcement requires provider integration and tests. |
 | V4 p10 | SEC-IR-001, SEC-IR-002 | Audit records and session revoke endpoint present. Key rotation, incident exercises, enforced retention and independent tamper protection pending. |
+| V5 p4 | CRM List & Search | Search field covers customer/VAT/email/phone/location and permitted tool/device/TeamViewer/invoice/ticket identifiers; filters cover status, owner/dealer, country, assigned technician and customer type. Rows show permission-aware active-license/open-ticket counts and route ticket matches to the scoped ticket workspace. `Customers.tsx`, `crm.py` |
 | V5 p10 | UX-ACC-001, UX-ACC-002, UX-ACC-003, UX-ACC-004 | Custom Radix dialogs, focus indicators, text statuses, responsive tables/sidebar and improved contrast implemented. Partial browser/mobile checks passed; full WCAG/keyboard/screen-reader matrix pending. |
 
 ## V3 data-domain mapping (all 15 sections retained)
@@ -73,7 +75,7 @@ Source IDs below are preserved exactly; they are not the same IDs as the earlier
 | §11 pp10–11 communications | conversations/communications; notification collection boundaries | Portal messaging live; email/push/notification delivery pending |
 | §12 p11 CMS/shop/marketing | settings localized config, cms_pages/products, redirects, campaigns | Editorial pages/products/draft campaigns live; blog/SEO/checkout/send pending |
 | §13 pp11–12 audit/security | audit_events, sessions/challenges/rate limits, encrypted TOTP; trusted_devices reserved | Basic audit/security live; trusted device lifecycle/retention pending |
-| §14 p12 indexes | scope/time and unique business indexes; escaped basic text searches, no pg_trgm | Initial indexes live; complete identifier and pagination/performance work pending |
+| §14 p12 indexes | scope/time and unique business indexes; escaped text searches without pg_trgm | Customer and related-identifier search indexes are now in place; cursor pagination and larger-scale performance work remain pending |
 | §15 p13 retention | scoped soft-delete metadata and protected financial endpoints; configurable production retention required | Private storage physical deletion/retention and legal anonymization pending |
 
 ## Unnumbered V2/V4/V5 sections remain acceptance scope

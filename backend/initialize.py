@@ -26,6 +26,13 @@ async def initialize():
     for name in ('tickets','file_orders'):
         await db[name].create_index([('assigned_user_id',1),('status',1)])
     await db.customers.create_index([('owner_org_id',1),('status',1)])
+    for field in ('email','vat_number','phone_normalized','assigned_technician_id'):
+        await db.customers.create_index(field)
+    await db.customer_tools.create_index('serial_number')
+    for field in ('serial_number','device_identifier','teamviewer_id'):
+        await db.devices.create_index(field)
+    await db.invoices.create_index('invoice_no',partialFilterExpression={'invoice_no':{'$type':'string'}})
+    await db.tickets.create_index('ticket_no',partialFilterExpression={'ticket_no':{'$type':'string'}})
     # Defense in depth beyond request schemas. Relationships remain server-enforced;
     # MongoDB validation is not presented as row-level security.
     validators = {
