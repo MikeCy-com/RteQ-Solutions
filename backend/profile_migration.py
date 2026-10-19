@@ -2,6 +2,12 @@ from core import db
 
 LABELS={
  'load_more':('Load more','Περισσότερα'),
+ 'last_updated':('Updated','Ενημερώθηκε'),
+ 'expiring_licenses':('Licenses expiring in 30 days','Άδειες που λήγουν σε 30 ημέρες'),
+ 'unread_messages':('Conversation threads','Συνομιλίες'),
+ 'conversation_threads':('Conversation threads','Συνομιλίες'),
+ 'ends_at':('Expires','Λήξη'),
+ 'status.partially_fulfilled':('Partially fulfilled','Μερικώς ολοκληρωμένη'),
  'customer_choose_method':('Choose how you want to add this customer.','Επιλέξτε πώς θέλετε να προσθέσετε τον πελάτη.'),
  'add_via_vies':('Add via VIES automatically','Αυτόματη προσθήκη μέσω VIES'),
  'add_via_vies_description':('Look up an EU VAT number, then review the returned business details.','Αναζητήστε ευρωπαϊκό ΑΦΜ και ελέγξτε τα στοιχεία της επιχείρησης.'),

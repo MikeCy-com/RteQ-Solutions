@@ -1,0 +1,10 @@
+.operations-updated{margin:-12px 0 20px;text-align:right;color:#687582;font-size:11px}
+.file-queue-header{border-top:1px solid var(--line)}
+.expiring-licenses-section{margin:0 0 24px}
+.expiring-license-list{display:flex;flex-direction:column}
+.expiring-license-list>a,.expiring-license-entry{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:15px 22px;border-top:1px solid var(--line)}
+.expiring-license-list>a:hover{background:#fafbfc;color:var(--accent)}
+.expiring-license-list>a>span,.expiring-license-entry>span{display:grid;gap:5px;min-width:0}
+.expiring-license-list strong{font-size:12px;overflow-wrap:anywhere}
+.expiring-license-list small{font-size:10px;color:#687582}
+@media(max-width:680px){.operations-updated{text-align:left;margin-top:-8px}.expiring-license-list>a,.expiring-license-entry{padding:14px 16px}}

@@ -33,6 +33,7 @@ Logo and photos are copied into `frontend/public/brand/`. Their published use on
 - Wallet: pending bank/cash funding requests, Finance visibility, zero-value new wallet and ledger read surface; protected transaction command implementation cannot post money/tokens on this standalone environment. No direct wallet-edit endpoint.
 - Consent: customer-controlled RTEQ email-marketing opt-in/out event history; marketing audience count and draft campaigns only. Curated knowledge draft/publication with administrator approval; customer only published articles.
 - Real scoped counts/CSV export, audit events, user disabling/revocation, admin capability status and session management.
+- Operations dashboard: exact permission-scoped open-ticket, queued-file, active-customer and conversation-thread counts; separate ticket/file work queues; 30-second refresh while visible; and the five soonest active update/support/subscription licenses expiring within 30 days. Appointment scheduling and cross-team workload planning are not represented as implemented.
 
 ## Database and security implementation boundaries
 

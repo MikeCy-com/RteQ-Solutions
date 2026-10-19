@@ -1,11 +1,15 @@
 import os,io,csv
+from datetime import datetime,timezone,timedelta
 from fastapi import APIRouter,Depends,Response
 from pydantic import Field
 from typing import Literal
-from core import db,client,Input,Result,document,now,fail,audit,require,customer_scope,scoped_rows,permissions,staff,customer_record
+from core import db,client,Input,Result,document,now,fail,audit,require,customer_scope,permissions,staff,customer_record
 from auth import current_user,safe_user
 
 router=APIRouter()
+
+async def _operation_customer_ids(scope):
+    return await db.customers.distinct('id',{'$and':[scope,{'onboarding_state':{'$ne':'pending'}}]})
 
 @router.get('/capabilities',response_model=Result)
 async def capabilities(user=Depends(current_user)):
@@ -16,17 +20,66 @@ async def capabilities(user=Depends(current_user)):
 @router.get('/operations',response_model=Result)
 async def operations(user=Depends(current_user)):
     if staff(user):await require(user,'customer.read')
-    scope=await customer_scope(user);ids=await db.customers.distinct('id',scope)
-    tickets=await scoped_rows(user,'tickets','support.read') if not staff(user) or 'support.read' in permissions(user) else []
-    orders=await scoped_rows(user,'file_orders','file.read') if not staff(user) or 'file.read' in permissions(user) else []
-    open_tickets=[x for x in tickets if x['status'] not in ('resolved','closed')]
-    wallet=await db.wallets.find_one({'customer_id':{'$in':user.get('customer_ids',[])}},{'_id':0})
+    scope=await customer_scope(user);ids=await _operation_customer_ids(scope);current_time=now()
+    roles=set(user.get('roles',[]));perms=permissions(user);denied=set(user.get('denials',[]))
+    ticket_query={'customer_id':{'$in':[]},'status':{'$nin':['resolved','closed']}}
+    recent_tickets=[];ticket_count=0
+    if 'support.read' not in denied and (not staff(user) or 'support.read' in perms):
+        ticket_scope=await customer_scope(user,'support.read')
+        ticket_ids=await _operation_customer_ids(ticket_scope)
+        ticket_query['customer_id']={'$in':ticket_ids}
+        if 'technician' in roles and not roles&{'admin','super_admin'}:ticket_query['assigned_user_id']=user['id']
+        ticket_count=await db.tickets.count_documents(ticket_query)
+        recent_tickets=await db.tickets.find(ticket_query,{'_id':0}).sort('created_at',-1).limit(5).to_list(5)
+    order_query={'customer_id':{'$in':[]},'status':{'$in':['submitted','working','partially_fulfilled']}}
+    recent_orders=[];order_count=0
+    if 'file.read' not in denied and (not staff(user) or 'file.read' in perms):
+        file_scope=await customer_scope(user,'file.read')
+        file_ids=await _operation_customer_ids(file_scope)
+        order_query['customer_id']={'$in':file_ids}
+        if 'technician' in roles and not roles&{'admin','super_admin'}:order_query['assigned_user_id']=user['id']
+        order_count=await db.file_orders.count_documents(order_query)
+        recent_orders=await db.file_orders.find(order_query,{'_id':0}).sort('created_at',-1).limit(5).to_list(5)
+    message_count=0
+    if 'message.read' not in denied and ('message.read' in perms or roles&{'customer','dealer'}):
+        message_scope=await customer_scope(user,'message.read')
+        message_ids=await _operation_customer_ids(message_scope)
+        message_count=await db.conversations.count_documents({'customer_id':{'$in':message_ids}})
+    wallet=None
+    if 'customer' in roles and user.get('customer_ids'):
+        wallet_scope=await customer_scope(user)
+        wallet_ids=await _operation_customer_ids(wallet_scope)
+        wallet=await db.wallets.find_one({'customer_id':{'$in':wallet_ids}},{'_id':0})
     activity=[]
-    if 'audit.read' in permissions(user):activity=await db.audit_events.find({},{'_id':0}).sort('created_at',-1).limit(8).to_list(8)
-    return {'customers':len(ids),'tickets':len(open_tickets),'file_orders':len(orders),
-        'messages':await db.conversations.count_documents({'customer_id':{'$in':ids}}),
-        'recent_tickets':open_tickets[:5],'recent_orders':orders[:5],'activity':activity,
-        'wallet':wallet or {'available':0,'reserved':0},'entitlements':await db.entitlements.count_documents({'customer_id':{'$in':ids},'status':'active','ends_at':{'$gt':now()}})}
+    if 'audit.read' in perms:activity=await db.audit_events.find({},{'_id':0}).sort('created_at',-1).limit(8).to_list(8)
+    license_ids=[]
+    if 'licenses.read' not in denied and ('licenses.read' in perms or roles&{'customer','dealer'}):
+        license_scope=await customer_scope(user,'licenses.read')
+        license_ids=await _operation_customer_ids(license_scope)
+    expiring=[]
+    if license_ids:
+        visible_license_customers=set(ids).intersection(license_ids)
+        customer_names={}
+        if visible_license_customers:
+            customer_rows=await db.customers.find({'id':{'$in':list(visible_license_customers)}},{'_id':0,'id':1,'business_name':1}).to_list(len(visible_license_customers))
+            customer_names={row['id']:row.get('business_name','') for row in customer_rows}
+        soon=(datetime.now(timezone.utc)+timedelta(days=30)).isoformat()
+        for collection,extra in (('update_licenses',{}),('entitlements',{'type':{'$in':['support','Support']},'migrated_to':{'$exists':False}}),('subscriptions',{'migrated_to':{'$exists':False}})):
+            query={'customer_id':{'$in':license_ids},'status':'active','starts_at':{'$lte':current_time},'ends_at':{'$gt':current_time,'$lte':soon},**extra}
+            rows=await db[collection].find(query,{'_id':0,'id':1,'customer_id':1,'name':1,'type':1,'ends_at':1}).sort('ends_at',1).limit(5).to_list(5)
+            for row in rows:expiring.append({'id':row['id'],'customer_id':row['customer_id'],'customer_name':customer_names.get(row['customer_id']),'customer_visible':row['customer_id'] in visible_license_customers,'name':row.get('name') or row.get('type') or 'License','ends_at':row['ends_at']})
+        expiring.sort(key=lambda row:row['ends_at'])
+        expiring=expiring[:5]
+    entitlement_count=0
+    if license_ids:
+        active_license_query={'customer_id':{'$in':license_ids},'status':'active','starts_at':{'$lte':current_time},'ends_at':{'$gt':current_time}}
+        entitlement_count=await db.update_licenses.count_documents(active_license_query)
+        entitlement_count+=await db.entitlements.count_documents({**active_license_query,'type':{'$in':['support','Support']},'migrated_to':{'$exists':False}})
+        entitlement_count+=await db.subscriptions.count_documents({**active_license_query,'migrated_to':{'$exists':False}})
+    active_customers=await db.customers.count_documents({'$and':[scope,{'status':'active','onboarding_state':{'$ne':'pending'}}]})
+    return {'customers':active_customers,'tickets':ticket_count,'file_orders':order_count,'messages':message_count,
+        'recent_tickets':recent_tickets,'recent_orders':recent_orders,'activity':activity,'expiring_licenses':expiring,
+        'wallet':wallet or {'available':0,'reserved':0},'entitlements':entitlement_count}
 
 @router.get('/admin/audit',response_model=list[Result])
 async def audit_events(user=Depends(current_user)):

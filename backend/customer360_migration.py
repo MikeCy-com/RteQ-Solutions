@@ -21,6 +21,8 @@ async def migrate_customer360():
         indexes=await db[name].index_information()
         if 'id_1' not in indexes:await db[name].create_index('id',unique=True,sparse=True)
         await db[name].create_index([('customer_id',1),('created_at',-1)])
+    for name in ('update_licenses','entitlements','subscriptions'):
+        await db[name].create_index([('customer_id',1),('status',1),('ends_at',1)])
     await db.customer_tools.create_index('dedupe_key',unique=True,sparse=True)
     await db.customer_tools.create_index('remote_endpoints.teamviewer_id',unique=True,partialFilterExpression={'remote_endpoints.teamviewer_id':{'$type':'string'}})
     await db.customer_tools.create_index('remote_endpoints.id',unique=True,partialFilterExpression={'remote_endpoints.id':{'$type':'string'}})
