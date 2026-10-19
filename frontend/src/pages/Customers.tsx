@@ -1,4 +1,4 @@
-import React,{useState} from 'react';
+import React,{useRef,useState} from 'react';
 import {useResourceEffect} from '../hooks';
 import {Link,Navigate} from 'react-router-dom';
 import {ArrowUpRight,Plus} from 'lucide-react';
@@ -16,7 +16,8 @@ export {default as CustomerDetail} from './Customer360';
 
 export default function Customers(){
  const{t,error,user}=useApp();
- const[rows,setRows]=useState<any[]>([]),[search,setSearch]=useState(''),[open,setOpen]=useState(false);
+ const[rows,setRows]=useState<any[]>([]),[search,setSearch]=useState(''),[open,setOpen]=useState(false),[nextCursor,setNextCursor]=useState<string|null>(null),[loadingMore,setLoadingMore]=useState(false);
+ const requestVersion=useRef(0);
  const emptyFilters={status:'',owner_org_id:'',country_code:'',assigned_technician_id:'',customer_type:''};
  const[filters,setFilters]=useState(emptyFilters),[options,setOptions]=useState<any>({owners:[],technicians:[],countries:[]});
  const updateFilter=(key:string,value:string)=>setFilters(current=>({...current,[key]:value}));
@@ -27,18 +28,27 @@ export default function Customers(){
   const section=kind==='invoice_number'?'accounting':kind==='remote_id'?'tools':kind==='tool_serial'||kind==='device_serial'?'tools':undefined;
   return `/workspace/customers/${row.id}${section?`?section=${section}`:''}`;
  };
- const load=()=>{
+ const load=(cursor?:string,append=false,searchValue=search,filterValues=filters)=>{
+  const request=++requestVersion.current;
   const query=new URLSearchParams();
   query.set('include_summary','true');
-  if(search.trim())query.set('search',search.trim());
-  Object.entries(filters).forEach(([key,value])=>{if(value)query.set(key,value);});
-  api('/customers?'+query.toString()).then(setRows).catch(error);
+  query.set('limit','50');
+  if(searchValue.trim())query.set('search',searchValue.trim());
+  Object.entries(filterValues).forEach(([key,value])=>{if(value)query.set(key,value);});
+  if(cursor)query.set('cursor',cursor);
+  if(!append)setNextCursor(null);
+  api('/crm/customers?'+query.toString()).then((page:any)=>{
+   if(request!==requestVersion.current)return;
+   setRows(current=>append?[...current,...page.items]:page.items);
+   setNextCursor(page.next_cursor||null);
+  }).catch(error).finally(()=>{if(request===requestVersion.current)setLoadingMore(false);});
  };
  useResourceEffect(()=>{api('/crm/search-options').then(setOptions).catch(error);},[]);
- useResourceEffect(()=>{const timer=setTimeout(load,250);return()=>clearTimeout(timer);},[search,filters.status,filters.owner_org_id,filters.country_code,filters.assigned_technician_id,filters.customer_type]);
+ useResourceEffect(()=>{const timer=setTimeout(load,250);return()=>{clearTimeout(timer);requestVersion.current+=1;};},[search,filters.status,filters.owner_org_id,filters.country_code,filters.assigned_technician_id,filters.customer_type]);
+ const loadMore=()=>{if(!nextCursor||loadingMore)return;setLoadingMore(true);load(nextCursor,true);};
  const afterCreate=()=>{
   setSearch('');setFilters(emptyFilters);
-  api('/customers?include_summary=true').then(setRows).catch(error);
+  load(undefined,false,'',emptyFilters);
   api('/crm/search-options').then(setOptions).catch(error);
  };
  return <><PageHeading title={t('crm')} subtitle={t('crm_subtitle')} action={user.permissions.includes('customer.write')&&<Button data-testid="new-customer-button" onClick={()=>setOpen(true)}><Plus size={17}/>{t('new_customer')}</Button>}/>
@@ -50,7 +60,7 @@ export default function Customers(){
   <label className="crm-search-filter"><span>{t('crm_filter_technician')}</span><select data-testid="crm-filter-technician" value={filters.assigned_technician_id} onChange={e=>updateFilter('assigned_technician_id',e.target.value)}><option value="">{t('all')}</option>{options.technicians.map((tech:any)=><option key={tech.id} value={tech.id}>{tech.name}</option>)}</select></label>
   <label className="crm-search-filter"><span>{t('crm_filter_type')}</span><select data-testid="crm-filter-type" value={filters.customer_type} onChange={e=>updateFilter('customer_type',e.target.value)}><option value="">{t('all')}</option><option value="business">{t('crm_type_business')}</option><option value="individual">{t('crm_type_individual')}</option></select></label>
  </div>
- {rows.length?<div className="table-wrap"><table><thead><tr>{['customer','status','email','country_code','owner','crm_active_licenses','crm_open_tickets','crm_filter_technician','actions'].map(k=><th key={k}>{t(k)}</th>)}</tr></thead><tbody>{rows.map(r=>{const owner=options.owners.find((o:any)=>o.id===r.owner_org_id)?.name||r.owner_org_id;const assigned=options.technicians.find((o:any)=>o.id===r.assigned_technician_id)?.name||'—';const target=detailUrl(r);return <tr key={r.id} data-testid={`customer-row-${r.id}`}><td><Link className="entity-link" data-testid={`customer-open-${r.id}`} to={target}><span className="entity-avatar">{r.business_name.slice(0,2).toUpperCase()}</span><span><strong>{r.business_name}</strong><small>{r.name}</small>{r.matched_by?.length>0&&<small className="crm-match-hint">{r.matched_by.map((key:string)=>t('crm_match_'+key)).join(' · ')}</small>}</span></Link></td><td><Badge value={r.status}/></td><td>{r.email}</td><td>{r.city?`${r.city}, `:''}{r.country_code}</td><td><span className="subtle-label">{r.owner_org_id==='rteq'?t('direct'):owner}</span></td><td data-testid={`crm-active-licenses-${r.id}`}>{r.crm_summary?.active_licenses??'—'}</td><td data-testid={`crm-open-tickets-${r.id}`}>{r.crm_summary?.open_tickets??'—'}</td><td>{assigned}</td><td><Link data-testid={`customer-detail-${r.id}`} className="icon-link" to={target} aria-label={t('view')}><ArrowUpRight size={18}/></Link></td></tr>})}</tbody></table></div>:<Empty/>}
+ {rows.length?<><div className="table-wrap"><table><thead><tr>{['customer','status','email','country_code','owner','crm_active_licenses','crm_open_tickets','crm_filter_technician','actions'].map(k=><th key={k}>{t(k)}</th>)}</tr></thead><tbody>{rows.map(r=>{const owner=options.owners.find((o:any)=>o.id===r.owner_org_id)?.name||r.owner_org_id;const assigned=options.technicians.find((o:any)=>o.id===r.assigned_technician_id)?.name||'—';const target=detailUrl(r);return <tr key={r.id} data-testid={`customer-row-${r.id}`}><td><Link className="entity-link" data-testid={`customer-open-${r.id}`} to={target}><span className="entity-avatar">{r.business_name.slice(0,2).toUpperCase()}</span><span><strong>{r.business_name}</strong><small>{r.name}</small>{r.matched_by?.length>0&&<small className="crm-match-hint">{r.matched_by.map((key:string)=>t('crm_match_'+key)).join(' · ')}</small>}</span></Link></td><td><Badge value={r.status}/></td><td>{r.email}</td><td>{r.city?`${r.city}, `:''}{r.country_code}</td><td><span className="subtle-label">{r.owner_org_id==='rteq'?t('direct'):owner}</span></td><td data-testid={`crm-active-licenses-${r.id}`}>{r.crm_summary?.active_licenses??'—'}</td><td data-testid={`crm-open-tickets-${r.id}`}>{r.crm_summary?.open_tickets??'—'}</td><td>{assigned}</td><td><Link data-testid={`customer-detail-${r.id}`} className="icon-link" to={target} aria-label={t('view')}><ArrowUpRight size={18}/></Link></td></tr>})}</tbody></table></div>{nextCursor&&<div className="crm-load-more"><Button variant="secondary" data-testid="crm-load-more" disabled={loadingMore} onClick={loadMore}>{t(loadingMore?'loading':'load_more')}</Button></div>}</>:<Empty/>}
  {open&&<CustomerForm open onClose={()=>setOpen(false)} onSaved={afterCreate}/>}
  </>;
 }

@@ -26,6 +26,7 @@ async def initialize():
     for name in ('tickets','file_orders'):
         await db[name].create_index([('assigned_user_id',1),('status',1)])
     await db.customers.create_index([('owner_org_id',1),('status',1)])
+    await db.customers.create_index([('created_at',-1),('id',-1)])
     for field in ('email','vat_number','phone_normalized','assigned_technician_id'):
         await db.customers.create_index(field)
     await db.customer_tools.create_index('serial_number')

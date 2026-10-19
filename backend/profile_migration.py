@@ -1,6 +1,7 @@
 from core import db
 
 LABELS={
+ 'load_more':('Load more','Περισσότερα'),
  'customer_choose_method':('Choose how you want to add this customer.','Επιλέξτε πώς θέλετε να προσθέσετε τον πελάτη.'),
  'add_via_vies':('Add via VIES automatically','Αυτόματη προσθήκη μέσω VIES'),
  'add_via_vies_description':('Look up an EU VAT number, then review the returned business details.','Αναζητήστε ευρωπαϊκό ΑΦΜ και ελέγξτε τα στοιχεία της επιχείρησης.'),

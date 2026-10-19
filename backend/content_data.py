@@ -9,7 +9,7 @@ LABELS = {
  'marketing':('Marketing','Μάρκετινγκ'), 'reports':('Reports','Αναφορές'), 'settings':('Administration','Διαχείριση'),
  'knowledge':('Knowledge base','Βάση γνώσεων'), 'profile':('My profile','Το προφίλ μου'), 'vehicles':('Vehicles','Οχήματα'),
  'tools':('Tools & licenses','Εργαλεία & άδειες'), 'invoices':('Invoices','Τιμολόγια'), 'activity':('Activity','Δραστηριότητα'),
- 'save':('Save changes','Αποθήκευση'), 'cancel':('Cancel','Ακύρωση'), 'close':('Close','Κλείσιμο'), 'create':('Create','Δημιουργία'),
+ 'save':('Save changes','Αποθήκευση'), 'cancel':('Cancel','Ακύρωση'), 'close':('Close','Κλείσιμο'), 'create':('Create','Δημιουργία'), 'load_more':('Load more','Περισσότερα'),
  'edit':('Edit','Επεξεργασία'), 'view':('View','Προβολή'), 'view_all':('View all','Προβολή όλων'), 'search':('Search','Αναζήτηση'),
  'back':('Back','Πίσω'), 'continue':('Continue','Συνέχεια'), 'submit':('Submit','Υποβολή'), 'send':('Send message','Αποστολή'),
  'publish':('Publish','Δημοσίευση'), 'draft':('Draft','Προσχέδιο'), 'published':('Published','Δημοσιευμένο'), 'preview':('View website','Προβολή ιστοσελίδας'),

@@ -1,4 +1,8 @@
 import re
+import os
+import hmac
+import base64
+import binascii
 from datetime import datetime, timezone
 from typing import Literal
 from fastapi import APIRouter, Depends, Query, Header
@@ -79,7 +83,36 @@ def _customer_search_conditions(search):
         ])
     return conditions
 
-async def _related_customer_matches(collection,permission,fields,search,filters,user,limit=100,row_scope=None):
+def _customer_cursor_context(search,filters,limit,user):
+    return hashlib.sha256(json.dumps({'user_id':user['id'],'search':search.casefold(),'filters':filters,'limit':limit},sort_keys=True,separators=(',',':')).encode()).hexdigest()
+
+def _customer_cursor_key():
+    return hmac.new(os.environ['ENCRYPTION_KEY'].encode(),b'rteq-crm-cursor-v1',hashlib.sha256).digest()
+
+def _encode_customer_cursor(row,context,user):
+    payload=json.dumps({'v':1,'user_id':user['id'],'context':context,'created_at':row['created_at'],'id':row['id']},sort_keys=True,separators=(',',':')).encode()
+    signature=hmac.new(_customer_cursor_key(),payload,hashlib.sha256).hexdigest().encode()
+    return base64.urlsafe_b64encode(payload).decode().rstrip('=')+'.'+signature.decode()
+
+def _decode_customer_cursor(token,context,user):
+    if not re.fullmatch(r'[A-Za-z0-9_-]{1,1000}\.[a-f0-9]{64}',token or ''):
+        fail(400,'INVALID_CURSOR','This search cursor is invalid. Restart the search.')
+    encoded,signature=token.split('.',1)
+    try:
+        payload=base64.urlsafe_b64decode(encoded+'='*((4-len(encoded)%4)%4))
+        expected=hmac.new(_customer_cursor_key(),payload,hashlib.sha256).hexdigest()
+        data=json.loads(payload)
+    except (ValueError,TypeError,binascii.Error,json.JSONDecodeError):
+        fail(400,'INVALID_CURSOR','This search cursor is invalid. Restart the search.')
+    if not hmac.compare_digest(signature,expected) or data.get('v')!=1 or data.get('user_id')!=user['id'] or data.get('context')!=context or not isinstance(data.get('created_at'),str) or not isinstance(data.get('id'),str):
+        fail(400,'INVALID_CURSOR','This search cursor does not match the current search. Restart the search.')
+    return {'created_at':data['created_at'],'id':data['id']}
+
+def _after_customer_cursor(created_at,id,prefix=''):
+    created_key=f'{prefix}created_at';id_key=f'{prefix}id'
+    return {'$or':[{created_key:{'$lt':created_at}},{created_key:created_at,id_key:{'$lt':id}}]}
+
+async def _related_customer_matches(collection,permission,fields,search,filters,user,limit=100,row_scope=None,after=None):
     if permission not in permissions(user):return []
     q=search.strip()[:100]
     if not q:return []
@@ -94,13 +127,15 @@ async def _related_customer_matches(collection,permission,fields,search,filters,
     scope=await customer_scope(user,permission)
     parent_match=[_prefix_query(scope,'crm_customer'),{'crm_customer.onboarding_state':{'$ne':'pending'}}]
     if filters:parent_match.append(_prefix_query(filters,'crm_customer'))
+    if after:parent_match.append(_after_customer_cursor(after['created_at'],after['id'],'crm_customer.'))
     pipeline=[
         {'$match':match},
         {'$lookup':{'from':'customers','localField':'customer_id','foreignField':'id','as':'crm_customer'}},
         {'$unwind':'$crm_customer'},
         {'$match':{'$and':parent_match}},
-        {'$sort':{'created_at':-1}},
-        {'$group':{'_id':'$customer_id','entity_id':{'$first':'$id'}}},
+        {'$sort':{'crm_customer.created_at':-1,'crm_customer.id':-1,'created_at':-1,'id':-1}},
+        {'$group':{'_id':'$customer_id','entity_id':{'$first':'$id'},'created_at':{'$first':'$crm_customer.created_at'}}},
+        {'$sort':{'created_at':-1,'_id':-1}},
         {'$limit':limit},
     ]
     return [{'customer_id':row['_id'],'entity_id':row.get('entity_id')} for row in await db[collection].aggregate(pipeline).to_list(length=limit)]
@@ -153,17 +188,40 @@ async def customers(
     customer_type:Literal['business','individual']|None=None,
     user=Depends(current_user),
 ):
+    page=await _customer_search_page(search,limit,include_summary,status,owner_org_id,country_code,assigned_technician_id,customer_type,None,user)
+    return page['items']
+
+@router.get('/crm/customers',response_model=Result)
+async def crm_customer_search(
+    search:str=Query(default='',max_length=100),
+    limit:int=Query(50,ge=1,le=100),
+    cursor:str|None=Query(default=None,max_length=1100),
+    include_summary:bool=Query(default=True),
+    status:Literal['lead','prospect','active','inactive','suspended','blocked','archived']|None=None,
+    owner_org_id:str|None=Query(default=None,max_length=120),
+    country_code:str|None=Query(default=None,min_length=2,max_length=2,pattern=r'^[A-Za-z]{2}$'),
+    assigned_technician_id:str|None=Query(default=None,max_length=120),
+    customer_type:Literal['business','individual']|None=None,
+    user=Depends(current_user),
+):
+    return await _customer_search_page(search,limit,include_summary,status,owner_org_id,country_code,assigned_technician_id,customer_type,cursor,user)
+
+async def _customer_search_page(search,limit,include_summary,status,owner_org_id,country_code,assigned_technician_id,customer_type,cursor,user):
     scope=await customer_scope(user)
     filters=_crm_filters(status,owner_org_id,country_code,assigned_technician_id,customer_type)
-    base={'$and':[scope,{'onboarding_state':{'$ne':'pending'}},filters]}
     q=search.strip()[:100]
+    context=_customer_cursor_context(q,filters,limit,user)
+    after=_decode_customer_cursor(cursor,context,user) if cursor else None
+    base_parts=[scope,{'onboarding_state':{'$ne':'pending'}},filters]
+    if after:base_parts.append(_after_customer_cursor(after['created_at'],after['id']))
+    base={'$and':base_parts}
     matched_by={}
     matched_targets={}
     if not q:
-        rows=await db.customers.find(base,{'_id':0}).sort('created_at',-1).limit(limit).to_list(limit)
+        rows=await db.customers.find(base,{'_id':0}).sort([('created_at',-1),('id',-1)]).limit(limit+1).to_list(limit+1)
     else:
         candidates=set()
-        direct=await db.customers.find({'$and':[base,{'$or':_customer_search_conditions(q)}]},{'_id':0,'id':1}).sort('created_at',-1).limit(limit).to_list(limit)
+        direct=await db.customers.find({'$and':[base,{'$or':_customer_search_conditions(q)}]},{'_id':0,'id':1}).sort([('created_at',-1),('id',-1)]).limit(limit+1).to_list(limit+1)
         for row in direct:candidates.add(row['id'])
         if len(q)>=3:
             related=[
@@ -177,15 +235,17 @@ async def customers(
                     {'assigned_user_id':user['id']} if 'technician' in user.get('roles',[]) and not set(user.get('roles',[]))&{'admin','super_admin'} else None),
             ]
             for collection,permission,fields,kind,row_scope in related:
-                matches=await _related_customer_matches(collection,permission,fields,q,filters,user,limit,row_scope)
+                matches=await _related_customer_matches(collection,permission,fields,q,filters,user,limit+1,row_scope,after)
                 for match in matches:
                     cid=match['customer_id']
                     candidates.add(cid)
                     matched_by.setdefault(cid,set()).add(kind)
                     matched_targets.setdefault(cid,[]).append({'kind':kind,'id':match['entity_id']})
-        if not candidates:return []
+        if not candidates:return {'items':[],'next_cursor':None}
         query={'$and':[base,{'id':{'$in':list(candidates)}}]}
-        rows=await db.customers.find(query,{'_id':0}).sort('created_at',-1).limit(limit).to_list(limit)
+        rows=await db.customers.find(query,{'_id':0}).sort([('created_at',-1),('id',-1)]).limit(limit+1).to_list(limit+1)
+    has_more=len(rows)>limit
+    rows=rows[:limit]
     from customer360_policy import customer_view
     summaries=await _crm_summary_by_customer([row['id'] for row in rows],user) if include_summary else {}
     result=[]
@@ -198,7 +258,8 @@ async def customers(
             ticket_targets=[target for target in matched_targets.get(row['id'],[]) if target['kind']=='ticket_number']
             if ticket_targets:view['matched_targets']=ticket_targets
         result.append(view)
-    return result
+    next_cursor=_encode_customer_cursor(rows[-1],context,user) if has_more and rows else None
+    return {'items':result,'next_cursor':next_cursor}
 
 @router.post('/customers',response_model=Result)
 async def create_customer(body:Customer,user=Depends(current_user),idempotency_key:str|None=Header(default=None,alias='Idempotency-Key')):
