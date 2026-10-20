@@ -64,8 +64,11 @@ async def save_record(cid,kind,body,user,record_id=None):
     if kind in ('updates','support-licenses','subscriptions'):
         if kind=='updates' and not data['tool_id']:fail(422,'TOOL_REQUIRED','An update license must be linked to a purchased tool.')
         if data['tool_id'] and not await db.customer_tools.find_one({'id':data['tool_id'],'customer_id':cid},{'_id':0,'id':1}):fail(404,'NOT_FOUND','Purchased tool not found.')
-        if old and any(data[k]!=old.get(k) for k in ('status','starts_at','ends_at')):
-            fail(409,'LIFECYCLE_ACTION_REQUIRED','Use renewal, suspension, reactivation or cancellation to change coverage.')
+        if old:
+            if data['status']!=old.get('status','active'):
+                fail(409,'LIFECYCLE_ACTION_REQUIRED','Use renewal, suspension, reactivation or cancellation to change status.')
+            if any(data[k]!=old.get(k) and old.get(k) not in (None,'') for k in ('starts_at','ends_at')):
+                fail(409,'LIFECYCLE_ACTION_REQUIRED','Use renewal to change existing coverage dates. Missing legacy dates may be completed during review.')
         data['type']={'updates':'updates','support-licenses':'support','subscriptions':'subscription'}[kind]
         if kind!='support-licenses':data['remote_eligible']=False;data['categories']=[]
         active_key=digest(cid+':'+str(data['tool_id'])+':'+data['license_type'].casefold()+':'+data['name'].casefold())

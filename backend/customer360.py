@@ -84,6 +84,7 @@ async def linked(cid:str,domain:str,skip:int=Query(0,ge=0),user=Depends(current_
     if domain=='migration':
         for row in rows:
             if row['kind']=='device':row['source']=await db.devices.find_one({'id':row['source_id'],'customer_id':cid},{'_id':0,'id':1,'name':1,'platform':1,'teamviewer_id':1,'migrated_tool_id':1})
+            elif row['kind']=='license':row['source']=await db.entitlements.find_one({'id':row['source_id'],'customer_id':cid},{'_id':0,'id':1,'name':1,'type':1,'status':1,'license_type':1,'tool_id':1,'starts_at':1,'ends_at':1,'migrated_to':1})
     return rows
 
 @router.get('/options',response_model=Result)

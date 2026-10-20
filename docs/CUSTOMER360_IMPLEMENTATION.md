@@ -35,7 +35,7 @@ Controlled implementation plan executed:
 - Real financial postings, issue/PDF/send invoices, payment allocations, refund/hold/reversal approval workflows require approved Cyprus tax/invoice/refund rules and transactional database infrastructure.
 - Managed Resend delivery, SMS and mobile push are not implemented here; portal messaging and in-app notices are real.
 - Actual TeamViewer connection/start/completion remains provider-gated; consent/request/assignment metadata is not a connection claim.
-- Staff-reviewed legacy-device mapping is implemented, preserves source/endpoint/tool IDs, uses conflict checks and keeps source records read-only for history. Ambiguous-license classification and ownership-transfer workflow remain a next stage. No source records are destructively migrated.
+- Staff-reviewed legacy-device mapping is implemented, preserves source/endpoint/tool IDs, uses conflict checks and keeps source records read-only for history. Ambiguous legacy licenses can now be explicitly classified by authorized staff as update licenses, support licenses or other subscriptions. Classification records the reviewer and reason, preserves the source as read-only history, requires a purchased-tool selection for update licenses, and holds incomplete/invalid coverage as suspended pending staff correction. Ownership-transfer workflow remains a next stage. No source records are destructively migrated.
 - Native mobile-app enforcement/end-to-end delivery, note reminders/mentions/attachment UI, customer statement PDF/export, support response-time analytics and renewal usage reports remain follow-ups.
 - Shop module work is separate and pending its complete brief. Guest checkout remains disabled.
 
