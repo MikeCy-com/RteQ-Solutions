@@ -164,6 +164,14 @@ async def conversation_detail(conversation_id:str,user=Depends(current_user)):
     if not rows:fail(404,'NOT_FOUND','Conversation not found.')
     return {**rows[0],'messages':await db.communications.find({'conversation_id':conversation_id,'internal':False},{'_id':0}).sort('created_at',1).to_list(300)}
 
+@router.post('/conversations/{conversation_id}/read',response_model=Result)
+async def mark_conversation_read(conversation_id:str,user=Depends(current_user)):
+    await conversation_detail(conversation_id,user)
+    marker=document(conversation_id=conversation_id,user_id=user['id'],read_at=now())
+    await db.conversation_reads.update_one({'conversation_id':conversation_id,'user_id':user['id']},
+        {'$set':{'read_at':marker['read_at']},'$setOnInsert':{'id':marker['id'],'created_at':marker['created_at']}},upsert=True)
+    return {'ok':True,'read_at':marker['read_at']}
+
 @router.post('/conversations/{conversation_id}/messages',response_model=Result)
 async def conversation_message(conversation_id:str,body:Message,user=Depends(current_user)):
     if staff(user):await require(user,'message.write')

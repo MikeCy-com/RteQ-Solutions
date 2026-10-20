@@ -5,6 +5,7 @@ from pydantic import Field
 from typing import Literal
 from core import db,client,Input,Result,document,now,fail,audit,require,customer_scope,permissions,staff,customer_record
 from auth import current_user,safe_user
+from operations import dashboard_appointments,unread_conversation_summary,_day_window,_user_zone
 
 router=APIRouter()
 
@@ -23,7 +24,7 @@ async def operations(user=Depends(current_user)):
     scope=await customer_scope(user);ids=await _operation_customer_ids(scope);current_time=now()
     roles=set(user.get('roles',[]));perms=permissions(user);denied=set(user.get('denials',[]))
     ticket_query={'customer_id':{'$in':[]},'status':{'$nin':['resolved','closed']}}
-    recent_tickets=[];ticket_count=0
+    recent_tickets=[];ticket_count=0;support_breakdown={'new':0,'unassigned':0,'waiting':0,'escalated':0}
     if 'support.read' not in denied and (not staff(user) or 'support.read' in perms):
         ticket_scope=await customer_scope(user,'support.read')
         ticket_ids=await _operation_customer_ids(ticket_scope)
@@ -31,6 +32,12 @@ async def operations(user=Depends(current_user)):
         if 'technician' in roles and not roles&{'admin','super_admin'}:ticket_query['assigned_user_id']=user['id']
         ticket_count=await db.tickets.count_documents(ticket_query)
         recent_tickets=await db.tickets.find(ticket_query,{'_id':0}).sort('created_at',-1).limit(5).to_list(5)
+        support_base={'customer_id':{'$in':ticket_ids},'status':{'$nin':['resolved','closed']}}
+        if 'technician' in roles and not roles&{'admin','super_admin'}:support_base['assigned_user_id']=user['id']
+        support_breakdown['new']=await db.tickets.count_documents({**support_base,'status':'open'})
+        support_breakdown['unassigned']=await db.tickets.count_documents({**support_base,'assigned_user_id':None})
+        support_breakdown['waiting']=await db.tickets.count_documents({**support_base,'status':'waiting'})
+        support_breakdown['escalated']=await db.tickets.count_documents({**support_base,'priority':'urgent'})
     order_query={'customer_id':{'$in':[]},'status':{'$in':['submitted','working','partially_fulfilled']}}
     recent_orders=[];order_count=0
     if 'file.read' not in denied and (not staff(user) or 'file.read' in perms):
@@ -40,11 +47,12 @@ async def operations(user=Depends(current_user)):
         if 'technician' in roles and not roles&{'admin','super_admin'}:order_query['assigned_user_id']=user['id']
         order_count=await db.file_orders.count_documents(order_query)
         recent_orders=await db.file_orders.find(order_query,{'_id':0}).sort('created_at',-1).limit(5).to_list(5)
-    message_count=0
+    message_count=0;unread_conversations=[]
     if 'message.read' not in denied and ('message.read' in perms or roles&{'customer','dealer'}):
         message_scope=await customer_scope(user,'message.read')
         message_ids=await _operation_customer_ids(message_scope)
-        message_count=await db.conversations.count_documents({'customer_id':{'$in':message_ids}})
+        summary=await unread_conversation_summary(user,message_ids)
+        message_count=summary['count'];unread_conversations=summary['recent']
     wallet=None
     if 'customer' in roles and user.get('customer_ids'):
         wallet_scope=await customer_scope(user)
@@ -56,7 +64,7 @@ async def operations(user=Depends(current_user)):
     if 'licenses.read' not in denied and ('licenses.read' in perms or roles&{'customer','dealer'}):
         license_scope=await customer_scope(user,'licenses.read')
         license_ids=await _operation_customer_ids(license_scope)
-    expiring=[]
+    expiring=[];license_expiry_counts={'7_days':0,'30_days':0,'60_days':0,'90_days':0,'expired_today':0}
     if license_ids:
         visible_license_customers=set(ids).intersection(license_ids)
         customer_names={}
@@ -70,6 +78,67 @@ async def operations(user=Depends(current_user)):
             for row in rows:expiring.append({'id':row['id'],'customer_id':row['customer_id'],'customer_name':customer_names.get(row['customer_id']),'customer_visible':row['customer_id'] in visible_license_customers,'name':row.get('name') or row.get('type') or 'License','ends_at':row['ends_at']})
         expiring.sort(key=lambda row:row['ends_at'])
         expiring=expiring[:5]
+        for days in (7,30,60,90):
+            deadline=(datetime.now(timezone.utc)+timedelta(days=days)).isoformat();count=0
+            for collection,extra in (('update_licenses',{}),('entitlements',{'type':{'$in':['support','Support']},'migrated_to':{'$exists':False}}),('subscriptions',{'migrated_to':{'$exists':False}})):
+                count+=await db[collection].count_documents({'customer_id':{'$in':license_ids},'status':'active','starts_at':{'$lte':current_time},'ends_at':{'$gt':current_time,'$lte':deadline},**extra})
+            license_expiry_counts[f'{days}_days']=count
+        today_start,tomorrow_start,_=_day_window(user);expired_today=0
+        for collection,extra in (('update_licenses',{}),('entitlements',{'type':{'$in':['support','Support']},'migrated_to':{'$exists':False}}),('subscriptions',{'migrated_to':{'$exists':False}})):
+            expired_today+=await db[collection].count_documents({'customer_id':{'$in':license_ids},'status':{'$in':['active','expired']},'ends_at':{'$gte':today_start,'$lt':tomorrow_start,'$lte':current_time},**extra})
+        license_expiry_counts['expired_today']=expired_today
+    remote_requests=[];remote_count=0
+    if staff(user) and 'remote.read' not in denied and 'remote.read' in perms:
+        remote_scope=await customer_scope(user,'remote.read')
+        remote_ids=await _operation_customer_ids(remote_scope)
+        remote_query={'customer_id':{'$in':remote_ids},'$or':[{'state':{'$in':['awaiting_consent','ready','assigned']}},{'state':'authorized','expires_at':{'$gt':current_time}}]}
+        if 'technician' in roles and not roles&{'admin','super_admin'}:remote_query['technician_id']=user['id']
+        remote_count=await db.remote_authorizations.count_documents(remote_query)
+        remote_requests=await db.remote_authorizations.find(remote_query,{'_id':0,'id':1,'customer_id':1,'ticket_no':1,'device_name':1,'state':1,'created_at':1,'technician_name':1}).sort('created_at',-1).limit(5).to_list(5)
+        visible=set(ids).intersection(remote_ids)
+        names=await db.customers.find({'id':{'$in':list(visible)}},{'_id':0,'id':1,'business_name':1}).to_list(len(visible)) if visible else []
+        name_by_id={row['id']:row.get('business_name','') for row in names}
+        for row in remote_requests:
+            row['customer_visible']=row['customer_id'] in visible
+            row['customer_name']=name_by_id.get(row['customer_id']) if row['customer_visible'] else None
+    new_customer_count=0;new_customers=[]
+    if staff(user) and 'customer.read' not in denied and 'customer.read' in perms:
+        since=(datetime.now(timezone.utc)-timedelta(days=7)).isoformat()
+        new_customer_query={'$and':[scope,{'onboarding_state':{'$ne':'pending'}},{'created_at':{'$gte':since}}]}
+        new_customer_count=await db.customers.count_documents(new_customer_query)
+        new_customers=await db.customers.find(new_customer_query,{'_id':0,'id':1,'business_name':1,'owner_org_id':1,'customer_type':1,'created_at':1}).sort('created_at',-1).limit(5).to_list(5)
+        for row in new_customers:row['sales_channel']='direct' if row.get('owner_org_id')=='rteq' else 'dealer'
+    website_enquiry_count=0;website_enquiries=[]
+    if staff(user) and 'message.read' in perms:
+        new_enquiry_query={'read_at':{'$exists':False}}
+        website_enquiry_count=await db.contact_enquiries.count_documents(new_enquiry_query)
+        website_enquiries=await db.contact_enquiries.find(new_enquiry_query,{'_id':0,'id':1,'name':1,'email':1,'subject':1,'created_at':1}).sort('created_at',-1).limit(5).to_list(5)
+    finance_exceptions={'overdue_invoices':0,'failed_payments':0,'credit_notes_awaiting_approval':0}
+    if staff(user) and 'finance.read' not in denied and 'finance.read' in perms:
+        finance_scope=await customer_scope(user,'finance.read')
+        finance_ids=await _operation_customer_ids(finance_scope)
+        local_day=datetime.now(_user_zone(user)).date().isoformat()
+        finance_exceptions['overdue_invoices']=await db.invoices.count_documents({'customer_id':{'$in':finance_ids},'status':{'$in':['issued','partially_paid','overdue']},'due_date':{'$lt':local_day}})
+        finance_exceptions['failed_payments']=await db.checkout_orders.count_documents({'customer_id':{'$in':finance_ids},'payment_status':'failed'})
+        finance_exceptions['credit_notes_awaiting_approval']=await db.credit_notes.count_documents({'customer_id':{'$in':finance_ids},'status':'pending_approval'})
+    workload=[]
+    if staff(user) and ('support.read' in perms or 'file.read' in perms):
+        counts={}
+        if 'support.read' in perms:
+            workload_scope=await customer_scope(user,'support.read');workload_ids=await _operation_customer_ids(workload_scope)
+            work_query={'customer_id':{'$in':workload_ids},'status':{'$nin':['resolved','closed']},'assigned_user_id':{'$type':'string'}}
+            if 'technician' in roles and not roles&{'admin','super_admin'}:work_query['assigned_user_id']=user['id']
+            for row in await db.tickets.aggregate([{'$match':work_query},{'$group':{'_id':'$assigned_user_id','count':{'$sum':1}}}]).to_list(200):counts[row['_id']]={'tickets':row['count'],'file_orders':0}
+        if 'file.read' in perms:
+            workload_scope=await customer_scope(user,'file.read');workload_ids=await _operation_customer_ids(workload_scope)
+            work_query={'customer_id':{'$in':workload_ids},'status':{'$in':['submitted','working','partially_fulfilled']},'assigned_user_id':{'$type':'string'}}
+            if 'technician' in roles and not roles&{'admin','super_admin'}:work_query['assigned_user_id']=user['id']
+            for row in await db.file_orders.aggregate([{'$match':work_query},{'$group':{'_id':'$assigned_user_id','count':{'$sum':1}}}]).to_list(200):counts.setdefault(row['_id'],{'tickets':0,'file_orders':0})['file_orders']=row['count']
+        if counts:
+            techs=await db.users.find({'id':{'$in':list(counts)}},{'_id':0,'id':1,'name':1}).to_list(len(counts))
+            workload=[{'id':row['id'],'name':row.get('name',''),'tickets':counts[row['id']]['tickets'],'file_orders':counts[row['id']]['file_orders']} for row in techs]
+            workload.sort(key=lambda row:(-(row['tickets']+row['file_orders']),row['name'].casefold()))
+            workload=workload[:8]
     entitlement_count=0
     if license_ids:
         active_license_query={'customer_id':{'$in':license_ids},'status':'active','starts_at':{'$lte':current_time},'ends_at':{'$gt':current_time}}
@@ -77,9 +146,14 @@ async def operations(user=Depends(current_user)):
         entitlement_count+=await db.entitlements.count_documents({**active_license_query,'type':{'$in':['support','Support']},'migrated_to':{'$exists':False}})
         entitlement_count+=await db.subscriptions.count_documents({**active_license_query,'migrated_to':{'$exists':False}})
     active_customers=await db.customers.count_documents({'$and':[scope,{'status':'active','onboarding_state':{'$ne':'pending'}}]})
+    appointment_data=await dashboard_appointments(user)
     return {'customers':active_customers,'tickets':ticket_count,'file_orders':order_count,'messages':message_count,
         'recent_tickets':recent_tickets,'recent_orders':recent_orders,'activity':activity,'expiring_licenses':expiring,
-        'wallet':wallet or {'available':0,'reserved':0},'entitlements':entitlement_count}
+        'wallet':wallet or {'available':0,'reserved':0},'entitlements':entitlement_count,
+        'support_breakdown':support_breakdown,'remote_requests':remote_requests,'remote_requests_count':remote_count,'license_expiry_counts':license_expiry_counts,
+        'new_customers':new_customers,'new_customers_count':new_customer_count,'website_enquiries':website_enquiries,
+        'website_enquiries_unread':website_enquiry_count,'unread_conversations':unread_conversations,
+        'finance_exceptions':finance_exceptions,'technician_workload':workload,**appointment_data}
 
 @router.get('/admin/audit',response_model=list[Result])
 async def audit_events(user=Depends(current_user)):
@@ -109,8 +183,18 @@ async def user_status(user_id:str,body:AccessChange,user=Depends(current_user)):
 
 @router.get('/admin/enquiries',response_model=list[Result])
 async def enquiries(user=Depends(current_user)):
+    if not staff(user):fail(403,'STAFF_REQUIRED','Website enquiries are available to staff only.')
     await require(user,'message.read')
     return await db.contact_enquiries.find({},{'_id':0}).sort('created_at',-1).to_list(200)
+
+@router.post('/admin/enquiries/{enquiry_id}/read',response_model=Result)
+async def mark_enquiry_read(enquiry_id:str,user=Depends(current_user)):
+    if not staff(user):fail(403,'STAFF_REQUIRED','Website enquiries are available to staff only.')
+    await require(user,'message.read')
+    result=await db.contact_enquiries.update_one({'id':enquiry_id,'read_at':{'$exists':False}},{'$set':{'read_at':now(),'read_by':user['id']}})
+    if not result.matched_count and not await db.contact_enquiries.find_one({'id':enquiry_id},{'_id':0,'id':1,'read_at':1}):fail(404,'NOT_FOUND','Website enquiry not found.')
+    if result.modified_count:await audit(user,'message.website_enquiry_read','website_enquiry',enquiry_id)
+    return await db.contact_enquiries.find_one({'id':enquiry_id},{'_id':0})
 
 @router.get('/reports',response_model=Result)
 async def reports(user=Depends(current_user)):

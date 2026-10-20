@@ -2,7 +2,7 @@ from core import db,document
 from content_data import initial_config
 
 # V3 entity names retained, translated to MongoDB collections; no client database access.
-DOMAIN_COLLECTIONS='organizations users roles permissions user_roles role_permissions user_permission_overrides customers customer_contacts customer_consents customer_status_history customer_relationship_history customer_notes customer_documents vehicles products brands customer_tools devices tool_devices entitlements entitlement_events tickets ticket_messages ticket_attachments remote_sessions remote_session_events service_categories file_services service_fields file_orders file_order_items file_assets wallets wallet_entries invoices invoice_lines payments payment_allocations credit_notes expenses conversations communications notifications notification_deliveries cms_pages blog_posts blog_categories seo_metadata redirects campaigns campaign_recipients marketing_consents audit_events trusted_devices security_events sessions auth_challenges outbox_events funding_requests knowledge_articles contact_enquiries'.split()
+DOMAIN_COLLECTIONS='organizations users roles permissions user_roles role_permissions user_permission_overrides customers customer_contacts customer_consents customer_status_history customer_relationship_history customer_notes customer_documents vehicles products brands customer_tools devices tool_devices entitlements entitlement_events tickets ticket_messages ticket_attachments remote_sessions remote_session_events service_categories file_services service_fields file_orders file_order_items file_assets wallets wallet_entries invoices invoice_lines payments payment_allocations credit_notes expenses conversations communications conversation_reads appointments notifications notification_deliveries cms_pages blog_posts blog_categories seo_metadata redirects campaigns campaign_recipients marketing_consents audit_events trusted_devices security_events sessions auth_challenges outbox_events funding_requests knowledge_articles contact_enquiries'.split()
 
 async def initialize():
     existing=await db.list_collection_names()
@@ -23,6 +23,10 @@ async def initialize():
     await db.redirects.create_index('old_path',unique=True)
     for name in ('tickets','file_orders','vehicles','entitlements','communications','invoices','file_assets','wallet_entries','conversations'):
         await db[name].create_index([('customer_id',1),('created_at',-1)])
+    await db.communications.create_index([('conversation_id',1),('created_at',-1)])
+    await db.conversation_reads.create_index([('conversation_id',1),('user_id',1)],unique=True)
+    await db.appointments.create_index([('customer_id',1),('starts_at',1),('status',1)])
+    await db.appointments.create_index([('assigned_technician_id',1),('status',1),('starts_at',1)])
     for name in ('tickets','file_orders'):
         await db[name].create_index([('assigned_user_id',1),('status',1)])
     await db.customers.create_index([('owner_org_id',1),('status',1)])
@@ -55,6 +59,11 @@ async def initialize():
         'audit_events': {'required':['id','created_at','action'], 'properties':{'action':{'bsonType':'string'}}},
         'file_assets': {'required':['id','customer_id','order_id','storage_path','sha256','status'], 'properties':{
             'sha256':{'bsonType':'string','minLength':64,'maxLength':64},'status':{'enum':['quarantined','clean','rejected']}}},
+        'appointments': {'required':['id','customer_id','assigned_technician_id','starts_at','ends_at','timezone','duration_minutes','purpose','status','record_version'], 'properties':{
+            'customer_id':{'bsonType':'string'},'assigned_technician_id':{'bsonType':'string'},'starts_at':{'bsonType':'string'},'ends_at':{'bsonType':'string'},
+            'timezone':{'bsonType':'string'},'duration_minutes':{'bsonType':['int','long'],'minimum':15,'maximum':480},
+            'purpose':{'bsonType':'string','minLength':3,'maxLength':200},'status':{'enum':['scheduled','completed','cancelled']},
+            'record_version':{'bsonType':['int','long'],'minimum':1}}},
     }
     for name, schema in validators.items():
         await db.command({'collMod':name,'validator':{'$jsonSchema':{'bsonType':'object',**schema}},'validationLevel':'strict','validationAction':'error'})

@@ -16,7 +16,7 @@ export const LinkedPanel=({cid,domain,version,options,refresh,request}:{cid:stri
  const permission=({support:'support.write',files:'file.write',communications:'message.write',remote:'remote.manage'} as any)[domain];const canWrite=user.permissions.includes(permission);
  useResourceEffect(()=>{api(`/customers/${cid}/360/linked/${domain}`).then(setRows).catch(error);setSelected(null);},[cid,domain,version]);
  useResourceEffect(()=>{if(request)setOpen(true);},[request]);
- const select=async(r:any)=>{try{setSelected(await api((domain==='support'?'/support/tickets/':'/conversations/')+r.id));setMessage('');setInternal(false);}catch(e){error(e);}};
+ const select=async(r:any)=>{try{const detail=await api((domain==='support'?'/support/tickets/':'/conversations/')+r.id);if(domain==='communications')await api(`/conversations/${r.id}/read`,'POST');setSelected(detail);setMessage('');setInternal(false);}catch(e){error(e);}};
  const remoteAction=async(r:any,action:string)=>{setBusy(true);try{await api(`/remote/requests/${r.id}/${action}`,'POST');refresh();toast.success(L('save'));}catch(e){error(e);}finally{setBusy(false);}};
  return <section><div className="c360-section-top"><h2 data-testid={`c360-heading-${domain}`}>{L(domain)}</h2>{canWrite&&<Button data-testid={`c360-create-${domain}`} variant="secondary small" onClick={()=>setOpen(true)}><Plus size={15}/>{L(({support:'new_ticket',files:'new_file',communications:'new_message',remote:'new_remote'} as any)[domain])}</Button>}</div>
  {domain==='remote'&&<p className="c360-gate" data-testid="c360-remote-gate">{L('remote_gate')}</p>}

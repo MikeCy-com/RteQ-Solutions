@@ -7,4 +7,38 @@
 .expiring-license-list>a>span,.expiring-license-entry>span{display:grid;gap:5px;min-width:0}
 .expiring-license-list strong{font-size:12px;overflow-wrap:anywhere}
 .expiring-license-list small{font-size:10px;color:#687582}
-@media(max-width:680px){.operations-updated{text-align:left;margin-top:-8px}.expiring-license-list>a,.expiring-license-entry{padding:14px 16px}}
+.operations-panel{margin:0 0 24px}
+.operations-panel>.section-header h2{display:flex;align-items:center;gap:9px}
+.operations-panel>.section-header .section-actions{display:flex;align-items:center;gap:14px}
+.operations-panel>.section-header h2>span{display:inline-flex;align-items:center;justify-content:center;min-width:22px;height:22px;padding:0 6px;border-radius:99px;background:#f0f3f4;color:#34424d;font-size:11px}
+.operations-kpi-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;background:var(--line);border-top:1px solid var(--line)}
+.operations-kpi-grid-three{grid-template-columns:repeat(3,minmax(0,1fr))}
+.license-expiry-kpi-grid{grid-template-columns:repeat(5,minmax(0,1fr))}
+.license-expiry-list-heading{margin-top:18px}
+.license-expiry-list-heading h3{font-size:13px;font-weight:650}
+.operations-kpi-grid>a{display:grid;gap:6px;padding:17px 20px;background:white;color:var(--ink)}
+.operations-kpi-grid>a:hover{background:#fafbfc;color:var(--accent)}
+.operations-kpi-grid>a strong{font-size:22px;font-weight:650}
+.operations-kpi-grid>a span{font-size:11px;color:#687582}
+.operations-row-list{display:flex;flex-direction:column}
+.operations-row-list>a,.operations-row-list>.appointment-row{display:flex;align-items:center;justify-content:space-between;gap:14px;min-height:59px;padding:12px 20px;border-top:1px solid var(--line);color:var(--ink)}
+.operations-row-list>a:hover{background:#fafbfc;color:var(--accent)}
+.operations-row-list>a>span,.appointment-row>span{display:grid;gap:5px;min-width:0}
+.operations-row-list strong,.appointment-row strong{font-size:12px;overflow-wrap:anywhere}
+.operations-row-list small,.appointment-row small{font-size:10px;color:#687582}
+.operations-communication-counts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1px;background:var(--line);border-top:1px solid var(--line)}
+.operations-communication-counts>a{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:15px 20px;background:white;color:var(--ink);font-size:11px}
+.operations-communication-counts>a:hover{background:#fafbfc;color:var(--accent)}
+.operations-communication-counts strong{font-size:20px}
+.technician-workload-list{display:grid;gap:15px;padding:18px 20px;border-top:1px solid var(--line)}
+.technician-workload-list>div{display:grid;grid-template-columns:minmax(110px,1.1fr) minmax(80px,2fr) 26px minmax(125px,1fr);align-items:center;gap:12px}
+.technician-workload-name{font-size:12px;font-weight:600;overflow-wrap:anywhere}
+.technician-workload-list>div>strong{text-align:right;font-size:13px}
+.technician-workload-list>div>small{font-size:10px;color:#687582}
+.technician-workload-bar{height:7px;border-radius:99px;background:#edf0f1;overflow:hidden}
+.technician-workload-bar>span{display:block;height:100%;border-radius:inherit;background:var(--accent)}
+.operations-note{margin:0;padding:12px 20px;border-top:1px solid var(--line);color:#687582;font-size:10px;line-height:1.5}
+.appointment-actions{display:flex;align-items:center;gap:7px;flex-shrink:0}
+.appointment-actions .btn{padding:7px 9px;font-size:10px}
+.appointment-duration{display:block;margin-top:4px;color:#687582;font-size:10px}
+@media(max-width:680px){.operations-updated{text-align:left;margin-top:-8px}.expiring-license-list>a,.expiring-license-entry{padding:14px 16px}.operations-kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.operations-kpi-grid-three{grid-template-columns:repeat(3,minmax(0,1fr))}.license-expiry-kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.operations-kpi-grid>a{padding:14px 12px}.operations-row-list>a,.operations-row-list>.appointment-row{padding:12px 14px}.operations-communication-counts>a{padding:13px 12px;align-items:flex-start;flex-direction:column;gap:6px}.technician-workload-list{padding:16px 14px}.technician-workload-list>div{grid-template-columns:minmax(80px,1fr) 26px;gap:8px}.technician-workload-bar{grid-column:1/2;grid-row:2}.technician-workload-list>div>strong{grid-column:2;grid-row:1}.technician-workload-list>div>small{grid-column:1/-1}.appointment-row{align-items:flex-start!important;flex-direction:column}.appointment-actions{width:100%}}

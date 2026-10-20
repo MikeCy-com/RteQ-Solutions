@@ -3,7 +3,8 @@ import os
 import hmac
 import base64
 import binascii
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from typing import Literal
 from fastapi import APIRouter, Depends, Query, Header
 from pydantic import Field, EmailStr, field_validator
@@ -67,6 +68,27 @@ def _crm_filters(status,owner_org_id,country_code,assigned_technician_id,custome
     if customer_type:filters['customer_type']=customer_type
     return filters
 
+async def _license_expiry_customer_ids(window,user):
+    await require(user,'licenses.read')
+    scope=await customer_scope(user,'licenses.read')
+    customer_ids=await db.customers.distinct('id',{'$and':[scope,{'onboarding_state':{'$ne':'pending'}}]})
+    if not customer_ids:return []
+    current=datetime.now(timezone.utc).isoformat()
+    if window=='expired_today':
+        try:zone=ZoneInfo(user.get('timezone') or 'Europe/Nicosia')
+        except (ZoneInfoNotFoundError,ValueError):zone=ZoneInfo('UTC')
+        today=datetime.now(zone).date()
+        start=datetime.combine(today,datetime.min.time(),zone).astimezone(timezone.utc).isoformat()
+        end=datetime.combine(today+timedelta(days=1),datetime.min.time(),zone).astimezone(timezone.utc).isoformat()
+        date_filter={'status':{'$in':['active','expired']},'ends_at':{'$gte':start,'$lt':end,'$lte':current}}
+    else:
+        deadline=(datetime.now(timezone.utc)+timedelta(days=int(window))).isoformat()
+        date_filter={'status':'active','starts_at':{'$lte':current},'ends_at':{'$gt':current,'$lte':deadline}}
+    matching=set()
+    for collection,extra in (('update_licenses',{}),('entitlements',{'type':{'$in':['support','Support']},'migrated_to':{'$exists':False}}),('subscriptions',{'migrated_to':{'$exists':False}})):
+        matching.update(await db[collection].distinct('customer_id',{'customer_id':{'$in':customer_ids},**date_filter,**extra}))
+    return list(matching)
+
 def _prefix_query(query,prefix):
     return {f'{prefix}.{key}':value for key,value in query.items()}
 
@@ -112,7 +134,7 @@ def _after_customer_cursor(created_at,id,prefix=''):
     created_key=f'{prefix}created_at';id_key=f'{prefix}id'
     return {'$or':[{created_key:{'$lt':created_at}},{created_key:created_at,id_key:{'$lt':id}}]}
 
-async def _related_customer_matches(collection,permission,fields,search,filters,user,limit=100,row_scope=None,after=None):
+async def _related_customer_matches(collection,permission,fields,search,filters,user,limit=100,row_scope=None,after=None,customer_ids_filter=None):
     if permission not in permissions(user):return []
     q=search.strip()[:100]
     if not q:return []
@@ -127,6 +149,7 @@ async def _related_customer_matches(collection,permission,fields,search,filters,
     scope=await customer_scope(user,permission)
     parent_match=[_prefix_query(scope,'crm_customer'),{'crm_customer.onboarding_state':{'$ne':'pending'}}]
     if filters:parent_match.append(_prefix_query(filters,'crm_customer'))
+    if customer_ids_filter is not None:parent_match.append({'crm_customer.id':{'$in':customer_ids_filter}})
     if after:parent_match.append(_after_customer_cursor(after['created_at'],after['id'],'crm_customer.'))
     pipeline=[
         {'$match':match},
@@ -186,9 +209,10 @@ async def customers(
     country_code:str|None=Query(default=None,min_length=2,max_length=2,pattern=r'^[A-Za-z]{2}$'),
     assigned_technician_id:str|None=Query(default=None,max_length=120),
     customer_type:Literal['business','individual']|None=None,
+    license_expiry_days:Literal['7','30','60','90','expired_today']|None=None,
     user=Depends(current_user),
 ):
-    page=await _customer_search_page(search,limit,include_summary,status,owner_org_id,country_code,assigned_technician_id,customer_type,None,user)
+    page=await _customer_search_page(search,limit,include_summary,status,owner_org_id,country_code,assigned_technician_id,customer_type,license_expiry_days,None,user)
     return page['items']
 
 @router.get('/crm/customers',response_model=Result)
@@ -202,17 +226,21 @@ async def crm_customer_search(
     country_code:str|None=Query(default=None,min_length=2,max_length=2,pattern=r'^[A-Za-z]{2}$'),
     assigned_technician_id:str|None=Query(default=None,max_length=120),
     customer_type:Literal['business','individual']|None=None,
+    license_expiry_days:Literal['7','30','60','90','expired_today']|None=None,
     user=Depends(current_user),
 ):
-    return await _customer_search_page(search,limit,include_summary,status,owner_org_id,country_code,assigned_technician_id,customer_type,cursor,user)
+    return await _customer_search_page(search,limit,include_summary,status,owner_org_id,country_code,assigned_technician_id,customer_type,license_expiry_days,cursor,user)
 
-async def _customer_search_page(search,limit,include_summary,status,owner_org_id,country_code,assigned_technician_id,customer_type,cursor,user):
+async def _customer_search_page(search,limit,include_summary,status,owner_org_id,country_code,assigned_technician_id,customer_type,license_expiry_days,cursor,user):
     scope=await customer_scope(user)
     filters=_crm_filters(status,owner_org_id,country_code,assigned_technician_id,customer_type)
+    expiry_customer_ids=await _license_expiry_customer_ids(license_expiry_days,user) if license_expiry_days else None
     q=search.strip()[:100]
-    context=_customer_cursor_context(q,filters,limit,user)
+    context_filters={**filters,'license_expiry_days':license_expiry_days} if license_expiry_days else filters
+    context=_customer_cursor_context(q,context_filters,limit,user)
     after=_decode_customer_cursor(cursor,context,user) if cursor else None
     base_parts=[scope,{'onboarding_state':{'$ne':'pending'}},filters]
+    if expiry_customer_ids is not None:base_parts.append({'id':{'$in':expiry_customer_ids}})
     if after:base_parts.append(_after_customer_cursor(after['created_at'],after['id']))
     base={'$and':base_parts}
     matched_by={}
@@ -235,7 +263,7 @@ async def _customer_search_page(search,limit,include_summary,status,owner_org_id
                     {'assigned_user_id':user['id']} if 'technician' in user.get('roles',[]) and not set(user.get('roles',[]))&{'admin','super_admin'} else None),
             ]
             for collection,permission,fields,kind,row_scope in related:
-                matches=await _related_customer_matches(collection,permission,fields,q,filters,user,limit+1,row_scope,after)
+                matches=await _related_customer_matches(collection,permission,fields,q,filters,user,limit+1,row_scope,after,expiry_customer_ids)
                 for match in matches:
                     cid=match['customer_id']
                     candidates.add(cid)

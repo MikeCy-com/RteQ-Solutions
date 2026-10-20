@@ -1,6 +1,6 @@
 import React,{useRef,useState} from 'react';
 import {useResourceEffect} from '../hooks';
-import {Link,Navigate} from 'react-router-dom';
+import {Link,Navigate,useLocation} from 'react-router-dom';
 import {ArrowUpRight,Plus} from 'lucide-react';
 import {useApp} from '../context';
 import {api} from '../api';
@@ -16,10 +16,11 @@ export {default as CustomerDetail} from './Customer360';
 
 export default function Customers(){
  const{t,error,user}=useApp();
+ const location=useLocation();
  const[rows,setRows]=useState<any[]>([]),[search,setSearch]=useState(''),[open,setOpen]=useState(false),[nextCursor,setNextCursor]=useState<string|null>(null),[loadingMore,setLoadingMore]=useState(false);
  const requestVersion=useRef(0);
- const emptyFilters={status:'',owner_org_id:'',country_code:'',assigned_technician_id:'',customer_type:''};
- const[filters,setFilters]=useState(emptyFilters),[options,setOptions]=useState<any>({owners:[],technicians:[],countries:[]});
+ const emptyFilters={status:'',owner_org_id:'',country_code:'',assigned_technician_id:'',customer_type:'',license_expiry_days:''};
+ const[filters,setFilters]=useState({...emptyFilters,license_expiry_days:new URLSearchParams(location.search).get('license_expiry_days')||''}),[options,setOptions]=useState<any>({owners:[],technicians:[],countries:[]});
  const updateFilter=(key:string,value:string)=>setFilters(current=>({...current,[key]:value}));
  const detailUrl=(row:any)=>{
   const target=(row.matched_targets||[]).find((item:any)=>item.kind==='ticket_number');
@@ -44,7 +45,7 @@ export default function Customers(){
   }).catch(error).finally(()=>{if(request===requestVersion.current)setLoadingMore(false);});
  };
  useResourceEffect(()=>{api('/crm/search-options').then(setOptions).catch(error);},[]);
- useResourceEffect(()=>{const timer=setTimeout(load,250);return()=>{clearTimeout(timer);requestVersion.current+=1;};},[search,filters.status,filters.owner_org_id,filters.country_code,filters.assigned_technician_id,filters.customer_type]);
+ useResourceEffect(()=>{const timer=setTimeout(load,250);return()=>{clearTimeout(timer);requestVersion.current+=1;};},[search,filters.status,filters.owner_org_id,filters.country_code,filters.assigned_technician_id,filters.customer_type,filters.license_expiry_days]);
  const loadMore=()=>{if(!nextCursor||loadingMore)return;setLoadingMore(true);load(nextCursor,true);};
  const afterCreate=()=>{
   setSearch('');setFilters(emptyFilters);
@@ -59,6 +60,7 @@ export default function Customers(){
   <label className="crm-search-filter"><span>{t('country_code')}</span><select data-testid="crm-filter-country" value={filters.country_code} onChange={e=>updateFilter('country_code',e.target.value)}><option value="">{t('all')}</option>{options.countries.map((country:string)=><option key={country} value={country}>{country}</option>)}</select></label>
   <label className="crm-search-filter"><span>{t('crm_filter_technician')}</span><select data-testid="crm-filter-technician" value={filters.assigned_technician_id} onChange={e=>updateFilter('assigned_technician_id',e.target.value)}><option value="">{t('all')}</option>{options.technicians.map((tech:any)=><option key={tech.id} value={tech.id}>{tech.name}</option>)}</select></label>
   <label className="crm-search-filter"><span>{t('crm_filter_type')}</span><select data-testid="crm-filter-type" value={filters.customer_type} onChange={e=>updateFilter('customer_type',e.target.value)}><option value="">{t('all')}</option><option value="business">{t('crm_type_business')}</option><option value="individual">{t('crm_type_individual')}</option></select></label>
+  {user.permissions.includes('licenses.read')&&<label className="crm-search-filter"><span>{t('license_expiry')}</span><select data-testid="crm-filter-license-expiry" value={filters.license_expiry_days} onChange={e=>updateFilter('license_expiry_days',e.target.value)}><option value="">{t('all')}</option>{[['7','expiring_within_7_days'],['30','expiring_within_30_days'],['60','expiring_within_60_days'],['90','expiring_within_90_days'],['expired_today','expired_today']].map(([value,label])=><option key={value} value={value}>{t(label)}</option>)}</select></label>}
  </div>
  {rows.length?<><div className="table-wrap"><table><thead><tr>{['customer','status','email','country_code','owner','crm_active_licenses','crm_open_tickets','crm_filter_technician','actions'].map(k=><th key={k}>{t(k)}</th>)}</tr></thead><tbody>{rows.map(r=>{const owner=options.owners.find((o:any)=>o.id===r.owner_org_id)?.name||r.owner_org_id;const assigned=options.technicians.find((o:any)=>o.id===r.assigned_technician_id)?.name||'—';const target=detailUrl(r);return <tr key={r.id} data-testid={`customer-row-${r.id}`}><td><Link className="entity-link" data-testid={`customer-open-${r.id}`} to={target}><span className="entity-avatar">{r.business_name.slice(0,2).toUpperCase()}</span><span><strong>{r.business_name}</strong><small>{r.name}</small>{r.matched_by?.length>0&&<small className="crm-match-hint">{r.matched_by.map((key:string)=>t('crm_match_'+key)).join(' · ')}</small>}</span></Link></td><td><Badge value={r.status}/></td><td>{r.email}</td><td>{r.city?`${r.city}, `:''}{r.country_code}</td><td><span className="subtle-label">{r.owner_org_id==='rteq'?t('direct'):owner}</span></td><td data-testid={`crm-active-licenses-${r.id}`}>{r.crm_summary?.active_licenses??'—'}</td><td data-testid={`crm-open-tickets-${r.id}`}>{r.crm_summary?.open_tickets??'—'}</td><td>{assigned}</td><td><Link data-testid={`customer-detail-${r.id}`} className="icon-link" to={target} aria-label={t('view')}><ArrowUpRight size={18}/></Link></td></tr>})}</tbody></table></div>{nextCursor&&<div className="crm-load-more"><Button variant="secondary" data-testid="crm-load-more" disabled={loadingMore} onClick={loadMore}>{t(loadingMore?'loading':'load_more')}</Button></div>}</>:<Empty/>}
  {open&&<CustomerForm open onClose={()=>setOpen(false)} onSaved={afterCreate}/>}

@@ -33,7 +33,7 @@ Logo and photos are copied into `frontend/public/brand/`. Their published use on
 - Wallet: pending bank/cash funding requests, Finance visibility, zero-value new wallet and ledger read surface; protected transaction command implementation cannot post money/tokens on this standalone environment. No direct wallet-edit endpoint.
 - Consent: customer-controlled RTEQ email-marketing opt-in/out event history; marketing audience count and draft campaigns only. Curated knowledge draft/publication with administrator approval; customer only published articles.
 - Real scoped counts/CSV export, audit events, user disabling/revocation, admin capability status and session management.
-- Operations dashboard: exact permission-scoped open-ticket, queued-file, active-customer and conversation-thread counts; separate ticket/file work queues; 30-second refresh while visible; and the five soonest active update/support/subscription licenses expiring within 30 days. Appointment scheduling and cross-team workload planning are not represented as implemented.
+- Operations dashboard: exact permission-scoped open-ticket, queued-file, active-customer and unread-conversation counts; support-state breakdown; separate ticket/file and remote-request queues; unread website-enquiry count; accounting exception counts; recent customer list; assigned ticket/file workload by technician; today's internal appointments; 30-second refresh while visible; 7/30/60/90-day and expired-today license counts that link to permission-scoped CRM filters; and the five soonest active update/support/subscription licenses expiring within 30 days. Appointments are timezone-aware internal records with overlap checks and audited completion/cancellation; external calendar sync, reminder delivery and technician availability are not configured.
 
 ## Database and security implementation boundaries
 
@@ -64,6 +64,8 @@ Frontend CSP restricts sources and rejects objects/base/form exfiltration. Devel
 9. Verified Hostinger staging/production topology, replica-set failover/backup recovery, full accessibility/localization/penetration testing and all legal/provider/commercial sign-offs.
 
 None of these are accepted post-launch deferrals. They remain requirements before the one public release.
+
+The Operations Center stores internal appointments to satisfy V1's scheduling requirement. Records use UTC timestamps plus an IANA timezone, link to a customer and optional support ticket, prevent conflicting scheduled times for the same technician/customer, and audit completion/cancellation. Calendar-provider sync and appointment reminders remain unavailable until separately specified and configured.
 
 ## Verification evidence
 
