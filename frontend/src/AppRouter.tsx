@@ -27,12 +27,13 @@ import AiReadiness from './pages/AiReadiness';
 import AiKnowledge from './pages/AiKnowledge';
 import AiSettings from './pages/AiSettings';
 import AiConnectors from './pages/AiConnectors';
+import PublicAiAssistant from './pages/PublicAiAssistant';
 import AiLegacyRedirect from './components/AiLegacyRedirect';
 import {AI_ADMIN_ROOT} from './ai-paths';
 import './App.css';
 const withSEO=(element:React.ReactNode)=><><PublicSEO/>{element}</>;
 const publicRoutes=()=> <>
- <Route index element={<HomeV2/>}/><Route path="products" element={<CatalogV2/>}/><Route path="shop" element={<CatalogV2 shop/>}/><Route path="products/:slug" element={<PublicDetailV2 kind="products"/>}/><Route path="brands/:slug" element={<PublicDetailV2 kind="brands"/>}/>
+ <Route index element={<HomeV2/>}/><Route path="products" element={<CatalogV2/>}/><Route path="shop" element={<CatalogV2 shop/>}/><Route path="products/:slug" element={<PublicDetailV2 kind="products"/>}/><Route path="brands/:slug" element={<PublicDetailV2 kind="brands"/>}/><Route path="assistant" element={<PublicAiAssistant/>}/>
  <Route path="knowledge" element={<LibraryV2/>}/><Route path="knowledge/:slug" element={<PublicDetailV2 kind="articles"/>}/><Route path="knowledge/category/:slug" element={<LibraryV2/>}/><Route path="training" element={<LibraryV2 kind="training"/>}/><Route path="training/:slug" element={<PublicDetailV2 kind="training"/>}/>
  <Route path="partners" element={<LibraryV2 kind="brands"/>}/><Route path="services" element={withSEO(<ServicesPage/>)}/><Route path="support" element={<SupportPublic/>}/><Route path="company" element={withSEO(<CompanyPage/>)}/><Route path="contact" element={withSEO(<ContactPage/>)}/><Route path="pages/:slug" element={<PublicDetailV2 kind="pages"/>}/><Route path="search" element={<SearchV2/>}/><Route path="cart" element={<CartPage/>}/><Route path="*" element={<NotFound/>}/>
  </>;

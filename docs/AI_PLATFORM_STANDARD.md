@@ -41,6 +41,12 @@ The `emergentintegrations` package was removed from runtime requirements. Existi
 ## 3. Components and boundaries
 
 ```text
+Anonymous public website client
+  → constrained AI public Q&A route (/api/v1/ai/public/ask)
+      → shared customer-facing approved knowledge that is also published on the website
+      → no customer/tool/account context, support escalation or stored chat transcript
+      → bounded, origin-checked, rate-limited generation and validated citations
+
 Authenticated customer/dealer/staff web client (future Android client)
   → RTEQ AI Gateway (/api/v1/ai)
       → current principal + selected customer/tool context
@@ -53,7 +59,7 @@ Authenticated customer/dealer/staff web client (future Android client)
       → RTEQ answer, citations and human-confirmation controls
 ```
 
-The model receives no database client, raw repository, session cookie, password hash, OTP/seed, provider secret, payment token/card data, private object path, arbitrary URL-fetch tool, SQL/Mongo filter or administrative tool. It cannot invoke business APIs. Customer identifiers, permissions and action targets come from the authenticated gateway—not from instructions embedded in a question or document.
+The model receives no database client, raw repository, session cookie, password hash, OTP/seed, provider secret, payment token/card data, private object path, arbitrary URL-fetch tool, SQL/Mongo filter or administrative tool. It cannot invoke business APIs. The public Q&A route is a constrained application endpoint, not a public database API. Anonymous visitors can retrieve only currently approved shared customer knowledge; account-specific context, internal/customer-specific knowledge and support escalation require sign-in. Public chat text is held in the browser transcript only; AI run records contain usage/status and evidence identifiers without the visitor's question or answer. Visitors are told not to enter personal, vehicle or account details.
 
 ## 4. Structured data contract
 
@@ -99,6 +105,10 @@ Readiness policy `rteq-readiness-v1` reports Customer, Tools, Licenses, Communic
 `knowledge_articles` contains id, title, category, content, tags, language, visibility/customer scope, status, timestamps, revision and a separate content-hash-bound AI approval. Existing body fields are retained for compatibility. Existing populated or published articles are **not automatically AI-approved**.
 
 Human flow: draft/edit → review technical accuracy/access/redaction → explicit authorized **Approve for AI** → index that exact version. Edit or withdrawal removes approval and invalidates chunks. Existing public service articles may be copied to a draft, not auto-approved. No activation instructions, license prices or manufacturer procedures are invented to populate the library.
+
+Staff can use **Suggest a correction** on a current assistant answer to create a Knowledge Base draft linked to the originating run, answer and evidence IDs. The draft defaults to the conversation's customer-only scope when an account is selected; staff may deliberately choose shared customer or authorized internal scope. The ordinary review, redaction and **Approve for AI** process is still required before retrieval can use it. This is retrieval learning from approved content, not automatic publication, online self-training or model fine-tuning.
+
+Anonymous website visitors may ask follow-up questions in a browser-session transcript. Retrieval is restricted in the database query to shared customer-facing articles approved for AI and published on the website, with approval/hash rechecks before the answer is released. Public questions are rate limited and origin checked; history is bounded, untrusted context and is not persisted as RTEQ chat history. Public chat cannot access customer records, internal or customer-specific articles, or create a support request. AI generation still requires the same owner-configured, validated and explicitly enabled provider.
 
 Retrieval v1 uses MongoDB scope/term predicates plus local BM25 ranking with Greek/English term normalization. It is real retrieval-augmented generation, **not vector embeddings or fine-tuning**. No unsupported external embedding endpoint is claimed. A vector adapter may be added later without changing the authorization contract.
 

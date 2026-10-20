@@ -207,6 +207,32 @@ async def retrieve(user,question,cid=None,limit=4):
         if len(result)>=limit:break
     return result
 
+async def retrieve_public(question,limit=4):
+    """Retrieve only approved, shared customer knowledge for anonymous visitors."""
+    query_terms=list(set(terms(question,True)))
+    if not query_terms:return []
+    eligible=await db.knowledge_articles.find({'ai_approval.state':'approved','website_visible':True,
+        'approved_snapshot.visibility':'customer','approved_snapshot.customer_id':None},{'_id':0,'id':1}).limit(500).to_list(500)
+    article_ids=[article['id'] for article in eligible]
+    if not article_ids:return []
+    public_scope={'visibility':'customer','customer_id':None}
+    rows=await db.ai_knowledge_chunks.find({'$and':[public_scope,{'article_id':{'$in':article_ids}},{'terms':{'$in':query_terms}}]},{'_id':0}).limit(60).to_list(60)
+    if not rows:return []
+    scores=BM25Okapi([terms(r['title']+' '+r['text']) for r in rows]).get_scores(query_terms)
+    ranked=sorted(zip(rows,scores),key=lambda pair:float(pair[1])+len(set(query_terms)&set(pair[0]['terms'])),reverse=True)
+    result=[];seen=set()
+    for chunk,score in ranked:
+        if chunk['article_id'] in seen:continue
+        row=await db.knowledge_articles.find_one({'$and':[{'id':chunk['article_id'],'ai_approval.state':'approved','website_visible':True},
+            {'approved_snapshot.visibility':'customer','approved_snapshot.customer_id':None}]},{'_id':0})
+        article=approved_view(row)
+        if not article or article.get('visibility')!='customer' or article.get('customer_id') or content_hash(article)!=chunk['content_hash']:continue
+        result.append({'id':'kb:'+article['id'],'kind':'knowledge','title':chunk['title'],'text':chunk['text'],'content_hash':chunk['content_hash'],
+            'article_id':article['id'],'path':'/knowledge/'+article['slug'] if article.get('slug') else '/knowledge','language':chunk['language'],'category':article['category'],'score':round(float(score),3)})
+        seen.add(article['id'])
+        if len(result)>=limit:break
+    return result
+
 @router.get('/search/approved',response_model=list[Result])
 async def search(q:str=Query(min_length=2,max_length=500),customer_id:str|None=None,user=Depends(current_user)):
     return await retrieve(user,q,customer_id)

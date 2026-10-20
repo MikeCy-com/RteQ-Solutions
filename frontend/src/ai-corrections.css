@@ -1,0 +1,3 @@
+.ai-answer-actions{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.ai-answer-actions .text-link{font-size:10px}
+.ai-correction-draft{display:block;margin:0 0 8px;color:#94673e;font-size:9px;line-height:1.7}

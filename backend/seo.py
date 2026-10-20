@@ -8,7 +8,7 @@ from editorial import COLLECTIONS,PREFIX,public_list,public_detail,safe_url
 from knowledge_store import public_article,public_slugs
 
 router=APIRouter()
-STATIC={'/':('Home','Αρχική'),'/products':('Products','Προϊόντα'),'/shop':('Shop','Κατάστημα'),'/services':('Services','Υπηρεσίες'),'/support':('Technical support','Τεχνική υποστήριξη'),'/training':('Training','Εκπαίδευση'),'/knowledge':('Knowledge Base','Βάση γνώσεων'),'/partners':('Technology brands','Μάρκες τεχνολογίας'),'/company':('About RTEQ','Σχετικά με την RTEQ'),'/contact':('Contact','Επικοινωνία'),'/search':('Search','Αναζήτηση'),'/cart':('Your cart','Το καλάθι σας')}
+STATIC={'/':('Home','Αρχική'),'/products':('Products','Προϊόντα'),'/shop':('Shop','Κατάστημα'),'/services':('Services','Υπηρεσίες'),'/support':('Technical support','Τεχνική υποστήριξη'),'/training':('Training','Εκπαίδευση'),'/knowledge':('Knowledge Base','Βάση γνώσεων'),'/assistant':('RTEQ AI Assistant','Βοηθός AI RTEQ'),'/partners':('Technology brands','Μάρκες τεχνολογίας'),'/company':('About RTEQ','Σχετικά με την RTEQ'),'/contact':('Contact','Επικοινωνία'),'/search':('Search','Αναζήτηση'),'/cart':('Your cart','Το καλάθι σας')}
 
 def loc(value,lang):return value.get(lang,value.get('en','')) if isinstance(value,dict) else str(value or '')
 def esc(value):return html.escape(str(value),quote=True)
@@ -40,7 +40,7 @@ async def metadata(path):
         if kind:
             items=await public_list(kind,limit=100)
             links=[{'title':loc(i['title'],lang),'description':loc(i['description'],lang),'path':local_path(i['path'],lang)} for i in items]
-        if bare in ('/search','/cart'):noindex=True
+        if bare in ('/search','/cart','/assistant'):noindex=True
     else:
         found=None
         for kind,prefix in PREFIX.items():
@@ -81,7 +81,7 @@ async def resolve(path:str=Query('/',max_length=500)):return await metadata(path
 async def sitemap():
     cfg=await db.settings.find_one({'id':'site'},{'_id':0})
     overrides=cfg['composition']['seo'].get('page_metadata',{})
-    paths=[p for p in STATIC if p not in ('/search','/cart') and not overrides.get(p,{}).get('noindex',False)]
+    paths=[p for p in STATIC if p not in ('/search','/cart','/assistant') and not overrides.get(p,{}).get('noindex',False)]
     for kind,coll in COLLECTIONS.items():
         if kind=='articles':
             paths.extend('/knowledge/'+slug for slug in await public_slugs());continue
