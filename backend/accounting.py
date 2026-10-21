@@ -22,7 +22,7 @@ from customer360_models import InvoiceDraft
 router = APIRouter()
 
 RECORDS = {
-    'invoices': ('invoices', ('id', 'invoice_no', 'customer_id', 'customer_name', 'currency', 'subtotal_minor', 'amount_total_minor', 'total_minor', 'paid_minor', 'status', 'due_date', 'created_at', 'issued_at')),
+    'invoices': ('invoices', ('id', 'invoice_no', 'customer_id', 'customer_name', 'currency', 'subtotal_minor', 'amount_total_minor', 'total_minor', 'paid_minor', 'status', 'due_date', 'lines', 'notes', 'tax_status', 'revision', 'voided_at', 'voided_by', 'void_reason', 'created_at', 'issued_at')),
     'payments': ('payments', ('id', 'customer_id', 'customer_name', 'amount_minor', 'currency', 'status', 'payment_date', 'method', 'reference', 'invoice_id', 'created_at', 'verified_at')),
     'allocations': ('payment_allocations', ('id', 'customer_id', 'customer_name', 'amount_minor', 'currency', 'status', 'reference', 'invoice_id', 'payment_id', 'created_at')),
     'credit_notes': ('credit_notes', ('id', 'credit_note_no', 'customer_id', 'customer_name', 'amount_total_minor', 'currency', 'status', 'reason', 'invoice_id', 'created_at', 'issued_at')),
@@ -104,6 +104,15 @@ class AccountingInvoiceDraft(InvoiceDraft):
     customer_id: str = Field(min_length=1, max_length=100)
 
 
+class AccountingInvoiceDraftUpdate(InvoiceDraft):
+    revision: int = Field(ge=1)
+
+
+class AccountingInvoiceDraftVoid(Input):
+    revision: int = Field(ge=1)
+    reason: str = Field(min_length=5, max_length=500)
+
+
 async def _editable_expense(user, expense_id):
     await require(user, 'finance.write')
     row = await db.expenses.find_one({'id': expense_id, 'owner_org_id': 'rteq'}, {'_id': 0})
@@ -114,8 +123,27 @@ async def _editable_expense(user, expense_id):
     return row
 
 
+async def _editable_invoice(user, invoice_id):
+    await require(user, 'finance.write')
+    row = await db.invoices.find_one({'id': invoice_id}, {'_id': 0})
+    if not row or row.get('status') != 'draft':
+        fail(404, 'INVOICE_DRAFT_NOT_FOUND', 'Invoice draft not found.')
+    customer_ids = await _customer_ids(user)
+    if row.get('customer_id') not in set(customer_ids):
+        fail(404, 'INVOICE_DRAFT_NOT_FOUND', 'Invoice draft not found.')
+    if row.get('created_by') != user['id'] and 'finance.approve' not in permissions(user):
+        fail(404, 'INVOICE_DRAFT_NOT_FOUND', 'Invoice draft not found.')
+    return row
+
+
 def _expense_revision_filter(expense_id, revision):
     query = {'id': expense_id, 'owner_org_id': 'rteq', 'status': 'draft'}
+    query['$or'] = [{'revision': revision}, {'revision': {'$exists': False}}] if revision == 1 else [{'revision': revision}]
+    return query
+
+
+def _invoice_revision_filter(invoice_id, revision):
+    query = {'id': invoice_id, 'status': 'draft'}
     query['$or'] = [{'revision': revision}, {'revision': {'$exists': False}}] if revision == 1 else [{'revision': revision}]
     return query
 
@@ -211,6 +239,47 @@ async def create_accounting_invoice_draft(body: AccountingInvoiceDraft, key: str
         'customer_id': body.customer_id, 'line_count': len(lines), 'subtotal_minor': row['subtotal_minor'],
     })
     return {k: v for k, v in row.items() if k not in ('request_key', 'request_hash')}
+
+
+@router.put('/finance/accounting/invoices/{invoice_id}/draft', response_model=Result)
+async def update_accounting_invoice_draft(invoice_id: str, body: AccountingInvoiceDraftUpdate, user=Depends(current_user)):
+    old = await _editable_invoice(user, invoice_id)
+    if body.due_date:
+        try:
+            datetime.fromisoformat(body.due_date)
+        except ValueError:
+            fail(422, 'INVALID_DATE', 'Enter a valid due date.')
+    lines = _invoice_lines(body.lines)
+    changes = body.model_dump(exclude={'revision', 'lines'})
+    subtotal = sum(item['subtotal_minor'] for item in lines)
+    changes.update({'lines': lines, 'subtotal_minor': subtotal, 'updated_at': now(), 'updated_by': user['id'],
+                    'revision': body.revision + 1, 'tax_status': 'pending_review', 'amount_total_minor': None, 'total_minor': None})
+    result = await db.invoices.update_one(_invoice_revision_filter(invoice_id, body.revision), {'$set': changes})
+    if not result.modified_count:
+        fail(409, 'VERSION_CONFLICT', 'Invoice draft changed. Reload it before editing.')
+    await audit(user, 'finance.invoice_draft_updated', 'invoice', invoice_id,
+                before={'revision': old.get('revision', 1), 'subtotal_minor': old.get('subtotal_minor')},
+                after={'revision': body.revision + 1, 'line_count': len(lines), 'subtotal_minor': subtotal})
+    row = await db.invoices.find_one({'id': invoice_id}, {'_id': 0})
+    return {k: v for k, v in row.items() if k not in ('request_key', 'request_hash')}
+
+
+@router.post('/finance/accounting/invoices/{invoice_id}/void', response_model=Result)
+async def void_accounting_invoice_draft(invoice_id: str, body: AccountingInvoiceDraftVoid, user=Depends(current_user)):
+    old = await _editable_invoice(user, invoice_id)
+    reason = body.reason.strip()
+    if len(reason) < 5:
+        fail(422, 'REASON_REQUIRED', 'Enter a reason of at least five characters.')
+    result = await db.invoices.update_one(_invoice_revision_filter(invoice_id, body.revision), {'$set': {
+        'status': 'void', 'void_reason': reason, 'voided_at': now(), 'voided_by': user['id'],
+        'updated_at': now(), 'updated_by': user['id'], 'revision': body.revision + 1,
+    }})
+    if not result.modified_count:
+        fail(409, 'VERSION_CONFLICT', 'Invoice draft changed. Reload it before voiding.')
+    await audit(user, 'finance.invoice_draft_voided', 'invoice', invoice_id,
+                before={'status': old['status'], 'revision': old.get('revision', 1)},
+                after={'status': 'void', 'reason': reason})
+    return {'id': invoice_id, 'status': 'void', 'revision': body.revision + 1}
 
 
 @router.put('/finance/accounting/expenses/{expense_id}/draft', response_model=Result)

@@ -10,7 +10,7 @@ import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from accounting import AccountingInvoiceDraft, ExpenseDraft, ExpenseDraftUpdate, ExpenseDraftVoid, RECORDS, _cursor_context, _decode_cursor, _encode_cursor, _date, _expense_revision_filter, _expense_payload, _invoice_lines
+from accounting import AccountingInvoiceDraft, AccountingInvoiceDraftUpdate, AccountingInvoiceDraftVoid, ExpenseDraft, ExpenseDraftUpdate, ExpenseDraftVoid, RECORDS, _cursor_context, _decode_cursor, _encode_cursor, _date, _expense_revision_filter, _expense_payload, _invoice_lines, _invoice_revision_filter
 
 
 def test_finance_read_models_use_explicit_record_allowlists():
@@ -93,3 +93,14 @@ def test_invoice_draft_line_math_stays_tax_pending_and_rejects_over_discount():
     with pytest.raises(HTTPException) as error:
         _invoice_lines(invalid.lines)
     assert error.value.status_code == 422
+
+
+def test_invoice_draft_edit_and_void_require_revision_and_reason():
+    lines = [{'description': 'Workshop service', 'quantity': 1, 'unit_price_minor': 5000}]
+    assert AccountingInvoiceDraftUpdate(lines=lines, revision=2).revision == 2
+    with pytest.raises(ValidationError):
+        AccountingInvoiceDraftUpdate(lines=lines)
+    with pytest.raises(ValidationError):
+        AccountingInvoiceDraftVoid(revision=1, reason='No')
+    assert _invoice_revision_filter('invoice-1', 1)['$or'] == [{'revision': 1}, {'revision': {'$exists': False}}]
+    assert _invoice_revision_filter('invoice-1', 4)['$or'] == [{'revision': 4}]

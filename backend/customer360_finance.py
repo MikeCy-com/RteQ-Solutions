@@ -68,7 +68,7 @@ async def draft_invoice(cid,body,user,key):
         subtotal=line['quantity']*line['unit_price_minor']-line['discount_minor']
         if subtotal<0:fail(422,'INVALID_DISCOUNT','Line discount exceeds the line amount.')
         lines.append({**line,'subtotal_minor':subtotal,'tax_minor':None,'total_minor':None})
-    row=document(**data,lines=lines,customer_id=cid,status='draft',tax_status='pending_review',subtotal_minor=sum(i['subtotal_minor'] for i in lines),amount_total_minor=None,invoice_no=None,created_by=user['id'],request_key=rkey,request_hash=rhash)
+    row=document(**data,lines=lines,customer_id=cid,status='draft',revision=1,tax_status='pending_review',subtotal_minor=sum(i['subtotal_minor'] for i in lines),amount_total_minor=None,invoice_no=None,created_by=user['id'],request_key=rkey,request_hash=rhash)
     await db.invoices.insert_one(row.copy());await audit(user,'invoice.draft_created','invoice',row['id'],after={'customer_id':cid});return row
 
 @router.post('/invoices',response_model=Result)
