@@ -5,7 +5,7 @@ import {AppProvider} from './context';
 import {CartProvider} from './shop-context';
 import {WorkspaceLayout} from './components/Layouts';
 import PublicLayoutV2 from './components/PublicLayoutV2';
-import HomeV2,{CatalogV2,LibraryV2,PublicDetailV2,SupportPublic,SearchV2,CartPage,PaymentResult,NotFound,PublicSEO} from './pages/PublicV2';
+import HomeV2,{CatalogV2,LibraryV2,ProductCompareV2,PublicDetailV2,SupportPublic,SearchV2,CartPage,PaymentResult,NotFound,PublicSEO} from './pages/PublicV2';
 import {ServicesPage,CompanyPage,ContactPage} from './pages/PublicPages';
 import AuthPage from './pages/AuthPage';
 import Dashboard from './pages/Dashboard';
@@ -36,7 +36,7 @@ import {AI_ADMIN_ROOT} from './ai-paths';
 import './App.css';
 const withSEO=(element:React.ReactNode)=><><PublicSEO/>{element}</>;
 const publicRoutes=()=> <>
- <Route index element={<HomeV2/>}/><Route path="products" element={<CatalogV2/>}/><Route path="shop" element={<CatalogV2 shop/>}/><Route path="products/:slug" element={<PublicDetailV2 kind="products"/>}/><Route path="brands/:slug" element={<PublicDetailV2 kind="brands"/>}/><Route path="assistant" element={<PublicAiAssistant/>}/>
+ <Route index element={<HomeV2/>}/><Route path="products" element={<CatalogV2/>}/><Route path="shop" element={<CatalogV2 shop/>}/><Route path="products/compare" element={<ProductCompareV2/>}/><Route path="products/:slug" element={<PublicDetailV2 kind="products"/>}/><Route path="brands/:slug" element={<PublicDetailV2 kind="brands"/>}/><Route path="assistant" element={<PublicAiAssistant/>}/>
  <Route path="knowledge" element={<LibraryV2/>}/><Route path="knowledge/:slug" element={<PublicDetailV2 kind="articles"/>}/><Route path="knowledge/category/:slug" element={<LibraryV2/>}/><Route path="training" element={<LibraryV2 kind="training"/>}/><Route path="training/:slug" element={<PublicDetailV2 kind="training"/>}/>
  <Route path="partners" element={<LibraryV2 kind="brands"/>}/><Route path="services" element={withSEO(<ServicesPage/>)}/><Route path="support" element={<SupportPublic/>}/><Route path="company" element={withSEO(<CompanyPage/>)}/><Route path="contact" element={withSEO(<ContactPage/>)}/><Route path="pages/:slug" element={<PublicDetailV2 kind="pages"/>}/><Route path="search" element={<SearchV2/>}/><Route path="cart" element={<CartPage/>}/><Route path="*" element={<NotFound/>}/>
  </>;
