@@ -77,6 +77,8 @@ PERMISSIONS = {
  'finance': {'customer.read','finance.read','finance.approve','report.read','audit.read'},
  'technician': {'customer.read','support.read','support.write','file.read','file.write','message.read','message.write'},
  'marketing': {'cms.write','marketing.write','knowledge.write'},
+ 'sales_manager': {'customer.read','sales.view','sales.opportunities.view','sales.opportunities.create','sales.opportunities.edit','sales.opportunities.assign','sales.opportunities.close','sales.activities.view','sales.activities.create'},
+ 'sales_rep': {'customer.read','sales.view','sales.opportunities.view','sales.opportunities.create','sales.opportunities.edit','sales.opportunities.close','sales.activities.view','sales.activities.create'},
  'customer': {'self.read','self.write'}, 'dealer': {'self.read','self.write','dealer.read'}
 }
 for _role in ('super_admin','admin'):
@@ -103,15 +105,19 @@ async def require(user, permission):
         fail(403, 'FORBIDDEN', 'You do not have permission for this action.')
 
 def staff(user):
-    return bool(set(user.get('roles', [])) & {'super_admin','admin','finance','technician','marketing'})
+    return bool(set(user.get('roles', [])) & {'super_admin','admin','finance','technician','marketing','sales_manager','sales_rep'})
 
 async def customer_scope(user, permission='customer.read'):
     """Query predicate derived only from current server-side principal/relationships."""
     roles = set(user.get('roles', []))
     if permission in user.get('denials',[]):await require(user,permission)
-    if roles & {'super_admin','admin','finance'}:
+    if roles & {'super_admin','admin','finance','sales_manager'}:
         await require(user, permission)
         return {}
+    if 'sales_rep' in roles:
+        await require(user, permission)
+        assigned = await db.sales_opportunities.distinct('customer_id', {'owner_user_id': user['id'], 'customer_id': {'$type': 'string'}})
+        return {'id': {'$in': assigned}}
     if 'technician' in roles:
         await require(user, permission)
         tickets = await db.tickets.distinct('customer_id', {'assigned_user_id': user['id']})

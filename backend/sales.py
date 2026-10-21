@@ -1,0 +1,297 @@
+"""Direct-sales pipeline on top of the shared customer and product records."""
+import re
+from datetime import date
+from typing import Literal
+
+from fastapi import APIRouter, Depends, Query
+from pydantic import Field, model_validator
+
+from auth import current_user
+from core import db, Input, Result, document, now, fail, require, permissions, audit, customer_record
+
+router = APIRouter(prefix='/sales')
+STAGES = ('new', 'contacted', 'qualified', 'requirements', 'quote_sent', 'negotiation', 'won', 'lost')
+SALES_ROLES = {'super_admin', 'admin', 'sales_manager', 'sales_rep'}
+MANAGER_ROLES = {'super_admin', 'admin', 'sales_manager'}
+
+
+def opportunity_status(stage):
+    return {'won': 'won', 'lost': 'lost'}.get(stage, 'open')
+
+
+def validate_stage_transition(old_stage, next_stage, manager):
+    closed = {'won', 'lost'}
+    if old_stage in closed and next_stage in closed and next_stage != old_stage:
+        fail(409, 'REOPEN_REQUIRED', 'Reopen the opportunity before changing its closed outcome.')
+    if old_stage in closed and next_stage not in closed and not manager:
+        fail(409, 'CLOSED_OPPORTUNITY', 'Ask a Sales Manager to reopen a closed opportunity.')
+
+
+def is_manager(user):
+    return bool(set(user.get('roles', [])) & MANAGER_ROLES or 'sales.opportunities.assign' in permissions(user))
+
+
+async def scoped_query(user):
+    await require(user, 'sales.opportunities.view')
+    if is_manager(user):
+        return {}
+    if 'sales_rep' in user.get('roles', []):
+        return {'owner_user_id': user['id']}
+    fail(403, 'SALES_SCOPE_REQUIRED', 'Sales records are limited to assigned opportunities.')
+
+
+async def scoped_record(user, opportunity_id):
+    scope = await scoped_query(user)
+    row = await db.sales_opportunities.find_one({'$and': [scope, {'id': opportunity_id}]}, {'_id': 0})
+    if not row:
+        fail(404, 'NOT_FOUND', 'Opportunity not found.')
+    return row
+
+
+class OpportunityCreate(Input):
+    title: str = Field(min_length=3, max_length=200)
+    company_name: str = Field(min_length=1, max_length=200)
+    contact_name: str = Field(default='', max_length=160)
+    contact_email: str = Field(default='', max_length=254)
+    contact_phone: str = Field(default='', max_length=60)
+    customer_id: str | None = None
+    source: Literal['website', 'social', 'email', 'phone', 'referral', 'event', 'campaign', 'partner', 'manual'] = 'manual'
+    business_segment: str = Field(default='', max_length=120)
+    product_ids: list[str] = Field(default_factory=list, max_length=50)
+    estimated_value_minor: int = Field(default=0, ge=0, le=10000000000)
+    currency: str = Field(default='EUR', pattern=r'^[A-Z]{3}$')
+    probability: int = Field(default=10, ge=0, le=100)
+    expected_close_at: date | None = None
+    next_action_at: date | None = None
+    priority: Literal['low', 'normal', 'high'] = 'normal'
+    next_action: str = Field(default='', max_length=1000)
+    competitors: str = Field(default='', max_length=500)
+    owner_user_id: str | None = None
+
+
+class OpportunityUpdate(Input):
+    revision: int = Field(ge=1)
+    title: str | None = Field(default=None, min_length=3, max_length=200)
+    company_name: str | None = Field(default=None, min_length=1, max_length=200)
+    contact_name: str | None = Field(default=None, min_length=1, max_length=160)
+    contact_email: str | None = Field(default=None, max_length=254)
+    contact_phone: str | None = Field(default=None, max_length=60)
+    customer_id: str | None = None
+    source: Literal['website', 'social', 'email', 'phone', 'referral', 'event', 'campaign', 'partner', 'manual'] | None = None
+    business_segment: str | None = Field(default=None, max_length=120)
+    product_ids: list[str] | None = Field(default=None, max_length=50)
+    estimated_value_minor: int | None = Field(default=None, ge=0, le=10000000000)
+    probability: int | None = Field(default=None, ge=0, le=100)
+    expected_close_at: date | None = None
+    next_action_at: date | None = None
+    priority: Literal['low', 'normal', 'high'] | None = None
+    next_action: str | None = Field(default=None, max_length=1000)
+    competitors: str | None = Field(default=None, max_length=500)
+    stage: Literal['new', 'contacted', 'qualified', 'requirements', 'quote_sent', 'negotiation', 'won', 'lost'] | None = None
+    lost_reason: str | None = Field(default=None, max_length=1000)
+    owner_user_id: str | None = None
+
+    @model_validator(mode='after')
+    def non_nullable_fields(self):
+        for key in ('title', 'company_name', 'contact_name', 'contact_email', 'contact_phone', 'source', 'business_segment',
+                    'product_ids', 'estimated_value_minor', 'probability', 'priority', 'next_action', 'competitors',
+                    'stage', 'lost_reason', 'owner_user_id'):
+            if key in self.model_fields_set and getattr(self, key) is None:
+                raise ValueError(f'{key} cannot be null.')
+        return self
+
+
+class ActivityNote(Input):
+    note: str = Field(min_length=1, max_length=5000)
+
+
+async def validate_products(ids):
+    if not ids:
+        return
+    if len(set(ids)) != len(ids):
+        fail(422, 'DUPLICATE_PRODUCT', 'Select each product once.')
+    count = await db.products.count_documents({'id': {'$in': ids}, 'status': 'published'})
+    if count != len(ids):
+        fail(422, 'PRODUCT_UNAVAILABLE', 'One or more selected products are not published.')
+
+
+async def validate_customer(user, customer_id):
+    if not customer_id:
+        return None
+    return await customer_record(user, customer_id, 'customer.read')
+
+
+async def validate_owner(owner_id):
+    row = await db.users.find_one({'id': owner_id, 'status': 'active', 'roles': {'$in': list(SALES_ROLES)}}, {'_id': 0, 'id': 1, 'name': 1})
+    if not row:
+        fail(422, 'INVALID_OWNER', 'Choose an active sales user.')
+    return row
+
+
+def project(row):
+    return {k: v for k, v in row.items() if k != '_id'}
+
+
+def normalized_contact_email(value):
+    value = (value or '').strip().lower()
+    if value and not re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+', value):
+        fail(422, 'INVALID_EMAIL', 'Enter a valid contact email address.')
+    return value
+
+
+@router.get('/dashboard', response_model=Result)
+async def dashboard(user=Depends(current_user)):
+    await require(user, 'sales.view')
+    if is_manager(user):
+        scope = {}
+    elif 'sales_rep' in user.get('roles', []):
+        await require(user, 'sales.opportunities.view')
+        scope = {'owner_user_id': user['id']}
+    else:
+        fail(403, 'SALES_SCOPE_REQUIRED', 'Sales pipeline totals are limited to Sales staff.')
+    result = {stage: {'count': 0, 'estimated_value_minor': 0, 'currency': 'EUR'} for stage in STAGES}
+    async for row in db.sales_opportunities.find(scope, {'_id': 0, 'stage': 1, 'estimated_value_minor': 1, 'currency': 1}):
+        value = result.get(row.get('stage'))
+        if value:
+            value['count'] += 1
+            value['estimated_value_minor'] += row.get('estimated_value_minor', 0)
+            value['currency'] = row.get('currency', 'EUR')
+    return {'stages': result, 'definitions': {'pipeline_value': 'Unweighted estimated opportunity value. Won and lost records remain visible in their own stages.'}}
+
+
+@router.get('/owners', response_model=list[Result])
+async def owners(user=Depends(current_user)):
+    await require(user, 'sales.opportunities.assign')
+    rows = await db.users.find({'status': 'active', 'roles': {'$in': list(SALES_ROLES)}}, {'_id': 0, 'id': 1, 'name': 1, 'roles': 1}).sort('name', 1).limit(500).to_list(500)
+    return rows
+
+
+@router.get('/products', response_model=list[Result])
+async def products(user=Depends(current_user)):
+    await require(user, 'sales.opportunities.view')
+    rows = await db.products.find({'status': 'published'}, {'_id': 0, 'id': 1, 'title': 1, 'sku': 1, 'product_type': 1}).sort('title.en', 1).limit(1000).to_list(1000)
+    return rows
+
+
+@router.get('/opportunities', response_model=list[Result])
+async def opportunities(q: str = Query('', max_length=100), stage: str = '', owner_user_id: str = '', user=Depends(current_user)):
+    scope = await scoped_query(user)
+    query = dict(scope)
+    if stage:
+        if stage not in STAGES:
+            fail(422, 'INVALID_STAGE', 'Select a valid pipeline stage.')
+        query['stage'] = stage
+    if owner_user_id and is_manager(user):
+        query['owner_user_id'] = owner_user_id
+    if q.strip():
+        pattern = re.escape(q.strip())
+        query['$or'] = [{'title': {'$regex': pattern, '$options': 'i'}}, {'company_name': {'$regex': pattern, '$options': 'i'}}, {'contact_name': {'$regex': pattern, '$options': 'i'}}, {'contact_email': {'$regex': pattern, '$options': 'i'}}]
+    rows = await db.sales_opportunities.find(query, {'_id': 0}).sort([('updated_at', -1), ('id', 1)]).limit(500).to_list(500)
+    return rows
+
+
+@router.get('/opportunities/{opportunity_id}', response_model=Result)
+async def opportunity(opportunity_id: str, user=Depends(current_user)):
+    return project(await scoped_record(user, opportunity_id))
+
+
+@router.post('/opportunities', response_model=Result)
+async def create_opportunity(body: OpportunityCreate, user=Depends(current_user)):
+    await require(user, 'sales.opportunities.create')
+    if not set(user.get('roles', [])) & SALES_ROLES:
+        fail(403, 'STAFF_REQUIRED', 'Only authorized Sales staff can create opportunities.')
+    currency = body.currency.upper()
+    cfg = await db.shop_settings.find_one({'id': 'shop'}, {'_id': 0, 'currency': 1})
+    if currency != (cfg or {}).get('currency', 'EUR'):
+        fail(422, 'UNSUPPORTED_CURRENCY', 'Use the currently configured Sales currency.')
+    await validate_products(body.product_ids)
+    customer = await validate_customer(user, body.customer_id)
+    owner_id = body.owner_user_id or user['id']
+    owner = {'id': user['id'], 'name': user.get('name', '')} if owner_id == user['id'] else None
+    if owner_id != user['id']:
+        await require(user, 'sales.opportunities.assign')
+        owner = await validate_owner(owner_id)
+    row = document(**body.model_dump(exclude={'expected_close_at', 'next_action_at', 'currency', 'company_name', 'contact_email', 'owner_user_id'}),
+        company_name=customer['business_name'] if customer else body.company_name,
+        contact_email=normalized_contact_email(body.contact_email),
+        expected_close_at=body.expected_close_at.isoformat() if body.expected_close_at else None,
+        next_action_at=body.next_action_at.isoformat() if body.next_action_at else None,
+        currency=currency, owner_user_id=owner_id, owner_name=owner.get('name',''), stage='new', status='open', lost_reason='', revision=1,
+        created_by=user['id'], updated_by=user['id'])
+    await db.sales_opportunities.insert_one(row.copy())
+    await db.sales_activities.insert_one(document(opportunity_id=row['id'],kind='created',actor_id=user['id'],summary='Opportunity created.'))
+    await audit(user, 'sales.opportunity_created', 'sales_opportunity', row['id'], after={'stage': 'new', 'owner_user_id': owner_id, 'source': body.source})
+    return project(row)
+
+
+@router.put('/opportunities/{opportunity_id}', response_model=Result)
+async def update_opportunity(opportunity_id: str, body: OpportunityUpdate, user=Depends(current_user)):
+    await require(user, 'sales.opportunities.edit')
+    old = await scoped_record(user, opportunity_id)
+    if old['owner_user_id'] != user['id'] and not is_manager(user):
+        fail(403, 'SALES_SCOPE_REQUIRED', 'You can only edit your assigned opportunities.')
+    data = body.model_dump(exclude={'revision'}, exclude_unset=True)
+    if not data:
+        return project(old)
+    if 'contact_email' in data:
+        data['contact_email'] = normalized_contact_email(data['contact_email'])
+    if 'owner_user_id' in data and data['owner_user_id'] != old['owner_user_id']:
+        await require(user, 'sales.opportunities.assign')
+        owner = await validate_owner(data['owner_user_id'])
+        data['owner_name'] = owner.get('name', '')
+    if 'customer_id' in data and data['customer_id']:
+        customer = await validate_customer(user, data['customer_id'])
+        data['company_name'] = customer['business_name']
+    elif old.get('customer_id') and not ('customer_id' in data and data['customer_id'] is None) and 'company_name' in data:
+        if data['company_name'] != old['company_name']:
+            fail(409, 'CUSTOMER_NAME_LINKED', 'Update the linked customer record to change its company name.')
+        data.pop('company_name')
+    if 'product_ids' in data and data['product_ids'] is not None:
+        await validate_products(data['product_ids'])
+    if 'estimated_value_minor' in data or 'probability' in data:
+        await require(user, 'sales.opportunities.edit')
+    next_stage = data.get('stage', old['stage'])
+    validate_stage_transition(old['stage'], next_stage, is_manager(user))
+    if next_stage in ('won', 'lost'):
+        await require(user, 'sales.opportunities.close')
+        if next_stage == 'lost' and not (data.get('lost_reason') or old.get('lost_reason')):
+            fail(422, 'LOST_REASON_REQUIRED', 'Add a reason before marking an opportunity lost.')
+    elif old.get('lost_reason') and 'lost_reason' not in data:
+        data['lost_reason'] = ''
+    for key in ('expected_close_at', 'next_action_at'):
+        if key in data:
+            data[key] = data[key].isoformat() if data[key] else None
+    if next_stage != old['stage']:
+        data['status'] = opportunity_status(next_stage)
+    data['updated_at'] = now()
+    data['updated_by'] = user['id']
+    result = await db.sales_opportunities.update_one({'id': opportunity_id, 'revision': body.revision, 'owner_user_id': old['owner_user_id']}, {'$set': data, '$inc': {'revision': 1}})
+    if not result.modified_count:
+        fail(409, 'VERSION_CONFLICT', 'Opportunity changed. Reload before saving.')
+    new = await db.sales_opportunities.find_one({'id': opportunity_id}, {'_id': 0})
+    changed_fields = sorted(k for k in data if k not in ('updated_at', 'updated_by'))
+    summary = 'Opportunity updated.'
+    if next_stage != old['stage']:
+        summary = f"Stage changed from {old['stage']} to {next_stage}."
+    elif new['owner_user_id'] != old['owner_user_id']:
+        summary = 'Opportunity owner changed.'
+    await db.sales_activities.insert_one(document(opportunity_id=opportunity_id,kind='updated',actor_id=user['id'],actor_name=user.get('name',''),summary=summary,changed_fields=changed_fields))
+    await audit(user, 'sales.opportunity_updated', 'sales_opportunity', opportunity_id, before={'stage': old['stage'], 'owner_user_id': old['owner_user_id']}, after={'stage': new['stage'], 'owner_user_id': new['owner_user_id'], 'changed_fields': sorted(k for k in data if k not in ('updated_at', 'updated_by'))})
+    return project(new)
+
+
+@router.get('/opportunities/{opportunity_id}/activities', response_model=list[Result])
+async def activities(opportunity_id: str, user=Depends(current_user)):
+    await require(user, 'sales.activities.view')
+    await scoped_record(user, opportunity_id)
+    return await db.sales_activities.find({'opportunity_id': opportunity_id}, {'_id': 0}).sort('created_at', -1).limit(100).to_list(100)
+
+
+@router.post('/opportunities/{opportunity_id}/activities', response_model=Result)
+async def add_activity(opportunity_id: str, body: ActivityNote, user=Depends(current_user)):
+    await require(user, 'sales.activities.create')
+    await scoped_record(user, opportunity_id)
+    row = document(opportunity_id=opportunity_id,kind='note',actor_id=user['id'],actor_name=user.get('name',''),summary=body.note)
+    await db.sales_activities.insert_one(row.copy())
+    await audit(user, 'sales.opportunity_note_added', 'sales_opportunity', opportunity_id)
+    return row

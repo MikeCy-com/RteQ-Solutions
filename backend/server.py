@@ -12,6 +12,7 @@ import customer360,customer360_records,customer360_finance,customer360_documents
 import customer360_notifications
 import customer360_review
 import shop_catalog,shop_taxonomy,shop_presentation,shop_pricing,shop_management,operations
+import sales
 
 @asynccontextmanager
 async def lifespan(app):
@@ -58,6 +59,7 @@ for module in (customer360,customer360_records,customer360_finance,customer360_d
 api.include_router(customer360_notifications.router)
 api.include_router(customer360_review.router)
 for module in (shop_catalog,shop_taxonomy,shop_presentation,shop_pricing,shop_management,operations):api.include_router(module.router)
+api.include_router(sales.router)
 app.include_router(api)
 app.include_router(payments.webhook_router)
 

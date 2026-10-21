@@ -1,0 +1,43 @@
+# Sales implementation status
+
+This document tracks the Sales increment against the user-provided Sales & Commerce specification. It reuses the existing RTEQ OS customer, product, pricing, order, payment, invoice, and licensing systems.
+
+## Existing systems and boundaries
+
+- FastAPI services under `/api/v1`, React/TypeScript workspace, and MongoDB storage.
+- `customers`, `organizations`, CRM search, and Customer 360 are the customer/company authority.
+- `products` and `brands` are the catalog authority; Shop presentation is managed in the CMS presentation area.
+- `shop_pricing.py` resolves central retail/dealer/customer price rules. Current online checkout still prices from the published product snapshot.
+- `checkout_orders` is the current online order store; `invoices`, `payments`, `payment_allocations`, and `credit_notes` remain in Finance.
+- Licenses remain in the existing update-license, entitlement, and subscription collections.
+- Existing roles are extended with `sales_manager` and `sales_rep`; Super Admin controls role assignment. Sales representatives are scoped to opportunities assigned to them.
+
+## Implemented in this increment
+
+- Dedicated Sales workspace and navigation entry for direct-sales opportunities.
+- Opportunity create, edit, search, stage filtering, owner assignment, pipeline totals, and notes.
+- Lead source, company/contact, linked customer, product interest, value, probability, expected close, next action, competitors, and loss reason fields.
+- Additive `sales_opportunities` and `sales_activities` collections with indexes; existing customer/product records are referenced by ID.
+- Revision checks on edits, server-side authorization and owner scoping, audit events for changes, and activity records for notes.
+- Super Admin role assignment for Sales Manager/Representative. Role updates revoke the target user's current sessions.
+
+## Provider validation
+
+| Provider | Public capability documentation | RTEQ account validation |
+|---|---|---|
+| Stripe | Payment Links are shareable hosted pages, can be deactivated, and expose Checkout Session events; refunds support partial amounts; webhook signatures are documented. See [Payment Links](https://docs.stripe.com/api/payment-link), [refunds](https://docs.stripe.com/api/refunds/create), and [webhook signatures](https://docs.stripe.com/webhooks/signature). | Repository documentation says a Cyprus test sandbox exists. Local credentials are not present, so account-specific Payment Links/refund/webhook behavior remains unverified. Stripe Tax is still gated pending verified business address/configuration.
+| Revolut Business | Merchant Hosted Checkout creates hosted payment URLs and tracks via webhook or polling; Merchant API refunds support full/partial refunds for completed orders, except Pay by Bank. See [Hosted Checkout API](https://developer.revolut.com/docs/guides/merchant/accept-payments/online-payments/hosted-checkout-page/api), [refunds](https://developer.revolut.com/docs/guides/merchant/operations/refunds), and [webhook signing](https://developer.revolut.com/docs/guides/manage-accounts/webhooks/about-webhooks). | User confirmed RTEQ has only standard Revolut Business, without Merchant access. Do not implement or claim Merchant API support until the account is upgraded and credentials/capabilities are validated.
+| Payable | No capability claimed. | Exact product/provider and intended use are pending user clarification.
+
+## Remaining Sales work
+
+- Quotation builder, quote versioning/approval/send/acceptance, and idempotent quote-to-order conversion.
+- Payment request/link records attached to quotes, orders, invoices, renewals, and deposits; provider integration and event/reconciliation workflows.
+- Partner, reseller, affiliate, commission, social attribution, inventory/warehouse, fulfilment, return, and expanded sales reports.
+- Provider sandbox verification, full role-scope tests, and end-to-end acceptance tests before declaring the module complete.
+
+## Current safety limits
+
+- This increment does not initiate payments, issue invoices, reserve inventory, or grant licenses.
+- Opportunity values are estimates, not collected sales; the dashboard labels them as unweighted pipeline value.
+- Only the current Shop currency is accepted for opportunity values. Tax treatment and provider configuration must be approved before sending payable quotes or live payment requests.

@@ -164,10 +164,13 @@ async def audit_events(user=Depends(current_user)):
 async def users(user=Depends(current_user)):
     await require(user,'users.write')
     rows=await db.users.find({},{'_id':0,'password_hash':0,'mfa_secret':0}).to_list(200)
-    return [safe_user(u) for u in rows]
+    return [{**safe_user(u),'bootstrap_owner':bool(u.get('bootstrap_owner'))} for u in rows]
 
 class AccessChange(Input):
     status:Literal['active','disabled']
+
+class RoleChange(Input):
+    roles:list[Literal['super_admin','admin','finance','technician','marketing','sales_manager','sales_rep','customer','dealer']]=Field(min_length=1,max_length=9)
 
 @router.patch('/admin/users/{user_id}',response_model=Result)
 async def user_status(user_id:str,body:AccessChange,user=Depends(current_user)):
@@ -180,6 +183,23 @@ async def user_status(user_id:str,body:AccessChange,user=Depends(current_user)):
     await db.sessions.update_many({'user_id':user_id},{'$set':{'revoked':True}})
     await audit(user,'admin.user_status_changed','user',user_id,after={'status':body.status})
     return {'ok':True}
+
+@router.patch('/admin/users/{user_id}/roles',response_model=Result)
+async def user_roles(user_id:str,body:RoleChange,user=Depends(current_user)):
+    await require(user,'users.write')
+    target=await db.users.find_one({'id':user_id},{'_id':0,'roles':1,'bootstrap_owner':1})
+    if not target:fail(404,'NOT_FOUND','User not found.')
+    if target.get('bootstrap_owner'):fail(403,'OWNER_PROTECTED','The owner account roles are protected.')
+    roles=list(dict.fromkeys(body.roles))
+    if 'super_admin' in roles and 'super_admin' not in user.get('roles',[]):fail(403,'ROLE_ESCALATION','Only a Super Admin can grant Super Admin access.')
+    if user_id==user['id'] and set(roles)!=set(target['roles']):fail(403,'SELF_ROLE_CHANGE','You cannot change your own roles.')
+    if 'super_admin' in target.get('roles',[]) and 'super_admin' not in roles and await db.users.count_documents({'roles':'super_admin','status':'active'})<=1:
+        fail(409,'LAST_SUPER_ADMIN','At least one active Super Admin must remain.')
+    if set(roles)==set(target.get('roles',[])):return {'ok':True,'roles':target['roles']}
+    await db.users.update_one({'id':user_id},{'$set':{'roles':roles,'updated_at':now()}})
+    await db.sessions.update_many({'user_id':user_id},{'$set':{'revoked':True}})
+    await audit(user,'admin.user_roles_changed','user',user_id,before={'roles':target['roles']},after={'roles':roles})
+    return {'ok':True,'roles':roles}
 
 @router.get('/admin/enquiries',response_model=list[Result])
 async def enquiries(user=Depends(current_user)):

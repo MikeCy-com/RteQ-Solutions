@@ -2,7 +2,7 @@ from core import db,document
 from content_data import initial_config
 
 # V3 entity names retained, translated to MongoDB collections; no client database access.
-DOMAIN_COLLECTIONS='organizations users roles permissions user_roles role_permissions user_permission_overrides customers customer_contacts customer_consents customer_status_history customer_relationship_history customer_notes customer_documents vehicles products brands customer_tools devices tool_devices entitlements entitlement_events tickets ticket_messages ticket_attachments remote_sessions remote_session_events service_categories file_services service_fields file_orders file_order_items file_assets wallets wallet_entries invoices invoice_lines payments payment_allocations credit_notes expenses conversations communications conversation_reads appointments notifications notification_deliveries cms_pages blog_posts blog_categories seo_metadata redirects campaigns campaign_recipients marketing_consents audit_events trusted_devices security_events sessions auth_challenges outbox_events funding_requests knowledge_articles contact_enquiries'.split()
+DOMAIN_COLLECTIONS='organizations users roles permissions user_roles role_permissions user_permission_overrides customers customer_contacts customer_consents customer_status_history customer_relationship_history customer_notes customer_documents vehicles products brands customer_tools devices tool_devices entitlements entitlement_events tickets ticket_messages ticket_attachments remote_sessions remote_session_events service_categories file_services service_fields file_orders file_order_items file_assets wallets wallet_entries invoices invoice_lines payments payment_allocations credit_notes expenses conversations communications conversation_reads appointments notifications notification_deliveries cms_pages blog_posts blog_categories seo_metadata redirects campaigns campaign_recipients marketing_consents audit_events trusted_devices security_events sessions auth_challenges outbox_events funding_requests knowledge_articles contact_enquiries sales_opportunities sales_activities'.split()
 
 async def initialize():
     existing=await db.list_collection_names()
@@ -43,7 +43,7 @@ async def initialize():
     validators = {
         'users': {'required':['id','email','password_hash','roles','status'], 'properties':{
             'id':{'bsonType':'string'},'email':{'bsonType':'string'},'password_hash':{'bsonType':'string'},
-            'roles':{'bsonType':'array','minItems':1,'items':{'enum':['super_admin','admin','finance','technician','marketing','customer','dealer']}},
+            'roles':{'bsonType':'array','minItems':1,'items':{'enum':['super_admin','admin','finance','technician','marketing','sales_manager','sales_rep','customer','dealer']}},
             'status':{'enum':['active','pending_mfa','invited','disabled','locked']}}},
         'customers': {'required':['id','business_name','owner_org_id','status'], 'properties':{
             'id':{'bsonType':'string'},'owner_org_id':{'bsonType':'string'},
@@ -111,3 +111,5 @@ async def initialize():
     await migrate_customer360()
     from shop_foundation import initialize_shop
     await initialize_shop()
+    from sales_foundation import initialize_sales
+    await initialize_sales()
