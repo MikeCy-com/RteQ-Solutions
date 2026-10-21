@@ -51,6 +51,7 @@ def product_projection(row,user=None,public=False):
             out['variants'].append({k:v.get(k) for k in ('id','sku','name','attributes','price_minor','status')})
         return out
     result=dict(row)
+    result.pop('inventory_revision',None)
     if not user or 'shop.cost.view' not in permissions(user):
         result.pop('cost_price_minor',None)
         result['variants']=[{k:v for k,v in item.items() if k!='cost_price_minor'} for item in row.get('variants',[])]

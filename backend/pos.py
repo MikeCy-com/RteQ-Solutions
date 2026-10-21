@@ -10,6 +10,7 @@ from pymongo.errors import DuplicateKeyError
 from auth import current_user
 from core import db, client, Input, Result, document, now, uid, fail, audit, require, staff
 from shop_pricing import resolve_price
+from shop_inventory import stock_key, _stock_status
 
 router = APIRouter(prefix='/pos')
 
@@ -219,7 +220,24 @@ async def catalog_search(q: str = Query(..., min_length=1, max_length=100), limi
         {'sku': {'$regex': f'^{escaped}', '$options': 'i'}}, {'variants.sku': {'$regex': f'^{escaped}', '$options': 'i'}},
     ]}
     query = {'status': 'published', 'purchase_mode': 'purchase', '$or': [*exact['$or'], *pattern['$or']]}
-    rows = await db.products.find(query, {'_id': 0, 'id': 1, 'title': 1, 'publication.title': 1, 'sku': 1, 'sku_keys': 1, 'barcode': 1, 'variants': 1, 'price_minor': 1, 'currency': 1, 'tax_category_id': 1, 'price_includes_tax': 1, 'stock_tracking': 1, 'product_type': 1}).limit(limit).to_list(limit)
+    rows = await db.products.find(query, {'_id': 0, 'id': 1, 'title': 1, 'publication.title': 1, 'sku': 1, 'sku_keys': 1, 'barcode': 1, 'variants': 1, 'price_minor': 1, 'currency': 1, 'tax_category_id': 1, 'price_includes_tax': 1, 'stock_tracking': 1, 'low_stock_threshold': 1, 'product_type': 1}).limit(limit).to_list(limit)
+    stock_keys = set()
+    for product in rows:
+        if product.get('stock_tracking'):
+            stock_keys.add(stock_key(product['id']))
+        for variant in product.get('variants', []):
+            if variant.get('stock_tracking'):
+                stock_keys.add(stock_key(product['id'], variant.get('id')))
+    stock_rows = await db.inventory_accounts.find({'stock_key': {'$in': list(stock_keys)}}, {'_id': 0, 'stock_key': 1, 'on_hand': 1, 'reserved': 1}).to_list(len(stock_keys)) if stock_keys else []
+    stock_accounts = {row['stock_key']: row for row in stock_rows}
+
+    def availability(product_id, variant_id, tracked, threshold):
+        if not tracked:
+            return {'tracked': False, 'status': 'not_tracked'}
+        account = stock_accounts.get(stock_key(product_id, variant_id), {})
+        available = int(account.get('on_hand', 0)) - int(account.get('reserved', 0))
+        return {'tracked': True, 'available': available, 'status': _stock_status(available, int(threshold or 0))}
+
     items = []
     for product in rows:
         title = product.get('publication', {}).get('title') or product.get('title') or {}
@@ -230,7 +248,9 @@ async def catalog_search(q: str = Query(..., min_length=1, max_length=100), limi
             'barcode': product.get('barcode', ''), 'price_minor': product.get('price_minor', 0),
             'currency': product.get('currency', 'EUR'), 'tax_category_id': product.get('tax_category_id'),
             'price_includes_tax': product.get('price_includes_tax', False), 'stock_tracking': product.get('stock_tracking', False),
-            'variants': [{'id': v['id'], 'name': v.get('name', {}), 'sku': v.get('sku', ''), 'price_minor': v.get('price_minor', 0)} for v in variants],
+            'availability': availability(product['id'], None, product.get('stock_tracking', False), product.get('low_stock_threshold', 0)),
+            'variants': [{'id': v['id'], 'name': v.get('name', {}), 'sku': v.get('sku', ''), 'price_minor': v.get('price_minor', 0),
+                          'availability': availability(product['id'], v['id'], v.get('stock_tracking', False), v.get('low_stock_threshold', 0))} for v in variants],
             'tax_status': 'pending_review', 'sale_finalization_enabled': False,
         })
     return {'items': items, 'query': raw, 'sale_finalization_enabled': False}
@@ -396,7 +416,7 @@ async def prepare_cart_lines(body, user):
             'price_source': price['price_source'], 'price_rule_id': price.get('rule_id'),
             'currency': price['currency'], 'price_includes_tax': product.get('price_includes_tax', False),
             'tax_category_id': product.get('tax_category_id'), 'tax_status': 'pending_review',
-            'stock_tracking': product.get('stock_tracking', False),
+            'stock_tracking': (variant or {}).get('stock_tracking', product.get('stock_tracking', False)),
         })
     currencies = {line['currency'].upper() for line in lines}
     if currencies != {'EUR'}:
@@ -435,7 +455,7 @@ async def update_cart(cart_id: str, body: CartUpdate, user=Depends(current_user)
     subtotal = sum(line['subtotal_minor'] for line in lines)
     blockers = ['cyprus_vat_review_required', 'checkout_not_implemented']
     if any(line['stock_tracking'] for line in lines):
-        blockers.append('inventory_availability_not_implemented')
+        blockers.append('inventory_reservation_not_implemented')
     result = await db.pos_carts.update_one({'id': cart_id, 'revision': body.revision, 'status': 'draft'}, {'$set': {
         'lines': lines, 'subtotal_minor': subtotal, 'discount_minor': 0,
         'tax_minor': None, 'amount_total_minor': None, 'currency': 'EUR',

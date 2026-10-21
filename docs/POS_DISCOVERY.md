@@ -1,6 +1,6 @@
 # POS desktop application — discovery and delivery record
 
-Updated 2026-10-21. This document records the first POS implementation decisions and external launch gates. It does not certify production readiness.
+Updated 2026-10-22. This document records the first POS implementation decisions and external launch gates. It does not certify production readiness.
 
 ## Confirmed scope
 
@@ -13,7 +13,7 @@ Updated 2026-10-21. This document records the first POS implementation decisions
 
 The existing application is a React/TypeScript browser client with a FastAPI API and MongoDB persistence. `shop_catalog.py` is the authoritative product catalog, `shop_pricing.py` resolves approved prices, `payments.py` and `payment_gateway.py` implement gated online Stripe checkout, and `shop_management.py` exposes online-shop reporting. The POS foundation now has terminal and cashier-shift records, but no POS sale posting, stock ledger, or statutory receipt archive. Existing financial transaction helpers fail closed unless MongoDB supports transactions and signed finance/tax/catalog approvals are present.
 
-There is no POS terminal, cashier shift, POS sale, inventory movement, durable POS receipt archive, general-ledger posting, POS reconciliation or in-person terminal adapter yet. Existing `invoices` include draft workflows; that is not a complete statutory invoice or accounting subsystem. Product stock-tracking flags exist, but authoritative on-hand quantity and movement APIs do not.
+The POS terminal, cashier shift and inventory-adjustment foundations now exist. There is still no POS sale, stock reservation/sale deduction, durable POS receipt archive, general-ledger posting, POS reconciliation or in-person terminal adapter. Existing `invoices` include draft workflows; that is not a complete statutory invoice or accounting subsystem. Shop stock counts are centrally recorded with audited manual movements, but checkout does not reserve or deduct them.
 
 ## Initial architecture
 
@@ -42,9 +42,9 @@ Before live checkout, RTEQ needs written accountant/tax-adviser approval for Cyp
 
 ## Delivery status and phases
 
-Implemented in the current increment: role-gated terminal registration, status listing, enable/disable with a required reason and open-shift guard, and heartbeat; open/close shifts; audited cash in/out and variance; Finance-scoped shift and cash-movement review; product lookup against the existing catalog and central price resolver; revision-checked, idempotent centrally saved sale drafts; an RTEQ workspace register screen; and a Windows Electron shell that accepts only an approved HTTPS RTEQ OS origin. The checkout endpoint always fails closed. These are foundations for the POS, not a completed retail checkout.
+Implemented in the current increment: role-gated terminal registration, status listing, enable/disable with a required reason and open-shift guard, and heartbeat; open/close shifts; audited cash in/out and variance; Finance-scoped shift and cash-movement review; product lookup against the existing catalog and central price resolver; revision-checked, idempotent centrally saved sale drafts; an RTEQ workspace register screen; a Windows Electron shell that accepts only an approved HTTPS RTEQ OS origin; and Shop inventory counts with revision-checked, idempotent, audited manual stock adjustments and movement history. The checkout endpoint always fails closed. These are foundations for the POS, not a completed retail checkout.
 
-Not implemented yet: sale/payment posting, VAT calculation, stock movements, receipt generation/archive, refunds/voids, completed-sale reporting, offline sync, completed-sale and reconciliation management, and the remote accountant workspace. The Electron installer has not been built or signed.
+Not implemented yet: POS sale/payment posting, VAT calculation, stock reservation and sale-linked stock movements, receipt generation/archive, refunds/voids, completed-sale reporting, offline sync, completed-sale and reconciliation management, and the remote accountant workspace. The Electron installer has not been built or signed.
 
 1. Discovery and safe POS foundation: terminal registry, authentication/permissions, online heartbeat, durable shift and cart draft APIs, catalog scan/search, recovery and gate visibility.
 2. Checkout core: approved Cyprus tax rules, central idempotent sale posting, configured tenders, stock movement and immutable digital receipt archive.

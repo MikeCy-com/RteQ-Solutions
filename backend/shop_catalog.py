@@ -172,8 +172,18 @@ async def update_product(id:str,body:Product,user=Depends(current_user)):
     await action(user,'shop.products.edit');old=await db.products.find_one({'id':id},{'_id':0})
     if not old:fail(404,'NOT_FOUND','Product not found.')
     data=await prepare(body.model_dump(exclude={'revision'}),user,old)
-    if old.get('stock_tracking') and not data['stock_tracking'] and await db.inventory_accounts.find_one({'product_id':id,'reserved':{'$gt':0}},{'_id':0,'id':1}):fail(409,'ACTIVE_STOCK_RESERVATION','Resolve existing stock reservations before disabling tracking.')
-    result=await db.products.update_one({'id':id,'revision':body.revision},{'$set':{**data,'status':'draft','workflow':'draft','updated_at':now(),'updated_by':user['id']},'$inc':{'revision':1}})
+    keys=[]
+    if old.get('stock_tracking') and not data['stock_tracking']:keys.append(f'{id}:base')
+    updated_variants={v['id']:v for v in data.get('variants',[])}
+    for variant in old.get('variants',[]):
+        if variant.get('id') and variant.get('stock_tracking') and not updated_variants.get(variant['id'],{}).get('stock_tracking'):
+            keys.append(f"{id}:variant:{variant['id']}")
+    if keys and await db.inventory_accounts.find_one({'stock_key':{'$in':keys},'$or':[{'on_hand':{'$gt':0}},{'reserved':{'$gt':0}}]},{'_id':0,'id':1}):
+        fail(409,'STOCK_REMAINS','Clear on-hand and reserved stock before disabling tracking.')
+    product_filter={'id':id,'revision':body.revision}
+    if old.get('inventory_revision') is None:product_filter['$or']=[{'inventory_revision':{'$exists':False}},{'inventory_revision':0}]
+    else:product_filter['inventory_revision']=old['inventory_revision']
+    result=await db.products.update_one(product_filter,{'$set':{**data,'status':'draft','workflow':'draft','updated_at':now(),'updated_by':user['id']},'$inc':{'revision':1}})
     if not result.modified_count:fail(409,'VERSION_CONFLICT','Product changed. Reload before saving.')
     await db.product_revisions.insert_one(document(product_id=id,snapshot=old,actor_id=user['id']))
     await audit(user,'shop.product_updated','product',id,after={'changed_fields':[k for k in data if data[k]!=old.get(k)]})
@@ -196,7 +206,7 @@ async def product_action(id:str,body:ProductAction,user=Depends(current_user)):
         if old.get('product_type')=='unclassified':fail(422,'PRODUCT_TYPE_REQUIRED','Classify this legacy product before publication.')
         if old.get('purchase_mode')=='purchase' and old.get('price_minor',0)<=0 and not old.get('variants'):fail(422,'PRICE_REQUIRED','Set an approved sale price or use enquiry-only availability.')
         if old.get('product_type') in ('update_license','support_license','subscription') and not old.get('license_definition_ids'):fail(422,'LICENSE_DEFINITION_REQUIRED','Select what this license/subscription product grants before publication.')
-        published={k:v for k,v in old.items() if k not in ('_id','publication','sku_keys','cost_price_minor','internal_supplier_notes','created_by','updated_by')}
+        published={k:v for k,v in old.items() if k not in ('_id','publication','sku_keys','cost_price_minor','internal_supplier_notes','created_by','updated_by','inventory_revision')}
         published['variants']=[{k:v for k,v in item.items() if k!='cost_price_minor'} for item in old.get('variants',[])]
         published.update(kind='products',published_at=now())
         values.update(status='published',workflow='published',publication=published,reviewed_by=user['id'],published_at=now())

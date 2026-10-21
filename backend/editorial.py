@@ -62,6 +62,41 @@ def public_entry(row):
         return product_projection(row,public=True)
     return {'id':row['id'],**{k:v for k,v in row['publication'].items() if k in (*EDITABLE,'kind','published_at')},'path':PREFIX[row['publication']['kind']]+row['publication']['slug']}
 
+async def public_product_entries(rows):
+    from shop_inventory import stock_key, _stock_status
+    keys=set()
+    for row in rows:
+        publication=row.get('publication') or {}
+        if publication.get('stock_tracking'):keys.add(stock_key(row['id']))
+        for variant in publication.get('variants',[]):
+            if variant.get('status','active')=='active' and variant.get('stock_tracking'):
+                keys.add(stock_key(row['id'],variant.get('id')))
+    accounts=await db.inventory_accounts.find({'stock_key':{'$in':list(keys)}},{'_id':0,'stock_key':1,'on_hand':1,'reserved':1}).to_list(len(keys)) if keys else []
+    indexed={item['stock_key']:item for item in accounts}
+    output=[]
+    for row in rows:
+        publication=row.get('publication') or {};item=public_entry(row)
+        base_tracked=bool(publication.get('stock_tracking'))
+        if base_tracked:
+            account=indexed.get(stock_key(row['id']),{});available=int(account.get('on_hand',0))-int(account.get('reserved',0))
+            item['availability']={'tracked':True,'status':_stock_status(available,int(publication.get('low_stock_threshold',0)))}
+        else:item['availability']={'tracked':False,'status':'not_tracked'}
+        variants={v.get('id'):v for v in publication.get('variants',[]) if v.get('status','active')=='active'}
+        for published_variant in item.get('variants',[]):
+            source=variants.get(published_variant.get('id'),{});tracked=bool(source.get('stock_tracking'))
+            if tracked:
+                account=indexed.get(stock_key(row['id'],published_variant.get('id')),{})
+                available=int(account.get('on_hand',0))-int(account.get('reserved',0))
+                published_variant['availability']={'tracked':True,'status':_stock_status(available,int(source.get('low_stock_threshold',0)))}
+            else:published_variant['availability']={'tracked':False,'status':'not_tracked'}
+        if not base_tracked:
+            variant_statuses=[v['availability']['status'] for v in item.get('variants',[]) if v.get('availability',{}).get('tracked')]
+            if variant_statuses:
+                status='in_stock' if 'in_stock' in variant_statuses else 'low_stock' if 'low_stock' in variant_statuses else 'out_of_stock'
+                item['availability']={'tracked':True,'status':status}
+        output.append(item)
+    return output
+
 @router.get('/public/content/{kind}',response_model=list[Result])
 async def public_list(kind:str,q:str='',category:str='',brand:str='',limit:int=Query(100,ge=1,le=200)):
     if kind=='products':
@@ -77,7 +112,7 @@ async def public_list(kind:str,q:str='',category:str='',brand:str='',limit:int=Q
         match={'$regex':re.escape(q[:100]),'$options':'i'}
         query['$or']=[{f'publication.{field}.{lang}':match} for field in ('title','description','body') for lang in ('en','el')]
     rows=await collection(kind).find(query,{'_id':0,'id':1,'publication':1}).sort('publication.order',1).limit(limit).to_list(limit)
-    return [public_entry(r) for r in rows]
+    return await public_product_entries(rows) if kind=='products' else [public_entry(r) for r in rows]
 
 @router.get('/public/content/{kind}/{slug}',response_model=Result)
 async def public_detail(kind:str,slug:str):
@@ -91,7 +126,7 @@ async def public_detail(kind:str,slug:str):
         return result
     row=await collection(kind).find_one({'publication.slug':slug},{'_id':0,'id':1,'publication':1})
     if not row:fail(404,'NOT_FOUND','Content not found.')
-    return public_entry(row)
+    return (await public_product_entries([row]))[0] if kind=='products' else public_entry(row)
 
 @router.get('/cms/entries/{kind}',response_model=list[Result])
 async def entries(kind:str,user=Depends(current_user)):
