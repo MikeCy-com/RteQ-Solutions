@@ -17,6 +17,7 @@ from pymongo.errors import DuplicateKeyError
 
 from auth import current_user
 from core import db, Input, Result, document, fail, require, customer_scope, audit, now, digest, permissions
+from customer360_models import InvoiceDraft
 
 router = APIRouter()
 
@@ -99,6 +100,10 @@ class ExpenseDraftVoid(Input):
     reason: str = Field(min_length=5, max_length=500)
 
 
+class AccountingInvoiceDraft(InvoiceDraft):
+    customer_id: str = Field(min_length=1, max_length=100)
+
+
 async def _editable_expense(user, expense_id):
     await require(user, 'finance.write')
     row = await db.expenses.find_one({'id': expense_id, 'owner_org_id': 'rteq'}, {'_id': 0})
@@ -126,6 +131,17 @@ def _expense_payload(body):
     return payload
 
 
+def _invoice_lines(rows):
+    lines = []
+    for line in rows:
+        item = line.model_dump()
+        subtotal = item['quantity'] * item['unit_price_minor'] - item['discount_minor']
+        if subtotal < 0:
+            fail(422, 'INVALID_DISCOUNT', 'Line discount exceeds the line amount.')
+        lines.append({**item, 'subtotal_minor': subtotal, 'tax_minor': None, 'total_minor': None})
+    return lines
+
+
 @router.post('/finance/accounting/expenses/drafts', response_model=Result)
 async def create_expense_draft(body: ExpenseDraft, key: str | None = Header(default=None, alias='Idempotency-Key'), user=Depends(current_user)):
     await require(user, 'finance.write')
@@ -150,6 +166,50 @@ async def create_expense_draft(body: ExpenseDraft, key: str | None = Header(defa
             fail(409, 'REQUEST_CONFLICT', 'This request identifier was used for different expense details.')
         return {k: v for k, v in old.items() if k not in ('request_key', 'request_hash')}
     await audit(user, 'finance.expense_draft_created', 'expense', row['id'], after={'currency': row['currency'], 'amount_minor': row['amount_minor']})
+    return {k: v for k, v in row.items() if k not in ('request_key', 'request_hash')}
+
+
+@router.post('/finance/accounting/invoices/drafts', response_model=Result)
+async def create_accounting_invoice_draft(body: AccountingInvoiceDraft, key: str | None = Header(default=None, alias='Idempotency-Key'), user=Depends(current_user)):
+    await require(user, 'finance.write')
+    if not key or not 8 <= len(key) <= 120:
+        fail(422, 'IDEMPOTENCY_REQUIRED', 'A valid request identifier is required.')
+    customer_ids = await _customer_ids(user)
+    if body.customer_id not in set(customer_ids):
+        fail(404, 'CUSTOMER_NOT_FOUND', 'Customer not found.')
+    customer = await db.customers.find_one({'id': body.customer_id}, {'_id': 0, 'id': 1, 'business_name': 1, 'full_name': 1})
+    if not customer:
+        fail(404, 'CUSTOMER_NOT_FOUND', 'Customer not found.')
+    if body.due_date:
+        try:
+            datetime.fromisoformat(body.due_date)
+        except ValueError:
+            fail(422, 'INVALID_DATE', 'Enter a valid due date.')
+    data = body.model_dump()
+    request_key = digest(user['id'] + ':accounting-invoice:' + key)
+    request_hash = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+    old = await db.invoices.find_one({'request_key': request_key}, {'_id': 0})
+    if old:
+        if old.get('request_hash') != request_hash:
+            fail(409, 'REQUEST_CONFLICT', 'This request identifier was used for different invoice details.')
+        return {k: v for k, v in old.items() if k not in ('request_key', 'request_hash')}
+    lines = _invoice_lines(body.lines)
+    data.pop('customer_id')
+    data.pop('lines')
+    row = document(**data, lines=lines, customer_id=body.customer_id,
+        customer_name=customer.get('business_name') or customer.get('full_name') or '',
+        status='draft', revision=1, tax_status='pending_review', subtotal_minor=sum(item['subtotal_minor'] for item in lines),
+        amount_total_minor=None, invoice_no=None, created_by=user['id'], request_key=request_key, request_hash=request_hash)
+    try:
+        await db.invoices.insert_one(row.copy())
+    except DuplicateKeyError:
+        old = await db.invoices.find_one({'request_key': request_key}, {'_id': 0})
+        if not old or old.get('request_hash') != request_hash:
+            fail(409, 'REQUEST_CONFLICT', 'This request identifier was used for different invoice details.')
+        return {k: v for k, v in old.items() if k not in ('request_key', 'request_hash')}
+    await audit(user, 'finance.invoice_draft_created', 'invoice', row['id'], after={
+        'customer_id': body.customer_id, 'line_count': len(lines), 'subtotal_minor': row['subtotal_minor'],
+    })
     return {k: v for k, v in row.items() if k not in ('request_key', 'request_hash')}
 
 

@@ -10,7 +10,7 @@ import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from accounting import ExpenseDraft, ExpenseDraftUpdate, ExpenseDraftVoid, RECORDS, _cursor_context, _decode_cursor, _encode_cursor, _date, _expense_revision_filter, _expense_payload
+from accounting import AccountingInvoiceDraft, ExpenseDraft, ExpenseDraftUpdate, ExpenseDraftVoid, RECORDS, _cursor_context, _decode_cursor, _encode_cursor, _date, _expense_revision_filter, _expense_payload, _invoice_lines
 
 
 def test_finance_read_models_use_explicit_record_allowlists():
@@ -77,4 +77,19 @@ def test_expense_payload_trims_text_and_rejects_whitespace_only_required_fields(
     invalid = ExpenseDraft(vendor_name='  ', category='Parts', description='Sensor replacement', amount_minor=200, expense_date='2026-10-21')
     with pytest.raises(HTTPException) as error:
         _expense_payload(invalid)
+    assert error.value.status_code == 422
+
+
+def test_invoice_draft_line_math_stays_tax_pending_and_rejects_over_discount():
+    body = AccountingInvoiceDraft(customer_id='customer-1', currency='EUR', lines=[
+        {'description': 'Workshop service', 'quantity': 2, 'unit_price_minor': 5000, 'discount_minor': 500}
+    ])
+    line = _invoice_lines(body.lines)[0]
+    assert line['subtotal_minor'] == 9500
+    assert line['tax_minor'] is None and line['total_minor'] is None
+    invalid = AccountingInvoiceDraft(customer_id='customer-1', lines=[
+        {'description': 'Workshop service', 'quantity': 1, 'unit_price_minor': 100, 'discount_minor': 101}
+    ])
+    with pytest.raises(HTTPException) as error:
+        _invoice_lines(invalid.lines)
     assert error.value.status_code == 422
