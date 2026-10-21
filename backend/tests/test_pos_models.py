@@ -10,7 +10,7 @@ import pytest
 from pydantic import ValidationError
 
 from core import permissions
-from pos import TerminalCreate, TerminalStatus, ShiftOpen, ShiftClose, CashMovement, CartLine, CartUpdate, expected_cash, normalize_query, checkout_blockers, cash_movement_idempotency_key
+from pos import TerminalCreate, TerminalStatus, ShiftOpen, ShiftClose, CashMovement, CartLine, CartUpdate, expected_cash, normalize_query, checkout_blockers, cash_movement_idempotency_key, terminal_status_blocker
 
 
 def test_terminal_is_cyprus_only_and_defaults_to_nicosia_time():
@@ -106,4 +106,12 @@ def test_pos_permissions_are_mapped_to_existing_staff_roles():
     assert 'pos.manage' not in cashier
     assert {'pos.read', 'pos.sell', 'pos.manage'} <= manager
     assert 'pos.read' in finance and 'pos.sell' not in finance
+    finance_manager = permissions({'roles': ['finance_manager']})
+    assert {'pos.read', 'pos.report.read'} <= finance_manager
     assert not (customer & {'pos.read', 'pos.sell', 'pos.manage'})
+
+
+def test_terminal_cannot_be_disabled_while_a_cashier_shift_is_open():
+    assert terminal_status_blocker('disabled', True)
+    assert terminal_status_blocker('disabled', False) is None
+    assert terminal_status_blocker('active', True) is None

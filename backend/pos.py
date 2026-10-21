@@ -77,6 +77,12 @@ def checkout_blockers(gates):
     return [gate['id'] for gate in gates['gates'] if not gate['ready']]
 
 
+def terminal_status_blocker(status, has_open_shift):
+    if status == 'disabled' and has_open_shift:
+        return 'Close the active cashier shift before disabling this terminal.'
+    return None
+
+
 async def authorize(user, permission):
     if not staff(user):
         fail(403, 'POS_STAFF_REQUIRED', 'POS is available to authorized RTEQ staff only.')
@@ -118,7 +124,7 @@ async def release_gates():
         {'id': 'cyprus_vat', 'ready': 'pos_cyprus_vat' in approved, 'description': 'Accountant-approved Cyprus VAT cases and effective tax rules'},
         {'id': 'hardware', 'ready': 'pos_hardware' in approved, 'description': 'Selected scanner and printer compatibility tested on the target PC'},
         {'id': 'receipt_archive', 'ready': 'pos_receipt_archive' in approved, 'description': 'Immutable receipt snapshot and durable central archive verified'},
-        {'id': 'accounting_reconciliation', 'ready': 'pos_accounting' in approved, 'description': 'Back-office POS reconciliation and export flow approved'},
+        {'id': 'accounting_reconciliation', 'ready': 'pos_accounting' in approved, 'description': 'Built-in RTEQ Finance posting and POS reconciliation rules approved'},
         {'id': 'database_transactions', 'ready': transaction_db, 'description': 'MongoDB replica set or sharded cluster transaction support'},
         {'id': 'financial_approvals', 'ready': {'wallet_policy', 'tax_policy', 'lawful_catalog'}.issubset(approved), 'description': 'Existing signed finance, tax and lawful catalogue approvals'},
         {'id': 'checkout_implementation', 'ready': False, 'description': 'Central idempotent sale, tender, stock movement and receipt posting implementation'},
@@ -175,6 +181,10 @@ async def register_terminal(body: TerminalCreate, user=Depends(current_user)):
 async def change_terminal(terminal_id: str, body: TerminalStatus, user=Depends(current_user)):
     await authorize(user, 'pos.manage')
     old = await get_terminal(terminal_id, include_disabled=True)
+    open_shift = await db.pos_shifts.find_one({'terminal_id': terminal_id, 'status': 'open'}, {'_id': 1})
+    blocker = terminal_status_blocker(body.status, bool(open_shift))
+    if blocker:
+        fail(409, 'POS_TERMINAL_SHIFT_OPEN', blocker)
     result = await db.pos_terminals.update_one(
         {'id': terminal_id, 'revision': body.revision},
         {'$set': {'status': body.status, 'updated_at': now(), 'updated_by': user['id'], 'status_reason': body.reason}, '$inc': {'revision': 1}},
@@ -230,8 +240,7 @@ async def catalog_search(q: str = Query(..., min_length=1, max_length=100), limi
 async def shifts(status: Literal['open', 'closed', 'all'] = 'open', limit: int = Query(100, ge=1, le=500), user=Depends(current_user)):
     await authorize(user, 'pos.read')
     query = {} if status == 'all' else {'status': status}
-    roles = set(user.get('roles', []))
-    if not roles & {'super_admin', 'admin', 'sales_manager', 'finance'}:
+    if not set(user.get('permissions', [])) & {'pos.manage', 'pos.report.read'}:
         query['cashier_user_id'] = user['id']
     return await db.pos_shifts.find(query, {'_id': 0}).sort('opened_at', -1).limit(limit).to_list(limit)
 
@@ -308,7 +317,7 @@ async def cash_movements(shift_id: str, user=Depends(current_user)):
     shift = await db.pos_shifts.find_one({'id': shift_id}, {'_id': 0, 'id': 1, 'cashier_user_id': 1})
     if not shift:
         fail(404, 'POS_SHIFT_NOT_FOUND', 'Cashier shift not found.')
-    if shift['cashier_user_id'] != user['id'] and not set(user.get('roles', [])) & {'super_admin', 'admin', 'sales_manager', 'finance'}:
+    if shift['cashier_user_id'] != user['id'] and not set(user.get('permissions', [])) & {'pos.manage', 'pos.report.read'}:
         fail(404, 'POS_SHIFT_NOT_FOUND', 'Cashier shift not found.')
     return await db.pos_cash_movements.find({'shift_id': shift_id}, {'_id': 0}).sort('created_at', 1).limit(10000).to_list(10000)
 
