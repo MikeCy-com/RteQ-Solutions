@@ -16,7 +16,7 @@ from pydantic import Field
 from pymongo.errors import DuplicateKeyError
 
 from auth import current_user
-from core import db, Input, Result, document, fail, require, customer_scope, audit, now, digest
+from core import db, Input, Result, document, fail, require, customer_scope, audit, now, digest, permissions
 
 router = APIRouter()
 
@@ -25,7 +25,7 @@ RECORDS = {
     'payments': ('payments', ('id', 'customer_id', 'customer_name', 'amount_minor', 'currency', 'status', 'payment_date', 'method', 'reference', 'invoice_id', 'created_at', 'verified_at')),
     'allocations': ('payment_allocations', ('id', 'customer_id', 'customer_name', 'amount_minor', 'currency', 'status', 'reference', 'invoice_id', 'payment_id', 'created_at')),
     'credit_notes': ('credit_notes', ('id', 'credit_note_no', 'customer_id', 'customer_name', 'amount_total_minor', 'currency', 'status', 'reason', 'invoice_id', 'created_at', 'issued_at')),
-    'expenses': ('expenses', ('id', 'expense_no', 'customer_id', 'vendor_name', 'category', 'description', 'amount_minor', 'currency', 'status', 'reference', 'expense_date', 'created_at')),
+    'expenses': ('expenses', ('id', 'expense_no', 'customer_id', 'vendor_name', 'category', 'description', 'amount_minor', 'currency', 'status', 'reference', 'expense_date', 'notes', 'tax_status', 'amount_basis', 'revision', 'voided_at', 'voided_by', 'void_reason', 'created_at')),
     'funding_requests': ('funding_requests', ('id', 'customer_id', 'customer_name', 'amount_minor', 'amount_tokens', 'currency', 'method', 'reference', 'status', 'payment_status', 'transaction_date', 'created_at')),
     'refund_requests': ('refund_requests', ('id', 'customer_id', 'customer_name', 'amount_minor', 'amount_tokens', 'currency', 'reference', 'reason', 'status', 'created_at')),
 }
@@ -90,13 +90,49 @@ class ExpenseDraft(Input):
     notes: str = Field(default='', max_length=2000)
 
 
+class ExpenseDraftUpdate(ExpenseDraft):
+    revision: int = Field(ge=1)
+
+
+class ExpenseDraftVoid(Input):
+    revision: int = Field(ge=1)
+    reason: str = Field(min_length=5, max_length=500)
+
+
+async def _editable_expense(user, expense_id):
+    await require(user, 'finance.write')
+    row = await db.expenses.find_one({'id': expense_id, 'owner_org_id': 'rteq'}, {'_id': 0})
+    if not row or row.get('status') != 'draft':
+        fail(404, 'EXPENSE_DRAFT_NOT_FOUND', 'Expense draft not found.')
+    if row.get('created_by') != user['id'] and 'finance.approve' not in permissions(user):
+        fail(404, 'EXPENSE_DRAFT_NOT_FOUND', 'Expense draft not found.')
+    return row
+
+
+def _expense_revision_filter(expense_id, revision):
+    query = {'id': expense_id, 'owner_org_id': 'rteq', 'status': 'draft'}
+    query['$or'] = [{'revision': revision}, {'revision': {'$exists': False}}] if revision == 1 else [{'revision': revision}]
+    return query
+
+
+def _expense_payload(body):
+    payload = body.model_dump(exclude={'revision'})
+    for field, minimum in (('vendor_name', 2), ('category', 2), ('description', 3)):
+        payload[field] = payload[field].strip()
+        if len(payload[field]) < minimum:
+            fail(422, 'INVALID_EXPENSE', 'Enter a supplier, category and description.')
+    payload['reference'] = payload.get('reference', '').strip()
+    payload['notes'] = payload.get('notes', '').strip()
+    return payload
+
+
 @router.post('/finance/accounting/expenses/drafts', response_model=Result)
 async def create_expense_draft(body: ExpenseDraft, key: str | None = Header(default=None, alias='Idempotency-Key'), user=Depends(current_user)):
     await require(user, 'finance.write')
     if not key or not 8 <= len(key) <= 120:
         fail(422, 'IDEMPOTENCY_REQUIRED', 'A valid request identifier is required.')
     _date(body.expense_date, 'expense')
-    payload = body.model_dump()
+    payload = _expense_payload(body)
     request_key = digest(user['id'] + ':expense:' + key)
     request_hash = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
     old = await db.expenses.find_one({'request_key': request_key}, {'_id': 0})
@@ -104,7 +140,7 @@ async def create_expense_draft(body: ExpenseDraft, key: str | None = Header(defa
         if old.get('request_hash') != request_hash:
             fail(409, 'REQUEST_CONFLICT', 'This request identifier was used for different expense details.')
         return {k: v for k, v in old.items() if k not in ('request_key', 'request_hash')}
-    row = document(**payload, owner_org_id='rteq', status='draft', tax_status='pending_review', amount_basis='unverified',
+    row = document(**payload, owner_org_id='rteq', status='draft', revision=1, tax_status='pending_review', amount_basis='unverified',
         expense_no=None, created_by=user['id'], request_key=request_key, request_hash=request_hash)
     try:
         await db.expenses.insert_one(row.copy())
@@ -115,6 +151,41 @@ async def create_expense_draft(body: ExpenseDraft, key: str | None = Header(defa
         return {k: v for k, v in old.items() if k not in ('request_key', 'request_hash')}
     await audit(user, 'finance.expense_draft_created', 'expense', row['id'], after={'currency': row['currency'], 'amount_minor': row['amount_minor']})
     return {k: v for k, v in row.items() if k not in ('request_key', 'request_hash')}
+
+
+@router.put('/finance/accounting/expenses/{expense_id}/draft', response_model=Result)
+async def update_expense_draft(expense_id: str, body: ExpenseDraftUpdate, user=Depends(current_user)):
+    old = await _editable_expense(user, expense_id)
+    _date(body.expense_date, 'expense')
+    changes = _expense_payload(body)
+    changes.update({'updated_at': now(), 'updated_by': user['id'], 'revision': body.revision + 1,
+                    'tax_status': 'pending_review', 'amount_basis': 'unverified'})
+    result = await db.expenses.update_one(_expense_revision_filter(expense_id, body.revision), {'$set': changes})
+    if not result.modified_count:
+        fail(409, 'VERSION_CONFLICT', 'Expense draft changed. Reload it before editing.')
+    await audit(user, 'finance.expense_draft_updated', 'expense', expense_id,
+                before={'revision': old.get('revision', 1), 'amount_minor': old.get('amount_minor')},
+                after={'revision': body.revision + 1, 'amount_minor': body.amount_minor})
+    row = await db.expenses.find_one({'id': expense_id}, {'_id': 0})
+    return {k: v for k, v in row.items() if k not in ('request_key', 'request_hash')}
+
+
+@router.post('/finance/accounting/expenses/{expense_id}/void', response_model=Result)
+async def void_expense_draft(expense_id: str, body: ExpenseDraftVoid, user=Depends(current_user)):
+    old = await _editable_expense(user, expense_id)
+    reason = body.reason.strip()
+    if len(reason) < 5:
+        fail(422, 'REASON_REQUIRED', 'Enter a reason of at least five characters.')
+    result = await db.expenses.update_one(_expense_revision_filter(expense_id, body.revision), {'$set': {
+        'status': 'void', 'void_reason': reason, 'voided_at': now(), 'voided_by': user['id'],
+        'updated_at': now(), 'updated_by': user['id'], 'revision': body.revision + 1,
+    }})
+    if not result.modified_count:
+        fail(409, 'VERSION_CONFLICT', 'Expense draft changed. Reload it before voiding.')
+    await audit(user, 'finance.expense_draft_voided', 'expense', expense_id,
+                before={'status': old['status'], 'revision': old.get('revision', 1)},
+                after={'status': 'void', 'reason': reason})
+    return {'id': expense_id, 'status': 'void', 'revision': body.revision + 1}
 
 
 @router.get('/finance/accounting/summary', response_model=Result)

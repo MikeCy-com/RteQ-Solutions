@@ -10,7 +10,7 @@ import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from accounting import ExpenseDraft, RECORDS, _cursor_context, _decode_cursor, _encode_cursor, _date
+from accounting import ExpenseDraft, ExpenseDraftUpdate, ExpenseDraftVoid, RECORDS, _cursor_context, _decode_cursor, _encode_cursor, _date, _expense_revision_filter, _expense_payload
 
 
 def test_finance_read_models_use_explicit_record_allowlists():
@@ -51,3 +51,30 @@ def test_expense_draft_is_minor_unit_and_requires_a_real_date():
     assert row.amount_minor == 1250 and row.currency == 'EUR'
     with pytest.raises(ValidationError):
         ExpenseDraft(vendor_name='Supplier', category='Parts', description='Replacement sensor', amount_minor=0, expense_date='2026-10-21')
+
+
+def test_expense_draft_edits_and_voids_require_optimistic_revision_and_reason():
+    values = {'vendor_name': 'Supplier', 'category': 'Parts', 'description': 'Replacement sensor', 'amount_minor': 1250, 'expense_date': '2026-10-21'}
+    updated = ExpenseDraftUpdate(**values, revision=2)
+    assert updated.revision == 2
+    with pytest.raises(ValidationError):
+        ExpenseDraftUpdate(**values)
+    with pytest.raises(ValidationError):
+        ExpenseDraftVoid(revision=1, reason='No')
+    assert ExpenseDraftVoid(revision=1, reason='Entered in error').reason == 'Entered in error'
+
+
+def test_expense_revision_filter_supports_legacy_drafts_at_revision_one():
+    query = _expense_revision_filter('expense-1', 1)
+    assert query['id'] == 'expense-1'
+    assert query['$or'] == [{'revision': 1}, {'revision': {'$exists': False}}]
+    assert _expense_revision_filter('expense-1', 3)['$or'] == [{'revision': 3}]
+
+
+def test_expense_payload_trims_text_and_rejects_whitespace_only_required_fields():
+    row = ExpenseDraft(vendor_name=' Supplier ', category=' Parts ', description=' Sensor replacement ', amount_minor=200, expense_date='2026-10-21')
+    assert _expense_payload(row)['vendor_name'] == 'Supplier'
+    invalid = ExpenseDraft(vendor_name='  ', category='Parts', description='Sensor replacement', amount_minor=200, expense_date='2026-10-21')
+    with pytest.raises(HTTPException) as error:
+        _expense_payload(invalid)
+    assert error.value.status_code == 422
