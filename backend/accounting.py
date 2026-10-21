@@ -1,0 +1,219 @@
+"""Scoped read models for the Finance and Accounting workspace.
+
+Posting remains in the existing gated financial commands. This module adds a
+single, audited read surface with stable pagination and safe field projection.
+"""
+import base64
+import hashlib
+import hmac
+import json
+import os
+import re
+from datetime import datetime
+
+from fastapi import APIRouter, Depends, Query, Header
+from pydantic import Field
+from pymongo.errors import DuplicateKeyError
+
+from auth import current_user
+from core import db, Input, Result, document, fail, require, customer_scope, audit, now, digest
+
+router = APIRouter()
+
+RECORDS = {
+    'invoices': ('invoices', ('id', 'invoice_no', 'customer_id', 'customer_name', 'currency', 'subtotal_minor', 'amount_total_minor', 'total_minor', 'paid_minor', 'status', 'due_date', 'created_at', 'issued_at')),
+    'payments': ('payments', ('id', 'customer_id', 'customer_name', 'amount_minor', 'currency', 'status', 'payment_date', 'method', 'reference', 'invoice_id', 'created_at', 'verified_at')),
+    'allocations': ('payment_allocations', ('id', 'customer_id', 'customer_name', 'amount_minor', 'currency', 'status', 'reference', 'invoice_id', 'payment_id', 'created_at')),
+    'credit_notes': ('credit_notes', ('id', 'credit_note_no', 'customer_id', 'customer_name', 'amount_total_minor', 'currency', 'status', 'reason', 'invoice_id', 'created_at', 'issued_at')),
+    'expenses': ('expenses', ('id', 'expense_no', 'customer_id', 'vendor_name', 'category', 'description', 'amount_minor', 'currency', 'status', 'reference', 'expense_date', 'created_at')),
+    'funding_requests': ('funding_requests', ('id', 'customer_id', 'customer_name', 'amount_minor', 'amount_tokens', 'currency', 'method', 'reference', 'status', 'payment_status', 'transaction_date', 'created_at')),
+    'refund_requests': ('refund_requests', ('id', 'customer_id', 'customer_name', 'amount_minor', 'amount_tokens', 'currency', 'reference', 'reason', 'status', 'created_at')),
+}
+
+
+def _cursor_key():
+    return hmac.new(os.environ['ENCRYPTION_KEY'].encode(), b'rteq-accounting-cursor-v1', hashlib.sha256).digest()
+
+
+def _cursor_context(kind, status, search, start_date, end_date, limit, user_id):
+    raw = json.dumps([kind, status, search, start_date, end_date, limit, user_id], separators=(',', ':'), ensure_ascii=False)
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def _encode_cursor(row, context, user_id):
+    payload = json.dumps({'v': 1, 'user_id': user_id, 'context': context, 'created_at': row.get('created_at', ''), 'id': row['id']}, separators=(',', ':')).encode()
+    signature = hmac.new(_cursor_key(), payload, hashlib.sha256).hexdigest().encode()
+    return base64.urlsafe_b64encode(payload + b'.' + signature).decode().rstrip('=')
+
+
+def _decode_cursor(token, context, user_id):
+    try:
+        raw = base64.urlsafe_b64decode(token + '=' * (-len(token) % 4))
+        payload, signature = raw.rsplit(b'.', 1)
+        data = json.loads(payload)
+        expected = hmac.new(_cursor_key(), payload, hashlib.sha256).hexdigest().encode()
+    except Exception:
+        fail(400, 'INVALID_CURSOR', 'This accounting cursor is invalid. Restart the list.')
+    if (not hmac.compare_digest(signature, expected) or data.get('v') != 1 or data.get('user_id') != user_id
+            or data.get('context') != context or not isinstance(data.get('created_at'), str) or not isinstance(data.get('id'), str)):
+        fail(400, 'INVALID_CURSOR', 'This accounting cursor does not match the current list. Restart the list.')
+    return data
+
+
+def _after_cursor(created_at, row_id):
+    return {'$or': [{'created_at': {'$lt': created_at}}, {'created_at': created_at, 'id': {'$lt': row_id}}]}
+
+
+def _date(value, field):
+    if not value:
+        return None
+    try:
+        return datetime.strptime(value, '%Y-%m-%d').date().isoformat()
+    except ValueError:
+        fail(422, 'INVALID_DATE', f'Enter a valid {field} date.')
+
+
+async def _customer_ids(user):
+    await require(user, 'finance.read')
+    scope = await customer_scope(user, 'finance.read')
+    return await db.customers.distinct('id', scope)
+
+
+class ExpenseDraft(Input):
+    vendor_name: str = Field(min_length=2, max_length=200)
+    category: str = Field(min_length=2, max_length=100)
+    description: str = Field(min_length=3, max_length=500)
+    amount_minor: int = Field(gt=0, le=10000000000)
+    currency: str = Field(default='EUR', pattern=r'^[A-Z]{3}$')
+    expense_date: str = Field(min_length=10, max_length=10)
+    reference: str = Field(default='', max_length=160)
+    notes: str = Field(default='', max_length=2000)
+
+
+@router.post('/finance/accounting/expenses/drafts', response_model=Result)
+async def create_expense_draft(body: ExpenseDraft, key: str | None = Header(default=None, alias='Idempotency-Key'), user=Depends(current_user)):
+    await require(user, 'finance.write')
+    if not key or not 8 <= len(key) <= 120:
+        fail(422, 'IDEMPOTENCY_REQUIRED', 'A valid request identifier is required.')
+    _date(body.expense_date, 'expense')
+    payload = body.model_dump()
+    request_key = digest(user['id'] + ':expense:' + key)
+    request_hash = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+    old = await db.expenses.find_one({'request_key': request_key}, {'_id': 0})
+    if old:
+        if old.get('request_hash') != request_hash:
+            fail(409, 'REQUEST_CONFLICT', 'This request identifier was used for different expense details.')
+        return {k: v for k, v in old.items() if k not in ('request_key', 'request_hash')}
+    row = document(**payload, owner_org_id='rteq', status='draft', tax_status='pending_review', amount_basis='unverified',
+        expense_no=None, created_by=user['id'], request_key=request_key, request_hash=request_hash)
+    try:
+        await db.expenses.insert_one(row.copy())
+    except DuplicateKeyError:
+        old = await db.expenses.find_one({'request_key': request_key}, {'_id': 0})
+        if not old or old.get('request_hash') != request_hash:
+            fail(409, 'REQUEST_CONFLICT', 'This request identifier was used for different expense details.')
+        return {k: v for k, v in old.items() if k not in ('request_key', 'request_hash')}
+    await audit(user, 'finance.expense_draft_created', 'expense', row['id'], after={'currency': row['currency'], 'amount_minor': row['amount_minor']})
+    return {k: v for k, v in row.items() if k not in ('request_key', 'request_hash')}
+
+
+@router.get('/finance/accounting/summary', response_model=Result)
+async def accounting_summary(user=Depends(current_user)):
+    customer_ids = await _customer_ids(user)
+    if not customer_ids:
+        expense_count = await db.expenses.count_documents({'owner_org_id': 'rteq', 'status': 'draft'}) if set(user.get('roles', [])) & {'super_admin', 'finance', 'finance_manager'} else 0
+        return {'currency_totals': [], 'exceptions': {'overdue_invoices': 0, 'payments_to_verify': 0, 'credit_notes_to_review': 0, 'funding_to_review': 0, 'refunds_to_review': 0, 'expense_drafts_to_review': expense_count}}
+    today = now()[:10]
+    pipeline = [
+        {'$match': {'customer_id': {'$in': customer_ids}, 'status': {'$in': ['issued', 'paid', 'partially_paid', 'overdue']}}},
+        {'$lookup': {'from': 'payment_allocations', 'let': {'invoice': '$id', 'customer': '$customer_id'}, 'pipeline': [
+            {'$match': {'$expr': {'$and': [{'$eq': ['$invoice_id', '$$invoice']}, {'$eq': ['$customer_id', '$$customer']}, {'$in': ['$status', ['posted', 'confirmed']]}]}}},
+            {'$group': {'_id': None, 'total': {'$sum': '$amount_minor'}}}], 'as': 'allocations'}},
+        {'$lookup': {'from': 'credit_notes', 'let': {'invoice': '$id', 'customer': '$customer_id'}, 'pipeline': [
+            {'$match': {'$expr': {'$and': [{'$eq': ['$invoice_id', '$$invoice']}, {'$eq': ['$customer_id', '$$customer']}, {'$eq': ['$status', 'issued']}]}}},
+            {'$group': {'_id': None, 'total': {'$sum': '$amount_total_minor'}}}], 'as': 'credits'}},
+        {'$project': {
+            'currency': {'$ifNull': ['$currency', 'EUR']},
+            'amount': {'$ifNull': ['$amount_total_minor', {'$ifNull': ['$total_minor', 0]}]},
+            'paid': {'$ifNull': [{'$arrayElemAt': ['$allocations.total', 0]}, {'$ifNull': ['$paid_minor', 0]}]},
+            'credit': {'$ifNull': [{'$arrayElemAt': ['$credits.total', 0]}, 0]},
+            'due_date': 1}},
+        {'$project': {'currency': 1, 'amount': 1, 'paid': 1, 'credit': 1,
+            'outstanding': {'$max': [0, {'$subtract': ['$amount', {'$add': ['$paid', '$credit']}]}]}, 'due_date': 1}},
+        {'$group': {'_id': '$currency', 'invoiced_minor': {'$sum': '$amount'}, 'paid_minor': {'$sum': '$paid'},
+            'credit_notes_minor': {'$sum': '$credit'}, 'outstanding_minor': {'$sum': '$outstanding'},
+            'overdue_minor': {'$sum': {'$cond': [{'$and': [{'$lt': ['$due_date', today]}, {'$gt': ['$outstanding', 0]}]}, '$outstanding', 0]}}}},
+        {'$project': {'_id': 0, 'currency': '$_id', 'invoiced_minor': 1, 'paid_minor': 1, 'credit_notes_minor': 1, 'outstanding_minor': 1, 'overdue_minor': 1}},
+        {'$sort': {'currency': 1}},
+    ]
+    totals = await db.invoices.aggregate(pipeline).to_list(100)
+    exceptions = {
+        'overdue_invoices': await db.invoices.count_documents({'customer_id': {'$in': customer_ids}, 'status': {'$in': ['issued', 'partially_paid', 'overdue']}, 'due_date': {'$lt': today}}),
+        'payments_to_verify': await db.payments.count_documents({'customer_id': {'$in': customer_ids}, 'status': 'pending_verification'}),
+        'credit_notes_to_review': await db.credit_notes.count_documents({'customer_id': {'$in': customer_ids}, 'status': 'pending_approval'}),
+        'funding_to_review': await db.funding_requests.count_documents({'customer_id': {'$in': customer_ids}, 'status': {'$in': ['pending', 'awaiting_policy_review']}}),
+        'refunds_to_review': await db.refund_requests.count_documents({'customer_id': {'$in': customer_ids}, 'status': {'$in': ['pending', 'pending_approval']}}),
+        'expense_drafts_to_review': await db.expenses.count_documents({'owner_org_id': 'rteq', 'status': 'draft'}) if set(user.get('roles', [])) & {'super_admin', 'finance', 'finance_manager'} else 0,
+    }
+    return {'currency_totals': totals, 'exceptions': exceptions, 'posting_enabled': False,
+        'gate': 'Invoice issue, tax calculation and financial posting still require approved policy and transaction-capable infrastructure.'}
+
+
+@router.get('/finance/accounting/{kind}', response_model=Result)
+async def accounting_records(
+    kind: str,
+    status: str = Query('', max_length=40),
+    q: str = Query('', max_length=100),
+    start_date: str = Query('', max_length=10),
+    end_date: str = Query('', max_length=10),
+    limit: int = Query(100, ge=1, le=250),
+    cursor: str | None = Query(None, max_length=1100),
+    user=Depends(current_user),
+):
+    definition = RECORDS.get(kind)
+    if not definition:
+        fail(404, 'NOT_FOUND', 'Accounting record type not found.')
+    if kind == 'expenses':
+        await require(user, 'finance.read')
+        customer_ids = None
+    else:
+        customer_ids = await _customer_ids(user)
+    collection, fields = definition
+    start = _date(start_date, 'start')
+    end = _date(end_date, 'end')
+    if start and end and start > end:
+        fail(422, 'INVALID_DATE_RANGE', 'The start date must be on or before the end date.')
+    q = q.strip()
+    context = _cursor_context(kind, status, q, start, end, limit, user['id'])
+    after = _decode_cursor(cursor, context, user['id']) if cursor else None
+    if kind == 'expenses':
+        expense_scope = {'owner_org_id': 'rteq'}
+        if not set(user.get('roles', [])) & {'super_admin', 'finance', 'finance_manager'}:
+            expense_scope['created_by'] = user['id']
+        parts = [expense_scope]
+    else:
+        parts = [{'customer_id': {'$in': customer_ids}}]
+    if status:
+        parts.append({'status': status})
+    if q:
+        pattern = re.escape(q)
+        parts.append({'$or': [{'id': {'$regex': pattern, '$options': 'i'}}, {'customer_id': {'$regex': pattern, '$options': 'i'}},
+            {'customer_name': {'$regex': pattern, '$options': 'i'}}, {'reference': {'$regex': pattern, '$options': 'i'}},
+            {'invoice_no': {'$regex': pattern, '$options': 'i'}}, {'credit_note_no': {'$regex': pattern, '$options': 'i'}},
+            {'expense_no': {'$regex': pattern, '$options': 'i'}}, {'vendor_name': {'$regex': pattern, '$options': 'i'}}]})
+    if start or end:
+        date_filter = {}
+        if start: date_filter['$gte'] = start
+        if end: date_filter['$lte'] = end + 'T23:59:59.999999'
+        parts.append({'expense_date' if kind == 'expenses' else 'created_at': date_filter})
+    if after:
+        parts.append(_after_cursor(after['created_at'], after['id']))
+    query = {'$and': parts}
+    projection = {field: 1 for field in fields}
+    projection['_id'] = 0
+    rows = await db[collection].find(query, projection).sort([('created_at', -1), ('id', -1)]).limit(limit + 1).to_list(limit + 1)
+    has_more = len(rows) > limit
+    rows = rows[:limit]
+    next_cursor = _encode_cursor(rows[-1], context, user['id']) if has_more and rows else None
+    await audit(user, 'finance.accounting_list_viewed', collection, after={'kind': kind, 'count': len(rows), 'filtered': bool(status or q or start or end)})
+    return {'items': rows, 'next_cursor': next_cursor}

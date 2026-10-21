@@ -40,7 +40,7 @@ async def upload(order_id:str,file:UploadFile=File(...),role:str=Form('input'),u
     order=await order_detail(order_id,user)
     if role not in ('input','output'):fail(422,'INVALID_FILE_ROLE','Invalid file role.')
     if role=='output' or staff(user):await require(user,'file.write')
-    if order['status'] not in ('draft','submitted','working','partially_fulfilled'):fail(409,'INVALID_STATE','Files cannot be uploaded to this order.')
+    if order['status'] not in ('draft','submitted','working','partially_fulfilled','revision_requested'):fail(409,'INVALID_STATE','Files cannot be uploaded to this order.')
     filename=Path((file.filename or 'file').replace('\\','/')).name[:180]
     ext=Path(filename).suffix.lower()
     if ext not in ('.bin','.ori','.mod','.txt','.csv','.log','.pdf','.png','.jpg','.jpeg'):

@@ -1,8 +1,8 @@
-from core import db,document
+from core import db,document,PERMISSIONS
 from content_data import initial_config
 
 # V3 entity names retained, translated to MongoDB collections; no client database access.
-DOMAIN_COLLECTIONS='organizations users roles permissions user_roles role_permissions user_permission_overrides customers customer_contacts customer_consents customer_status_history customer_relationship_history customer_notes customer_documents vehicles vehicle_makes vehicle_models vehicle_variants vehicle_control_units file_service_compatibility vehicle_catalog_history products brands customer_tools devices tool_devices entitlements entitlement_events tickets ticket_messages ticket_attachments remote_sessions remote_session_events service_categories file_services service_fields file_orders file_order_items file_assets wallets wallet_entries invoices invoice_lines payments payment_allocations credit_notes expenses conversations communications conversation_reads appointments notifications notification_deliveries cms_pages blog_posts blog_categories seo_metadata redirects campaigns campaign_recipients marketing_consents audit_events trusted_devices security_events sessions auth_challenges outbox_events funding_requests knowledge_articles contact_enquiries sales_opportunities sales_activities sales_quotes sales_quote_versions pos_terminals pos_shifts pos_cash_movements pos_carts pos_transactions pos_receipts'.split()
+DOMAIN_COLLECTIONS='organizations users roles permissions user_roles role_permissions user_permission_overrides customers customer_contacts customer_consents customer_status_history customer_relationship_history customer_notes customer_documents vehicles vehicle_makes vehicle_models vehicle_variants vehicle_control_units file_service_compatibility vehicle_catalog_history products brands customer_tools devices tool_devices entitlements entitlement_events tickets ticket_messages ticket_attachments remote_sessions remote_session_events service_categories file_services service_fields file_orders file_order_items file_assets wallets wallet_entries invoices invoice_lines payments payment_allocations credit_notes expenses refund_requests conversations communications conversation_reads appointments notifications notification_deliveries cms_pages blog_posts blog_categories seo_metadata redirects campaigns campaign_recipients marketing_consents audit_events trusted_devices security_events sessions auth_challenges outbox_events funding_requests knowledge_articles contact_enquiries sales_opportunities sales_activities sales_quotes sales_quote_versions pos_terminals pos_shifts pos_cash_movements pos_carts pos_transactions pos_receipts'.split()
 
 async def initialize():
     existing=await db.list_collection_names()
@@ -33,6 +33,8 @@ async def initialize():
     await db.redirects.create_index('old_path',unique=True)
     for name in ('tickets','file_orders','vehicles','entitlements','communications','invoices','file_assets','wallet_entries','conversations'):
         await db[name].create_index([('customer_id',1),('created_at',-1)])
+    for name in ('payments','payment_allocations','credit_notes','expenses','funding_requests','refund_requests'):
+        await db[name].create_index([('customer_id',1),('created_at',-1),('id',-1)])
     await db.communications.create_index([('conversation_id',1),('created_at',-1)])
     await db.conversation_reads.create_index([('conversation_id',1),('user_id',1)],unique=True)
     await db.appointments.create_index([('customer_id',1),('starts_at',1),('status',1)])
@@ -47,13 +49,15 @@ async def initialize():
     for field in ('serial_number','device_identifier','teamviewer_id'):
         await db.devices.create_index(field)
     await db.invoices.create_index('invoice_no',partialFilterExpression={'invoice_no':{'$type':'string'}})
+    await db.expenses.create_index('request_key',unique=True,sparse=True)
+    await db.expenses.create_index([('owner_org_id',1),('created_at',-1),('id',-1)])
     await db.tickets.create_index('ticket_no',partialFilterExpression={'ticket_no':{'$type':'string'}})
     # Defense in depth beyond request schemas. Relationships remain server-enforced;
     # MongoDB validation is not presented as row-level security.
     validators = {
         'users': {'required':['id','email','password_hash','roles','status'], 'properties':{
             'id':{'bsonType':'string'},'email':{'bsonType':'string'},'password_hash':{'bsonType':'string'},
-            'roles':{'bsonType':'array','minItems':1,'items':{'enum':['super_admin','admin','finance','technician','marketing','sales_manager','sales_rep','customer','dealer']}},
+            'roles':{'bsonType':'array','minItems':1,'items':{'enum':sorted(PERMISSIONS)}},
             'status':{'enum':['active','pending_mfa','invited','disabled','locked']}}},
         'customers': {'required':['id','business_name','owner_org_id','status'], 'properties':{
             'id':{'bsonType':'string'},'owner_org_id':{'bsonType':'string'},
@@ -109,12 +113,75 @@ async def initialize():
     await db.settings.update_one({'id':'site','admin_nav.id':{'$ne':'remote_sessions'}},{'$push':{'admin_nav':{'$each':[{'id':'remote_sessions','label_key':'remote_sessions','path':'/workspace/remote','icon':'monitor','visible':True,'permission':'remote.manage'}],'$position':3}}})
     await db.settings.update_one({'id':'site','portal_nav.id':{'$ne':'remote_sessions'}},{'$push':{'portal_nav':{'$each':[{'id':'remote_sessions','label_key':'remote_sessions','path':'/portal/remote','icon':'monitor','visible':True,'permission':None},{'id':'devices','label_key':'devices','path':'/portal/devices','icon':'monitor','visible':True,'permission':None}],'$position':4}}})
     await db.settings.update_one({'id':'site','admin_nav.id':{'$ne':'pos'}},{'$push':{'admin_nav':{'id':'pos','label_key':'pos','path':'/workspace/pos','icon':'receipt','visible':True,'permission':'pos.read'}}})
+    await db.settings.update_one({'id':'site','admin_nav.id':{'$ne':'tuning_services'}},{'$push':{'admin_nav':{'$each':[{'id':'tuning_services','label_key':'tuning_services','path':'/workspace/tuning','icon':'files','visible':True,'permission':'tuning.orders.read'}],'$position':4}}})
     await db.settings.update_one({'id':'site'},{'$set':{
         'labels.en.pos':'Point of Sale','labels.el.pos':'Ταμείο',
         'labels.en.sales_access':'Sales access','labels.el.sales_access':'Πρόσβαση πωλήσεων',
         'labels.en.sales_manager':'Sales Manager','labels.el.sales_manager':'Υπεύθυνος Πωλήσεων',
         'labels.en.sales_rep':'Sales Representative','labels.el.sales_rep':'Εκπρόσωπος Πωλήσεων',
         'labels.en.none':'None','labels.el.none':'Καμία',
+        'labels.en.module_access':'Module access','labels.el.module_access':'Πρόσβαση στις ενότητες',
+        'labels.en.tuning_pricing_access':'Allow pricing management','labels.el.tuning_pricing_access':'Να επιτρέπεται η διαχείριση τιμών',
+        'labels.en.no_tuning_role':'No Tuning File Services role','labels.el.no_tuning_role':'Χωρίς ρόλο στις υπηρεσίες αρχείων βελτίωσης',
+        'labels.en.tuning_manager':'Tuning Manager','labels.el.tuning_manager':'Υπεύθυνος υπηρεσιών βελτίωσης',
+        'labels.en.customer_support':'Customer Support','labels.el.customer_support':'Υποστήριξη πελατών',
+        'labels.en.catalogue_manager':'Catalogue Manager','labels.el.catalogue_manager':'Υπεύθυνος καταλόγου',
+        'labels.en.finance_manager':'Finance Manager','labels.el.finance_manager':'Υπεύθυνος οικονομικών',
+        'labels.en.auditor_read_only':'Auditor / Read-only','labels.el.auditor_read_only':'Ελεγκτής / Μόνο για ανάγνωση',
+        'labels.en.module_access':'Module access','labels.el.module_access':'Πρόσβαση στις ενότητες',
+        'labels.en.tuning_services':'Tuning File Services','labels.el.tuning_services':'Υπηρεσίες αρχείων βελτίωσης',
+        'labels.en.tuning_orders_subtitle':'Vehicle fitment, technician work and quality review.','labels.el.tuning_orders_subtitle':'Συμβατότητα οχημάτων, εργασία τεχνικών και ποιοτικός έλεγχος.',
+        'labels.en.tuning_support_privacy_note':'Support view hides vehicle details, technical notes, file records and wallet amounts.','labels.el.tuning_support_privacy_note':'Η προβολή υποστήριξης αποκρύπτει στοιχεία οχήματος, τεχνικές σημειώσεις, αρχεία και ποσά πορτοφολιού.',
+        'labels.en.all_orders':'All orders','labels.el.all_orders':'Όλες οι παραγγελίες',
+        'labels.en.assigned_technician':'Assigned technician','labels.el.assigned_technician':'Ανατεθειμένος τεχνικός',
+        'labels.en.unassigned':'Unassigned','labels.el.unassigned':'Χωρίς ανάθεση',
+        'labels.en.assign':'Assign','labels.el.assign':'Ανάθεση','labels.en.reassign':'Reassign','labels.el.reassign':'Επανανάθεση',
+        'labels.en.assign_technician':'Assign technician','labels.el.assign_technician':'Ανάθεση τεχνικού',
+        'labels.en.technician':'Technician','labels.el.technician':'Τεχνικός',
+        'labels.en.assignment_reason':'Assignment reason','labels.el.assignment_reason':'Αιτία ανάθεσης',
+        'labels.en.vehicle_fitment_pending':'Vehicle fitment pending review','labels.el.vehicle_fitment_pending':'Η συμβατότητα οχήματος εκκρεμεί',
+        'labels.en.control_unit':'Control unit','labels.el.control_unit':'Μονάδα ελέγχου',
+        'labels.en.not_provided':'Not provided','labels.el.not_provided':'Δεν έχει δοθεί',
+        'labels.en.submit_for_quality_review':'Submit for quality review','labels.el.submit_for_quality_review':'Υποβολή για ποιοτικό έλεγχο',
+        'labels.en.approve_delivery':'Approve delivery','labels.el.approve_delivery':'Έγκριση παράδοσης',
+        'labels.en.quality_review_pending':'Waiting for an independent quality review.','labels.el.quality_review_pending':'Αναμονή ανεξάρτητου ποιοτικού ελέγχου.',
+        'labels.en.upload_as':'Upload as','labels.el.upload_as':'Μεταφόρτωση ως',
+        'labels.en.technician_output':'Technician output','labels.el.technician_output':'Αρχείο τεχνικού',
+        'labels.en.customer_input':'Customer input','labels.el.customer_input':'Αρχείο πελάτη',
+        'labels.en.upload_file':'Upload file','labels.el.upload_file':'Μεταφόρτωση αρχείου',
+        'labels.en.download_file':'Download file','labels.el.download_file':'Λήψη αρχείου',
+        'labels.en.clean_output_file':'Scanned output file','labels.el.clean_output_file':'Ελεγμένο αρχείο αποτελέσματος',
+        'labels.en.review_reason':'Review notes','labels.el.review_reason':'Σημειώσεις ελέγχου',
+        'labels.en.status.quality_review':'Quality review','labels.el.status.quality_review':'Ποιοτικός έλεγχος',
+        'labels.en.status.revision_requested':'Revision requested','labels.el.status.revision_requested':'Ζητήθηκε αναθεώρηση',
+        'labels.en.status.fulfilled':'Completed','labels.el.status.fulfilled':'Ολοκληρώθηκε',
+        'labels.en.status.cancelled':'Cancelled','labels.el.status.cancelled':'Ακυρώθηκε',
+        'labels.en.payments':'Payments','labels.el.payments':'Πληρωμές',
+        'labels.en.allocations':'Payment allocations','labels.el.allocations':'Κατανομές πληρωμών',
+        'labels.en.credit_notes':'Credit notes','labels.el.credit_notes':'Πιστωτικά σημειώματα',
+        'labels.en.expenses':'Expenses','labels.el.expenses':'Έξοδα',
+        'labels.en.funding_requests':'Token funding requests','labels.el.funding_requests':'Αιτήματα φόρτισης μονάδων',
+        'labels.en.refund_requests':'Refund requests','labels.el.refund_requests':'Αιτήματα επιστροφής',
+        'labels.en.orders':'Shop orders','labels.el.orders':'Παραγγελίες καταστήματος',
+        'labels.en.overdue_invoices':'Overdue invoices','labels.el.overdue_invoices':'Ληξιπρόθεσμα τιμολόγια',
+        'labels.en.payments_to_verify':'Payments to verify','labels.el.payments_to_verify':'Πληρωμές προς επαλήθευση',
+        'labels.en.credit_notes_to_review':'Credit notes to review','labels.el.credit_notes_to_review':'Πιστωτικά προς έλεγχο',
+        'labels.en.funding_to_review':'Funding requests to review','labels.el.funding_to_review':'Αιτήματα φόρτισης προς έλεγχο',
+        'labels.en.refunds_to_review':'Refunds to review','labels.el.refunds_to_review':'Επιστροφές προς έλεγχο',
+        'labels.en.invoiced_minor':'Invoiced','labels.el.invoiced_minor':'Τιμολογημένο',
+        'labels.en.paid_minor':'Allocated payments','labels.el.paid_minor':'Κατανεμημένες πληρωμές',
+        'labels.en.outstanding_minor':'Outstanding','labels.el.outstanding_minor':'Υπόλοιπο',
+        'labels.en.overdue_minor':'Overdue','labels.el.overdue_minor':'Ληξιπρόθεσμο',
+        'labels.en.start_date':'Start date','labels.el.start_date':'Ημερομηνία έναρξης',
+        'labels.en.end_date':'End date','labels.el.end_date':'Ημερομηνία λήξης',
+        'labels.en.new_expense_draft':'New expense draft','labels.el.new_expense_draft':'Νέο προσχέδιο εξόδου',
+        'labels.en.vendor_name':'Supplier','labels.el.vendor_name':'Προμηθευτής',
+        'labels.en.expense_category':'Category','labels.el.expense_category':'Κατηγορία',
+        'labels.en.expense_description':'Description','labels.el.expense_description':'Περιγραφή',
+        'labels.en.expense_date':'Expense date','labels.el.expense_date':'Ημερομηνία εξόδου',
+        'labels.en.unverified_amount':'Entered amount · tax treatment unverified','labels.el.unverified_amount':'Καταχωρισμένο ποσό · φορολογική μεταχείριση μη επαληθευμένη',
+        'labels.en.expense_drafts_to_review':'Expense drafts','labels.el.expense_drafts_to_review':'Προσχέδια εξόδων',
+        'labels.en.review':'Review','labels.el.review':'Έλεγχος',
     }})
     if not await db.schema_versions.find_one({'id':'public-v2-taxonomy-metadata'}):
         from site_v2 import tr

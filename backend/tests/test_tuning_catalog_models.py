@@ -10,6 +10,7 @@ from pydantic import ValidationError
 
 from core import permissions
 from tuning_catalog import CompatibilityRule, ControlUnit, Make, Variant, _key, choose_rule
+from file_workflow import order_status_after_items, tuning_order_summary
 
 
 def test_make_requires_a_vehicle_type_and_normalizes_duplicate_aliases():
@@ -66,3 +67,56 @@ def test_catalogue_permissions_are_limited_to_staff_roles():
     assert 'tuning.catalog.manage' not in permissions({'roles': ['technician']})
     assert {'tuning.catalog.read', 'tuning.catalog.manage'} <= permissions({'roles': ['admin']})
     assert 'tuning.catalog.read' not in permissions({'roles': ['customer']})
+
+
+def test_tuning_roles_follow_least_privilege_boundaries():
+    tuning_manager = permissions({'roles': ['tuning_manager']})
+    assert {'tuning.orders.manage', 'tuning.orders.assign', 'tuning.quality.review', 'tuning.pricing.manage'} <= tuning_manager
+    assert 'finance.approve' not in tuning_manager
+
+    technician = permissions({'roles': ['technician']})
+    assert 'file.write' in technician
+    assert 'tuning.catalog.manage' not in technician
+    assert 'tuning.quality.review' not in technician
+
+    catalogue_manager = permissions({'roles': ['catalogue_manager']})
+    assert 'tuning.catalog.manage' in catalogue_manager
+    assert 'tuning.pricing.manage' not in catalogue_manager
+    assert 'tuning.orders.manage' not in catalogue_manager
+
+    finance_manager = permissions({'roles': ['finance_manager']})
+    assert {'tuning.wallet.manage', 'tuning.wallet.approve', 'finance.approve'} <= finance_manager
+    assert 'tuning.files.download' not in finance_manager
+
+    auditor = permissions({'roles': ['auditor']})
+    assert {'tuning.reports.read', 'tuning.audit.read'} <= auditor
+    assert not any(permission.endswith(('.manage', '.write', '.approve')) for permission in auditor)
+
+    customer_support = permissions({'roles': ['customer_support']})
+    assert 'tuning.orders.read' in customer_support
+    assert 'file.read' not in customer_support
+    assert 'finance.read' not in customer_support
+
+
+def test_explicit_permission_denials_override_tuning_role_grants():
+    user = {'roles': ['tuning_manager'], 'denials': ['tuning.quality.review']}
+    assert 'tuning.quality.review' not in permissions(user)
+
+
+def test_order_status_tracks_quality_review_revision_and_partial_delivery():
+    assert order_status_after_items([{'state': 'fulfilled'}, {'state': 'cancelled'}]) == 'fulfilled'
+    assert order_status_after_items([{'state': 'cancelled'}]) == 'cancelled'
+    assert order_status_after_items([{'state': 'quality_review'}, {'state': 'working'}]) == 'quality_review'
+    assert order_status_after_items([{'state': 'revision_requested'}]) == 'revision_requested'
+    assert order_status_after_items([{'state': 'fulfilled'}, {'state': 'working'}]) == 'partially_fulfilled'
+
+
+def test_customer_support_order_summary_omits_financial_vehicle_and_file_details():
+    row={'id':'order-1','order_no':'FS-1','customer_name':'Garage','status':'working','created_at':'now',
+        'updated_at':'now','assigned_user_id':'tech-1','items':[{'id':'item-1','state':'working','token_price':400,
+        'answers':{'vin':'private'},'review_asset_id':'asset-secret'}],'customer_id':'customer-1','vehicle':'private vehicle',
+        'ecu':'private ECU','token_total':400}
+    summary=tuning_order_summary(row,{'tech-1':'Technician'},support_only=True)
+    assert summary['assigned_user_name']=='Technician'
+    assert summary['service_count']==1
+    assert not {'customer_id','items','vehicle','ecu','token_total'} & summary.keys()

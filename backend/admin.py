@@ -170,7 +170,11 @@ class AccessChange(Input):
     status:Literal['active','disabled']
 
 class RoleChange(Input):
-    roles:list[Literal['super_admin','admin','finance','technician','marketing','sales_manager','sales_rep','customer','dealer']]=Field(min_length=1,max_length=9)
+    roles:list[Literal['super_admin','admin','finance','finance_manager','technician','tuning_manager','customer_support','catalogue_manager','auditor','marketing','sales_manager','sales_rep','customer','dealer']]=Field(min_length=1,max_length=14)
+
+class PermissionChange(Input):
+    permission:Literal['tuning.pricing.manage']
+    granted:bool
 
 @router.patch('/admin/users/{user_id}',response_model=Result)
 async def user_status(user_id:str,body:AccessChange,user=Depends(current_user)):
@@ -200,6 +204,26 @@ async def user_roles(user_id:str,body:RoleChange,user=Depends(current_user)):
     await db.sessions.update_many({'user_id':user_id},{'$set':{'revoked':True}})
     await audit(user,'admin.user_roles_changed','user',user_id,before={'roles':target['roles']},after={'roles':roles})
     return {'ok':True,'roles':roles}
+
+@router.patch('/admin/users/{user_id}/permissions',response_model=Result)
+async def user_permission(user_id:str,body:PermissionChange,user=Depends(current_user)):
+    await require(user,'users.write')
+    if user_id==user['id']:fail(403,'SELF_PERMISSION_CHANGE','You cannot change your own module permissions.')
+    target=await db.users.find_one({'id':user_id},{'_id':0,'roles':1,'grants':1,'denials':1,'bootstrap_owner':1})
+    if not target:fail(404,'NOT_FOUND','User not found.')
+    if target.get('bootstrap_owner'):fail(403,'OWNER_PROTECTED','The owner account permissions are protected.')
+    if 'catalogue_manager' not in target.get('roles',[]):fail(409,'ROLE_REQUIRED','Assign the Catalogue Manager role before changing its pricing access.')
+    if body.permission in target.get('denials',[]):fail(409,'EXPLICIT_DENIAL','An explicit permission denial must be reviewed before granting this access.')
+    grants=set(target.get('grants',[]))
+    if body.granted:grants.add(body.permission)
+    else:grants.discard(body.permission)
+    updated=sorted(grants)
+    if updated==sorted(target.get('grants',[])):
+        return {'ok':True,'granted':body.permission in grants}
+    await db.users.update_one({'id':user_id},{'$set':{'grants':updated,'updated_at':now()}})
+    await db.sessions.update_many({'user_id':user_id},{'$set':{'revoked':True}})
+    await audit(user,'admin.user_permission_changed','user',user_id,before={'permission_granted':body.permission in target.get('grants',[])},after={'permission_granted':body.permission in grants})
+    return {'ok':True,'granted':body.permission in grants}
 
 @router.get('/admin/enquiries',response_model=list[Result])
 async def enquiries(user=Depends(current_user)):

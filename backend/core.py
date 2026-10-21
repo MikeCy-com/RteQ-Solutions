@@ -76,6 +76,11 @@ PERMISSIONS = {
  'admin': {'customer.read','customer.write','support.read','support.write','file.read','file.write','catalog.write','tuning.catalog.read','tuning.catalog.manage','cms.write','message.read','message.write','report.read','knowledge.write','pos.read','pos.sell','pos.manage','pos.report.read'},
  'finance': {'customer.read','finance.read','finance.approve','report.read','audit.read','pos.read','pos.report.read'},
  'technician': {'customer.read','support.read','support.write','file.read','file.write','tuning.catalog.read','message.read','message.write'},
+ 'finance_manager': {'customer.read','finance.read','finance.write','finance.approve','report.read','audit.read','tuning.wallet.read','tuning.wallet.manage','tuning.wallet.approve','tuning.reports.read','tuning.audit.read'},
+ 'tuning_manager': {'customer.read','file.read','file.write','catalog.write','tuning.catalog.read','tuning.catalog.manage','tuning.orders.read','tuning.orders.manage','tuning.orders.assign','tuning.quality.review','tuning.technicians.manage','tuning.pricing.manage','tuning.points.read','tuning.promotions.manage','tuning.reports.read','tuning.design.manage','tuning.audit.read','report.read','audit.read'},
+ 'customer_support': {'customer.read','support.read','support.write','message.read','message.write','tuning.orders.read','tuning.audit.read'},
+ 'catalogue_manager': {'catalog.write','tuning.catalog.read','tuning.catalog.manage'},
+ 'auditor': {'report.read','audit.read','tuning.reports.read','tuning.audit.read'},
  'marketing': {'cms.write','marketing.write','knowledge.write'},
  'sales_manager': {'customer.read','sales.view','sales.opportunities.view','sales.opportunities.create','sales.opportunities.edit','sales.opportunities.assign','sales.opportunities.close','sales.activities.view','sales.activities.create','sales.quotes.view','sales.quotes.create','sales.quotes.edit','sales.quotes.approve','pos.read','pos.sell','pos.manage','pos.report.read'},
  'sales_rep': {'customer.read','sales.view','sales.opportunities.view','sales.opportunities.create','sales.opportunities.edit','sales.opportunities.close','sales.activities.view','sales.activities.create','sales.quotes.view','sales.quotes.create','sales.quotes.edit','pos.read','pos.sell'},
@@ -83,7 +88,10 @@ PERMISSIONS = {
 }
 for _role in ('super_admin','admin'):
     PERMISSIONS[_role].update({'cms.publish','remote.manage','remote.start'})
+    PERMISSIONS[_role].update({'tuning.orders.read','tuning.orders.manage','tuning.orders.assign','tuning.quality.review','tuning.files.work','tuning.pricing.manage','tuning.technicians.manage','tuning.reports.read','tuning.design.manage','tuning.promotions.manage','tuning.audit.read'})
 PERMISSIONS['technician'].update({'remote.manage','remote.start'})
+PERMISSIONS['technician'].update({'tuning.orders.read','tuning.orders.claim','tuning.files.work'})
+PERMISSIONS['tuning_manager'].update({'tuning.files.work'})
 for _role in PERMISSIONS:PERMISSIONS[_role].add('ai.use')
 for _role in ('super_admin','admin'):
     PERMISSIONS[_role].update({'ai.verify','ai.knowledge.approve','ai.knowledge.internal'})
@@ -105,13 +113,36 @@ async def require(user, permission):
         fail(403, 'FORBIDDEN', 'You do not have permission for this action.')
 
 def staff(user):
-    return bool(set(user.get('roles', [])) & {'super_admin','admin','finance','technician','marketing','sales_manager','sales_rep'})
+    return bool(set(user.get('roles', [])) - {'customer', 'dealer'})
 
 async def customer_scope(user, permission='customer.read'):
     """Query predicate derived only from current server-side principal/relationships."""
     roles = set(user.get('roles', []))
     if permission in user.get('denials',[]):await require(user,permission)
-    if roles & {'super_admin','admin','finance','sales_manager'}:
+    if roles & {'super_admin','admin'}:
+        await require(user, permission)
+        return {}
+    if roles & {'finance','finance_manager'} and permission in {
+        'customer.read','finance.read','finance.write','report.read','audit.read',
+        'tuning.wallet.read','tuning.wallet.manage','tuning.wallet.approve','tuning.reports.read','tuning.audit.read'
+    }:
+        await require(user, permission)
+        return {}
+    if 'tuning_manager' in roles and permission in {
+        'customer.read','file.read','file.write','tuning.orders.read','tuning.orders.manage',
+        'tuning.orders.assign','tuning.quality.review','tuning.files.work','tuning.technicians.manage',
+        'tuning.points.read','tuning.promotions.manage',
+        'tuning.reports.read','tuning.design.manage','tuning.audit.read','report.read','audit.read'
+    }:
+        await require(user, permission)
+        return {}
+    if 'customer_support' in roles and permission in {
+        'customer.read','support.read','support.write','message.read','message.write',
+        'tuning.orders.read','tuning.audit.read'
+    }:
+        await require(user, permission)
+        return {}
+    if roles & {'finance','finance_manager','sales_manager'}:
         await require(user, permission)
         return {}
     if 'sales_rep' in roles:
@@ -156,7 +187,7 @@ async def scoped_rows(user, collection, permission, extra=None, limit=200):
     scope = await customer_scope(user, permission)
     ids = await db.customers.distinct('id', scope)
     query = {'customer_id': {'$in': ids}, **(extra or {})}
-    if 'technician' in user['roles'] and not (set(user['roles']) & {'admin','super_admin'}):
+    if 'technician' in user['roles'] and not (set(user['roles']) & {'admin','super_admin','tuning_manager','customer_support'}):
         if collection in ('tickets', 'file_orders'):
             query['assigned_user_id'] = user['id']
     return await db[collection].find(query, {'_id': 0}).sort('created_at', -1).limit(limit).to_list(limit)

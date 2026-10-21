@@ -1,11 +1,57 @@
 from fastapi import APIRouter,Depends
 from pydantic import Field
 from typing import Literal
-from core import db,Input,Result,document,now,fail,require,audit,event,transaction,scoped_rows,staff,customer_record
+from core import db,Input,Result,document,now,fail,require,audit,event,transaction,scoped_rows,staff,customer_record,customer_scope
 from auth import current_user
 from finance_files import order_detail
 
 router=APIRouter()
+
+def order_status_after_items(items):
+    states=[item.get('state') for item in items]
+    if states and all(state in ('fulfilled','cancelled') for state in states):
+        return 'fulfilled' if 'fulfilled' in states else 'cancelled'
+    if 'quality_review' in states:return 'quality_review'
+    if 'revision_requested' in states:return 'revision_requested'
+    if 'fulfilled' in states or 'cancelled' in states:return 'partially_fulfilled'
+    return 'working'
+
+
+def tuning_order_summary(row, assigned_names=None, support_only=False):
+    assigned_names=assigned_names or {}
+    result={'id':row['id'],'order_no':row.get('order_no'),'customer_name':row.get('customer_name'),
+        'status':row.get('status'),'created_at':row.get('created_at'),'updated_at':row.get('updated_at'),
+        'assigned_user_id':row.get('assigned_user_id'),'assigned_user_name':assigned_names.get(row.get('assigned_user_id')),
+        'service_count':len(row.get('items',[]))}
+    if not support_only:
+        result.update(customer_id=row.get('customer_id'),items=row.get('items',[]),vehicle=row.get('vehicle',''),
+            ecu=row.get('ecu',''),token_total=row.get('token_total',0))
+    return result
+
+
+@router.get('/tuning/orders',response_model=list[Result])
+async def tuning_orders(user=Depends(current_user)):
+    if not staff(user):fail(403,'STAFF_REQUIRED','Tuning File Services orders are available to staff only.')
+    await require(user,'tuning.orders.read')
+    scope=await customer_scope(user,'tuning.orders.read')
+    customer_ids=await db.customers.distinct('id',scope)
+    query={'customer_id':{'$in':customer_ids}}
+    roles=set(user.get('roles',[]))
+    if 'technician' in roles and not roles & {'super_admin','admin','tuning_manager'}:
+        query['assigned_user_id']=user['id']
+    rows=await db.file_orders.find(query,{'_id':0}).sort('updated_at',-1).limit(300).to_list(300)
+    assigned_ids=list({row.get('assigned_user_id') for row in rows if row.get('assigned_user_id')})
+    users=await db.users.find({'id':{'$in':assigned_ids}},{'_id':0,'id':1,'name':1}).to_list(len(assigned_ids)) if assigned_ids else []
+    names={row['id']:row['name'] for row in users}
+    support_only='customer_support' in roles and not roles & {'super_admin','admin','tuning_manager'}
+    return [tuning_order_summary(row,names,support_only) for row in rows]
+
+
+@router.get('/tuning/technicians',response_model=list[Result])
+async def tuning_technicians(user=Depends(current_user)):
+    await require(user,'tuning.orders.assign')
+    return await db.users.find({'status':'active','roles':'technician'},
+        {'_id':0,'id':1,'name':1,'job_title':1}).sort('name',1).limit(200).to_list(200)
 
 @router.get('/file-orders/{id}/history',response_model=list[Result])
 async def file_history(id:str,user=Depends(current_user)):
@@ -15,10 +61,39 @@ async def file_history(id:str,user=Depends(current_user)):
 
 @router.post('/file-orders/{id}/claim',response_model=Result)
 async def claim(id:str,user=Depends(current_user)):
-    await require(user,'file.write');order=await order_detail(id,user)
-    if order['status'] not in ('submitted','working'):fail(409,'ORDER_NOT_FUNDED','Only submitted, funded work can be assigned.')
-    await db.file_orders.update_one({'id':id,'status':order['status']},{'$set':{'status':'working','assigned_user_id':user['id'],'updated_at':now()}})
+    await require(user,'tuning.orders.claim');order=await order_detail(id,user)
+    if order['status'] not in ('submitted','working','revision_requested','partially_fulfilled'):fail(409,'ORDER_NOT_FUNDED','Only submitted, funded work can be claimed.')
+    if order.get('assigned_user_id') and order['assigned_user_id']!=user['id']:
+        fail(409,'ALREADY_ASSIGNED','This order is assigned to another technician.')
+    if order.get('assigned_user_id')==user['id'] and order['status']=='working':return order
+    changed=await db.file_orders.update_one({'id':id,'status':order['status'],'record_version':order.get('record_version',1),
+        '$or':[{'assigned_user_id':None},{'assigned_user_id':{'$exists':False}},{'assigned_user_id':user['id']}]},
+        {'$set':{'status':'working','assigned_user_id':user['id'],'updated_at':now()},'$inc':{'record_version':1}})
+    if not changed.modified_count:fail(409,'ALREADY_ASSIGNED','This order changed or was assigned to another technician.')
     await audit(user,'file_order.assigned','file_order',id);return await order_detail(id,user)
+
+
+class Assignment(Input):
+    technician_user_id:str=Field(min_length=1,max_length=100)
+    reason:str=Field(min_length=3,max_length=1000)
+
+
+@router.post('/file-orders/{id}/assign',response_model=Result)
+async def assign(id:str,body:Assignment,user=Depends(current_user)):
+    await require(user,'tuning.orders.assign')
+    await order_detail(id,user)
+    order=await db.file_orders.find_one({'id':id},{'_id':0})
+    if not order:fail(404,'NOT_FOUND','Order not found.')
+    target=await db.users.find_one({'id':body.technician_user_id,'status':'active','roles':'technician'},{'_id':0,'id':1,'name':1})
+    if not target:fail(422,'INVALID_TECHNICIAN','Select an active technician.')
+    if order.get('status') not in ('submitted','working','revision_requested','partially_fulfilled'):fail(409,'INVALID_STATE','This order cannot be assigned in its current state.')
+    previous=order.get('assigned_user_id')
+    changed=await db.file_orders.update_one({'id':id,'record_version':order.get('record_version',1),
+        'status':order['status']},{'$set':{'status':'working','assigned_user_id':target['id'],'updated_at':now()},'$inc':{'record_version':1}})
+    if not changed.modified_count:fail(409,'VERSION_CONFLICT','The order changed. Reload before assigning it.')
+    await audit(user,'file_order.assigned','file_order',id,before={'assigned_user_id':previous},after={'assigned_user_id':target['id'],'reason':body.reason})
+    await event('file_order.assigned',order['customer_id'],id)
+    return {'ok':True,'id':id,'assigned_user_id':target['id'],'assigned_user_name':target['name'],'status':'working'}
 
 class Fulfil(Input):
     item_id:str
@@ -27,30 +102,79 @@ class Fulfil(Input):
 
 @router.post('/file-orders/{id}/fulfil',response_model=Result)
 async def fulfil(id:str,body:Fulfil,user=Depends(current_user)):
-    await require(user,'file.write');order=await order_detail(id,user)
-    if order.get('assigned_user_id')!=user['id']:fail(403,'ASSIGNMENT_REQUIRED','Only the assigned technician can deliver this work.')
+    await require(user,'tuning.files.work');order=await order_detail(id,user)
+    if order.get('assigned_user_id')!=user['id']:fail(403,'ASSIGNMENT_REQUIRED','Only the assigned technician can submit work for quality review.')
     asset=await db.file_assets.find_one({'id':body.asset_id,'order_id':id,'customer_id':order['customer_id'],'role':'output','status':'clean','is_deleted':False},{'_id':0})
     if not asset:fail(409,'CLEAN_OUTPUT_REQUIRED','A clean output file linked to this order is required.')
+    items=order.get('items',[]);item=next((i for i in items if i['id']==body.item_id),None)
+    if not item:fail(404,'NOT_FOUND','Order item not found.')
+    if item.get('state')=='quality_review' and item.get('review_asset_id')==body.asset_id:return {'ok':True,'already_submitted':True}
+    if item.get('state') not in ('draft','working','revision_requested'):fail(409,'INVALID_STATE','This item is not ready for a quality review.')
+    review={**item.get('quality_review',{}),'submitted_by':user['id'],'submitted_at':now(),'asset_id':body.asset_id,'technician_note':body.note,'decision':None}
+    new_items=[{**i,'state':'quality_review','review_asset_id':body.asset_id,'quality_review':review} if i['id']==body.item_id else i for i in items]
+    changed=await db.file_orders.update_one({'id':id,'record_version':order.get('record_version',1)},
+        {'$set':{'items':new_items,'status':order_status_after_items(new_items),'updated_at':now()},'$inc':{'record_version':1}})
+    if not changed.modified_count:fail(409,'VERSION_CONFLICT','The order changed. Reload before submitting work.')
+    await audit(user,'file_order.quality_review_requested','file_order',id,after={'item_id':body.item_id,'asset_id':body.asset_id,'note':body.note})
+    await event('file_order.quality_review_requested',order['customer_id'],id)
+    return {'ok':True,'item_id':body.item_id,'status':'quality_review'}
+
+
+class QualityDecision(Input):
+    action:Literal['approve','request_revision']
+    reason:str=Field(min_length=5,max_length=2000)
+
+
+@router.post('/file-orders/{id}/items/{item_id}/quality-review',response_model=Result)
+async def quality_review(id:str,item_id:str,body:QualityDecision,user=Depends(current_user)):
+    await require(user,'tuning.quality.review')
+    if not user.get('_session',{}).get('mfa_verified'):fail(403,'MFA_REQUIRED','MFA is required for quality review.')
+    order=await order_detail(id,user)
+    item=next((i for i in order.get('items',[]) if i['id']==item_id),None)
+    if not item:fail(404,'NOT_FOUND','Order item not found.')
+    if item.get('state')=='fulfilled' and body.action=='approve':return {'ok':True,'already_approved':True}
+    if item.get('state')!='quality_review':fail(409,'INVALID_STATE','This item is not awaiting quality review.')
+    if item.get('quality_review',{}).get('submitted_by')==user['id'] or order.get('assigned_user_id')==user['id']:
+        fail(403,'INDEPENDENT_REVIEW_REQUIRED','The assigned technician cannot review their own work.')
+    asset_id=item.get('review_asset_id')
+    asset=await db.file_assets.find_one({'id':asset_id,'order_id':id,'customer_id':order['customer_id'],'role':'output','status':'clean','is_deleted':False},{'_id':0,'id':1})
+    if not asset:fail(409,'CLEAN_OUTPUT_REQUIRED','The proposed output is no longer cleared for release.')
+    review_entry={'reviewer_id':user['id'],'reviewed_at':now(),'action':body.action,'reason':body.reason,'asset_id':asset_id}
+    if body.action=='request_revision':
+        items=[{**i,'state':'revision_requested','review_asset_id':None,
+            'quality_review_history':i.get('quality_review_history',[])+[{**i.get('quality_review',{}),**review_entry}]}
+            if i['id']==item_id else i for i in order['items']]
+        changed=await db.file_orders.update_one({'id':id,'record_version':order.get('record_version',1),'items.id':item_id,'items.state':'quality_review'},
+            {'$set':{'items':items,'status':order_status_after_items(items),'updated_at':now()},'$inc':{'record_version':1}})
+        if not changed.modified_count:fail(409,'VERSION_CONFLICT','The item changed during review. Reload before deciding.')
+        await audit(user,'file_order.revision_requested','file_order',id,after={'item_id':item_id,'reason':body.reason})
+        await event('file_order.revision_requested',order['customer_id'],id)
+        return {'ok':True,'item_id':item_id,'status':'revision_requested'}
+
     async def commit(session):
         current=await db.file_orders.find_one({'id':id},{'_id':0},session=session)
-        clean=await db.file_assets.find_one({'id':body.asset_id,'order_id':id,'customer_id':current['customer_id'],'role':'output','status':'clean','is_deleted':False},{'_id':0,'id':1},session=session)
+        current_item=next((i for i in current.get('items',[]) if i['id']==item_id),None)
+        if not current_item:fail(404,'NOT_FOUND','Order item not found.')
+        if current_item.get('state')=='fulfilled':return {'ok':True,'already_approved':True}
+        if current_item.get('state')!='quality_review' or current_item.get('review_asset_id')!=asset_id:
+            fail(409,'VERSION_CONFLICT','The proposed work changed during review.')
+        clean=await db.file_assets.find_one({'id':asset_id,'order_id':id,'customer_id':current['customer_id'],'role':'output','status':'clean','is_deleted':False},{'_id':0,'id':1},session=session)
         if not clean:fail(409,'CLEAN_OUTPUT_REQUIRED','Output clearance changed. Review the file again.')
-        item=next((i for i in current['items'] if i['id']==body.item_id),None)
-        if not item:fail(404,'NOT_FOUND','Order item not found.')
-        if item.get('state')=='fulfilled':return {'ok':True,'already_fulfilled':True}
-        if current['status'] not in ('submitted','working','partially_fulfilled') or item.get('state')=='cancelled':fail(409,'INVALID_STATE','This item cannot be delivered.')
-        price=item['token_price'];cid=current['customer_id']
-        w=await db.wallets.update_one({'customer_id':cid,'reserved':{'$gte':price}},{'$inc':{'reserved':-price,'record_version':1}},session=session)
-        if not w.matched_count:fail(409,'RESERVATION_MISMATCH','The wallet reservation does not match this order.')
-        # Clear the hold AND post its debit; available remains unchanged, journal reconciles.
+        price=current_item['token_price'];cid=current['customer_id']
+        wallet=await db.wallets.update_one({'customer_id':cid,'reserved':{'$gte':price}},{'$inc':{'reserved':-price,'record_version':1}},session=session)
+        if not wallet.matched_count:fail(409,'RESERVATION_MISMATCH','The wallet reservation does not match this order.')
         for kind in ('release','debit'):
-            await db.wallet_entries.insert_one(document(customer_id=cid,type=kind,amount_tokens=price,reference_id=id,item_id=item['id'],idempotency_key=f'capture:{kind}:{id}:{item["id"]}',created_by=user['id']),session=session)
-        items=[{**i,'state':'fulfilled','captured_tokens':price,'refunded_tokens':0,'delivery_asset_id':body.asset_id,'fulfilled_at':now()} if i['id']==body.item_id else i for i in current['items']]
-        complete=all(i.get('state') in ('fulfilled','cancelled') for i in items)
-        await db.file_orders.update_one({'id':id},{'$set':{'items':items,'status':'fulfilled' if complete else 'partially_fulfilled','updated_at':now()}},session=session)
-        await audit(user,'file_order.item_fulfilled','file_order',id,after={'item_id':body.item_id,'tokens':price,'note':body.note},session=session)
+            await db.wallet_entries.insert_one(document(customer_id=cid,type=kind,amount_tokens=price,reference_id=id,item_id=item_id,
+                idempotency_key=f'capture:{kind}:{id}:{item_id}',created_by=user['id']),session=session)
+        items=[{**i,'state':'fulfilled','captured_tokens':price,'refunded_tokens':0,'delivery_asset_id':asset_id,'fulfilled_at':now(),
+            'quality_review_history':i.get('quality_review_history',[])+[{**i.get('quality_review',{}),**review_entry}]}
+            if i['id']==item_id else i for i in current['items']]
+        saved=await db.file_orders.update_one({'id':id,'record_version':current.get('record_version',1)},
+            {'$set':{'items':items,'status':order_status_after_items(items),'updated_at':now()},'$inc':{'record_version':1}},session=session)
+        if not saved.matched_count:fail(409,'VERSION_CONFLICT','The order changed during quality review.')
+        await audit(user,'file_order.quality_approved','file_order',id,after={'item_id':item_id,'tokens':price,'reason':body.reason},session=session)
         await event('file_order.item_delivered',cid,id,session)
-        return {'ok':True,'item_id':body.item_id}
+        return {'ok':True,'item_id':item_id,'status':order_status_after_items(items)}
     return await transaction(commit)
 
 class Cancellation(Input):

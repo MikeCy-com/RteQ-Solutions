@@ -23,6 +23,25 @@ This document tracks how the tuning file services specification maps onto the cu
 - Starter data adds manufacturer names only. It does not seed model, ECU, compatibility, support or price claims.
 - Staff catalogue editor is embedded under File Services. Technicians can read; administrators can manage.
 
+## Role foundation (implemented)
+
+- Added the specification's Finance Manager, Tuning Manager, Customer Support, Catalogue Manager, Customer and Auditor role identifiers to the server role registry. Customer and existing Super Admin behavior is unchanged.
+- The user administration screen can combine module roles while preserving existing roles. The labels are available in English and Greek.
+- Server permissions distinguish catalogue and pricing management, order management/assignment, quality review, wallet approvals, reporting and audit access. Pricing access for a Catalogue Manager is a separate explicit grant. Technician access does not grant catalogue administration or quality review; Auditor is read-only.
+- Customer-scoped queries now recognize the new service roles and preserve technician assignment filters. Explicit per-user denials still override role grants.
+
+This is only the authorization foundation. It does not imply that all of the new permissions have corresponding order, wallet, loyalty, promotion, analytics or design-studio operations yet.
+
+## Order assignment and quality review (implemented foundation)
+
+- Tuning Managers can assign or reassign submitted work to an active Technician, with an audited reason. Technicians can claim only unassigned work; they cannot take work assigned to another Technician.
+- The tuning queue has a separate role-aware screen. Customer Support receives only order reference, customer, state, timestamps, service count and assignee; vehicle/ECU details, notes, file records, and token amounts are omitted.
+- A Technician can submit a clean output file for review, but cannot release it or capture the reserved service tokens. A different MFA-verified reviewer with `tuning.quality.review` must approve it or request a revision.
+- Approval rechecks the clean output and the reserved balance inside the existing transaction gate. Only then does the order item become fulfilled, the token hold get captured, and the customer download become available. Revision requests preserve review history and allow another output version.
+- Customer downloads remain bound to the approved delivery asset. Files without a configured scanner remain quarantined and cannot enter review or delivery.
+
+This does not complete the tuning module. The order flow still shares the existing token-based file-service foundation; monetary wallet operations, revisions/communications UX, full technical intake, service eligibility and legal approval remain separate requirements.
+
 **API surface**
 
 - Staff: `/api/v1/tuning-catalog/vehicle-makes`, `vehicle-models`, `vehicle-variants`, `control-units`, and `compatibility-rules` (GET/POST/PUT).
@@ -31,7 +50,7 @@ This document tracks how the tuning file services specification maps onto the cu
 ## Later phases
 
 1. **Catalogue completion and customer vehicle matching:** add verified market-specific data, source attribution and customer-owned vehicle references without exposing VIN or plate data. Build a review queue for uncertain matches.
-2. **Order and technician workflow:** connect an order to a confirmed vehicle/control unit, add technical intake, assignment, review, revision and release steps, preserve the immutable original, and require a clean approved output before completion.
+2. **Order intake and customer experience:** connect new orders to confirmed vehicle/control-unit records, add technical intake, customer status/revision communications, immutable originals and a complete file-version history.
 3. **Pricing and promotions:** add central quote and price rules only after compatibility, service scope, tax treatment and legal classification are approved. Do not infer prices from the current token catalogue.
 4. **Monetary wallet and payments:** keep distinct from token balances and loyalty points. Deposits, withdrawals, refunds and stored value stay disabled until the required legal, tax, transaction and provider approvals are in place.
 5. **Loyalty, reporting and customer design studio:** add separate points ledger, consent-aware communications, staff/customer reporting and design tools after the order and service model is settled.
