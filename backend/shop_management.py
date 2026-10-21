@@ -1,5 +1,7 @@
+import re
 from datetime import date,datetime,time,timezone,timedelta
-from fastapi import APIRouter,Depends
+from typing import Literal
+from fastapi import APIRouter,Depends,Query
 from pydantic import Field,model_validator
 from core import db,Input,Result,now,fail,audit,permissions
 from auth import current_user
@@ -30,16 +32,75 @@ async def dashboard(start:date|None=None,end:date|None=None,user=Depends(current
     data['gates']={'checkout':False,'financial_posting':False,'paid_fulfilment':False,'guest_checkout':False}
     return data
 
-@router.get('/orders',response_model=list[Result])
-async def orders(customer_id:str='',payment_status:str='',user=Depends(current_user)):
-    scope=await order_scope(user);query={'$and':[scope]}
-    if customer_id:query['$and'].append({'customer_id':customer_id})
-    if payment_status:query['$and'].append({'payment_status':payment_status})
-    rows=await db.checkout_orders.find(query,{'_id':0}).sort('created_at',-1).limit(200).to_list(200)
-    return [order_projection(r,user) for r in rows]
+def _order_query(scope,q='',customer_id='',dealer_org_id='',product_id='',assigned_user_id='',payment_status='',fulfilment_status='',start_date=None,end_date=None):
+    clauses=[scope]
+    if q.strip():
+        term={'$regex':re.escape(q.strip()[:100]),'$options':'i'}
+        clauses.append({'$or':[{'id':term},{'order_no':term},{'customer_id':term},{'buyer_customer_id':term},{'dealer_org_id':term},
+            {'items.sku':term},{'items.title':term},{'items.name':term}]})
+    if customer_id:clauses.append({'$or':[{'customer_id':customer_id},{'buyer_customer_id':customer_id}]})
+    if dealer_org_id:clauses.append({'dealer_org_id':dealer_org_id})
+    if product_id:clauses.append({'items.product_id':product_id})
+    if assigned_user_id:clauses.append({'assigned_user_id':assigned_user_id})
+    if payment_status:clauses.append({'payment_status':payment_status})
+    if fulfilment_status:clauses.append({'fulfilment_status':fulfilment_status})
+    if start_date:clauses.append({'created_at':{'$gte':datetime.combine(start_date,time.min,timezone.utc).isoformat()}})
+    if end_date:clauses.append({'created_at':{'$lt':datetime.combine(end_date+timedelta(days=1),time.min,timezone.utc).isoformat()}})
+    return {'$and':clauses}
+
+
+async def _order_view(row,user):
+    result=order_projection(row,user)
+    if 'customer.read' in permissions(user):
+        customer_id=row.get('buyer_customer_id') or row.get('customer_id')
+        if customer_id:
+            customer=await db.customers.find_one({'id':customer_id},{'_id':0,'business_name':1,'full_name':1})
+            if customer:result['customer_name']=customer.get('business_name') or customer.get('full_name') or ''
+    return result
+
+
+@router.get('/orders')
+async def orders(q:str=Query(default='',max_length=100),customer_id:str=Query(default='',max_length=128),dealer_org_id:str=Query(default='',max_length=128),product_id:str=Query(default='',max_length=128),assigned_user_id:str=Query(default='',max_length=128),
+    payment_status:Literal['','pending','paid','failed','expired','refunded','partially_refunded']='',
+    fulfilment_status:Literal['','not_started','pending','processing','partially_fulfilled','fulfilled','shipped','completed','cancelled']='',
+    start_date:date|None=None,end_date:date|None=None,page:int|None=Query(default=None,ge=1),page_size:int|None=Query(default=None,ge=1,le=100),user=Depends(current_user)):
+    if start_date and end_date and start_date>end_date:fail(422,'INVALID_PERIOD','Start date must not follow the end date.')
+    scope=await order_scope(user)
+    query=_order_query(scope,q,customer_id,dealer_org_id,product_id,assigned_user_id,payment_status,fulfilment_status,start_date,end_date)
+    total=await db.checkout_orders.count_documents(query)
+    paginated=page is not None or page_size is not None
+    if not paginated:
+        rows=await db.checkout_orders.find(query,{'_id':0}).sort([('created_at',-1),('id',-1)]).limit(200).to_list(200)
+        return [await _order_view(row,user) for row in rows]
+    page=page or 1;page_size=page_size or 25
+    rows=await db.checkout_orders.find(query,{'_id':0}).sort([('created_at',-1),('id',-1)]).skip((page-1)*page_size).limit(page_size).to_list(page_size)
+    return {'items':[await _order_view(row,user) for row in rows],'total':total,'page':page,'page_size':page_size}
 
 @router.get('/orders/{id}',response_model=Result)
-async def order(id:str,user=Depends(current_user)):return order_projection(await order_record(user,id),user)
+async def order(id:str,user=Depends(current_user)):return await _order_view(await order_record(user,id),user)
+
+
+class OrderInternalNote(Input):
+    note:str=Field(default='',max_length=4000)
+    revision:int=Field(ge=0)
+
+
+@router.put('/orders/{id}/internal-note',response_model=Result)
+async def update_order_internal_note(id:str,body:OrderInternalNote,user=Depends(current_user)):
+    scope=await order_scope(user,'shop.orders.manage')
+    old=await db.checkout_orders.find_one({'$and':[scope,{'id':id}]},{'_id':0,'id':1,'internal_note':1,'note_revision':1})
+    if not old:fail(404,'NOT_FOUND','Order not found.')
+    revision=int(old.get('note_revision',0))
+    if revision!=body.revision:fail(409,'VERSION_CONFLICT','Order notes changed. Reload before saving.')
+    note=body.note.strip()
+    query={'id':id}
+    if revision==0:query['$or']=[{'note_revision':0},{'note_revision':{'$exists':False}}]
+    else:query['note_revision']=revision
+    result=await db.checkout_orders.update_one({'$and':[scope,query]},{'$set':{'internal_note':note,'updated_at':now()},'$inc':{'note_revision':1}})
+    if not result.modified_count:fail(409,'VERSION_CONFLICT','Order notes changed. Reload before saving.')
+    await audit(user,'shop.order_internal_note_updated','checkout_order',id,before={'note':old.get('internal_note','')},after={'note':note})
+    row=await db.checkout_orders.find_one({'$and':[scope,{'id':id}]},{'_id':0})
+    return await _order_view(row,user)
 
 @router.get('/settings',response_model=Result)
 async def settings(user=Depends(current_user)):
