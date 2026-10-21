@@ -77,8 +77,8 @@ PERMISSIONS = {
  'finance': {'customer.read','finance.read','finance.approve','report.read','audit.read'},
  'technician': {'customer.read','support.read','support.write','file.read','file.write','message.read','message.write'},
  'marketing': {'cms.write','marketing.write','knowledge.write'},
- 'sales_manager': {'customer.read','sales.view','sales.opportunities.view','sales.opportunities.create','sales.opportunities.edit','sales.opportunities.assign','sales.opportunities.close','sales.activities.view','sales.activities.create'},
- 'sales_rep': {'customer.read','sales.view','sales.opportunities.view','sales.opportunities.create','sales.opportunities.edit','sales.opportunities.close','sales.activities.view','sales.activities.create'},
+ 'sales_manager': {'customer.read','sales.view','sales.opportunities.view','sales.opportunities.create','sales.opportunities.edit','sales.opportunities.assign','sales.opportunities.close','sales.activities.view','sales.activities.create','sales.quotes.view','sales.quotes.create','sales.quotes.edit','sales.quotes.approve'},
+ 'sales_rep': {'customer.read','sales.view','sales.opportunities.view','sales.opportunities.create','sales.opportunities.edit','sales.opportunities.close','sales.activities.view','sales.activities.create','sales.quotes.view','sales.quotes.create','sales.quotes.edit'},
  'customer': {'self.read','self.write'}, 'dealer': {'self.read','self.write','dealer.read'}
 }
 for _role in ('super_admin','admin'):

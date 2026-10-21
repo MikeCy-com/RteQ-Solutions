@@ -2,7 +2,8 @@
 from core import db, now, PERMISSIONS
 
 SALES_MANAGER = {'sales.view','sales.opportunities.view','sales.opportunities.create','sales.opportunities.edit',
-    'sales.opportunities.assign','sales.opportunities.close','sales.activities.view','sales.activities.create'}
+    'sales.opportunities.assign','sales.opportunities.close','sales.activities.view','sales.activities.create',
+    'sales.quotes.view','sales.quotes.create','sales.quotes.edit','sales.quotes.approve'}
 
 
 async def initialize_sales():
@@ -12,9 +13,16 @@ async def initialize_sales():
     await db.sales_opportunities.create_index([('owner_user_id', 1), ('stage', 1), ('updated_at', -1)])
     await db.sales_opportunities.create_index([('customer_id', 1), ('updated_at', -1)], sparse=True)
     await db.sales_activities.create_index([('opportunity_id', 1), ('created_at', -1)])
+    await db.sales_quotes.create_index([('owner_user_id', 1), ('status', 1), ('updated_at', -1)])
+    await db.sales_quotes.create_index([('quote_family_id', 1), ('version', 1)], unique=True)
+    await db.sales_quote_versions.create_index([('quote_id', 1), ('revision', 1)], unique=True)
+    await db.sales_quote_versions.create_index([('quote_id', 1), ('created_at', 1)])
     await db.settings.update_one({'id':'site','admin_nav.id':{'$ne':'sales'}}, {'$push': {'admin_nav': {'id':'sales','label_key':'sales_management','path':'/workspace/sales','icon':'chart','visible':True,'permission':'sales.opportunities.view'}}})
     await db.site_drafts.update_many({'data.admin_nav.id':{'$ne':'sales'},'data.admin_nav':{'$type':'array'}}, {'$push': {'data.admin_nav': {'id':'sales','label_key':'sales_management','path':'/workspace/sales','icon':'chart','visible':True,'permission':'sales.opportunities.view'}}})
+    await db.settings.update_one({'id':'site','admin_nav.id':{'$ne':'sales_quotes'}}, {'$push': {'admin_nav': {'id':'sales_quotes','label_key':'sales_quotes','path':'/workspace/sales/quotes','icon':'receipt','visible':True,'permission':'sales.quotes.view'}}})
+    await db.site_drafts.update_many({'data.admin_nav.id':{'$ne':'sales_quotes'},'data.admin_nav':{'$type':'array'}}, {'$push': {'data.admin_nav': {'id':'sales_quotes','label_key':'sales_quotes','path':'/workspace/sales/quotes','icon':'receipt','visible':True,'permission':'sales.quotes.view'}}})
     labels={'labels.en.sales_management':'Sales','labels.el.sales_management':'Πωλήσεις',
+        'labels.en.sales_quotes':'Sales quotes','labels.el.sales_quotes':'Προσφορές πωλήσεων',
         'labels.en.sales_access':'Sales access','labels.el.sales_access':'Πρόσβαση πωλήσεων'}
     await db.settings.update_one({'id':'site'}, {'$set':labels})
     await db.site_drafts.update_many({'data.labels':{'$exists':True}}, {'$set':{'data.'+k:v for k,v in labels.items()}})

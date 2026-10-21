@@ -1,0 +1,77 @@
+"""Schema, approval and version lifecycle checks for internal Sales quote drafts."""
+import os
+
+os.environ.setdefault('MONGO_URL', 'mongodb://127.0.0.1:27017')
+os.environ.setdefault('DB_NAME', 'rteq_sales_unit_tests')
+os.environ.setdefault('APP_ORIGIN', 'http://localhost')
+os.environ.setdefault('ENCRYPTION_KEY', 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')
+
+import pytest
+from fastapi import HTTPException
+from pydantic import ValidationError
+
+from sales_quotes import QuoteDecision, QuoteInput, QuoteLine, QuoteUpdate, decision_status, quote_status, validate_decision
+
+
+def valid_quote(**overrides):
+    values = {
+        'customer_id': 'customer-1',
+        'title': 'Workshop equipment proposal',
+        'lines': [{'product_id': 'product-1', 'quantity': 2}],
+    }
+    values.update(overrides)
+    return values
+
+
+def test_quote_must_link_customer_or_opportunity():
+    with pytest.raises(ValidationError):
+        QuoteInput(title='Workshop proposal', lines=[{'product_id': 'product-1', 'quantity': 1}])
+    assert QuoteInput(**valid_quote(opportunity_id='opportunity-1')).opportunity_id == 'opportunity-1'
+
+
+@pytest.mark.parametrize('payload', [
+    {'product_id': '', 'quantity': 1},
+    {'product_id': 'product-1', 'quantity': 0},
+    {'product_id': 'product-1', 'quantity': 10001},
+    {'product_id': 'product-1', 'quantity': 1, 'unit_price_minor': -1},
+])
+def test_quote_lines_reject_invalid_product_quantities_and_prices(payload):
+    with pytest.raises(ValidationError):
+        QuoteLine(**payload)
+
+
+def test_quote_requires_at_least_one_line_and_a_related_record():
+    with pytest.raises(ValidationError):
+        QuoteInput(**valid_quote(lines=[]))
+    with pytest.raises(ValidationError):
+        QuoteInput(**valid_quote(customer_id=None))
+
+
+def test_quote_update_requires_revision_for_optimistic_locking():
+    with pytest.raises(ValidationError):
+        QuoteUpdate(**valid_quote())
+    assert QuoteUpdate(**valid_quote(revision=3)).revision == 3
+
+
+def test_only_changed_negotiated_prices_enter_approval():
+    assert quote_status(False) == 'draft'
+    assert quote_status(True) == 'pending_approval'
+
+
+@pytest.mark.parametrize(('decision', 'expected'), [('approve', 'approved'), ('reject', 'rejected')])
+def test_decision_status(decision, expected):
+    assert decision_status(decision) == expected
+    assert QuoteDecision(decision=decision, reason='Price requires correction' if decision == 'reject' else '').decision == decision
+
+
+def test_rejection_requires_a_reason():
+    with pytest.raises(ValidationError):
+        QuoteDecision(decision='reject', reason='  ')
+    assert QuoteDecision(decision='reject', reason='Incorrect price').reason == 'Incorrect price'
+
+
+def test_quote_creator_cannot_approve_own_negotiated_price():
+    with pytest.raises(HTTPException) as error:
+        validate_decision('manager-1', 'manager-1')
+    assert error.value.status_code == 409
+    validate_decision('manager-2', 'manager-1')

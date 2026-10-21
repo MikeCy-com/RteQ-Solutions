@@ -20,6 +20,10 @@ This document tracks the Sales increment against the user-provided Sales & Comme
 - Additive `sales_opportunities` and `sales_activities` collections with indexes; existing customer/product records are referenced by ID.
 - Revision checks on edits, server-side authorization and owner scoping, audit events for changes, and activity records for notes.
 - Super Admin role assignment for Sales Manager/Representative. Role updates revoke the target user's current sessions.
+- Internal sales quote drafts with published catalogue products, customer-specific central pricing, optional variants, contact and commercial terms, validity date, and immutable decision/version snapshots.
+- Negotiated unit prices are held for separate-manager approval; the person who last changed a quote cannot approve that version. Approved/rejected quote versions are immutable, and a subsequent draft can be created as a new family version.
+- Quote access follows the opportunity/customer relationship and Sales representative ownership. Quote changes use revision checks and produce audit events.
+- Sales quotes are surfaced in the workspace with draft, approval, rejection and version history actions.
 
 ## Provider validation
 
@@ -31,7 +35,7 @@ This document tracks the Sales increment against the user-provided Sales & Comme
 
 ## Remaining Sales work
 
-- Quotation builder, quote versioning/approval/send/acceptance, and idempotent quote-to-order conversion.
+- Quote sending, customer acceptance, e-signature, and idempotent quote-to-order conversion.
 - Payment request/link records attached to quotes, orders, invoices, renewals, and deposits; provider integration and event/reconciliation workflows.
 - Partner, reseller, affiliate, commission, social attribution, inventory/warehouse, fulfilment, return, and expanded sales reports.
 - Provider sandbox verification, full role-scope tests, and end-to-end acceptance tests before declaring the module complete.
@@ -39,5 +43,6 @@ This document tracks the Sales increment against the user-provided Sales & Comme
 ## Current safety limits
 
 - This increment does not initiate payments, issue invoices, reserve inventory, or grant licenses.
+- Quote tax is explicitly `pending_review`; only a subtotal is calculated. The quote workspace is internal-only, with send, accept, payment-request and order-conversion actions disabled pending verified tax and provider setup.
 - Opportunity values are estimates, not collected sales; the dashboard labels them as unweighted pipeline value.
 - Only the current Shop currency is accepted for opportunity values. Tax treatment and provider configuration must be approved before sending payable quotes or live payment requests.
