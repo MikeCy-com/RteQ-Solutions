@@ -2,7 +2,7 @@ from core import db,document
 from content_data import initial_config
 
 # V3 entity names retained, translated to MongoDB collections; no client database access.
-DOMAIN_COLLECTIONS='organizations users roles permissions user_roles role_permissions user_permission_overrides customers customer_contacts customer_consents customer_status_history customer_relationship_history customer_notes customer_documents vehicles products brands customer_tools devices tool_devices entitlements entitlement_events tickets ticket_messages ticket_attachments remote_sessions remote_session_events service_categories file_services service_fields file_orders file_order_items file_assets wallets wallet_entries invoices invoice_lines payments payment_allocations credit_notes expenses conversations communications conversation_reads appointments notifications notification_deliveries cms_pages blog_posts blog_categories seo_metadata redirects campaigns campaign_recipients marketing_consents audit_events trusted_devices security_events sessions auth_challenges outbox_events funding_requests knowledge_articles contact_enquiries sales_opportunities sales_activities sales_quotes sales_quote_versions'.split()
+DOMAIN_COLLECTIONS='organizations users roles permissions user_roles role_permissions user_permission_overrides customers customer_contacts customer_consents customer_status_history customer_relationship_history customer_notes customer_documents vehicles products brands customer_tools devices tool_devices entitlements entitlement_events tickets ticket_messages ticket_attachments remote_sessions remote_session_events service_categories file_services service_fields file_orders file_order_items file_assets wallets wallet_entries invoices invoice_lines payments payment_allocations credit_notes expenses conversations communications conversation_reads appointments notifications notification_deliveries cms_pages blog_posts blog_categories seo_metadata redirects campaigns campaign_recipients marketing_consents audit_events trusted_devices security_events sessions auth_challenges outbox_events funding_requests knowledge_articles contact_enquiries sales_opportunities sales_activities sales_quotes sales_quote_versions pos_terminals pos_shifts pos_cash_movements pos_carts pos_transactions pos_receipts'.split()
 
 async def initialize():
     existing=await db.list_collection_names()
@@ -82,9 +82,27 @@ async def initialize():
         await db[name].create_index('id',unique=True)
     await db.payment_events.create_index([('provider',1),('event_id',1)],unique=True)
     await db.checkout_orders.create_index([('customer_id',1),('idempotency_key',1)],unique=True)
+    await db.pos_terminals.create_index([('location_name_key',1),('name_key',1)],unique=True,partialFilterExpression={'status':'active'})
+    await db.pos_shifts.create_index([('terminal_id',1)],unique=True,partialFilterExpression={'status':'open'})
+    await db.pos_shifts.create_index([('cashier_user_id',1),('opened_at',-1)])
+    await db.pos_cash_movements.create_index([('shift_id',1),('created_at',1)])
+    await db.pos_cash_movements.create_index([('shift_id',1),('idempotency_key',1)],unique=True,partialFilterExpression={'idempotency_key':{'$type':'string'}})
+    await db.audit_events.create_index([('action',1),('entity_id',1)],unique=True,partialFilterExpression={'action':'pos.cash_movement_recorded'})
+    await db.pos_carts.create_index('idempotency_key',unique=True)
+    await db.pos_carts.create_index([('cashier_user_id',1),('status',1),('updated_at',-1)])
+    await db.pos_transactions.create_index([('terminal_id',1),('created_at',-1)])
+    await db.pos_receipts.create_index([('transaction_id',1)],unique=True,sparse=True)
     await db.newsletter_subscriptions.create_index('email',unique=True)
     await db.settings.update_one({'id':'site','admin_nav.id':{'$ne':'remote_sessions'}},{'$push':{'admin_nav':{'$each':[{'id':'remote_sessions','label_key':'remote_sessions','path':'/workspace/remote','icon':'monitor','visible':True,'permission':'remote.manage'}],'$position':3}}})
     await db.settings.update_one({'id':'site','portal_nav.id':{'$ne':'remote_sessions'}},{'$push':{'portal_nav':{'$each':[{'id':'remote_sessions','label_key':'remote_sessions','path':'/portal/remote','icon':'monitor','visible':True,'permission':None},{'id':'devices','label_key':'devices','path':'/portal/devices','icon':'monitor','visible':True,'permission':None}],'$position':4}}})
+    await db.settings.update_one({'id':'site','admin_nav.id':{'$ne':'pos'}},{'$push':{'admin_nav':{'id':'pos','label_key':'pos','path':'/workspace/pos','icon':'receipt','visible':True,'permission':'pos.read'}}})
+    await db.settings.update_one({'id':'site'},{'$set':{
+        'labels.en.pos':'Point of Sale','labels.el.pos':'Ταμείο',
+        'labels.en.sales_access':'Sales access','labels.el.sales_access':'Πρόσβαση πωλήσεων',
+        'labels.en.sales_manager':'Sales Manager','labels.el.sales_manager':'Υπεύθυνος Πωλήσεων',
+        'labels.en.sales_rep':'Sales Representative','labels.el.sales_rep':'Εκπρόσωπος Πωλήσεων',
+        'labels.en.none':'None','labels.el.none':'Καμία',
+    }})
     if not await db.schema_versions.find_one({'id':'public-v2-taxonomy-metadata'}):
         from site_v2 import tr
         from core import now

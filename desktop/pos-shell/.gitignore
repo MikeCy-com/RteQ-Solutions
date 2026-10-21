@@ -1,0 +1,4 @@
+/node_modules/
+/dist/
+/pos-config.json
+*.log

@@ -1,0 +1,112 @@
+const { app, BrowserWindow, ipcMain, session } = require('electron');
+const { autoUpdater } = require('electron-updater');
+const fs = require('node:fs');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+const { secureServerOrigin: serverOriginFor, verifiedUpdateUrl: updateUrlFor } = require('./origin-policy.cjs');
+
+app.setAppUserModelId('com.rteqsolutions.pos');
+
+function readConfiguration() {
+  const file = path.join(app.getPath('appData'), 'rteq-pos-desktop', 'pos-config.json');
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return {};
+  }
+}
+
+function secureServerOrigin() {
+  const configured = readConfiguration().serverUrl || process.env.RTEQ_POS_SERVER_URL || '';
+  const localDev = process.env.NODE_ENV === 'development' && process.env.RTEQ_POS_ALLOW_INSECURE_LOCAL === 'true';
+  return serverOriginFor(configured, localDev);
+}
+
+let mainWindow;
+let serverOrigin;
+
+function showLocalOfflinePage(message) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.loadFile(path.join(__dirname, 'offline.html'), { query: { message } });
+  }
+}
+
+function validateIpcSender(event) {
+  return mainWindow && event.sender === mainWindow.webContents;
+}
+
+function isLocalOfflinePage(target) {
+  const offlineUrl = pathToFileURL(path.join(__dirname, 'offline.html')).href;
+  return target === offlineUrl || target.startsWith(`${offlineUrl}?`);
+}
+
+ipcMain.handle('pos:version', (event) => validateIpcSender(event) ? app.getVersion() : '');
+ipcMain.handle('pos:retry', async (event) => {
+  if (!validateIpcSender(event) || !serverOrigin) return false;
+  await loadPos();
+  return true;
+});
+
+async function loadPos() {
+  serverOrigin = secureServerOrigin();
+  if (!serverOrigin) {
+    showLocalOfflinePage('Configure an approved HTTPS RTEQ OS server URL before using this POS app.');
+    return;
+  }
+  try {
+    await mainWindow.loadURL(`${serverOrigin}/workspace/pos`);
+  } catch {
+    showLocalOfflinePage('The RTEQ OS server is unavailable. Reconnect before creating or finalizing a sale.');
+  }
+}
+
+function createWindow() {
+  mainWindow = new BrowserWindow({
+    width: 1440,
+    height: 960,
+    minWidth: 960,
+    minHeight: 640,
+    backgroundColor: '#f5f6f8',
+    title: 'RTEQ POS',
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
+    },
+  });
+
+  const contents = mainWindow.webContents;
+  contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  contents.on('will-navigate', (event, target) => {
+    if (isLocalOfflinePage(target)) return;
+    if (!serverOrigin || new URL(target).origin !== serverOrigin) event.preventDefault();
+  });
+  contents.on('will-redirect', (event, target) => {
+    if (isLocalOfflinePage(target)) return;
+    if (!serverOrigin || new URL(target).origin !== serverOrigin) event.preventDefault();
+  });
+  contents.on('did-fail-load', (_event, code, _description, _url, isMainFrame) => {
+    if (isMainFrame && code !== -3) showLocalOfflinePage('The RTEQ OS server is unavailable. Reconnect before creating or finalizing a sale.');
+  });
+  mainWindow.on('closed', () => { mainWindow = null; });
+  loadPos();
+}
+
+app.whenReady().then(() => {
+  session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false));
+  createWindow();
+  app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
+
+  const config = readConfiguration();
+  const updateUrl = updateUrlFor(config.updateUrl || process.env.RTEQ_POS_UPDATE_URL || '');
+  if (app.isPackaged) {
+    if (updateUrl) autoUpdater.setFeedURL({ provider: 'generic', url: updateUrl });
+    autoUpdater.checkForUpdatesAndNotify().catch(() => {});
+  }
+});
+
+app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });

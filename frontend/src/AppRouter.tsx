@@ -15,6 +15,7 @@ import CustomerDetail from './pages/Customer360';
 import ShopWorkspace from './pages/ShopWorkspace';
 import SalesWorkspace from './pages/SalesWorkspace';
 import SalesQuotes from './pages/SalesQuotes';
+import PosWorkspace from './pages/PosWorkspace';
 import Support,{TicketDetail} from './pages/Support';
 import CmsV2 from './pages/CmsV2';
 import FileServices from './pages/FileServices';
@@ -45,6 +46,7 @@ export default function AppRouter(){return <BrowserRouter><AppProvider><CartProv
  <Route path="/workspace/ai/*" element={<AiLegacyRedirect/>}/>
  <Route path="/workspace/shop/:section?" element={<WorkspaceLayout/>}><Route index element={<ShopWorkspace/>}/></Route>
  <Route path="/workspace/sales" element={<WorkspaceLayout/>}><Route index element={<SalesWorkspace/>}/><Route path="quotes" element={<SalesQuotes/>}/></Route>
+ <Route path="/workspace/pos" element={<WorkspaceLayout/>}><Route index element={<PosWorkspace/>}/></Route>
  <Route path={AI_ADMIN_ROOT} element={<WorkspaceLayout/>}><Route index element={<AiAssistant/>}/><Route path="readiness" element={<AiReadiness/>}/><Route path="knowledge" element={<Navigate to="/workspace/knowledge" replace/>}/><Route path="providers" element={<AiSettings/>}/><Route path="settings" element={<Navigate to={AI_ADMIN_ROOT+'/providers'} replace/>}/><Route path="connectors" element={<AiConnectors/>}/></Route>
  <Route path="/portal/assistant" element={<WorkspaceLayout/>}><Route index element={<AiAssistant/>}/><Route path="readiness" element={<AiReadiness/>}/></Route>
  <Route path="/workspace" element={<WorkspaceLayout/>}><Route index element={<Dashboard/>}/><Route path="profile" element={<Profile/>}/><Route path="customers" element={<Customers/>}/><Route path="customers/:id" element={<CustomerDetail/>}/><Route path="support" element={<Support/>}/><Route path="support/:id" element={<TicketDetail/>}/><Route path="appointments" element={<Appointments/>}/><Route path="remote" element={<RemoteRequests/>}/><Route path="files" element={<FileServices/>}/><Route path="files/:id" element={<FileOrderWorkspace/>}/><Route path="accounting" element={<FinancialWorkspace/>}/><Route path="payments" element={<PaymentsAdmin/>}/><Route path="messages" element={<Messages/>}/><Route path="cms" element={<CmsV2/>}/><Route path="marketing" element={<Marketing/>}/><Route path="knowledge" element={<AiKnowledge/>}/><Route path="reports" element={<Reports/>}/><Route path="settings" element={<Settings/>}/></Route>

@@ -1,4 +1,4 @@
-import React,{useEffect,useState} from 'react';
+import React,{useCallback,useEffect,useState} from 'react';
 import {useResourceEffect} from '../hooks';
 import {useLocation} from 'react-router-dom';
 import {Plus,Send,MessageSquare} from 'lucide-react';
@@ -13,7 +13,7 @@ export default function Messages(){
  const[rows,setRows]=useState<any[]>([]),[customers,setCustomers]=useState<any[]>([]),[tab,setTab]=useState(initialTab),[selected,setSelected]=useState<any>(null),[open,setOpen]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[f,setF]=useState({customer_id:'',subject:'',body:''});
  const load=()=>api(tab==='messages'?'/conversations':'/admin/enquiries').then(setRows).catch(error);
  useResourceEffect(()=>{load();setSelected(null);if(!portal)api('/customers').then(setCustomers).catch(error);},[tab,portal]);
- const select=async(row:any)=>{
+ const select=useCallback(async(row:any)=>{
   try{
    if(tab==='messages'){
     const detail=await api('/conversations/'+row.id);await api('/conversations/'+row.id+'/read','POST');setSelected(detail);
@@ -21,15 +21,15 @@ export default function Messages(){
     const detail=await api(`/admin/enquiries/${row.id}/read`,'POST');setSelected(detail);setRows(old=>old.map(item=>item.id===detail.id?detail:item));
    }
   }catch(e){error(e);}
- };
+ },[tab,error]);
  useEffect(()=>{
   const params=new URLSearchParams(location.search),targetId=tab==='messages'?params.get('conversation'):params.get('enquiry');
   const target=targetId&&rows.find(row=>row.id===targetId);
   if(target&&selected?.id!==target.id)select(target);
- },[location.search,rows,tab,selected?.id]);
+ },[location.search,rows,tab,selected?.id,select]);
  return <>
   <PageHeading title={t('messages')} subtitle={t('support_subtitle')} action={<Button data-testid="new-conversation" onClick={()=>setOpen(true)}><Plus size={17}/>{t('new_message')}</Button>}/>
-  {!portal&&<Tabs items={[{id:'messages',label:t('messages')},{id:'website',label:t('website')]} value={tab} onChange={setTab}/>}
+  {!portal&&<Tabs items={[{id:'messages',label:t('messages')},{id:'website',label:t('website')}]} value={tab} onChange={setTab}/>}
   <div className="inbox-layout">
    <aside className="inbox-list">{rows.length?rows.map(row=><button key={row.id} data-testid={`conversation-${row.id}`} className={selected?.id===row.id?'selected':''} onClick={()=>select(row)}><span className="inbox-initial">{(row.customer_name||row.name||row.subject).slice(0,1)}</span><span><strong>{row.subject}</strong><small>{row.customer_name||row.email}<br/><DateText value={row.created_at}/></small></span>{tab==='website'&&!row.read_at&&<Badge value="new"/>}</button>):<Empty/>}</aside>
    <section className="inbox-detail">{selected?<><div className="inbox-detail-header"><h2 data-testid="conversation-subject">{selected.subject}</h2><span>{selected.customer_name||selected.email}</span></div><div className="conversation-messages">{tab==='website'?<div className="message-bubble"><strong>{selected.name}</strong><p data-testid="website-enquiry-body">{selected.message}</p></div>:selected.messages.map((item:any)=><div className="message-bubble" data-testid={`conversation-message-${item.id}`} key={item.id}><strong>{item.author_name}</strong><p>{item.body}</p><small><DateText value={item.created_at}/></small></div>)}</div>{tab==='messages'&&<form className="message-composer" onSubmit={async e=>{e.preventDefault();setBusy(true);try{await api(`/conversations/${selected.id}/messages`,'POST',{body:message,internal:false});setMessage('');await select(selected);toast.success(t('saved'));}catch(e){error(e);}finally{setBusy(false);}}}><textarea data-testid="conversation-reply" required rows={3} value={message} onChange={e=>setMessage(e.target.value)} placeholder={t('message')}/><Button data-testid="conversation-send" disabled={busy}>{t('send')}<Send size={16}/></Button></form>}</>:<div className="inbox-empty"><MessageSquare size={45} strokeWidth={1}/><h2>{t('messages')}</h2><p>{t('no_records_detail')}</p></div>}</section>

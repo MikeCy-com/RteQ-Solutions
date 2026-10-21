@@ -1,0 +1,4 @@
+{
+  "serverUrl": "https://<approved-rteq-os-host>",
+  "updateUrl": "https://<approved-signed-update-host>"
+}

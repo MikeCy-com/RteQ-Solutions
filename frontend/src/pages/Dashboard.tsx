@@ -1,4 +1,4 @@
-import React,{useEffect,useState} from 'react';
+import React,{useCallback,useEffect,useState} from 'react';
 import {useResourceEffect} from '../hooks';
 import {Link,useLocation} from 'react-router-dom';
 import {ArrowUpRight,Plus,Clock,CheckCircle2,CalendarDays,Mail,Monitor,Users,Receipt,Headset} from 'lucide-react';
@@ -51,14 +51,14 @@ export default function Dashboard(){
  },[portal,user.id,refreshKey]);
  const root=portal?'/portal':'/workspace';
  const fmtDate=(value:string,zone?:string)=>new Intl.DateTimeFormat(language==='el'?'el-GR':'en-GB',{dateStyle:'medium',timeStyle:'short',timeZone:zone||user.timezone||undefined}).format(new Date(value));
- const openAppointment=async()=>{
+  const openAppointment=useCallback(async()=>{
   try{
    const options=await api('/operations/appointment-options');setAppointmentOptions(options);
    setAppointment(x=>({...x,customer_id:options.customers[0]?.id||'',assigned_technician_id:options.technicians[0]?.id||'',timezone:options.timezone||user.timezone||'Europe/Nicosia'}));
    setAppointmentOpen(true);
   }catch(e){error(e);}
- };
- useEffect(()=>{if(new URLSearchParams(location.search).get('schedule_appointment')==='1')openAppointment();},[location.search]);
+  },[error,user.timezone]);
+  useEffect(()=>{if(new URLSearchParams(location.search).get('schedule_appointment')==='1')openAppointment();},[location.search,openAppointment]);
  const createAppointment=async(e:React.FormEvent)=>{
   e.preventDefault();setAppointmentBusy(true);
   try{
