@@ -4,7 +4,7 @@ LABELS = {
  'company':('The company','Η εταιρεία'), 'contact':('Contact us','Επικοινωνία'), 'portal':('RTEQ Portal','RTEQ Portal'),
  'login':('Sign in','Σύνδεση'), 'register':('Create an account','Δημιουργία λογαριασμού'), 'logout':('Sign out','Αποσύνδεση'),
  'overview':('Overview','Επισκόπηση'), 'operations':('Operations Center','Κέντρο λειτουργιών'), 'crm':('Customers','Πελάτες'),
- 'support':('Support','Υποστήριξη'), 'files':('File Services','Υπηρεσίες αρχείων'), 'wallet':('Wallet','Πορτοφόλι'),
+ 'support':('Support','Υποστήριξη'), 'files':('File Services','Υπηρεσίες αρχείων'), 'vehicle_database':('Vehicle database','Βάση οχημάτων'), 'wallet':('Wallet','Πορτοφόλι'),
  'accounting':('Accounting','Λογιστήριο'), 'messages':('Communications','Επικοινωνίες'), 'cms':('Website CMS','Διαχείριση ιστοσελίδας'),
  'marketing':('Marketing','Μάρκετινγκ'), 'reports':('Reports','Αναφορές'), 'settings':('Administration','Διαχείριση'),
  'knowledge':('Knowledge base','Βάση γνώσεων'), 'profile':('My profile','Το προφίλ μου'), 'vehicles':('Vehicles','Οχήματα'),

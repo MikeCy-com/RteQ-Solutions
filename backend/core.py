@@ -72,10 +72,10 @@ async def rate_limit(key, limit=30, seconds=60):
         fail(429, 'RATE_LIMITED', 'Too many attempts. Please wait and try again.')
 
 PERMISSIONS = {
- 'super_admin': {'customer.read','customer.write','support.read','support.write','file.read','file.write','catalog.write','finance.read','finance.approve','cms.write','marketing.write','message.read','message.write','report.read','settings.write','users.write','audit.read','knowledge.write','pos.read','pos.sell','pos.manage','pos.report.read'},
- 'admin': {'customer.read','customer.write','support.read','support.write','file.read','file.write','catalog.write','cms.write','message.read','message.write','report.read','knowledge.write','pos.read','pos.sell','pos.manage','pos.report.read'},
+ 'super_admin': {'customer.read','customer.write','support.read','support.write','file.read','file.write','catalog.write','tuning.catalog.read','tuning.catalog.manage','finance.read','finance.approve','cms.write','marketing.write','message.read','message.write','report.read','settings.write','users.write','audit.read','knowledge.write','pos.read','pos.sell','pos.manage','pos.report.read'},
+ 'admin': {'customer.read','customer.write','support.read','support.write','file.read','file.write','catalog.write','tuning.catalog.read','tuning.catalog.manage','cms.write','message.read','message.write','report.read','knowledge.write','pos.read','pos.sell','pos.manage','pos.report.read'},
  'finance': {'customer.read','finance.read','finance.approve','report.read','audit.read','pos.read','pos.report.read'},
- 'technician': {'customer.read','support.read','support.write','file.read','file.write','message.read','message.write'},
+ 'technician': {'customer.read','support.read','support.write','file.read','file.write','tuning.catalog.read','message.read','message.write'},
  'marketing': {'cms.write','marketing.write','knowledge.write'},
  'sales_manager': {'customer.read','sales.view','sales.opportunities.view','sales.opportunities.create','sales.opportunities.edit','sales.opportunities.assign','sales.opportunities.close','sales.activities.view','sales.activities.create','sales.quotes.view','sales.quotes.create','sales.quotes.edit','sales.quotes.approve','pos.read','pos.sell','pos.manage','pos.report.read'},
  'sales_rep': {'customer.read','sales.view','sales.opportunities.view','sales.opportunities.create','sales.opportunities.edit','sales.opportunities.close','sales.activities.view','sales.activities.create','sales.quotes.view','sales.quotes.create','sales.quotes.edit','pos.read','pos.sell'},

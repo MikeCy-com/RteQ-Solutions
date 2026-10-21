@@ -1,0 +1,556 @@
+"""Verified vehicle hierarchy and file-service compatibility catalogue.
+
+Vehicle records here describe catalogue facts only. They do not assert that an
+unreviewed variant is supported, and they contain no customer VIN or plate data.
+"""
+import re
+import json
+from datetime import date
+from hashlib import sha256
+from typing import Literal
+
+from fastapi import APIRouter, Depends
+from pydantic import Field, model_validator
+
+from auth import current_user
+from core import db, Input, Result, document, now, fail, require, audit, staff
+
+router = APIRouter(prefix='/tuning-catalog')
+
+VehicleType = Literal['car', 'van', 'truck', 'bus', 'motorcycle', 'agricultural', 'marine', 'other']
+RecordState = Literal['active', 'inactive', 'archived']
+CompatibilityState = Literal['confirmed', 'needs_review', 'unsupported', 'restricted']
+
+
+class Versioned(Input):
+    record_version: int | None = Field(default=None, ge=1)
+
+
+class Make(Versioned):
+    name: str = Field(min_length=1, max_length=100)
+    slug: str = Field(pattern=r'^[a-z0-9][a-z0-9-]{0,99}$')
+    aliases: list[str] = Field(default_factory=list, max_length=30)
+    vehicle_types: list[VehicleType] = Field(default_factory=lambda: ['car'], max_length=8)
+    status: RecordState = 'active'
+
+    @model_validator(mode='after')
+    def normalized(self):
+        self.aliases = list(dict.fromkeys(x.strip() for x in self.aliases if x.strip()))
+        self.vehicle_types = list(dict.fromkeys(self.vehicle_types))
+        if not self.vehicle_types:
+            raise ValueError('Select at least one vehicle type.')
+        return self
+
+
+class Model(Versioned):
+    make_id: str = Field(min_length=1, max_length=100)
+    name: str = Field(min_length=1, max_length=120)
+    slug: str = Field(pattern=r'^[a-z0-9][a-z0-9-]{0,99}$')
+    aliases: list[str] = Field(default_factory=list, max_length=30)
+    status: RecordState = 'active'
+
+    @model_validator(mode='after')
+    def normalize_aliases(self):
+        self.aliases = list(dict.fromkeys(x.strip() for x in self.aliases if x.strip()))
+        return self
+
+
+class Variant(Versioned):
+    model_id: str = Field(min_length=1, max_length=100)
+    generation: str = Field(default='', max_length=100)
+    name: str = Field(min_length=1, max_length=140)
+    model_year_start: int | None = Field(default=None, ge=1886, le=2100)
+    model_year_end: int | None = Field(default=None, ge=1886, le=2100)
+    production_year_start: int | None = Field(default=None, ge=1886, le=2100)
+    production_year_end: int | None = Field(default=None, ge=1886, le=2100)
+    market: str = Field(default='', max_length=80)
+    body_style: str = Field(default='', max_length=80)
+    drivetrain: str = Field(default='', max_length=80)
+    fuel_type: str = Field(default='', max_length=80)
+    displacement_cc: int | None = Field(default=None, ge=0, le=20000)
+    engine_code: str = Field(default='', max_length=100)
+    cylinders: int | None = Field(default=None, ge=0, le=32)
+    power_kw: int | None = Field(default=None, ge=0, le=5000)
+    transmission: str = Field(default='', max_length=100)
+    status: RecordState = 'active'
+
+    @model_validator(mode='after')
+    def years_are_ordered(self):
+        for start, end in (('model_year_start', 'model_year_end'), ('production_year_start', 'production_year_end')):
+            first, last = getattr(self, start), getattr(self, end)
+            if first and last and last < first:
+                raise ValueError('Year range end must follow its start.')
+        return self
+
+
+class ControlUnit(Versioned):
+    variant_id: str = Field(min_length=1, max_length=100)
+    unit_type: Literal['ecu', 'tcu']
+    manufacturer: str = Field(min_length=1, max_length=100)
+    model: str = Field(default='', max_length=120)
+    hardware_ids: list[str] = Field(default_factory=list, max_length=30)
+    software_ids: list[str] = Field(default_factory=list, max_length=50)
+    calibration_ids: list[str] = Field(default_factory=list, max_length=50)
+    read_methods: list[str] = Field(default_factory=list, max_length=30)
+    write_methods: list[str] = Field(default_factory=list, max_length=30)
+    verification_state: Literal['confirmed', 'needs_review', 'unsupported'] = 'needs_review'
+    source_reference: str = Field(default='', max_length=500)
+    verified_on: str = Field(default='', max_length=10)
+    status: RecordState = 'active'
+
+    @model_validator(mode='after')
+    def normalize_identifiers(self):
+        for field in ('hardware_ids', 'software_ids', 'calibration_ids', 'read_methods', 'write_methods'):
+            values = [x.strip() for x in getattr(self, field) if x.strip()]
+            setattr(self, field, list(dict.fromkeys(values)))
+        if self.verified_on:
+            date.fromisoformat(self.verified_on)
+        if self.verification_state in {'confirmed', 'unsupported'} and (not self.source_reference or not self.verified_on):
+            raise ValueError('Reviewed control units require a source and verification date.')
+        return self
+
+
+class CompatibilityRule(Versioned):
+    service_id: str = Field(min_length=1, max_length=100)
+    variant_id: str = Field(min_length=1, max_length=100)
+    control_unit_id: str | None = Field(default=None, max_length=100)
+    state: CompatibilityState = 'needs_review'
+    confidence: int | None = Field(default=None, ge=0, le=100)
+    source_reference: str = Field(default='', max_length=500)
+    verified_on: str = Field(default='', max_length=10)
+    internal_notes: str = Field(default='', max_length=2000)
+
+    @model_validator(mode='after')
+    def verified_rules_have_evidence(self):
+        if self.verified_on:
+            date.fromisoformat(self.verified_on)
+        if self.state in {'confirmed', 'unsupported', 'restricted'} and (not self.source_reference or not self.verified_on):
+            raise ValueError('Reviewed compatibility requires a source and verification date.')
+        return self
+
+
+STARTER_MAKES = (
+    ('audi', 'Audi', 'car'), ('bmw', 'BMW', 'car'), ('mercedes-benz', 'Mercedes-Benz', 'car'),
+    ('volkswagen', 'Volkswagen', 'car'), ('skoda', 'Škoda', 'car'), ('seat', 'SEAT', 'car'),
+    ('cupra', 'CUPRA', 'car'), ('opel', 'Opel', 'car'), ('ford', 'Ford', 'car,van,truck'),
+    ('renault', 'Renault', 'car,van,truck'), ('peugeot', 'Peugeot', 'car,van'), ('citroen', 'Citroën', 'car,van'),
+    ('fiat', 'Fiat', 'car,van'), ('alfa-romeo', 'Alfa Romeo', 'car'), ('volvo', 'Volvo', 'car,truck,bus'),
+    ('porsche', 'Porsche', 'car'), ('toyota', 'Toyota', 'car,van,truck'), ('lexus', 'Lexus', 'car'),
+    ('honda', 'Honda', 'car,motorcycle'), ('nissan', 'Nissan', 'car,van,truck'), ('mazda', 'Mazda', 'car'),
+    ('subaru', 'Subaru', 'car'), ('mitsubishi', 'Mitsubishi', 'car,truck'), ('suzuki', 'Suzuki', 'car,motorcycle'),
+    ('hyundai', 'Hyundai', 'car,van,truck'), ('kia', 'Kia', 'car,van'), ('genesis', 'Genesis', 'car'),
+    ('chevrolet', 'Chevrolet', 'car,truck'), ('cadillac', 'Cadillac', 'car'), ('gmc', 'GMC', 'truck'),
+    ('tesla', 'Tesla', 'car'), ('byd', 'BYD', 'car,bus,truck'), ('mg', 'MG', 'car'), ('geely', 'Geely', 'car'),
+    ('isuzu', 'Isuzu', 'truck'), ('iveco', 'Iveco', 'truck,bus'), ('man', 'MAN', 'truck,bus'),
+    ('scania', 'Scania', 'truck,bus'), ('jaguar', 'Jaguar', 'car'), ('land-rover', 'Land Rover', 'car'),
+    ('maserati', 'Maserati', 'car'), ('ferrari', 'Ferrari', 'car'), ('lamborghini', 'Lamborghini', 'car'),
+)
+
+
+def _key(*parts: str) -> str:
+    normalized = [str(part or '').strip().casefold() for part in parts]
+    return sha256(json.dumps(normalized, ensure_ascii=False, separators=(',', ':')).encode()).hexdigest()
+
+
+def choose_rule(rules: list[dict], control_unit_id: str | None) -> dict | None:
+    """Use exact ECU/TCU fitment before an explicitly broad variant rule."""
+    if control_unit_id:
+        exact = next((row for row in rules if row.get('control_unit_id') == control_unit_id), None)
+        if exact:
+            return exact
+    return next((row for row in rules if not row.get('control_unit_id')), None)
+
+
+async def init_catalog():
+    """Seed names only; no model or compatibility data is inferred."""
+    for slug, name, types in STARTER_MAKES:
+        await db.vehicle_makes.update_one({'slug': slug}, {'$setOnInsert': document(
+            name=name, slug=slug, slug_key=slug.casefold(), aliases=[], vehicle_types=types.split(','), status='active',
+            source='RTEQ starter directory', catalogue_only=True)}, upsert=True)
+        await db.vehicle_makes.update_one({'slug': slug}, {'$set': {'slug_key': slug.casefold()}})
+
+
+async def _access(user, write=False):
+    if not staff(user):
+        fail(403, 'STAFF_ONLY', 'The vehicle catalogue is available to authorized staff only.')
+    await require(user, 'tuning.catalog.manage' if write else 'tuning.catalog.read')
+
+
+async def _all(collection, query, limit=500, sort='name'):
+    return await db[collection].find(query, {'_id': 0}).sort(sort, 1).limit(limit).to_list(limit)
+
+
+async def _history(entity_type, entity_id, actor_id, action, before=None, after=None):
+    await db.vehicle_catalog_history.insert_one(document(entity_type=entity_type, entity_id=entity_id,
+        action=action, actor_id=actor_id, before=before, after=after))
+
+
+async def _unique(collection, field, value, record_id=None, code='DUPLICATE_RECORD', message='A matching record already exists.'):
+    query = {field: value}
+    if record_id:
+        query['id'] = {'$ne': record_id}
+    if await db[collection].find_one(query, {'_id': 0, 'id': 1}):
+        fail(409, code, message)
+
+
+@router.get('/vehicle-makes', response_model=list[Result])
+async def vehicle_makes(q: str = '', include_archived: bool = False, user=Depends(current_user)):
+    await _access(user)
+    query = {} if include_archived else {'status': {'$ne': 'archived'}}
+    if q:
+        rx = {'$regex': re.escape(q[:100]), '$options': 'i'}
+        query['$or'] = [{'name': rx}, {'aliases': rx}, {'slug': rx}]
+    return await _all('vehicle_makes', query)
+
+
+@router.post('/vehicle-makes', response_model=Result)
+async def create_make(body: Make, user=Depends(current_user)):
+    await _access(user, True)
+    data = body.model_dump(exclude={'record_version'})
+    key = data['slug'].casefold()
+    await _unique('vehicle_makes', 'slug_key', key, code='DUPLICATE_MAKE', message='A vehicle make with this slug already exists.')
+    data['slug_key'] = key
+    row = document(**data, created_by=user['id'], catalogue_only=False)
+    await db.vehicle_makes.insert_one(row.copy())
+    await _history('make', row['id'], user['id'], 'created', after=row)
+    await audit(user, 'tuning.vehicle_make_created', 'vehicle_make', row['id'], after={'slug': row['slug']})
+    return row
+
+
+@router.put('/vehicle-makes/{record_id}', response_model=Result)
+async def update_make(record_id: str, body: Make, user=Depends(current_user)):
+    await _access(user, True)
+    old = await db.vehicle_makes.find_one({'id': record_id}, {'_id': 0})
+    if not old:
+        fail(404, 'NOT_FOUND', 'Vehicle make not found.')
+    if body.record_version != old.get('record_version', 1):
+        fail(409, 'VERSION_CONFLICT', 'Vehicle make changed. Reload before saving.')
+    data = body.model_dump(exclude={'record_version'})
+    key = data['slug'].casefold()
+    await _unique('vehicle_makes', 'slug_key', key, record_id, 'DUPLICATE_MAKE', 'A vehicle make with this slug already exists.')
+    data['slug_key'] = key
+    result = await db.vehicle_makes.update_one({'id': record_id, 'record_version': body.record_version},
+        {'$set': {**data, 'updated_at': now()}, '$inc': {'record_version': 1}})
+    if not result.modified_count:
+        fail(409, 'VERSION_CONFLICT', 'Vehicle make changed. Reload before saving.')
+    row = await db.vehicle_makes.find_one({'id': record_id}, {'_id': 0})
+    await _history('make', record_id, user['id'], 'updated', old, row)
+    await audit(user, 'tuning.vehicle_make_updated', 'vehicle_make', record_id, before={'slug': old['slug']}, after={'slug': row['slug']})
+    return row
+
+
+@router.get('/vehicle-models', response_model=list[Result])
+async def vehicle_models(make_id: str = '', q: str = '', include_archived: bool = False, user=Depends(current_user)):
+    await _access(user)
+    query: dict = {}
+    if make_id:
+        query['make_id'] = make_id
+    if not include_archived:
+        query['status'] = {'$ne': 'archived'}
+    if q:
+        rx = {'$regex': re.escape(q[:100]), '$options': 'i'}
+        query['$or'] = [{'name': rx}, {'aliases': rx}, {'slug': rx}]
+    return await _all('vehicle_models', query)
+
+
+@router.post('/vehicle-models', response_model=Result)
+async def create_model(body: Model, user=Depends(current_user)):
+    await _access(user, True)
+    if not await db.vehicle_makes.find_one({'id': body.make_id, 'status': {'$ne': 'archived'}}, {'_id': 0, 'id': 1}):
+        fail(422, 'INVALID_MAKE', 'Select an available vehicle make.')
+    data = body.model_dump(exclude={'record_version'})
+    data.update(slug_key=data['slug'].casefold(), dedupe_key=_key(body.make_id, body.slug))
+    await _unique('vehicle_models', 'dedupe_key', data['dedupe_key'], code='DUPLICATE_MODEL', message='This model already exists for the selected make.')
+    row = document(**data, created_by=user['id'])
+    await db.vehicle_models.insert_one(row.copy())
+    await _history('model', row['id'], user['id'], 'created', after=row)
+    await audit(user, 'tuning.vehicle_model_created', 'vehicle_model', row['id'], after={'make_id': row['make_id'], 'slug': row['slug']})
+    return row
+
+
+@router.put('/vehicle-models/{record_id}', response_model=Result)
+async def update_model(record_id: str, body: Model, user=Depends(current_user)):
+    await _access(user, True)
+    old = await db.vehicle_models.find_one({'id': record_id}, {'_id': 0})
+    if not old:
+        fail(404, 'NOT_FOUND', 'Vehicle model not found.')
+    if body.record_version != old.get('record_version', 1):
+        fail(409, 'VERSION_CONFLICT', 'Vehicle model changed. Reload before saving.')
+    if not await db.vehicle_makes.find_one({'id': body.make_id, 'status': {'$ne': 'archived'}}, {'_id': 0, 'id': 1}):
+        fail(422, 'INVALID_MAKE', 'Select an available vehicle make.')
+    data = body.model_dump(exclude={'record_version'})
+    data.update(slug_key=data['slug'].casefold(), dedupe_key=_key(body.make_id, body.slug))
+    await _unique('vehicle_models', 'dedupe_key', data['dedupe_key'], record_id, 'DUPLICATE_MODEL', 'This model already exists for the selected make.')
+    result = await db.vehicle_models.update_one({'id': record_id, 'record_version': body.record_version},
+        {'$set': {**data, 'updated_at': now()}, '$inc': {'record_version': 1}})
+    if not result.modified_count:
+        fail(409, 'VERSION_CONFLICT', 'Vehicle model changed. Reload before saving.')
+    row = await db.vehicle_models.find_one({'id': record_id}, {'_id': 0})
+    await _history('model', record_id, user['id'], 'updated', old, row)
+    await audit(user, 'tuning.vehicle_model_updated', 'vehicle_model', record_id)
+    return row
+
+
+@router.get('/vehicle-variants', response_model=list[Result])
+async def vehicle_variants(model_id: str = '', q: str = '', include_archived: bool = False, user=Depends(current_user)):
+    await _access(user)
+    query: dict = {}
+    if model_id:
+        query['model_id'] = model_id
+    if not include_archived:
+        query['status'] = {'$ne': 'archived'}
+    if q:
+        rx = {'$regex': re.escape(q[:100]), '$options': 'i'}
+        query['$or'] = [{'name': rx}, {'generation': rx}, {'engine_code': rx}]
+    return await _all('vehicle_variants', query)
+
+
+@router.post('/vehicle-variants', response_model=Result)
+async def create_variant(body: Variant, user=Depends(current_user)):
+    await _access(user, True)
+    if not await db.vehicle_models.find_one({'id': body.model_id, 'status': {'$ne': 'archived'}}, {'_id': 0, 'id': 1}):
+        fail(422, 'INVALID_MODEL', 'Select an available vehicle model.')
+    data = body.model_dump(exclude={'record_version'})
+    data['dedupe_key'] = _key(body.model_id, body.generation, body.name, str(body.model_year_start), str(body.model_year_end), body.market, body.engine_code)
+    await _unique('vehicle_variants', 'dedupe_key', data['dedupe_key'], code='DUPLICATE_VARIANT', message='This vehicle variant already exists.')
+    row = document(**data, created_by=user['id'])
+    await db.vehicle_variants.insert_one(row.copy())
+    await _history('variant', row['id'], user['id'], 'created', after=row)
+    await audit(user, 'tuning.vehicle_variant_created', 'vehicle_variant', row['id'], after={'model_id': row['model_id'], 'engine_code': row['engine_code']})
+    return row
+
+
+@router.put('/vehicle-variants/{record_id}', response_model=Result)
+async def update_variant(record_id: str, body: Variant, user=Depends(current_user)):
+    await _access(user, True)
+    old = await db.vehicle_variants.find_one({'id': record_id}, {'_id': 0})
+    if not old:
+        fail(404, 'NOT_FOUND', 'Vehicle variant not found.')
+    if body.record_version != old.get('record_version', 1):
+        fail(409, 'VERSION_CONFLICT', 'Vehicle variant changed. Reload before saving.')
+    if not await db.vehicle_models.find_one({'id': body.model_id, 'status': {'$ne': 'archived'}}, {'_id': 0, 'id': 1}):
+        fail(422, 'INVALID_MODEL', 'Select an available vehicle model.')
+    data = body.model_dump(exclude={'record_version'})
+    data['dedupe_key'] = _key(body.model_id, body.generation, body.name, str(body.model_year_start), str(body.model_year_end), body.market, body.engine_code)
+    await _unique('vehicle_variants', 'dedupe_key', data['dedupe_key'], record_id, 'DUPLICATE_VARIANT', 'This vehicle variant already exists.')
+    result = await db.vehicle_variants.update_one({'id': record_id, 'record_version': body.record_version},
+        {'$set': {**data, 'updated_at': now()}, '$inc': {'record_version': 1}})
+    if not result.modified_count:
+        fail(409, 'VERSION_CONFLICT', 'Vehicle variant changed. Reload before saving.')
+    row = await db.vehicle_variants.find_one({'id': record_id}, {'_id': 0})
+    await _history('variant', record_id, user['id'], 'updated', old, row)
+    await audit(user, 'tuning.vehicle_variant_updated', 'vehicle_variant', record_id)
+    return row
+
+
+@router.get('/control-units', response_model=list[Result])
+async def control_units(variant_id: str = '', include_archived: bool = False, user=Depends(current_user)):
+    await _access(user)
+    query: dict = {}
+    if variant_id:
+        query['variant_id'] = variant_id
+    if not include_archived:
+        query['status'] = {'$ne': 'archived'}
+    return await _all('vehicle_control_units', query, sort='manufacturer')
+
+
+@router.post('/control-units', response_model=Result)
+async def create_control_unit(body: ControlUnit, user=Depends(current_user)):
+    await _access(user, True)
+    if not await db.vehicle_variants.find_one({'id': body.variant_id, 'status': {'$ne': 'archived'}}, {'_id': 0, 'id': 1}):
+        fail(422, 'INVALID_VARIANT', 'Select an available vehicle variant.')
+    data = body.model_dump(exclude={'record_version'})
+    data['dedupe_key'] = _key(body.variant_id, body.unit_type, body.manufacturer, body.model,
+        'hw', *sorted(body.hardware_ids), 'sw', *sorted(body.software_ids), 'cal', *sorted(body.calibration_ids))
+    await _unique('vehicle_control_units', 'dedupe_key', data['dedupe_key'], code='DUPLICATE_CONTROL_UNIT', message='This control unit already exists for the selected variant.')
+    row = document(**data, created_by=user['id'])
+    await db.vehicle_control_units.insert_one(row.copy())
+    await _history('control_unit', row['id'], user['id'], 'created', after=row)
+    await audit(user, 'tuning.control_unit_created', 'vehicle_control_unit', row['id'], after={'variant_id': row['variant_id'], 'unit_type': row['unit_type']})
+    return row
+
+
+@router.put('/control-units/{record_id}', response_model=Result)
+async def update_control_unit(record_id: str, body: ControlUnit, user=Depends(current_user)):
+    await _access(user, True)
+    old = await db.vehicle_control_units.find_one({'id': record_id}, {'_id': 0})
+    if not old:
+        fail(404, 'NOT_FOUND', 'Control unit not found.')
+    if body.record_version != old.get('record_version', 1):
+        fail(409, 'VERSION_CONFLICT', 'Control unit changed. Reload before saving.')
+    if not await db.vehicle_variants.find_one({'id': body.variant_id, 'status': {'$ne': 'archived'}}, {'_id': 0, 'id': 1}):
+        fail(422, 'INVALID_VARIANT', 'Select an available vehicle variant.')
+    data = body.model_dump(exclude={'record_version'})
+    data['dedupe_key'] = _key(body.variant_id, body.unit_type, body.manufacturer, body.model,
+        'hw', *sorted(body.hardware_ids), 'sw', *sorted(body.software_ids), 'cal', *sorted(body.calibration_ids))
+    await _unique('vehicle_control_units', 'dedupe_key', data['dedupe_key'], record_id, 'DUPLICATE_CONTROL_UNIT', 'This control unit already exists for the selected variant.')
+    result = await db.vehicle_control_units.update_one({'id': record_id, 'record_version': body.record_version},
+        {'$set': {**data, 'updated_at': now()}, '$inc': {'record_version': 1}})
+    if not result.modified_count:
+        fail(409, 'VERSION_CONFLICT', 'Control unit changed. Reload before saving.')
+    row = await db.vehicle_control_units.find_one({'id': record_id}, {'_id': 0})
+    await _history('control_unit', record_id, user['id'], 'updated', old, row)
+    await audit(user, 'tuning.control_unit_updated', 'vehicle_control_unit', record_id)
+    return row
+
+
+@router.get('/compatibility-rules', response_model=list[Result])
+async def compatibility_rules(service_id: str = '', variant_id: str = '', user=Depends(current_user)):
+    await _access(user)
+    query: dict = {}
+    if service_id:
+        query['service_id'] = service_id
+    if variant_id:
+        query['variant_id'] = variant_id
+    return await db.file_service_compatibility.find(query, {'_id': 0}).sort([('service_id', 1), ('variant_id', 1)]).limit(1000).to_list(1000)
+
+
+async def _validate_rule(body: CompatibilityRule):
+    service = await db.file_services.find_one({'id': body.service_id}, {'_id': 0, 'id': 1, 'status': 1})
+    if not service or service.get('status') == 'archived':
+        fail(422, 'INVALID_SERVICE', 'Select a current file service.')
+    if not await db.vehicle_variants.find_one({'id': body.variant_id, 'status': {'$ne': 'archived'}}, {'_id': 0, 'id': 1}):
+        fail(422, 'INVALID_VARIANT', 'Select a current vehicle variant.')
+    if body.control_unit_id and not await db.vehicle_control_units.find_one(
+        {'id': body.control_unit_id, 'variant_id': body.variant_id, 'status': {'$ne': 'archived'}}, {'_id': 0, 'id': 1}):
+        fail(422, 'INVALID_CONTROL_UNIT', 'The control unit must belong to the selected vehicle variant.')
+    if body.state == 'confirmed':
+        lawful = await db.launch_approvals.find_one({'gate': 'lawful_catalog', 'status': 'approved',
+            'evidence_reference': {'$type': 'string', '$ne': ''}}, {'_id': 0, 'gate': 1})
+        if not lawful:
+            fail(409, 'LAWFUL_CATALOG_APPROVAL_REQUIRED', 'A documented lawful-catalogue approval is required before confirming fitment.')
+        if body.control_unit_id and not await db.vehicle_control_units.find_one(
+            {'id': body.control_unit_id, 'variant_id': body.variant_id, 'verification_state': 'confirmed', 'status': {'$ne': 'archived'}}, {'_id': 0, 'id': 1}):
+            fail(422, 'CONTROL_UNIT_UNVERIFIED', 'Confirm the control-unit evidence before confirming fitment.')
+
+
+def _rule_key(body: CompatibilityRule) -> str:
+    return _key(body.service_id, body.variant_id, body.control_unit_id or '*')
+
+
+@router.post('/compatibility-rules', response_model=Result)
+async def create_compatibility_rule(body: CompatibilityRule, user=Depends(current_user)):
+    await _access(user, True)
+    await _validate_rule(body)
+    key = _rule_key(body)
+    if await db.file_service_compatibility.find_one({'rule_key': key}, {'_id': 0, 'id': 1}):
+        fail(409, 'DUPLICATE_COMPATIBILITY', 'A rule already exists for this service and vehicle/control unit.')
+    data = body.model_dump(exclude={'record_version'})
+    row = document(**data, rule_key=key, reviewed_by=user['id'] if body.state != 'needs_review' else None,
+        created_by=user['id'])
+    await db.file_service_compatibility.insert_one(row.copy())
+    await _history('compatibility', row['id'], user['id'], 'created', after=row)
+    await audit(user, 'tuning.compatibility_created', 'compatibility_rule', row['id'], after={'state': row['state'], 'service_id': row['service_id'], 'variant_id': row['variant_id']})
+    return row
+
+
+@router.put('/compatibility-rules/{record_id}', response_model=Result)
+async def update_compatibility_rule(record_id: str, body: CompatibilityRule, user=Depends(current_user)):
+    await _access(user, True)
+    old = await db.file_service_compatibility.find_one({'id': record_id}, {'_id': 0})
+    if not old:
+        fail(404, 'NOT_FOUND', 'Compatibility rule not found.')
+    if body.record_version != old.get('record_version', 1):
+        fail(409, 'VERSION_CONFLICT', 'Compatibility rule changed. Reload before saving.')
+    await _validate_rule(body)
+    key = _rule_key(body)
+    if await db.file_service_compatibility.find_one({'rule_key': key, 'id': {'$ne': record_id}}, {'_id': 0, 'id': 1}):
+        fail(409, 'DUPLICATE_COMPATIBILITY', 'A rule already exists for this service and vehicle/control unit.')
+    data = body.model_dump(exclude={'record_version'})
+    data.update(rule_key=key, reviewed_by=user['id'] if body.state != 'needs_review' else None)
+    result = await db.file_service_compatibility.update_one({'id': record_id, 'record_version': body.record_version},
+        {'$set': {**data, 'updated_at': now()}, '$inc': {'record_version': 1}})
+    if not result.modified_count:
+        fail(409, 'VERSION_CONFLICT', 'Compatibility rule changed. Reload before saving.')
+    row = await db.file_service_compatibility.find_one({'id': record_id}, {'_id': 0})
+    await _history('compatibility', record_id, user['id'], 'updated', old, row)
+    await audit(user, 'tuning.compatibility_updated', 'compatibility_rule', record_id, before={'state': old['state']}, after={'state': row['state']})
+    return row
+
+
+@router.get('/public/vehicle-makes', response_model=list[Result])
+async def public_vehicle_makes(q: str = '', vehicle_type: VehicleType | None = None):
+    query: dict = {'status': 'active'}
+    if vehicle_type:
+        query['vehicle_types'] = vehicle_type
+    if q:
+        rx = {'$regex': re.escape(q[:80]), '$options': 'i'}
+        query['$or'] = [{'name': rx}, {'aliases': rx}]
+    rows = await db.vehicle_makes.find(query, {'_id': 0, 'id': 1, 'name': 1, 'slug': 1, 'aliases': 1, 'vehicle_types': 1}).sort('name', 1).limit(200).to_list(200)
+    return rows
+
+
+@router.get('/public/vehicle-models', response_model=list[Result])
+async def public_vehicle_models(make_id: str = '', q: str = ''):
+    if make_id and not await db.vehicle_makes.find_one({'id': make_id, 'status': 'active'}, {'_id': 0, 'id': 1}):
+        return []
+    active_makes = await db.vehicle_makes.distinct('id', {'status': 'active'})
+    query: dict = {'status': 'active', 'make_id': {'$in': active_makes}}
+    if make_id:
+        query['make_id'] = make_id
+    if q:
+        rx = {'$regex': re.escape(q[:80]), '$options': 'i'}
+        query['$or'] = [{'name': rx}, {'aliases': rx}]
+    return await db.vehicle_models.find(query, {'_id': 0, 'id': 1, 'make_id': 1, 'name': 1, 'slug': 1, 'aliases': 1}).sort('name', 1).limit(300).to_list(300)
+
+
+@router.get('/public/vehicle-variants', response_model=list[Result])
+async def public_vehicle_variants(model_id: str = '', q: str = ''):
+    if model_id and not await db.vehicle_models.find_one({'id': model_id, 'status': 'active'}, {'_id': 0, 'id': 1}):
+        return []
+    active_makes = await db.vehicle_makes.distinct('id', {'status': 'active'})
+    active_models = await db.vehicle_models.distinct('id', {'status': 'active', 'make_id': {'$in': active_makes}})
+    query: dict = {'status': 'active', 'model_id': {'$in': active_models}}
+    if model_id:
+        query['model_id'] = model_id
+    if q:
+        rx = {'$regex': re.escape(q[:80]), '$options': 'i'}
+        query['$or'] = [{'name': rx}, {'generation': rx}, {'engine_code': rx}]
+    return await db.vehicle_variants.find(query, {'_id': 0, 'id': 1, 'model_id': 1, 'generation': 1, 'name': 1,
+        'model_year_start': 1, 'model_year_end': 1, 'market': 1, 'fuel_type': 1, 'engine_code': 1,
+        'transmission': 1, 'status': 1}).sort('name', 1).limit(500).to_list(500)
+
+
+@router.get('/public/control-units', response_model=list[Result])
+async def public_control_units(variant_id: str = ''):
+    if not variant_id or not await db.vehicle_variants.find_one({'id': variant_id, 'status': 'active'}, {'_id': 0, 'id': 1}):
+        return []
+    variant = await db.vehicle_variants.find_one({'id': variant_id, 'status': 'active'}, {'_id': 0, 'model_id': 1})
+    model = await db.vehicle_models.find_one({'id': variant.get('model_id') if variant else None, 'status': 'active'}, {'_id': 0, 'make_id': 1})
+    if not model or not await db.vehicle_makes.find_one({'id': model.get('make_id'), 'status': 'active'}, {'_id': 0, 'id': 1}):
+        return []
+    return await db.vehicle_control_units.find({'variant_id': variant_id, 'status': 'active'},
+        {'_id': 0, 'id': 1, 'variant_id': 1, 'unit_type': 1, 'manufacturer': 1, 'model': 1,
+         'hardware_ids': 1, 'software_ids': 1, 'verification_state': 1}).sort('unit_type', 1).limit(200).to_list(200)
+
+
+@router.get('/public/compatibility', response_model=Result)
+async def public_compatibility(service_id: str, variant_id: str, control_unit_id: str | None = None):
+    service = await db.file_services.find_one({'id': service_id, 'status': 'active'}, {'_id': 0, 'id': 1})
+    variant = await db.vehicle_variants.find_one({'id': variant_id, 'status': 'active'}, {'_id': 0, 'id': 1, 'model_id': 1})
+    model = await db.vehicle_models.find_one({'id': variant.get('model_id') if variant else None, 'status': 'active'}, {'_id': 0, 'make_id': 1})
+    make = await db.vehicle_makes.find_one({'id': model.get('make_id') if model else None, 'status': 'active'}, {'_id': 0, 'id': 1})
+    if not service or not variant or not model or not make:
+        fail(404, 'NOT_FOUND', 'Service or vehicle variant not found.')
+    control_unit = None
+    if control_unit_id and not await db.vehicle_control_units.find_one(
+        {'id': control_unit_id, 'variant_id': variant_id, 'status': 'active'}, {'_id': 0, 'id': 1}):
+        fail(404, 'NOT_FOUND', 'Control unit not found for this vehicle variant.')
+    if control_unit_id:
+        control_unit = await db.vehicle_control_units.find_one({'id': control_unit_id, 'variant_id': variant_id, 'status': 'active'},
+            {'_id': 0, 'verification_state': 1})
+    rules = await db.file_service_compatibility.find({'service_id': service_id, 'variant_id': variant_id},
+        {'_id': 0, 'id': 1, 'control_unit_id': 1, 'state': 1, 'confidence': 1, 'verified_on': 1, 'source_reference': 1}).to_list(100)
+    rule = choose_rule(rules, control_unit_id)
+    state = rule['state'] if rule else 'needs_review'
+    lawful = await db.launch_approvals.find_one({'gate': 'lawful_catalog', 'status': 'approved',
+        'evidence_reference': {'$type': 'string', '$ne': ''}}, {'_id': 0, 'gate': 1})
+    if state == 'confirmed' and (not lawful or not rule.get('source_reference') or not rule.get('verified_on')
+            or (control_unit and control_unit.get('verification_state') != 'confirmed')):
+        state = 'needs_review'
+    message = {'needs_review': 'Compatibility and lawful service availability are not fully confirmed.',
+        'unsupported': 'This service is not supported for the selected vehicle fitment.',
+        'restricted': 'This service is restricted for the selected vehicle fitment.'}.get(state)
+    return {'state': state, 'verified_on': rule.get('verified_on') if rule and state == 'confirmed' else None,
+        'confidence': rule.get('confidence') if rule and state == 'confirmed' else None, 'final_price_available': False,
+        'message': message}

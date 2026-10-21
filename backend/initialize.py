@@ -2,7 +2,7 @@ from core import db,document
 from content_data import initial_config
 
 # V3 entity names retained, translated to MongoDB collections; no client database access.
-DOMAIN_COLLECTIONS='organizations users roles permissions user_roles role_permissions user_permission_overrides customers customer_contacts customer_consents customer_status_history customer_relationship_history customer_notes customer_documents vehicles products brands customer_tools devices tool_devices entitlements entitlement_events tickets ticket_messages ticket_attachments remote_sessions remote_session_events service_categories file_services service_fields file_orders file_order_items file_assets wallets wallet_entries invoices invoice_lines payments payment_allocations credit_notes expenses conversations communications conversation_reads appointments notifications notification_deliveries cms_pages blog_posts blog_categories seo_metadata redirects campaigns campaign_recipients marketing_consents audit_events trusted_devices security_events sessions auth_challenges outbox_events funding_requests knowledge_articles contact_enquiries sales_opportunities sales_activities sales_quotes sales_quote_versions pos_terminals pos_shifts pos_cash_movements pos_carts pos_transactions pos_receipts'.split()
+DOMAIN_COLLECTIONS='organizations users roles permissions user_roles role_permissions user_permission_overrides customers customer_contacts customer_consents customer_status_history customer_relationship_history customer_notes customer_documents vehicles vehicle_makes vehicle_models vehicle_variants vehicle_control_units file_service_compatibility vehicle_catalog_history products brands customer_tools devices tool_devices entitlements entitlement_events tickets ticket_messages ticket_attachments remote_sessions remote_session_events service_categories file_services service_fields file_orders file_order_items file_assets wallets wallet_entries invoices invoice_lines payments payment_allocations credit_notes expenses conversations communications conversation_reads appointments notifications notification_deliveries cms_pages blog_posts blog_categories seo_metadata redirects campaigns campaign_recipients marketing_consents audit_events trusted_devices security_events sessions auth_challenges outbox_events funding_requests knowledge_articles contact_enquiries sales_opportunities sales_activities sales_quotes sales_quote_versions pos_terminals pos_shifts pos_cash_movements pos_carts pos_transactions pos_receipts'.split()
 
 async def initialize():
     existing=await db.list_collection_names()
@@ -15,6 +15,16 @@ async def initialize():
     await db.wallet_entries.create_index('idempotency_key',unique=True,sparse=True)
     await db.cms_pages.create_index('slug',unique=True)
     await db.products.create_index('sku',unique=True)
+    await db.vehicle_makes.create_index('slug_key',unique=True,sparse=True)
+    await db.vehicle_models.create_index('dedupe_key',unique=True,sparse=True)
+    await db.vehicle_models.create_index([('make_id',1),('status',1),('name',1)])
+    await db.vehicle_variants.create_index('dedupe_key',unique=True,sparse=True)
+    await db.vehicle_variants.create_index([('model_id',1),('status',1),('name',1)])
+    await db.vehicle_control_units.create_index('dedupe_key',unique=True,sparse=True)
+    await db.vehicle_control_units.create_index([('variant_id',1),('status',1),('unit_type',1)])
+    await db.file_service_compatibility.create_index('rule_key',unique=True,sparse=True)
+    await db.file_service_compatibility.create_index([('service_id',1),('variant_id',1)])
+    await db.vehicle_catalog_history.create_index([('entity_type',1),('entity_id',1),('created_at',-1)])
     await db.sessions.create_index('token_hash',unique=True)
     await db.auth_challenges.create_index('token_hash',unique=True)
     await db.mfa_replays.create_index('key',unique=True)
@@ -68,6 +78,9 @@ async def initialize():
     for name, schema in validators.items():
         await db.command({'collMod':name,'validator':{'$jsonSchema':{'bsonType':'object',**schema}},'validationLevel':'strict','validationAction':'error'})
     await db.settings.update_one({'id':'site'},{'$setOnInsert':initial_config()},upsert=True)
+    await db.settings.update_one({'id':'site'},{'$set':{'labels.en.vehicle_database':'Vehicle database','labels.el.vehicle_database':'Βάση οχημάτων'}})
+    from tuning_catalog import init_catalog
+    await init_catalog()
     from profile_migration import migrate_profile
     await migrate_profile()
     from ai_migration import migrate_ai

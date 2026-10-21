@@ -14,6 +14,7 @@ import customer360_review
 import shop_catalog,shop_taxonomy,shop_presentation,shop_pricing,shop_management,operations
 import sales,sales_quotes
 import pos
+import tuning_catalog
 
 @asynccontextmanager
 async def lifespan(app):
@@ -55,7 +56,7 @@ async def unexpected_error(request,exc):
     return error_response(request,500,'INTERNAL_ERROR','The request could not be completed. Please try again.')
 
 api=APIRouter(prefix='/api/v1')
-for module in (auth,cms,crm,support,finance_files,storage,admin,editorial,seo,payments,remote_workflow,file_workflow,vies,profile,ai_data,ai_settings,ai_knowledge,ai_gateway):api.include_router(module.router)
+for module in (auth,cms,crm,support,finance_files,storage,admin,editorial,seo,payments,remote_workflow,file_workflow,vies,profile,ai_data,ai_settings,ai_knowledge,ai_gateway,tuning_catalog):api.include_router(module.router)
 for module in (customer360,customer360_records,customer360_finance,customer360_documents):api.include_router(module.router)
 api.include_router(customer360_notifications.router)
 api.include_router(customer360_review.router)

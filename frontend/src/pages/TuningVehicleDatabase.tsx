@@ -1,0 +1,91 @@
+import React,{useState} from 'react';
+import {useResourceEffect} from '../hooks';
+import {useApp} from '../context';
+import {api} from '../api';
+import {toast} from 'sonner';
+import {Badge,Button,Empty,Field,FormActions,Modal,Notice,Tabs} from '../components/Elements';
+
+type Group='makes'|'models'|'variants'|'control_units'|'compatibility_rules';
+const endpoints:Record<Group,string>={makes:'vehicle-makes',models:'vehicle-models',variants:'vehicle-variants',control_units:'control-units',compatibility_rules:'compatibility-rules'};
+const groupLabels:Record<Group,string>={makes:'Makes',models:'Models',variants:'Variants',control_units:'Control units',compatibility_rules:'Service fitment'};
+const payloadFields:Record<Group,string[]>={
+ makes:['record_version','name','slug','aliases','vehicle_types','status'],
+ models:['record_version','make_id','name','slug','aliases','status'],
+ variants:['record_version','model_id','generation','name','model_year_start','model_year_end','production_year_start','production_year_end','market','body_style','drivetrain','fuel_type','displacement_cc','engine_code','cylinders','power_kw','transmission','status'],
+ control_units:['record_version','variant_id','unit_type','manufacturer','model','hardware_ids','software_ids','calibration_ids','read_methods','write_methods','verification_state','source_reference','verified_on','status'],
+ compatibility_rules:['record_version','service_id','variant_id','control_unit_id','state','confidence','source_reference','verified_on','internal_notes']
+};
+
+const blank=(group:Group):any=>({
+ makes:{name:'',slug:'',aliases:'',vehicle_types:['car'],status:'active'},
+ models:{make_id:'',name:'',slug:'',aliases:'',status:'active'},
+ variants:{model_id:'',generation:'',name:'',model_year_start:'',model_year_end:'',production_year_start:'',production_year_end:'',market:'',body_style:'',drivetrain:'',fuel_type:'',displacement_cc:'',engine_code:'',cylinders:'',power_kw:'',transmission:'',status:'active'},
+ control_units:{variant_id:'',unit_type:'ecu',manufacturer:'',model:'',hardware_ids:'',software_ids:'',calibration_ids:'',read_methods:'',write_methods:'',verification_state:'needs_review',source_reference:'',verified_on:'',status:'active'},
+ compatibility_rules:{service_id:'',variant_id:'',control_unit_id:'',state:'needs_review',confidence:'',source_reference:'',verified_on:'',internal_notes:''}
+}[group]);
+
+export default function TuningVehicleDatabase(){
+ const{user,error}=useApp();
+ const[section,setSection]=useState<Group>('makes');
+ const[rows,setRows]=useState<Record<Group,any[]>>({makes:[],models:[],variants:[],control_units:[],compatibility_rules:[]});
+ const[services,setServices]=useState<any[]>([]);
+ const[editing,setEditing]=useState<{group:Group;row:any}|null>(null);
+ const[busy,setBusy]=useState(false);
+ const canManage=user.permissions?.includes('tuning.catalog.manage');
+ const load=async()=>{
+  try{
+   const keys=Object.keys(endpoints) as Group[];
+   const values=await Promise.all([...keys.map(k=>api(`/tuning-catalog/${endpoints[k]}?include_archived=true`)),api('/file-services')]);
+   const next:any={};keys.forEach((k,i)=>next[k]=values[i]);setRows(next);setServices(values[keys.length]);
+  }catch(e){error(e);}
+ };
+ useResourceEffect(()=>{load();},[user.id]);
+ const selectedVariants=editing?.group==='compatibility_rules'&&editing.row.variant_id?rows.variants.filter(v=>v.id===editing.row.variant_id):[];
+ const getLabel=(g:Group,row:any)=>{
+  if(g==='makes')return row.name;
+  if(g==='models')return `${rows.makes.find(x=>x.id===row.make_id)?.name||'Unknown make'} ${row.name}`;
+  if(g==='variants')return `${rows.models.find(x=>x.id===row.model_id)?.name||'Unknown model'} · ${row.generation?row.generation+' · ':''}${row.name}${row.engine_code?' · '+row.engine_code:''}`;
+  if(g==='control_units')return `${row.unit_type?.toUpperCase()} · ${row.manufacturer} ${row.model||''}`.trim();
+  return `${services.find(s=>s.id===row.service_id)?.name?.en||'Service'} · ${rows.variants.find(v=>v.id===row.variant_id)?.name||'Vehicle'}${row.control_unit_id?' · control unit specific':''}`;
+ };
+ const toForm=(g:Group,row:any)=>{
+  const value={...blank(g),...row};
+  for(const key of ['aliases','hardware_ids','software_ids','calibration_ids','read_methods','write_methods'])if(Array.isArray(value[key]))value[key]=value[key].join(', ');
+  return value;
+ };
+ const serialize=(g:Group,source:any)=>{
+  const value=Object.fromEntries(payloadFields[g].filter(key=>source[key]!==undefined).map(key=>[key,source[key]]));
+  for(const key of ['aliases','hardware_ids','software_ids','calibration_ids','read_methods','write_methods'])if(key in value)value[key]=String(value[key]||'').split(',').map((x:string)=>x.trim()).filter(Boolean);
+  for(const key of ['model_year_start','model_year_end','production_year_start','production_year_end','displacement_cc','cylinders','power_kw','confidence'])if(key in value)value[key]=value[key]===''||value[key]===null?null:Number(value[key]);
+  if(g==='compatibility_rules'&&!value.control_unit_id)value.control_unit_id=null;
+  return value;
+ };
+ const fields:Record<Group,{key:string;label:string;type?:string;options?:{value:string;label:string}[]}[]>={
+  makes:[{key:'name',label:'Make name'},{key:'slug',label:'Slug'},{key:'aliases',label:'Aliases (comma separated)'},{key:'vehicle_types',label:'Vehicle types',type:'multi-select',options:['car','van','truck','bus','motorcycle','agricultural','marine','other'].map(x=>({value:x,label:x}))},{key:'status',label:'Record status',type:'select',options:['active','inactive','archived'].map(x=>({value:x,label:x}))}],
+  models:[{key:'make_id',label:'Make',type:'select',options:rows.makes.filter(x=>x.status!=='archived').map(x=>({value:x.id,label:x.name}))},{key:'name',label:'Model name'},{key:'slug',label:'Slug'},{key:'aliases',label:'Aliases (comma separated)'},{key:'status',label:'Record status',type:'select',options:['active','inactive','archived'].map(x=>({value:x,label:x}))}],
+  variants:[{key:'model_id',label:'Model',type:'select',options:rows.models.filter(x=>x.status!=='archived').map(x=>({value:x.id,label:`${rows.makes.find(m=>m.id===x.make_id)?.name||''} ${x.name}`}))},{key:'generation',label:'Generation'},{key:'name',label:'Variant / engine description'},{key:'model_year_start',label:'Model year from',type:'number'},{key:'model_year_end',label:'Model year to',type:'number'},{key:'production_year_start',label:'Production year from',type:'number'},{key:'production_year_end',label:'Production year to',type:'number'},{key:'market',label:'Market'},{key:'body_style',label:'Body style'},{key:'drivetrain',label:'Drivetrain'},{key:'fuel_type',label:'Fuel type'},{key:'displacement_cc',label:'Displacement (cc)',type:'number'},{key:'engine_code',label:'Engine code'},{key:'cylinders',label:'Cylinders',type:'number'},{key:'power_kw',label:'Power (kW)',type:'number'},{key:'transmission',label:'Transmission'},{key:'status',label:'Record status',type:'select',options:['active','inactive','archived'].map(x=>({value:x,label:x}))}],
+  control_units:[{key:'variant_id',label:'Vehicle variant',type:'select',options:rows.variants.filter(x=>x.status!=='archived').map(x=>({value:x.id,label:getLabel('variants',x)}))},{key:'unit_type',label:'Unit type',type:'select',options:['ecu','tcu'].map(x=>({value:x,label:x.toUpperCase()}))},{key:'manufacturer',label:'Manufacturer'},{key:'model',label:'Unit model'},{key:'hardware_ids',label:'Hardware IDs (comma separated)'},{key:'software_ids',label:'Software IDs (comma separated)'},{key:'calibration_ids',label:'Calibration IDs (comma separated)'},{key:'read_methods',label:'Read methods (comma separated)'},{key:'write_methods',label:'Write methods (comma separated)'},{key:'verification_state',label:'Verification',type:'select',options:['needs_review','confirmed','unsupported'].map(x=>({value:x,label:x.replaceAll('_',' ')}))},{key:'source_reference',label:'Evidence source reference'},{key:'verified_on',label:'Verified on',type:'date'},{key:'status',label:'Record status',type:'select',options:['active','inactive','archived'].map(x=>({value:x,label:x}))}],
+  compatibility_rules:[{key:'service_id',label:'File service',type:'select',options:services.filter(x=>x.status!=='archived').map(x=>({value:x.id,label:x.name?.en||x.id}))},{key:'variant_id',label:'Vehicle variant',type:'select',options:rows.variants.filter(x=>x.status!=='archived').map(x=>({value:x.id,label:getLabel('variants',x)}))},{key:'control_unit_id',label:'Control unit (optional)',type:'select',options:selectedVariants.flatMap(v=>rows.control_units.filter(u=>u.variant_id===v.id&&u.status!=='archived').map(u=>({value:u.id,label:`${v.name} · ${u.unit_type.toUpperCase()} ${u.manufacturer} ${u.model}`})))},{key:'state',label:'Compatibility state',type:'select',options:['needs_review','confirmed','unsupported','restricted'].map(x=>({value:x,label:x.replaceAll('_',' ')}))},{key:'confidence',label:'Confidence (0–100)',type:'number'},{key:'source_reference',label:'Evidence source reference'},{key:'verified_on',label:'Verified on',type:'date'},{key:'internal_notes',label:'Internal review notes',type:'textarea'}]
+ };
+ const openNew=()=>setEditing({group:section,row:blank(section)});
+ const openEdit=(row:any)=>setEditing({group:section,row:toForm(section,row)});
+ const save=async(e:React.FormEvent)=>{
+  if(!editing)return;
+  e.preventDefault();setBusy(true);
+  try{
+   const row=serialize(editing.group,editing.row),path=`/tuning-catalog/${endpoints[editing.group]}${editing.row.id?`/${editing.row.id}`:''}`;
+   await api(path,editing.row.id?'PUT':'POST',row);toast.success(editing.row.id?'Changes saved':'Created successfully');setEditing(null);await load();
+  }catch(e){error(e);}finally{setBusy(false);}
+ };
+ const itemState=(g:Group,row:any)=>g==='compatibility_rules'?row.state:g==='control_units'?row.verification_state:row.status;
+ return <section className="tuning-catalog" data-testid="tuning-vehicle-database">
+  <div className="tuning-catalog-intro"><div><span className="eyebrow">FILE SERVICES · PHASE 1</span><h2>Vehicle database</h2><p>Build exact vehicle and control-unit records, then review compatibility against a file service.</p></div><div className="tuning-catalog-count"><strong>{rows.variants.length}</strong><span>vehicle variants</span></div></div>
+  <Notice>Starter make names are catalogue selectors only. Fitment remains unconfirmed until exact evidence and lawful-catalogue approval are recorded. Prices are not quoted from this catalogue.</Notice>
+  <Tabs items={(Object.keys(endpoints) as Group[]).map(id=>({id,label:groupLabels[id]}))} value={section} onChange={id=>setSection(id as Group)}/>
+  <div className="tuning-catalog-toolbar"><div><strong>{rows[section].length}</strong><span>{groupLabels[section].toLowerCase()}</span></div>{canManage&&<Button data-testid="tuning-catalog-create" onClick={openNew}>＋ Add {groupLabels[section].replace(/s$/,'')}</Button>}</div>
+  {rows[section].length?<div className="tuning-record-list">{rows[section].map(row=><article key={row.id} data-testid={`tuning-record-${row.id}`}><div className="tuning-record-main"><strong>{getLabel(section,row)}</strong><small>{section==='makes'?row.slug:section==='models'?row.slug:section==='variants'?`${row.model_year_start||'Year unknown'}–${row.model_year_end||'current'} · ${row.fuel_type||'fuel not recorded'}`:section==='control_units'?(row.hardware_ids||[]).join(' · ')||'No hardware ID recorded':row.verified_on?`Verified ${row.verified_on}`:'No verified fitment evidence'}</small></div><Badge value={itemState(section,row)||'needs_review'}/>{canManage&&<Button variant="secondary small" data-testid={`tuning-record-edit-${row.id}`} onClick={()=>openEdit(row)}>Edit</Button>}</article>)}</div>:<Empty title={`No ${groupLabels[section].toLowerCase()} yet`} detail={canManage?'Add a record to build the verified vehicle catalogue.':'Catalogue records will appear here once configured.'} action={canManage&&<Button onClick={openNew}>＋ Add first record</Button>}/>}
+  {editing&&<Modal open onClose={()=>setEditing(null)} title={`${editing.row.id?'Edit':'Add'} ${groupLabels[editing.group].replace(/s$/,'').toLowerCase()}`} description="Changes are versioned and recorded in the catalogue audit history."><form onSubmit={save}><div className="tuning-catalog-form">{fields[editing.group].map(field=><Field key={field.key} label={field.label}>
+   {field.type==='select'?<select required={field.key!=='control_unit_id'} value={editing.row[field.key]??''} onChange={e=>setEditing({...editing,row:{...editing.row,[field.key]:e.target.value,...(field.key==='variant_id'?{control_unit_id:''}:{})}})}><option value="">{field.key==='control_unit_id'?'Any / not specified':'— Select —'}</option>{field.options?.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select>:field.type==='multi-select'?<select multiple required value={editing.row[field.key]||[]} onChange={e=>setEditing({...editing,row:{...editing.row,[field.key]:Array.from(e.target.selectedOptions).map(o=>o.value)}})}>{field.options?.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select>:field.type==='textarea'?<textarea value={editing.row[field.key]||''} onChange={e=>setEditing({...editing,row:{...editing.row,[field.key]:e.target.value}})}/>:<input type={field.type||'text'} required={['name','slug','manufacturer'].includes(field.key)} value={editing.row[field.key]??''} onChange={e=>setEditing({...editing,row:{...editing.row,[field.key]:e.target.value}})}/>}
+  </Field>)}</div><FormActions busy={busy} onClose={()=>setEditing(null)}/></form></Modal>}
+ </section>;
+}
