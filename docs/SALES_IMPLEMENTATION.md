@@ -15,6 +15,7 @@ This document tracks the Sales increment against the user-provided Sales & Comme
 ## Implemented in this increment
 
 - The dedicated Shop catalog management workspace supports filtering the shared product catalog by status/type, brand, category and sales channel. Pricing-authorized users can filter currency and price range; inventory-authorized users can filter by current tracked-stock status. Price and inventory filters are separately permission-checked on the API.
+- Product bundles reuse the catalog and can contain published non-bundle products or selected active variants with quantities. The product page displays the saved component snapshot and links to each included item; dynamic collections and CSV import/export recognize the bundle type. Publishing is rejected when components are missing or invalid. Bundles stay enquiry-only pending grouped pricing, stock reservation and fulfilment.
 - Dedicated Sales workspace and navigation entry for direct-sales opportunities.
 - Sales Managers can review public website contact enquiries in the Sales workspace and convert an enquiry into one website-sourced opportunity with the original message in its activity history. The manager assigns its owner and can edit the lead title, organization, priority and next step; conversion keeps the contact details, begins with a zero estimate, marks the enquiry read and is idempotent. It does not create a customer, quote, order or payment.
 - Opportunity create, edit, search, stage filtering, owner assignment, pipeline totals, and notes.

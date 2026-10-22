@@ -79,7 +79,7 @@ async def save(kind,body,user,id=None):
         for key,value in data['rules'].items():
             if key=='featured' and not isinstance(value,bool):fail(422,'INVALID_RULE','Featured must be a boolean.')
             if key!='featured' and not isinstance(value,str):fail(422,'INVALID_RULE','Collection references must be strings.')
-        if data['rules'].get('product_type') and data['rules']['product_type'] not in ('physical','software','digital','update_license','support_license','subscription','accessory','service'):fail(422,'INVALID_RULE','Select a supported product type.')
+        if data['rules'].get('product_type') and data['rules']['product_type'] not in ('physical','software','digital','update_license','support_license','subscription','accessory','bundle','service'):fail(422,'INVALID_RULE','Select a supported product type.')
         for key,col in [('brand_id','brands'),('category_id','product_categories')]:
             if data['rules'].get(key) and not await db[col].find_one({'id':data['rules'][key]},{'_id':0,'id':1}):fail(422,'INVALID_RULE','Collection rule references an unknown directory.')
     if kind=='dealer-tiers':

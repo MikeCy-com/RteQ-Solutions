@@ -11,7 +11,12 @@ from editorial import safe_url
 from shop_policy import action,product_projection
 
 router=APIRouter(prefix='/shop')
-TYPES=['physical','software','digital','update_license','support_license','subscription','accessory','service','unclassified']
+TYPES=['physical','software','digital','update_license','support_license','subscription','accessory','bundle','service','unclassified']
+
+class BundleComponent(Input):
+    product_id:str=Field(min_length=1,max_length=100)
+    variant_id:str|None=None
+    quantity:int=Field(default=1,ge=1,le=99)
 
 class Variant(Input):
     id:str|None=None
@@ -34,7 +39,7 @@ class Product(Input):
     barcode:str=Field(default='',max_length=100)
     barcodes:list[str]=Field(default_factory=list,max_length=20)
     manufacturer_part_number:str=Field(default='',max_length=100)
-    product_type:Literal['physical','software','digital','update_license','support_license','subscription','accessory','service','unclassified']='physical'
+    product_type:Literal['physical','software','digital','update_license','support_license','subscription','accessory','bundle','service','unclassified']='physical'
     brand_id:str|None=None
     category_ids:list[str]=Field(default_factory=list,max_length=20)
     description:dict=Field(default_factory=dict)
@@ -60,6 +65,7 @@ class Product(Input):
     related_ids:list[str]=Field(default_factory=list,max_length=30)
     cross_sell_ids:list[str]=Field(default_factory=list,max_length=30)
     upsell_ids:list[str]=Field(default_factory=list,max_length=30)
+    bundle_components:list[BundleComponent]=Field(default_factory=list,max_length=30)
     variants:list[Variant]=Field(default_factory=list,max_length=50)
     license_definition_ids:list[str]=Field(default_factory=list,max_length=10)
     fulfilment_mode:Literal['shipping','manual','digital','license']='manual'
@@ -72,7 +78,30 @@ class Product(Input):
     def product_types(self):
         if self.product_type not in ('physical','accessory') and (self.stock_tracking or self.weight_g or any(v.stock_tracking for v in self.variants)):
             raise ValueError('Physical stock and shipping fields are not valid for this product type.')
+        if self.product_type!='bundle' and self.bundle_components:
+            raise ValueError('Bundle components are only valid for bundle products.')
+        component_ids=[component.product_id for component in self.bundle_components]
+        if len(component_ids)!=len(set(component_ids)):
+            raise ValueError('A product may appear only once in a bundle.')
         return self
+
+def _public_bundle_component(component,product_snapshot):
+    """Build a deliberately small public snapshot for one published bundle item."""
+    result={
+        'product_id':product_snapshot.get('id'),
+        'title':product_snapshot.get('title',{}),
+        'slug':product_snapshot.get('slug',''),
+        'path':'/products/'+product_snapshot.get('slug',''),
+        'image':product_snapshot.get('image',''),
+        'sku':product_snapshot.get('sku',''),
+        'quantity':component.get('quantity',1),
+    }
+    variant_id=component.get('variant_id')
+    if variant_id:
+        variant=next((item for item in product_snapshot.get('variants',[]) if item.get('id')==variant_id and item.get('status','active')=='active'),None)
+        if not variant:fail(422,'BUNDLE_VARIANT_REQUIRED','Choose an active variant for every bundle component.')
+        result.update(variant_id=variant['id'],variant_name=variant.get('name',{}),variant_sku=variant.get('sku',''),variant_attributes=variant.get('attributes',{}))
+    return result
 
 def normalize_barcode(value):
     return str(value or '').strip().casefold()
@@ -161,6 +190,17 @@ async def prepare(data,user,old=None):
     for id in set(data['related_ids']+data['cross_sell_ids']+data['upsell_ids']):
         if old and id==old['id']:fail(422,'SELF_REFERENCE','A product cannot reference itself as a related product.')
         if not await db.products.find_one({'id':id},{'_id':0,'id':1}):fail(422,'PRODUCT_NOT_FOUND','A related product was not found.')
+    if data['product_type']=='bundle':
+        if data.get('purchase_mode')!='enquiry':fail(422,'BUNDLE_CHECKOUT_GATED','Bundles remain enquiry-only until component pricing, stock reservation and fulfilment are implemented.')
+        for component in data.get('bundle_components',[]):
+            if old and component['product_id']==old['id']:fail(422,'SELF_REFERENCE','A bundle cannot contain itself.')
+            source=await db.products.find_one({'id':component['product_id']},{'_id':0,'id':1,'product_type':1,'variants':1})
+            if not source:fail(422,'BUNDLE_COMPONENT_NOT_FOUND','A bundle component was not found.')
+            if source.get('product_type')=='bundle':fail(422,'NESTED_BUNDLE','Nested bundles are not supported.')
+            if component.get('variant_id') and not any(v.get('id')==component['variant_id'] and v.get('status','active')=='active' for v in source.get('variants',[])):
+                fail(422,'BUNDLE_VARIANT_REQUIRED','Choose an active variant for every bundle component.')
+    elif data.get('bundle_components'):
+        fail(422,'BUNDLE_TYPE_REQUIRED','Bundle components can only be added to a bundle product.')
     for id in data['license_definition_ids']:
         if not await db.license_definitions.find_one({'id':id},{'_id':0,'id':1}):fail(422,'LICENSE_DEFINITION_REQUIRED','Select an existing license definition.')
     sensitive_price=['price_minor','currency','price_includes_tax','tax_category_id','purchase_mode']
@@ -317,8 +357,19 @@ async def product_action(id:str,body:ProductAction,user=Depends(current_user)):
         if not old.get('brand_id') or not old.get('category_ids'):fail(422,'TAXONOMY_REQUIRED','Select a brand and product category before publication.')
         if old.get('product_type')=='unclassified':fail(422,'PRODUCT_TYPE_REQUIRED','Classify this legacy product before publication.')
         if old.get('purchase_mode')=='purchase' and old.get('price_minor',0)<=0 and not old.get('variants'):fail(422,'PRICE_REQUIRED','Set an approved sale price or use enquiry-only availability.')
+        if old.get('product_type')=='bundle':
+            components=old.get('bundle_components',[])
+            if not components:fail(422,'BUNDLE_COMPONENTS_REQUIRED','Add at least one product to the bundle before publication.')
+            if old.get('purchase_mode')!='enquiry':fail(422,'BUNDLE_CHECKOUT_GATED','Bundles remain enquiry-only until component pricing, stock reservation and fulfilment are implemented.')
+            public_components=[]
+            for component in components:
+                source=await db.products.find_one({'id':component['product_id'],'status':'published','product_type':{'$ne':'bundle'}},{'_id':0,'id':1,'publication':1})
+                if not source or not source.get('publication'):fail(422,'BUNDLE_COMPONENT_UNPUBLISHED','Publish each bundle component before publishing the bundle.')
+                public_components.append(_public_bundle_component(component,source['publication']))
+        else:public_components=None
         if old.get('product_type') in ('update_license','support_license','subscription') and not old.get('license_definition_ids'):fail(422,'LICENSE_DEFINITION_REQUIRED','Select what this license/subscription product grants before publication.')
         published={k:v for k,v in old.items() if k not in ('_id','publication','sku_keys','barcode_keys','cost_price_minor','internal_supplier_notes','created_by','updated_by','inventory_revision')}
+        if public_components is not None:published['bundle_components']=public_components
         published['variants']=[{k:v for k,v in item.items() if k!='cost_price_minor'} for item in old.get('variants',[])]
         published.update(kind='products',published_at=now())
         values.update(status='published',workflow='published',publication=published,reviewed_by=user['id'],published_at=now())
@@ -351,9 +402,9 @@ async def history(id:str,user=Depends(current_user)):
 @router.get('/export/products.csv')
 async def export_products(user=Depends(current_user)):
     await action(user,'shop.products.view');rows=await db.products.find({},{'_id':0}).limit(10000).to_list(10000)
-    out=io.StringIO();w=csv.writer(out);w.writerow(['id','sku','name_en','name_el','product_type','brand_id','price_minor','currency','status'])
+    out=io.StringIO();w=csv.writer(out);w.writerow(['id','sku','name_en','name_el','slug','product_type','brand_id','category_ids','price_minor','currency','status','bundle_components'])
     for p in rows:
-        vals=[p['id'],p['sku'],p.get('title',{}).get('en',''),p.get('title',{}).get('el',''),p.get('product_type'),p.get('brand_id'),p.get('price_minor',0),p.get('currency','EUR'),p.get('status')]
+        vals=[p['id'],p['sku'],p.get('title',{}).get('en',''),p.get('title',{}).get('el',''),p.get('slug',''),p.get('product_type'),p.get('brand_id'),'|'.join(p.get('category_ids',[])),p.get('price_minor',0),p.get('currency','EUR'),p.get('status'),json.dumps(p.get('bundle_components',[]),ensure_ascii=False,separators=(',',':'))]
         w.writerow(["'"+str(v) if str(v).startswith(('=','+','-','@')) else v for v in vals])
     await audit(user,'shop.products_exported','products',after={'count':len(rows)})
     return Response('\ufeff'+out.getvalue(),media_type='text/csv',headers={'Content-Disposition':'attachment; filename=rteq-products.csv'})
@@ -387,7 +438,9 @@ async def import_preview(file:UploadFile=File(...),user=Depends(current_user)):
     for index,r in enumerate(records,2):
         try:
             if r.get('id'):raise ValueError('Imports create new drafts only; remove existing IDs and use new SKUs/slugs.')
-            p=Product(title={'en':r.get('name_en',''),'el':r.get('name_el','')},slug=r.get('slug',''),sku=r.get('sku',''),product_type=r.get('product_type') or 'physical',brand_id=r.get('brand_id') or None,category_ids=[v.strip() for v in (r.get('category_ids') or '').split('|') if v.strip()],price_minor=int(r.get('price_minor') or 0))
+            components=json.loads(r.get('bundle_components') or '[]')
+            if not isinstance(components,list):raise ValueError('Bundle components must be a JSON array.')
+            p=Product(title={'en':r.get('name_en',''),'el':r.get('name_el','')},slug=r.get('slug',''),sku=r.get('sku',''),product_type=r.get('product_type') or 'physical',brand_id=r.get('brand_id') or None,category_ids=[v.strip() for v in (r.get('category_ids') or '').split('|') if v.strip()],price_minor=int(r.get('price_minor') or 0),bundle_components=components)
             data=await prepare(p.model_dump(exclude={'revision'}),user)
             if data['sku'] in seen:raise ValueError('Duplicate SKU within the import.')
             if await db.products.find_one({'$or':[{'sku':data['sku']},{'slug':data['slug']}]},{'_id':0,'id':1}):raise ValueError('SKU or slug already exists.')
