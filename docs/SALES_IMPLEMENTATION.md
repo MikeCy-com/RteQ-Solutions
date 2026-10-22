@@ -25,12 +25,14 @@ This document tracks the Sales increment against the user-provided Sales & Comme
 - Quote access follows the opportunity/customer relationship and Sales representative ownership. Quote changes use revision checks and produce audit events.
 - Sales quotes are surfaced in the workspace with draft, approval, rejection and version history actions.
 - Sales follow-up tasks support manager assignment and representative ownership, optional opportunity links, due dates, priorities, overdue filtering, completion/reopening, revision checks and audit events. Task visibility is scoped to the representative and currently assigned opportunities.
+- Sales Managers, administrators and users granted Sales report access can review an aggregated follow-up report by salesperson. It separates current open/overdue/next-seven-day workload from tasks created and currently completed in the selected UTC month; reopened tasks are not reported as completed. The API returns aggregate counts and owner labels, not task descriptions or customer details.
 - Sales managers can configure the ordered pipeline, maintain English/Greek stage labels and add open stages. Won and Lost remain reserved outcomes; a stage with active opportunities cannot be removed. Changes use optimistic revisions and audit history.
 - Pipeline dashboard reports each stage's estimated values separately by currency and keeps an explicit weighted open-opportunity estimate, calculated by probability. Won and lost outcomes remain reported by currency but are excluded from the open forecast; these estimates are not actual revenue.
 - Dashboard win rate is the count of currently won opportunities divided by currently won plus lost opportunities. It is an all-time status ratio, not revenue, a payment metric or a date-filtered result.
 - Sales Managers and administrators see all-time verified online-shop order collections by currency, with verified order count, gross merchandise, provider-confirmed refunds and net collected. Net collected includes tax and shipping; POS and salesperson attribution are explicitly excluded until those source links exist.
 - Sales Managers can explicitly attribute a provider-verified paid Shop order to a Won opportunity for the same customer. The opportunity owner is snapshotted as the credited salesperson; one order has at most one active attribution. Managers can reassign or remove attribution with optimistic revision checks and audit history.
 - Sales Managers can set revised monthly team or individual salesperson targets per currency. Team attainment uses all provider-verified online-Shop orders. Individual attainment uses only orders explicitly attributed to a Won opportunity owned by that salesperson. Both use payment verification month, include tax and shipping, and subtract current provider-confirmed refunds from the original payment month. Sales representatives can view only their own individual progress; POS sales are not connected.
+- The target uniqueness index is migrated from month/currency to month/owner/currency so team and per-salesperson targets can coexist without duplicating a target for the same owner and period.
 - Public product cards and detail pages now provide copy-link, email, WhatsApp, Facebook, LinkedIn and native Web Share actions. Generated links carry channel-specific UTM campaign tags. These tags support compatible analytics, but this change does not add internal click/session/order attribution or direct social publishing APIs.
 
 ## Provider validation
@@ -44,7 +46,7 @@ This document tracks the Sales increment against the user-provided Sales & Comme
 ## Remaining Sales work
 
 - Quote sending, customer acceptance, e-signature, and idempotent quote-to-order conversion.
-- Broader follow-up reporting and POS-to-Sales order attribution.
+- POS-to-Sales order attribution (POS sale finalization is not implemented yet).
 - Payment request/link records attached to quotes, orders, invoices, renewals, and deposits; provider integration and event/reconciliation workflows.
 - Partner, reseller, affiliate and commission workflows; internal click/session/order attribution and direct social publishing; inventory/warehouse, fulfilment, return, and expanded sales reports.
 - Provider sandbox verification, full role-scope tests, and end-to-end acceptance tests before declaring the module complete.

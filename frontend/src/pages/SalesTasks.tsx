@@ -8,7 +8,7 @@ import {Button,DateText,Empty,Field,Modal} from '../components/Elements';
 
 const blank=(owner:string)=>({title:'',description:'',due_at:'',priority:'normal',opportunity_id:'',owner_user_id:owner});
 
-export default function SalesTasks(){
+export default function SalesTasks({onChanged=()=>{}}:{onChanged?:()=>void}){
  const{user,language,error}=useApp();
  const t=(en:string,el:string)=>language==='el'?el:en;
  const[filter,setFilter]=useState('open'),[query,setQuery]=useState(''),[refresh,setRefresh]=useState(0);
@@ -35,13 +35,13 @@ export default function SalesTasks(){
   if(canAssign)payload.owner_user_id=editor.owner_user_id||user.id;
   try{
    await api(editor.id?`/sales/tasks/${editor.id}`:'/sales/tasks',editor.id?'PUT':'POST',payload);
-   toast.success(t('Task saved.','Η εργασία αποθηκεύτηκε.'));setEditor(null);reload();
+   toast.success(t('Task saved.','Η εργασία αποθηκεύτηκε.'));setEditor(null);reload();onChanged();
   }catch(e){error(e);}finally{setBusy(false);}
  };
 
  const complete=async(task:any)=>{
   setBusy(true);
-  try{await api(`/sales/tasks/${task.id}`,'PUT',{revision:task.revision,status:task.status==='completed'?'open':'completed'});reload();}
+  try{await api(`/sales/tasks/${task.id}`,'PUT',{revision:task.revision,status:task.status==='completed'?'open':'completed'});reload();onChanged();}
   catch(e){error(e);}finally{setBusy(false);}
  };
 

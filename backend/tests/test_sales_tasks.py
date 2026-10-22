@@ -10,7 +10,7 @@ os.environ.setdefault('ENCRYPTION_KEY', 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 import pytest
 from pydantic import ValidationError
 
-from sales import SalesTaskCreate, SalesTaskUpdate, sales_task_query
+from sales import SalesTaskCreate, SalesTaskUpdate, sales_task_query, sales_task_report_match, sales_task_report_pipeline
 
 
 def test_task_creation_defaults_to_openable_task_with_normal_priority():
@@ -58,3 +58,31 @@ def test_task_query_date_window_is_inclusive_and_completed_filter_is_explicit():
 def test_overdue_filter_excludes_completed_tasks_even_when_all_statuses_requested():
     query = sales_task_query({}, status='all', overdue_only=True, today=date(2026, 1, 5))
     assert {'status': 'open'} in query['$and']
+
+
+def test_follow_up_report_groups_by_owner_and_uses_explicit_date_windows():
+    pipeline = sales_task_report_pipeline(
+        '2026-01-01T00:00:00+00:00', '2026-02-01T00:00:00+00:00', '2026-01-15', '2026-01-22',
+    )
+    assert pipeline[0]['$match'] == sales_task_report_match(
+        '2026-01-01T00:00:00+00:00', '2026-02-01T00:00:00+00:00',
+    )
+    group = pipeline[1]['$group']
+    assert group['_id'] == {'$ifNull': ['$owner_user_id', '']}
+    assert group['open_tasks']['$sum']['$cond'][0] == {'$eq': ['$status', 'open']}
+    assert {'$lt': ['$due_at', '2026-01-15']} in group['overdue_open_tasks']['$sum']['$cond'][0]['$and']
+    assert {'$gte': ['$due_at', '2026-01-15']} in group['due_in_next_7_days']['$sum']['$cond'][0]['$and']
+    assert {'$lte': ['$due_at', '2026-01-22']} in group['due_in_next_7_days']['$sum']['$cond'][0]['$and']
+    assert {'$lt': ['$created_at', '2026-02-01T00:00:00+00:00']} in group['created_in_month']['$sum']['$cond'][0]['$and']
+    completion_filter = group['completed_in_month']['$sum']['$cond'][0]['$and']
+    assert {'$eq': ['$status', 'completed']} in completion_filter
+    assert {'$gte': ['$completed_at', '2026-01-01T00:00:00+00:00']} in completion_filter
+
+
+def test_follow_up_report_match_scopes_owner_and_keeps_open_workload():
+    query = sales_task_report_match(
+        '2026-01-01T00:00:00+00:00', '2026-02-01T00:00:00+00:00', 'rep-1',
+    )
+    assert {'owner_user_id': 'rep-1'} in query['$and']
+    assert {'status': 'open'} in query['$and'][0]['$or']
+    assert {'created_at': {'$gte': '2026-01-01T00:00:00+00:00', '$lt': '2026-02-01T00:00:00+00:00'}} in query['$and'][0]['$or']

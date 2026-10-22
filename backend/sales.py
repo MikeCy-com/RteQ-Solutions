@@ -1,6 +1,6 @@
 """Direct-sales pipeline on top of the shared customer and product records."""
 import re
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query
@@ -822,6 +822,39 @@ def sales_task_query(scope, status='open', owner_user_id='', opportunity_id='', 
     return {'$and': clauses}
 
 
+def sales_task_report_pipeline(start, end, today, due_through):
+    """Aggregate workload and activity without returning task descriptions or customer details."""
+    return [{'$match': sales_task_report_match(start, end)}, {'$group': {
+        '_id': {'$ifNull': ['$owner_user_id', '']},
+        'owner_name': {'$first': {'$ifNull': ['$owner_name', '']}},
+        'open_tasks': {'$sum': {'$cond': [{'$eq': ['$status', 'open']}, 1, 0]}},
+        'overdue_open_tasks': {'$sum': {'$cond': [{'$and': [
+            {'$eq': ['$status', 'open']}, {'$ne': ['$due_at', None]}, {'$lt': ['$due_at', today]},
+        ]}, 1, 0]}},
+        'due_in_next_7_days': {'$sum': {'$cond': [{'$and': [
+            {'$eq': ['$status', 'open']}, {'$gte': ['$due_at', today]}, {'$lte': ['$due_at', due_through]},
+        ]}, 1, 0]}},
+        'created_in_month': {'$sum': {'$cond': [{'$and': [
+            {'$gte': ['$created_at', start]}, {'$lt': ['$created_at', end]},
+        ]}, 1, 0]}},
+        'completed_in_month': {'$sum': {'$cond': [{'$and': [
+            {'$eq': ['$status', 'completed']}, {'$gte': ['$completed_at', start]}, {'$lt': ['$completed_at', end]},
+        ]}, 1, 0]}},
+    }}, {'$sort': {'owner_name': 1, '_id': 1}}]
+
+
+def sales_task_report_match(start, end, owner_user_id=''):
+    relevant = {'$or': [
+        {'status': 'open'},
+        {'created_at': {'$gte': start, '$lt': end}},
+        {'status': 'completed', 'completed_at': {'$gte': start, '$lt': end}},
+    ]}
+    clauses = [relevant]
+    if owner_user_id:
+        clauses.append({'owner_user_id': owner_user_id})
+    return {'$and': clauses}
+
+
 @router.get('/tasks', response_model=Result)
 async def sales_tasks(q: str = Query('', max_length=100), status: Literal['open', 'completed', 'all'] = 'open',
     owner_user_id: str = Query('', max_length=100), opportunity_id: str = Query('', max_length=100),
@@ -841,6 +874,36 @@ async def sales_tasks(q: str = Query('', max_length=100), status: Literal['open'
     total = await db.sales_tasks.count_documents(query)
     rows = await db.sales_tasks.find(query, {'_id': 0}).sort([('due_at_sort', 1), ('created_at', -1), ('id', 1)]).skip((page-1)*page_size).limit(page_size).to_list(page_size)
     return {'items': rows, 'total': total, 'page': page, 'page_size': page_size}
+
+
+@router.get('/reports/follow-up', response_model=Result)
+async def sales_follow_up_report(month: str = Query(pattern=r'^\d{4}-(0[1-9]|1[0-2])$'),
+    owner_user_id: str = Query('', max_length=100), user=Depends(current_user)):
+    await require(user, 'sales.reports.view')
+    if owner_user_id:
+        if not is_manager(user):
+            fail(403, 'SALES_SCOPE_REQUIRED', 'Only Sales Managers can filter follow-up reports by owner.')
+        await validate_owner(owner_user_id)
+    start, end = sales_month_bounds(month)
+    today = date.today()
+    due_through = (today + timedelta(days=7)).isoformat()
+    owners = await db.sales_tasks.aggregate([
+        *sales_task_report_pipeline(start, end, today.isoformat(), due_through),
+    ]).to_list(None)
+    metrics = [{
+        'owner_user_id': row['_id'], 'owner_name': row.get('owner_name', ''),
+        'open_tasks': row.get('open_tasks', 0), 'overdue_open_tasks': row.get('overdue_open_tasks', 0),
+        'due_in_next_7_days': row.get('due_in_next_7_days', 0),
+        'created_in_month': row.get('created_in_month', 0), 'completed_in_month': row.get('completed_in_month', 0),
+    } for row in owners]
+    fields = ('open_tasks', 'overdue_open_tasks', 'due_in_next_7_days', 'created_in_month', 'completed_in_month')
+    totals = {key: sum(row[key] for row in metrics) for key in fields}
+    return {'period': month, 'as_of_date': today.isoformat(), 'owners': metrics, 'totals': totals,
+        'definitions': {'open_tasks': 'Tasks currently open as of the report date.',
+            'overdue_open_tasks': 'Currently open tasks with a due date before the report date.',
+            'due_in_next_7_days': 'Currently open tasks due from the report date through seven days after it, inclusive.',
+            'created_in_month': 'Tasks created during the selected UTC month, grouped by their current owner.',
+            'completed_in_month': 'Tasks currently completed with a completion timestamp in the selected UTC month; reopened tasks are excluded.'}}
 
 
 @router.post('/tasks', response_model=Result)
