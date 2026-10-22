@@ -237,6 +237,7 @@ async def initialize():
         'labels.en.submit_for_review':'Submit for review','labels.el.submit_for_review':'Υποβολή για έλεγχο',
         'labels.en.review_expense':'Review expense','labels.el.review_expense':'Έλεγχος εξόδου',
         'labels.en.expense_approval_notice':'Approval records Finance review only. It does not verify VAT or post the expense.','labels.el.expense_approval_notice':'Η έγκριση καταγράφει μόνο τον έλεγχο του οικονομικού τμήματος. Δεν επαληθεύει ΦΠΑ ούτε καταχωρίζει το έξοδο.',
+        'labels.en.expenses_approved_unposted':'Finance-reviewed expenses (not posted)','labels.el.expenses_approved_unposted':'Έξοδα που ελέγχθηκαν από τα οικονομικά (χωρίς καταχώριση)',
         'labels.en.status.pending_approval':'Pending review','labels.el.status.pending_approval':'Σε αναμονή ελέγχου',
         'labels.en.status.approved':'Approved','labels.el.status.approved':'Εγκρίθηκε',
         'labels.en.status.rejected':'Rejected','labels.el.status.rejected':'Απορρίφθηκε',

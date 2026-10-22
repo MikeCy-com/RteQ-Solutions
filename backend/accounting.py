@@ -761,12 +761,23 @@ async def void_expense_draft(expense_id: str, body: ExpenseDraftVoid, user=Depen
     return {'id': expense_id, 'status': 'void', 'revision': body.revision + 1}
 
 
+async def _approved_expense_totals(user):
+    if not set(user.get('roles', [])) & {'super_admin', 'finance', 'finance_manager'}:
+        return []
+    return await db.expenses.aggregate([
+        {'$match': {'owner_org_id': 'rteq', 'status': 'approved'}},
+        {'$group': {'_id': {'$ifNull': ['$currency', 'EUR']}, 'approved_total_minor': {'$sum': '$amount_minor'}, 'approved_count': {'$sum': 1}}},
+        {'$project': {'_id': 0, 'currency': '$_id', 'approved_total_minor': 1, 'approved_count': 1}},
+        {'$sort': {'currency': 1}},
+    ]).to_list(100)
+
+
 @router.get('/finance/accounting/summary', response_model=Result)
 async def accounting_summary(user=Depends(current_user)):
     customer_ids = await _customer_ids(user)
     if not customer_ids:
         can_read_expenses = bool(set(user.get('roles', [])) & {'super_admin', 'finance', 'finance_manager'})
-        return {'currency_totals': [], 'exceptions': {'overdue_invoices': 0, 'failed_payments': 0, 'payments_to_verify': 0, 'credit_notes_to_review': 0, 'funding_to_review': 0, 'refunds_to_review': 0,
+        return {'currency_totals': [], 'expense_totals': await _approved_expense_totals(user), 'exceptions': {'overdue_invoices': 0, 'failed_payments': 0, 'payments_to_verify': 0, 'credit_notes_to_review': 0, 'funding_to_review': 0, 'refunds_to_review': 0,
             'expense_drafts_to_review': await db.expenses.count_documents({'owner_org_id': 'rteq', 'status': 'pending_approval'}) if can_read_expenses else 0,
             'expense_drafts': await db.expenses.count_documents({'owner_org_id': 'rteq', 'status': 'draft'}) if can_read_expenses else 0}}
     today = now()[:10]
@@ -813,7 +824,7 @@ async def accounting_summary(user=Depends(current_user)):
         'expense_drafts_to_review': await db.expenses.count_documents({'owner_org_id': 'rteq', 'status': 'pending_approval'}) if set(user.get('roles', [])) & {'super_admin', 'finance', 'finance_manager'} else 0,
         'expense_drafts': await db.expenses.count_documents({'owner_org_id': 'rteq', 'status': 'draft'}) if set(user.get('roles', [])) & {'super_admin', 'finance', 'finance_manager'} else 0,
     }
-    return {'currency_totals': totals, 'exceptions': exceptions, 'posting_enabled': False,
+    return {'currency_totals': totals, 'expense_totals': await _approved_expense_totals(user), 'exceptions': exceptions, 'posting_enabled': False,
         'gate': 'Invoice issue, tax calculation and financial posting still require approved policy and transaction-capable infrastructure.'}
 
 

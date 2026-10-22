@@ -87,6 +87,27 @@ def test_expense_revision_filter_supports_legacy_drafts_at_revision_one():
     assert _expense_revision_filter('expense-1', 3, 'rejected')['status'] == 'rejected'
 
 
+def test_expense_summary_only_aggregates_internal_approved_expenses(monkeypatch):
+    class AggregateCursor:
+        async def to_list(self, limit):
+            return [{'currency': 'EUR', 'approved_total_minor': 2500, 'approved_count': 2}]
+
+    class ExpenseCollection:
+        pipeline = None
+
+        def aggregate(self, pipeline):
+            self.pipeline = pipeline
+            return AggregateCursor()
+
+    expenses = ExpenseCollection()
+    monkeypatch.setattr(accounting, 'db', SimpleNamespace(expenses=expenses))
+    result = asyncio.run(accounting._approved_expense_totals({'roles': ['finance']}))
+    assert result == [{'currency': 'EUR', 'approved_total_minor': 2500, 'approved_count': 2}]
+    assert expenses.pipeline[0]['$match'] == {'owner_org_id': 'rteq', 'status': 'approved'}
+    assert expenses.pipeline[1]['$group']['approved_total_minor'] == {'$sum': '$amount_minor'}
+    assert asyncio.run(accounting._approved_expense_totals({'roles': ['sales_rep']})) == []
+
+
 def test_expense_payload_trims_text_and_rejects_whitespace_only_required_fields():
     row = ExpenseDraft(vendor_name=' Supplier ', category=' Parts ', description=' Sensor replacement ', amount_minor=200, expense_date='2026-10-21')
     assert _expense_payload(row)['vendor_name'] == 'Supplier'
