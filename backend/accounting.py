@@ -9,7 +9,7 @@ import hmac
 import json
 import os
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, Query, Header
 from pydantic import Field
@@ -472,6 +472,10 @@ async def accounting_summary(user=Depends(current_user)):
         expense_count = await db.expenses.count_documents({'owner_org_id': 'rteq', 'status': 'draft'}) if set(user.get('roles', [])) & {'super_admin', 'finance', 'finance_manager'} else 0
         return {'currency_totals': [], 'exceptions': {'overdue_invoices': 0, 'payments_to_verify': 0, 'credit_notes_to_review': 0, 'funding_to_review': 0, 'refunds_to_review': 0, 'expense_drafts_to_review': expense_count}}
     today = now()[:10]
+    today_date = datetime.strptime(today, '%Y-%m-%d').date()
+    cutoff_30 = (today_date - timedelta(days=30)).isoformat()
+    cutoff_60 = (today_date - timedelta(days=60)).isoformat()
+    cutoff_90 = (today_date - timedelta(days=90)).isoformat()
     pipeline = [
         {'$match': {'customer_id': {'$in': customer_ids}, 'status': {'$in': ['issued', 'paid', 'partially_paid', 'overdue']}}},
         {'$lookup': {'from': 'payment_allocations', 'let': {'invoice': '$id', 'customer': '$customer_id'}, 'pipeline': [
@@ -490,8 +494,14 @@ async def accounting_summary(user=Depends(current_user)):
             'outstanding': {'$max': [0, {'$subtract': ['$amount', {'$add': ['$paid', '$credit']}]}]}, 'due_date': 1}},
         {'$group': {'_id': '$currency', 'invoiced_minor': {'$sum': '$amount'}, 'paid_minor': {'$sum': '$paid'},
             'credit_notes_minor': {'$sum': '$credit'}, 'outstanding_minor': {'$sum': '$outstanding'},
-            'overdue_minor': {'$sum': {'$cond': [{'$and': [{'$lt': ['$due_date', today]}, {'$gt': ['$outstanding', 0]}]}, '$outstanding', 0]}}}},
-        {'$project': {'_id': 0, 'currency': '$_id', 'invoiced_minor': 1, 'paid_minor': 1, 'credit_notes_minor': 1, 'outstanding_minor': 1, 'overdue_minor': 1}},
+            'overdue_minor': {'$sum': {'$cond': [{'$and': [{'$lt': ['$due_date', today]}, {'$gt': ['$outstanding', 0]}]}, '$outstanding', 0]}},
+            'aging_current_minor': {'$sum': {'$cond': [{'$or': [{'$gte': ['$due_date', today]}, {'$eq': [{'$ifNull': ['$due_date', '']}, '']}]}, '$outstanding', 0]}},
+            'aging_1_30_minor': {'$sum': {'$cond': [{'$and': [{'$lt': ['$due_date', today]}, {'$gte': ['$due_date', cutoff_30]}]}, '$outstanding', 0]}},
+            'aging_31_60_minor': {'$sum': {'$cond': [{'$and': [{'$lt': ['$due_date', cutoff_30]}, {'$gte': ['$due_date', cutoff_60]}]}, '$outstanding', 0]}},
+            'aging_61_90_minor': {'$sum': {'$cond': [{'$and': [{'$lt': ['$due_date', cutoff_60]}, {'$gte': ['$due_date', cutoff_90]}]}, '$outstanding', 0]}},
+            'aging_90_plus_minor': {'$sum': {'$cond': [{'$lt': ['$due_date', cutoff_90]}, '$outstanding', 0]}}}},
+        {'$project': {'_id': 0, 'currency': '$_id', 'invoiced_minor': 1, 'paid_minor': 1, 'credit_notes_minor': 1, 'outstanding_minor': 1,
+            'overdue_minor': 1, 'aging_current_minor': 1, 'aging_1_30_minor': 1, 'aging_31_60_minor': 1, 'aging_61_90_minor': 1, 'aging_90_plus_minor': 1}},
         {'$sort': {'currency': 1}},
     ]
     totals = await db.invoices.aggregate(pipeline).to_list(100)
