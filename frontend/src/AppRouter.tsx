@@ -16,6 +16,7 @@ import CustomerDetail from './pages/Customer360';
 import ShopWorkspace from './pages/ShopWorkspace';
 import SalesWorkspace from './pages/SalesWorkspace';
 import SalesQuotes from './pages/SalesQuotes';
+import SocialCommerce from './pages/SocialCommerce';
 import PosWorkspace from './pages/PosWorkspace';
 import Support,{TicketDetail} from './pages/Support';
 import CmsV2 from './pages/CmsV2';
@@ -48,7 +49,7 @@ export default function AppRouter(){return <BrowserRouter><AppProvider><CartProv
  <Route path="/login" element={<AuthPage key="login"/>}/><Route path="/register" element={<AuthPage mode="register" key="register"/>}/><Route path="/setup" element={<AuthPage mode="setup" key="setup"/>}/><Route path="/payment/success" element={<PaymentResult/>}/>
  <Route path="/workspace/ai/*" element={<AiLegacyRedirect/>}/>
  <Route path="/workspace/shop/:section?" element={<WorkspaceLayout/>}><Route index element={<ShopWorkspace/>}/></Route>
- <Route path="/workspace/sales" element={<WorkspaceLayout/>}><Route index element={<SalesWorkspace/>}/><Route path="quotes" element={<SalesQuotes/>}/></Route>
+ <Route path="/workspace/sales" element={<WorkspaceLayout/>}><Route index element={<SalesWorkspace/>}/><Route path="quotes" element={<SalesQuotes/>}/><Route path="social" element={<SocialCommerce/>}/></Route>
  <Route path="/workspace/pos" element={<WorkspaceLayout/>}><Route index element={<PosWorkspace/>}/></Route>
  <Route path={AI_ADMIN_ROOT} element={<WorkspaceLayout/>}><Route index element={<AiAssistant/>}/><Route path="readiness" element={<AiReadiness/>}/><Route path="knowledge" element={<Navigate to="/workspace/knowledge" replace/>}/><Route path="providers" element={<AiSettings/>}/><Route path="settings" element={<Navigate to={AI_ADMIN_ROOT+'/providers'} replace/>}/><Route path="connectors" element={<AiConnectors/>}/></Route>
  <Route path="/portal/assistant" element={<WorkspaceLayout/>}><Route index element={<AiAssistant/>}/><Route path="readiness" element={<AiReadiness/>}/></Route>
