@@ -12,7 +12,7 @@ from pydantic import ValidationError
 from fastapi import HTTPException
 from core import PERMISSIONS
 
-from sales import OpportunityCreate, OpportunityUpdate, SalesOrderAttributionUpdate, SalesTargetUpdate, opportunity_status, project, sales_month_bounds, summarize_pipeline, summarize_salesperson_shop_orders, summarize_verified_shop_orders, validate_active_stage, validate_order_attribution, validate_pipeline_stages, validate_stage_removal, validate_stage_transition
+from sales import OpportunityCreate, OpportunityUpdate, SalesOrderAttributionUpdate, SalesTargetUpdate, WebsiteLeadConversion, opportunity_status, project, sales_month_bounds, summarize_pipeline, summarize_salesperson_shop_orders, summarize_verified_shop_orders, validate_active_stage, validate_order_attribution, validate_pipeline_stages, validate_stage_removal, validate_stage_transition, website_enquiry_opportunity_values
 
 
 def test_opportunity_create_defaults_and_values():
@@ -32,6 +32,45 @@ def test_opportunity_create_defaults_and_values():
 def test_opportunity_create_rejects_invalid_data(payload):
     with pytest.raises(ValidationError):
         OpportunityCreate(**payload)
+
+
+def test_website_lead_conversion_builds_a_zero_value_unlinked_website_opportunity():
+    body = WebsiteLeadConversion(title=' Website: Dyno request ', company_name=' Example Garage ', owner_user_id='rep-1')
+    row = website_enquiry_opportunity_values(
+        {'id': 'enquiry-1', 'name': ' Alex Driver ', 'email': 'Alex@example.com', 'message': 'Need tuning support.'},
+        body, {'id': 'rep-1', 'name': 'Sales Rep'}, 'EUR', {'key': 'new'},
+    )
+
+    assert row['title'] == 'Website: Dyno request'
+    assert row['company_name'] == 'Example Garage'
+    assert row['contact_name'] == 'Alex Driver'
+    assert row['contact_email'] == 'alex@example.com'
+    assert row['source'] == 'website'
+    assert row['source_enquiry_id'] == 'enquiry-1'
+    assert row['customer_id'] is None
+    assert row['estimated_value_minor'] == 0
+    assert row['currency'] == 'EUR'
+    assert row['owner_user_id'] == 'rep-1'
+    assert row['stage'] == 'new'
+    assert row['status'] == 'open'
+
+
+def test_website_lead_conversion_rejects_blank_fields_and_bad_source_email():
+    with pytest.raises(ValidationError):
+        WebsiteLeadConversion(title='   ', company_name='Garage')
+    body = WebsiteLeadConversion(title='Website enquiry', company_name='Garage')
+    with pytest.raises(HTTPException):
+        website_enquiry_opportunity_values(
+            {'id': 'enquiry-2', 'email': 'not-an-email'}, body,
+            {'id': 'rep-1', 'name': 'Sales Rep'}, 'EUR', {'key': 'new'},
+        )
+
+
+def test_only_sales_managers_receive_website_lead_conversion_permission():
+    assert 'sales.leads.convert' in PERMISSIONS['sales_manager']
+    assert 'sales.leads.convert' not in PERMISSIONS['sales_rep']
+    assert 'sales.leads.convert' in PERMISSIONS['admin']
+    assert 'sales.leads.convert' in PERMISSIONS['super_admin']
 
 
 def test_update_requires_optimistic_revision():

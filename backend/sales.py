@@ -4,7 +4,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from auth import current_user
 from core import db, Input, Result, document, now, fail, require, permissions, audit, customer_record
@@ -78,6 +78,26 @@ class OpportunityCreate(Input):
     next_action: str = Field(default='', max_length=1000)
     competitors: str = Field(default='', max_length=500)
     owner_user_id: str | None = None
+
+
+class WebsiteLeadConversion(Input):
+    title: str = Field(min_length=3,max_length=200)
+    company_name: str = Field(min_length=1,max_length=200)
+    owner_user_id: str | None = Field(default=None,max_length=100)
+    priority: Literal['low','normal','high']='normal'
+    next_action: str = Field(default='Reply to website enquiry',max_length=1000)
+
+    @field_validator('title','company_name')
+    @classmethod
+    def strip_required_text(cls,value):
+        value=value.strip()
+        if not value:raise ValueError('This field is required.')
+        return value
+
+    @field_validator('next_action')
+    @classmethod
+    def strip_next_action(cls,value):
+        return value.strip()
 
 
 class OpportunityUpdate(Input):
@@ -321,6 +341,17 @@ def normalized_contact_email(value):
     if value and not re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+', value):
         fail(422, 'INVALID_EMAIL', 'Enter a valid contact email address.')
     return value
+
+
+def website_enquiry_opportunity_values(enquiry,body,owner,currency,initial_stage):
+    return {'title':body.title.strip(),'company_name':body.company_name.strip(),
+        'contact_name':enquiry.get('name','').strip(),'contact_email':normalized_contact_email(enquiry.get('email','')),
+        'contact_phone':'','customer_id':None,'source':'website','source_enquiry_id':enquiry['id'],
+        'business_segment':'','product_ids':[],'estimated_value_minor':0,'currency':currency,'probability':10,
+        'expected_close_at':None,'next_action_at':None,'priority':body.priority,
+        'next_action':body.next_action or 'Reply to website enquiry','competitors':'',
+        'owner_user_id':owner['id'],'owner_name':owner.get('name',''),'stage':initial_stage['key'],
+        'status':'open','lost_reason':'','revision':1}
 
 
 def summarize_pipeline(rows, stage_definitions=None):
@@ -638,6 +669,69 @@ async def update_pipeline_stages(body: PipelineStagesUpdate, user=Depends(curren
     await audit(user, 'sales.pipeline_stages_updated', 'sales_pipeline', 'sales_pipeline',
         before={'stage_keys': sorted(previous_keys)}, after={'stage_keys': [stage['key'] for stage in stages]})
     return {'stages': result['stages'], 'revision': result['revision']}
+
+
+async def finish_website_enquiry_conversion(user,enquiry,opportunity):
+    activity=document(opportunity_id=opportunity['id'],kind='website_enquiry',actor_id=opportunity.get('created_by',user['id']),
+        actor_name=opportunity.get('created_by_name') or user.get('name',''),summary=enquiry.get('message',''),
+        source_enquiry_id=enquiry['id'])
+    await db.sales_activities.update_one({'source_enquiry_id':enquiry['id']},{'$setOnInsert':activity},upsert=True)
+    saved=await db.contact_enquiries.update_one({'id':enquiry['id'],'channel':'website'},
+        {'$set':{'sales_opportunity_id':opportunity['id'],'sales_converted_at':opportunity.get('created_at',now()),
+            'sales_converted_by':opportunity.get('created_by',user['id'])}})
+    if not saved.matched_count:fail(409,'ENQUIRY_CHANGED','The website enquiry is no longer available for Sales conversion.')
+    marked=await db.contact_enquiries.update_one({'id':enquiry['id'],'read_at':{'$exists':False}},
+        {'$set':{'read_at':opportunity.get('created_at',now()),'read_by':opportunity.get('created_by',user['id'])}})
+    if marked.modified_count:await audit(user,'message.website_enquiry_read','website_enquiry',enquiry['id'])
+
+
+@router.get('/website-enquiries',response_model=list[Result])
+async def website_enquiries(user=Depends(current_user)):
+    await require(user,'sales.leads.convert')
+    if not is_manager(user):fail(403,'SALES_MANAGER_REQUIRED','Only Sales Managers can review public website enquiries.')
+    rows=await db.contact_enquiries.find({'channel':'website','sales_opportunity_id':{'$exists':False}},
+        {'_id':0,'id':1,'name':1,'email':1,'subject':1,'message':1,'language':1,'created_at':1}).sort('created_at',-1).limit(200).to_list(200)
+    linked=set(await db.sales_opportunities.distinct('source_enquiry_id',{'source_enquiry_id':{'$type':'string'}}))
+    return [row for row in rows if row['id'] not in linked]
+
+
+@router.post('/website-enquiries/{enquiry_id}/convert',response_model=Result)
+async def convert_website_enquiry(enquiry_id:str,body:WebsiteLeadConversion,user=Depends(current_user)):
+    await require(user,'sales.leads.convert')
+    await require(user,'sales.opportunities.create')
+    if not is_manager(user):fail(403,'SALES_MANAGER_REQUIRED','Only Sales Managers can convert public website enquiries.')
+    enquiry=await db.contact_enquiries.find_one({'id':enquiry_id,'channel':'website'},
+        {'_id':0,'id':1,'name':1,'email':1,'subject':1,'message':1,'language':1,'created_at':1,'sales_opportunity_id':1})
+    if not enquiry:fail(404,'NOT_FOUND','Website enquiry not found.')
+    if enquiry.get('sales_opportunity_id'):
+        existing=await db.sales_opportunities.find_one({'id':enquiry['sales_opportunity_id']},{'_id':0})
+        if existing:
+            await finish_website_enquiry_conversion(user,enquiry,existing)
+            return {**project(existing),'already_converted':True}
+    existing=await db.sales_opportunities.find_one({'source_enquiry_id':enquiry_id},{'_id':0})
+    if existing:
+        await finish_website_enquiry_conversion(user,enquiry,existing)
+        return {**project(existing),'already_converted':True}
+    owner_id=body.owner_user_id or user['id']
+    if owner_id!=user['id']:await require(user,'sales.opportunities.assign')
+    owner=await validate_owner(owner_id)
+    settings=await db.shop_settings.find_one({'id':'shop'},{'_id':0,'currency':1})
+    currency=(settings or {}).get('currency','EUR').upper()
+    stage_config=await current_pipeline_config()
+    initial_stage=next((item for item in stage_config['stages'] if item['key']=='new' and item['outcome']=='open'),None)
+    if not initial_stage:initial_stage=next(item for item in stage_config['stages'] if item['outcome']=='open')
+    values=website_enquiry_opportunity_values(enquiry,body,owner,currency,initial_stage)
+    row=document(**values,created_by=user['id'],created_by_name=user.get('name',''),updated_by=user['id'])
+    try:await db.sales_opportunities.insert_one(row.copy())
+    except DuplicateKeyError:
+        existing=await db.sales_opportunities.find_one({'source_enquiry_id':enquiry_id},{'_id':0})
+        if not existing:raise
+        await finish_website_enquiry_conversion(user,enquiry,existing)
+        return {**project(existing),'already_converted':True}
+    await finish_website_enquiry_conversion(user,enquiry,row)
+    await audit(user,'sales.website_enquiry_converted','sales_opportunity',row['id'],
+        after={'source_enquiry_id':enquiry_id,'owner_user_id':owner_id,'source':'website'})
+    return {**project(row),'already_converted':False}
 
 
 @router.get('/owners', response_model=list[Result])

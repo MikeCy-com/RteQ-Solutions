@@ -15,6 +15,7 @@ This document tracks the Sales increment against the user-provided Sales & Comme
 ## Implemented in this increment
 
 - Dedicated Sales workspace and navigation entry for direct-sales opportunities.
+- Sales Managers can review public website contact enquiries in the Sales workspace and convert an enquiry into one website-sourced opportunity with the original message in its activity history. The manager assigns its owner and can edit the lead title, organization, priority and next step; conversion keeps the contact details, begins with a zero estimate, marks the enquiry read and is idempotent. It does not create a customer, quote, order or payment.
 - Opportunity create, edit, search, stage filtering, owner assignment, pipeline totals, and notes.
 - Lead source, company/contact, linked customer, product interest, value, probability, expected close, next action, competitors, and loss reason fields.
 - Additive `sales_opportunities` and `sales_activities` collections with indexes; existing customer/product records are referenced by ID.
@@ -34,6 +35,7 @@ This document tracks the Sales increment against the user-provided Sales & Comme
 - Sales Managers can set revised monthly team or individual salesperson targets per currency. Team attainment uses all provider-verified online-Shop orders. Individual attainment uses only orders explicitly attributed to a Won opportunity owned by that salesperson. Both use payment verification month, include tax and shipping, and subtract current provider-confirmed refunds from the original payment month. Sales representatives can view only their own individual progress; POS sales are not connected.
 - The target uniqueness index is migrated from month/currency to month/owner/currency so team and per-salesperson targets can coexist without duplicating a target for the same owner and period.
 - Public product cards and detail pages now provide copy-link, email, WhatsApp, Facebook, LinkedIn and native Web Share actions. Generated links carry channel-specific UTM campaign tags. These tags support compatible analytics, but this change does not add internal click/session/order attribution or direct social publishing APIs.
+- Salesperson target progress counts provider-verified paid Shop orders assigned to Won opportunities, net of current provider-confirmed refunds; refunds adjust the original payment month. POS sales remain excluded until POS finalization and attribution are implemented.
 
 ## Provider validation
 
