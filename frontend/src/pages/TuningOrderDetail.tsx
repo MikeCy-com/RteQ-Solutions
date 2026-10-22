@@ -7,6 +7,7 @@ import {api,download,uploadFile} from '../api';
 import {useResourceEffect} from '../hooks';
 import {PageHeading,Button,Modal,Field,FormActions,Badge,DateText,Notice} from '../components/Elements';
 import FileOrderAnswers from '../components/FileOrderAnswers';
+import FileOrderTimeline from '../components/FileOrderTimeline';
 import '../tuning-order.css';
 
 export default function TuningOrderDetail(){
@@ -31,7 +32,7 @@ export default function TuningOrderDetail(){
     {canWork&&['draft','working','revision_requested'].includes(item.state)&&<Button variant="secondary small" data-testid={`tuning-submit-review-${item.id}`} disabled={!outputs.length} onClick={()=>{setAction({type:'submit',item});setAssetId('');setReason('');}}><ShieldCheck size={15}/>{t('submit_for_quality_review')}</Button>}
     {canReview&&item.state==='quality_review'&&<div className="tuning-review-actions"><Button variant="secondary small" data-testid={`tuning-approve-${item.id}`} onClick={()=>{setAction({type:'approve',item});setReason('');}}>{t('approve_delivery')}</Button><Button variant="secondary small" data-testid={`tuning-request-revision-${item.id}`} onClick={()=>{setAction({type:'request_revision',item});setReason('');}}>{t('request_revision')}</Button></div>}
     {item.state==='quality_review'&&<p className="tuning-review-note">{t('quality_review_pending')}</p>}
-   </article>)}<FileOrderAnswers items={data.items} answers={data.answers||{}} local={local} title={t('file_order_answers')} yes={t('yes')} no={t('no')}/><p data-testid="tuning-order-notes">{data.notes}</p><Notice>{t('financial_gate')}</Notice></section>
+   </article>)}<FileOrderTimeline history={data.status_history} t={t} showInternal/><FileOrderAnswers items={data.items} answers={data.answers||{}} local={local} title={t('file_order_answers')} yes={t('yes')} no={t('no')}/><p data-testid="tuning-order-notes">{data.notes}</p><Notice>{t('financial_gate')}</Notice></section>
    <section className="detail-section"><h2>{t('documents')}</h2>{canWork&&<><Field label={t('upload_as')}><select data-testid="tuning-upload-role" value={role} onChange={e=>setRole(e.target.value)}><option value="output">{t('technician_output')}</option><option value="input">{t('customer_input')}</option></select></Field><label className="upload-drop"><Upload size={22}/><span>{busy?t('loading'):t('upload_file')}</span><small>20 MB · BIN / ORI / MOD / PDF / PNG / JPG</small><input data-testid="tuning-upload-file" type="file" disabled={busy} accept=".bin,.ori,.mod,.pdf,.png,.jpg,.jpeg,.txt,.csv,.log" onChange={upload}/></label></>}
     {data.assets.map((file:any)=><div className="file-asset-row" key={file.id} data-testid={`tuning-file-${file.id}`}><FileText size={18}/><div><strong>{file.original_filename}</strong><small>{file.role} · v{file.version_no}</small></div><Badge value={file.status}/>{file.status==='clean'&&<button aria-label={t('download_file')} data-testid={`tuning-download-${file.id}`} onClick={()=>download(`/files/${file.id}/download`,file.original_filename).catch(error)}><Download size={15}/></button>}</div>)}
     {!data.assets.length&&<p className="muted">{t('no_records')}</p>}

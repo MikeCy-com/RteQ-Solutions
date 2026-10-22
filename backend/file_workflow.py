@@ -3,7 +3,7 @@ from pydantic import Field
 from typing import Literal
 from core import db,Input,Result,document,now,fail,require,audit,event,transaction,scoped_rows,staff,customer_record,customer_scope
 from auth import current_user
-from finance_files import order_detail
+from finance_files import order_detail,order_status_history_push
 
 router=APIRouter()
 
@@ -68,7 +68,8 @@ async def claim(id:str,user=Depends(current_user)):
     if order.get('assigned_user_id')==user['id'] and order['status']=='working':return order
     changed=await db.file_orders.update_one({'id':id,'status':order['status'],'record_version':order.get('record_version',1),
         '$or':[{'assigned_user_id':None},{'assigned_user_id':{'$exists':False}},{'assigned_user_id':user['id']}]},
-        {'$set':{'status':'working','assigned_user_id':user['id'],'updated_at':now()},'$inc':{'record_version':1}})
+        {'$set':{'status':'working','assigned_user_id':user['id'],'updated_at':now()},'$inc':{'record_version':1},
+         **order_status_history_push(order['status'],'working',user,'Claimed by the assigned technician.')})
     if not changed.modified_count:fail(409,'ALREADY_ASSIGNED','This order changed or was assigned to another technician.')
     await audit(user,'file_order.assigned','file_order',id);return await order_detail(id,user)
 
@@ -89,7 +90,8 @@ async def assign(id:str,body:Assignment,user=Depends(current_user)):
     if order.get('status') not in ('submitted','working','revision_requested','partially_fulfilled'):fail(409,'INVALID_STATE','This order cannot be assigned in its current state.')
     previous=order.get('assigned_user_id')
     changed=await db.file_orders.update_one({'id':id,'record_version':order.get('record_version',1),
-        'status':order['status']},{'$set':{'status':'working','assigned_user_id':target['id'],'updated_at':now()},'$inc':{'record_version':1}})
+        'status':order['status']},{'$set':{'status':'working','assigned_user_id':target['id'],'updated_at':now()},'$inc':{'record_version':1},
+        **order_status_history_push(order['status'],'working',user,body.reason,evidence={'technician_user_id':target['id']})})
     if not changed.modified_count:fail(409,'VERSION_CONFLICT','The order changed. Reload before assigning it.')
     await audit(user,'file_order.assigned','file_order',id,before={'assigned_user_id':previous},after={'assigned_user_id':target['id'],'reason':body.reason})
     await event('file_order.assigned',order['customer_id'],id)
@@ -112,8 +114,10 @@ async def fulfil(id:str,body:Fulfil,user=Depends(current_user)):
     if item.get('state') not in ('draft','working','revision_requested'):fail(409,'INVALID_STATE','This item is not ready for a quality review.')
     review={**item.get('quality_review',{}),'submitted_by':user['id'],'submitted_at':now(),'asset_id':body.asset_id,'technician_note':body.note,'decision':None}
     new_items=[{**i,'state':'quality_review','review_asset_id':body.asset_id,'quality_review':review} if i['id']==body.item_id else i for i in items]
+    next_status=order_status_after_items(new_items)
     changed=await db.file_orders.update_one({'id':id,'record_version':order.get('record_version',1)},
-        {'$set':{'items':new_items,'status':order_status_after_items(new_items),'updated_at':now()},'$inc':{'record_version':1}})
+        {'$set':{'items':new_items,'status':next_status,'updated_at':now()},'$inc':{'record_version':1},
+         **order_status_history_push(order['status'],next_status,user,body.note,evidence={'item_id':body.item_id,'asset_id':body.asset_id})})
     if not changed.modified_count:fail(409,'VERSION_CONFLICT','The order changed. Reload before submitting work.')
     await audit(user,'file_order.quality_review_requested','file_order',id,after={'item_id':body.item_id,'asset_id':body.asset_id,'note':body.note})
     await event('file_order.quality_review_requested',order['customer_id'],id)
@@ -144,8 +148,10 @@ async def quality_review(id:str,item_id:str,body:QualityDecision,user=Depends(cu
         items=[{**i,'state':'revision_requested','review_asset_id':None,
             'quality_review_history':i.get('quality_review_history',[])+[{**i.get('quality_review',{}),**review_entry}]}
             if i['id']==item_id else i for i in order['items']]
+        next_status=order_status_after_items(items)
         changed=await db.file_orders.update_one({'id':id,'record_version':order.get('record_version',1),'items.id':item_id,'items.state':'quality_review'},
-            {'$set':{'items':items,'status':order_status_after_items(items),'updated_at':now()},'$inc':{'record_version':1}})
+            {'$set':{'items':items,'status':next_status,'updated_at':now()},'$inc':{'record_version':1},
+             **order_status_history_push(order['status'],next_status,user,body.reason,body.reason,evidence={'item_id':item_id,'asset_id':asset_id})})
         if not changed.modified_count:fail(409,'VERSION_CONFLICT','The item changed during review. Reload before deciding.')
         await audit(user,'file_order.revision_requested','file_order',id,after={'item_id':item_id,'reason':body.reason})
         await event('file_order.revision_requested',order['customer_id'],id)
@@ -169,12 +175,14 @@ async def quality_review(id:str,item_id:str,body:QualityDecision,user=Depends(cu
         items=[{**i,'state':'fulfilled','captured_tokens':price,'refunded_tokens':0,'delivery_asset_id':asset_id,'fulfilled_at':now(),
             'quality_review_history':i.get('quality_review_history',[])+[{**i.get('quality_review',{}),**review_entry}]}
             if i['id']==item_id else i for i in current['items']]
+        next_status=order_status_after_items(items)
         saved=await db.file_orders.update_one({'id':id,'record_version':current.get('record_version',1)},
-            {'$set':{'items':items,'status':order_status_after_items(items),'updated_at':now()},'$inc':{'record_version':1}},session=session)
+            {'$set':{'items':items,'status':next_status,'updated_at':now()},'$inc':{'record_version':1},
+             **order_status_history_push(current['status'],next_status,user,body.reason,evidence={'item_id':item_id,'asset_id':asset_id})},session=session)
         if not saved.matched_count:fail(409,'VERSION_CONFLICT','The order changed during quality review.')
         await audit(user,'file_order.quality_approved','file_order',id,after={'item_id':item_id,'tokens':price,'reason':body.reason},session=session)
         await event('file_order.item_delivered',cid,id,session)
-        return {'ok':True,'item_id':item_id,'status':order_status_after_items(items)}
+        return {'ok':True,'item_id':item_id,'status':next_status}
     return await transaction(commit)
 
 class Cancellation(Input):
@@ -185,7 +193,9 @@ async def cancel(id:str,body:Cancellation,user=Depends(current_user)):
     order=await order_detail(id,user)
     if staff(user):await require(user,'file.write')
     if order['status']=='draft':
-        changed=await db.file_orders.update_one({'id':id,'status':'draft'},{'$set':{'status':'cancelled','cancel_reason':body.reason,'updated_at':now()}})
+        changed=await db.file_orders.update_one({'id':id,'status':'draft','record_version':order.get('record_version',1)},
+            {'$set':{'status':'cancelled','cancel_reason':body.reason,'updated_at':now()},'$inc':{'record_version':1},
+             **order_status_history_push('draft','cancelled',user,body.reason,body.reason if not staff(user) else '')})
         if not changed.modified_count:fail(409,'INVALID_STATE','Order state changed. Reload before cancelling.')
         await audit(user,'file_order.draft_cancelled','file_order',id);return {'ok':True}
     async def commit(session):
@@ -198,7 +208,11 @@ async def cancel(id:str,body:Cancellation,user=Depends(current_user)):
         if not result.matched_count:fail(409,'RESERVATION_MISMATCH','The reservation could not be reconciled.')
         await db.wallet_entries.insert_one(document(customer_id=cid,type='release',amount_tokens=amount,reference_id=id,idempotency_key='cancel:'+id,created_by=user['id'],reason=body.reason),session=session)
         items=[{**i,'state':'cancelled'} if i in remaining else i for i in current['items']]
-        await db.file_orders.update_one({'id':id},{'$set':{'items':items,'status':'partially_fulfilled' if any(i.get('state')=='fulfilled' for i in items) else 'cancelled','cancel_reason':body.reason}},session=session)
+        next_status='partially_fulfilled' if any(i.get('state')=='fulfilled' for i in items) else 'cancelled'
+        changed=await db.file_orders.update_one({'id':id,'status':current['status'],'record_version':current.get('record_version',1)},
+            {'$set':{'items':items,'status':next_status,'cancel_reason':body.reason,'updated_at':now()},'$inc':{'record_version':1},
+             **order_status_history_push(current['status'],next_status,user,body.reason,body.reason if not staff(user) else '')},session=session)
+        if not changed.modified_count:fail(409,'VERSION_CONFLICT','The order changed during cancellation. Reload and retry.')
         await audit(user,'file_order.cancelled','file_order',id,after={'released_tokens':amount,'reason':body.reason},session=session)
         return {'ok':True,'released_tokens':amount}
     return await transaction(commit)

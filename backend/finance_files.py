@@ -4,7 +4,7 @@ from datetime import date
 from typing import Literal
 from fastapi import APIRouter,Depends,Header
 from pydantic import Field
-from core import db,Input,Result,document,now,fail,audit,event,require,customer_record,scoped_rows,staff,transaction
+from core import db,Input,Result,document,now,uid,fail,audit,event,require,customer_record,scoped_rows,staff,transaction
 from auth import current_user
 
 router=APIRouter()
@@ -195,6 +195,27 @@ def validate_file_answers(services,answers):
             normalized[answer_key]=text
     return normalized
 
+
+def order_status_history_entry(previous_status,next_status,user,reason='',customer_message='',evidence=None):
+    if previous_status==next_status:return None
+    entry={'id':uid(),'from_status':previous_status,'to_status':next_status,'actor_user_id':user['id'],
+        'actor_name':user.get('name',''),'occurred_at':now(),'reason':reason[:2000],
+        'customer_message':customer_message[:2000],'customer_visible':True}
+    if evidence:entry['evidence']=evidence
+    return entry
+
+
+def order_status_history_push(previous_status,next_status,user,reason='',customer_message='',evidence=None):
+    entry=order_status_history_entry(previous_status,next_status,user,reason,customer_message,evidence)
+    return {'$push':{'status_history':{'$each':[entry],'$slice':-500}}} if entry else {}
+
+
+def visible_order_status_history(history,include_internal=False):
+    rows=history or []
+    if include_internal:return rows
+    return [{key:value for key,value in entry.items() if key not in ('actor_user_id','actor_name','reason','evidence')}
+        for entry in rows if entry.get('customer_visible',False)]
+
 @router.get('/file-services',response_model=list[Result])
 async def services(user=Depends(current_user)):
     from core import permissions
@@ -242,8 +263,12 @@ async def order_create(body:FileOrder,user=Depends(current_user)):
         fail(422,'INVALID_SERVICE','One or more selected services are duplicated or unavailable.')
     answers=validate_file_answers(services,body.answers)
     items=[{'id':document()['id'],'service_id':s['id'],'name':s['name'],'token_price':s['token_price'],'schema_version':s['record_version'],'fields':s['fields'],'requires_file':s['requires_file'],'state':'draft'} for s in services]
+    created_at=now()
     row=document(customer_id=cid,customer_name=c['business_name'],vehicle=body.vehicle,ecu=body.ecu,notes=body.notes,answers=answers,
-        items=items,token_total=sum(s['token_price'] for s in services),status='draft',assigned_user_id=None,created_by=user['id'])
+        items=items,token_total=sum(s['token_price'] for s in services),status='draft',assigned_user_id=None,created_by=user['id'],
+        created_at=created_at,updated_at=created_at,
+        status_history=[{'id':uid(),'from_status':None,'to_status':'draft','actor_user_id':user['id'],'actor_name':user.get('name',''),
+            'occurred_at':created_at,'reason':'','customer_message':'','customer_visible':True}])
     row['order_no']='FS-'+row['id'][:8].upper()
     row['vehicle_id']=body.vehicle_id
     await db.file_orders.insert_one(row.copy());await audit(user,'file_order.draft_created','file_order',row['id']);return row
@@ -252,8 +277,11 @@ async def order_create(body:FileOrder,user=Depends(current_user)):
 async def order_detail(order_id:str,user=Depends(current_user)):
     rows=await scoped_rows(user,'file_orders','file.read',{'id':order_id},1)
     if not rows:fail(404,'NOT_FOUND','Order not found.')
+    row=dict(rows[0])
+    row['status_history']=visible_order_status_history(row.get('status_history'),include_internal=staff(user))
+    if not staff(user):row.pop('cancel_reason',None)
     assets=await db.file_assets.find({'order_id':order_id},{'_id':0,'storage_path':0}).to_list(100)
-    return {**rows[0],'assets':assets}
+    return {**row,'assets':assets}
 
 @router.post('/file-orders/{order_id}/submit',response_model=Result)
 async def submit_order(order_id:str,user=Depends(current_user)):
@@ -271,7 +299,8 @@ async def submit_order(order_id:str,user=Depends(current_user)):
         updated=await db.wallets.update_one({'customer_id':cid,'available':{'$gte':amount}}, {'$inc':{'available':-amount,'reserved':amount,'record_version':1}},session=session)
         if not updated.matched_count:fail(409,'INSUFFICIENT_TOKENS','Insufficient available tokens.')
         await db.wallet_entries.insert_one(document(customer_id=cid,type='hold',amount_tokens=amount,reference_id=order_id,idempotency_key='reserve:'+order_id,created_by=user['id']),session=session)
-        await db.file_orders.update_one({'id':order_id,'status':'draft'},{'$set':{'status':'submitted','updated_at':now()}},session=session)
+        await db.file_orders.update_one({'id':order_id,'status':'draft'},{'$set':{'status':'submitted','updated_at':now()},
+            **order_status_history_push('draft','submitted',user)},session=session)
         await audit(user,'file_order.submitted','file_order',order_id,session=session)
         await event('file_order.created',cid,order_id,session)
         return {'ok':True,'status':'submitted'}

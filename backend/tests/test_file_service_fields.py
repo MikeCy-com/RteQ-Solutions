@@ -9,7 +9,10 @@ os.environ.setdefault('ENCRYPTION_KEY', 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 import pytest
 from fastapi import HTTPException
 
-from finance_files import validate_fields, validate_file_answers
+from finance_files import (
+    order_status_history_entry, order_status_history_push, validate_fields,
+    validate_file_answers, visible_order_status_history,
+)
 
 
 def fields():
@@ -93,6 +96,26 @@ def test_numeric_conditions_compare_normalized_answers():
     assert validate_file_answers([service], {
         'svc-1:power_kw': '245', 'svc-1:high_power_note': 'Check transmission limits.',
     }) == {'svc-1:power_kw': 245, 'svc-1:high_power_note': 'Check transmission limits.'}
+
+
+def test_status_history_keeps_actor_and_reason_for_staff_but_redacts_them_for_customers():
+    actor = {'id': 'tech-1', 'name': 'Technician One'}
+    event = order_status_history_entry('submitted', 'working', actor, 'Assigned to technician', evidence={'asset_id': 'asset-1'})
+    assert event['from_status'] == 'submitted'
+    assert event['to_status'] == 'working'
+    assert event['actor_user_id'] == 'tech-1'
+    assert event['reason'] == 'Assigned to technician'
+    assert event['evidence'] == {'asset_id': 'asset-1'}
+    assert event['occurred_at']
+    assert visible_order_status_history([event], include_internal=True) == [event]
+    customer_event = visible_order_status_history([event])[0]
+    assert customer_event['from_status'] == 'submitted'
+    assert customer_event['to_status'] == 'working'
+    assert 'actor_user_id' not in customer_event
+    assert 'actor_name' not in customer_event
+    assert 'reason' not in customer_event
+    assert 'evidence' not in customer_event
+    assert order_status_history_push('working', 'working', actor) == {}
 
 
 @pytest.mark.parametrize('answers', [
