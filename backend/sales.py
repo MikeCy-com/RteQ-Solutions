@@ -1,6 +1,6 @@
 """Direct-sales pipeline on top of the shared customer and product records."""
 import re
-from datetime import date
+from datetime import date, datetime, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query
@@ -8,6 +8,7 @@ from pydantic import Field, model_validator
 
 from auth import current_user
 from core import db, Input, Result, document, now, fail, require, permissions, audit, customer_record
+from pymongo.errors import DuplicateKeyError
 
 router = APIRouter(prefix='/sales')
 STAGES = ('new', 'contacted', 'qualified', 'requirements', 'quote_sent', 'negotiation', 'won', 'lost')
@@ -125,6 +126,24 @@ class PipelineStage(Input):
 class PipelineStagesUpdate(Input):
     revision: int = Field(ge=1)
     stages: list[PipelineStage] = Field(min_length=3, max_length=20)
+
+
+class SalesTargetUpdate(Input):
+    target_minor: int = Field(ge=1, le=1000000000000)
+    revision: int = Field(ge=0)
+
+
+def sales_month_bounds(month):
+    if not isinstance(month, str) or not re.fullmatch(r'\d{4}-(0[1-9]|1[0-2])', month):
+        fail(422, 'INVALID_TARGET_PERIOD', 'Select a month in YYYY-MM format.')
+    try:
+        start = datetime.strptime(month, '%Y-%m').replace(tzinfo=timezone.utc)
+    except ValueError:
+        fail(422, 'INVALID_TARGET_PERIOD', 'Select a month in YYYY-MM format.')
+    if start.year == 9999 and start.month == 12:
+        fail(422, 'INVALID_TARGET_PERIOD', 'Select a month before year 9999.')
+    next_month = start.replace(year=start.year + (start.month == 12), month=1 if start.month == 12 else start.month + 1)
+    return start.isoformat(), next_month.isoformat()
 
 
 def validate_pipeline_stages(stages):
@@ -371,6 +390,62 @@ async def dashboard(user=Depends(current_user)):
         'All-time verified paid, refunded and partially refunded online-shop orders. Net collected includes tax and shipping, less provider-confirmed refunds. Excludes POS and has no salesperson attribution.'
     )
     return summary
+
+
+@router.get('/targets', response_model=Result)
+async def sales_targets(month: str = Query(pattern=r'^\d{4}-(0[1-9]|1[0-2])$'), user=Depends(current_user)):
+    await require(user, 'sales.targets.view')
+    start, end = sales_month_bounds(month)
+    target_rows = await db.sales_targets.find(
+        {'period': month}, {'_id': 0, 'id': 1, 'period': 1, 'currency': 1, 'target_minor': 1, 'revision': 1},
+    ).sort('currency', 1).to_list(100)
+    actuals = {}
+    cursor = db.checkout_orders.find(
+        {'verified_source': 'provider_api', 'verified_at': {'$gte': start, '$lt': end},
+         'payment_status': {'$in': ['paid', 'refunded', 'partially_refunded']}},
+        {'_id': 0, 'verified_source': 1, 'payment_status': 1, 'currency': 1, 'subtotal_minor': 1,
+         'amount_total_minor': 1, 'total_minor': 1, 'refunded_minor': 1},
+    )
+    async for order in cursor:
+        add_verified_shop_order(actuals, order)
+    return {'period': month, 'targets': target_rows, 'actuals_by_currency': actuals,
+        'definitions': {'actual_collections': 'Provider-verified online-shop orders grouped by payment verification month. Current provider-confirmed refunds are applied to the original payment month; refund settlement dates are not tracked here. Amounts include tax and shipping. POS and salesperson attribution are excluded.'}}
+
+
+@router.put('/targets/{month}/{currency}', response_model=Result)
+async def set_sales_target(month: str, currency: str, body: SalesTargetUpdate, user=Depends(current_user)):
+    await require(user, 'sales.targets.manage')
+    sales_month_bounds(month)
+    currency = currency.upper()
+    if not re.fullmatch(r'[A-Z]{3}', currency):
+        fail(422, 'INVALID_CURRENCY', 'Select a three-letter currency code.')
+    target_id = f'{month}:{currency}'
+    existing = await db.sales_targets.find_one({'id': target_id}, {'_id': 0})
+    if not existing:
+        if body.revision != 0:
+            fail(409, 'VERSION_CONFLICT', 'This target changed. Reload before saving.')
+        row = document(id=target_id, period=month, currency=currency, target_minor=body.target_minor,
+            revision=1, scope='team_online_shop', created_by=user['id'], updated_by=user['id'])
+        try:
+            await db.sales_targets.insert_one(row)
+        except DuplicateKeyError:
+            fail(409, 'VERSION_CONFLICT', 'This target changed. Reload before saving.')
+        before = None
+        result = row
+    else:
+        if body.revision != existing.get('revision'):
+            fail(409, 'VERSION_CONFLICT', 'This target changed. Reload before saving.')
+        saved = await db.sales_targets.update_one(
+            {'id': target_id, 'revision': body.revision},
+            {'$set': {'target_minor': body.target_minor, 'updated_at': now(), 'updated_by': user['id']}, '$inc': {'revision': 1}},
+        )
+        if not saved.modified_count:
+            fail(409, 'VERSION_CONFLICT', 'This target changed. Reload before saving.')
+        before = {'target_minor': existing['target_minor'], 'revision': existing['revision']}
+        result = await db.sales_targets.find_one({'id': target_id}, {'_id': 0})
+    await audit(user, 'sales.target_saved', 'sales_target', target_id, before=before,
+        after={'period': month, 'currency': currency, 'target_minor': body.target_minor, 'revision': result['revision']})
+    return {key: result[key] for key in ('id', 'period', 'currency', 'target_minor', 'revision', 'created_at', 'updated_at') if key in result}
 
 
 @router.get('/stages', response_model=Result)

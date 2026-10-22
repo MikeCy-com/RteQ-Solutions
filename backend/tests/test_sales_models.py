@@ -12,7 +12,7 @@ from pydantic import ValidationError
 from fastapi import HTTPException
 from core import PERMISSIONS
 
-from sales import OpportunityCreate, OpportunityUpdate, opportunity_status, project, summarize_pipeline, summarize_verified_shop_orders, validate_active_stage, validate_pipeline_stages, validate_stage_removal, validate_stage_transition
+from sales import OpportunityCreate, OpportunityUpdate, SalesTargetUpdate, opportunity_status, project, sales_month_bounds, summarize_pipeline, summarize_verified_shop_orders, validate_active_stage, validate_pipeline_stages, validate_stage_removal, validate_stage_transition
 
 
 def test_opportunity_create_defaults_and_values():
@@ -114,6 +114,18 @@ def test_actual_shop_collection_report_uses_only_verified_orders_and_keeps_curre
 def test_actual_sales_report_permission_is_not_granted_to_sales_representatives():
     assert 'sales.reports.view' in PERMISSIONS['sales_manager']
     assert 'sales.reports.view' not in PERMISSIONS['sales_rep']
+    assert 'sales.targets.view' in PERMISSIONS['sales_manager']
+    assert 'sales.targets.manage' in PERMISSIONS['sales_manager']
+    assert 'sales.targets.manage' not in PERMISSIONS['sales_rep']
+
+
+def test_sales_target_month_boundaries_and_positive_amount_validation():
+    assert sales_month_bounds('2026-12') == ('2026-12-01T00:00:00+00:00', '2027-01-01T00:00:00+00:00')
+    with pytest.raises(HTTPException):
+        sales_month_bounds('2026-13')
+    with pytest.raises(ValidationError):
+        SalesTargetUpdate(target_minor=0, revision=0)
+    assert SalesTargetUpdate(target_minor=10000, revision=0).target_minor == 10000
 
 
 def test_weighted_forecast_uses_half_up_minor_unit_rounding_and_zero_probability():
