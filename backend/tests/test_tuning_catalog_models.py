@@ -10,7 +10,7 @@ from pydantic import ValidationError
 
 from core import permissions
 from tuning_catalog import CompatibilityRule, ControlUnit, Make, Variant, _key, choose_rule, vehicle_matches_catalog
-from file_workflow import QualityDecision, file_asset_matches_item, order_status_after_items, technician_tuning_order_query, tuning_order_summary, tuning_unassigned_summary
+from file_workflow import CustomerRevisionRequest, QualityDecision, completed_customer_revision_requests, customer_revision_review_only, file_asset_matches_item, is_included_customer_revision, order_status_after_items, pending_refund_total, quality_approval_capture_plan, technician_tuning_order_query, tuning_order_summary, tuning_unassigned_summary
 from finance_files import FileOrder, visible_file_order, visible_item_quality_reviews
 
 
@@ -184,6 +184,43 @@ def test_order_status_tracks_quality_review_revision_and_partial_delivery():
     assert order_status_after_items([{'state': 'quality_review'}, {'state': 'working'}]) == 'quality_review'
     assert order_status_after_items([{'state': 'revision_requested'}]) == 'revision_requested'
     assert order_status_after_items([{'state': 'fulfilled'}, {'state': 'working'}]) == 'partially_fulfilled'
+
+
+def test_customer_revision_request_moves_delivered_order_to_review_and_quote_does_not_start_work():
+    request=CustomerRevisionRequest(reason='The delivered file has the wrong calibration result.')
+    assert len(request.reason)>=5
+    with pytest.raises(ValidationError):
+        CustomerRevisionRequest(reason='     ')
+    assert order_status_after_items([{'state':'fulfilled','customer_revision_requests':[{'status':'pending'}]}])=='revision_requested'
+    assert order_status_after_items([{'state':'fulfilled','customer_revision_requests':[{'status':'awaiting_quote'}]}])=='fulfilled'
+    assert order_status_after_items([{'state':'revision_requested','customer_revision_requests':[{'status':'approved'}]}])=='revision_requested'
+    assert is_included_customer_revision({'customer_revision_requests':[{'status':'approved','included':True,'billing_status':'included'}]})
+    assert not is_included_customer_revision({'customer_revision_requests':[{'status':'awaiting_quote','included':False,'billing_status':'quote_required'}]})
+    assert quality_approval_capture_plan({'captured_tokens':900,'refunded_tokens':200,
+        'customer_revision_requests':[{'status':'approved','included':True,'billing_status':'included'}]},900)=={
+            'additional_charge_tokens':0,'captured_tokens':900,'refunded_tokens':200}
+    assert quality_approval_capture_plan({},900)=={'additional_charge_tokens':900,'captured_tokens':900,'refunded_tokens':0}
+    assert quality_approval_capture_plan({'captured_tokens':100,
+        'customer_revision_requests':[{'status':'approved','included':True,'billing_status':'included'}]},900) is None
+    assert pending_refund_total([{'amount_tokens':200},{'amount_tokens':'300'},{'amount_tokens':'invalid'}])==500
+    completed=completed_customer_revision_requests({'customer_revision_requests':[{'status':'approved','included':True,
+        'billing_status':'included','revision_number':1}]},'asset-2',2,'now')
+    assert completed[0]['status']=='completed'
+    assert completed[0]['completed_output_version_no']==2
+    assert customer_revision_review_only({'items':[{'state':'fulfilled','customer_revision_requests':[{'status':'pending'}]}]})
+    assert not customer_revision_review_only({'items':[{'state':'fulfilled','customer_revision_requests':[{'status':'pending'}]},
+        {'state':'working'}]})
+
+
+def test_customer_revision_request_redacts_review_identifiers_and_internal_decision_notes():
+    row={'id':'order-1','customer_id':'customer-1','items':[{'id':'item-1','state':'fulfilled',
+        'customer_revision_requests':[{'id':'request-1','status':'declined','reason':'The output does not match the requested result.',
+            'requested_at':'now','output_version_no':2,'included':False,'billing_status':'no_work_authorized',
+            'reviewed_by':'staff-secret','review_reason':'Internal review note.','output_asset_id':'asset-secret'}]}]}
+    visible=visible_file_order(row,{'roles':['customer'],'permissions':['file.read']})
+    request=visible['items'][0]['customer_revision_requests'][0]
+    assert request=={'id':'request-1','status':'declined','reason':'The output does not match the requested result.',
+        'requested_at':'now','output_version_no':2,'included':False,'billing_status':'no_work_authorized'}
 
 
 def test_customer_support_order_summary_omits_financial_vehicle_and_file_details():

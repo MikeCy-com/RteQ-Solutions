@@ -63,7 +63,7 @@ This adds the dynamic form foundation required by the specification. It does not
 - New information requests create an in-app portal notice when that customer has in-app notifications enabled. The notice links to the order; no email delivery is implied.
 - Messages are stored separately from the order snapshot, scoped through the order's existing customer and technician permissions, audited by message ID/kind, and indexed by order and reply. The server prevents customers from creating internal notes and prevents staff from using the customer reply path.
 
-This is the customer communication foundation for missing-information and revision follow-up. QA revision checklists are shown on customer and technician order details, with staff-only reviewer and asset identifiers redacted from customer responses. Customer-initiated revision requests, upload-revision prompts, reminders, and configured email delivery remain pending.
+This is the customer communication foundation for missing-information and revision follow-up. QA revision checklists are shown on customer and technician order details, with staff-only reviewer and asset identifiers redacted from customer responses. Customers can also request a revision for a delivered service item. The request is tied to that delivered output version and appears in the customer/staff order details; a manager with MFA can approve it as included, require a quote, or decline it with an audit reason. An included revision reuses the original token capture, preserves access to the previous delivered output, and must pass a new independent QA review before the replacement is delivered. A quote-required request does not start work or charge tokens; quote creation and customer acceptance remain gated. Refund review and revision review are mutually exclusive while either is open. Upload-revision prompts, reminders, and configured email delivery remain pending.
 
 **API surface**
 
@@ -81,7 +81,7 @@ The catalogue currently contains starter make names only. Model, variant, contro
 ## Later phases
 
 1. **Catalogue completion and customer vehicle matching:** add verified market-specific model, variant and control-unit data, source attribution and a review queue for uncertain matches. Customer VIN or plate data is never added to the shared catalogue.
-2. **Order intake and customer experience:** the order form attaches customer vehicles to verified catalogue variants/control units when their recorded details match; service compatibility is rechecked before submission. Customer question/reply threads, per-service output version history, and QA-driven revision checklists are implemented. Full technical intake, customer-initiated revision requests, retention/deletion policy and full-scale history pagination remain pending.
+2. **Order intake and customer experience:** the order form attaches customer vehicles to verified catalogue variants/control units when their recorded details match; service compatibility is rechecked before submission. Customer question/reply threads, per-service output version history, QA-driven revision checklists and the included customer-initiated revision workflow are implemented. Chargeable revision quote/acceptance, full technical intake, retention/deletion policy and full-scale history pagination remain pending.
 3. **Pricing and promotions:** add central quote and price rules only after compatibility, service scope, tax treatment and legal classification are approved. Do not infer prices from the current token catalogue.
 4. **Monetary wallet and payments:** keep distinct from token balances and loyalty points. Deposits, withdrawals, refunds and stored value stay disabled until the required legal, tax, transaction and provider approvals are in place.
 5. **Loyalty, reporting and customer design studio:** add separate points ledger, consent-aware communications, staff/customer reporting and design tools after the order and service model is settled.
@@ -91,6 +91,7 @@ The catalogue currently contains starter make names only. Model, variant, contro
 - Add API-level tests for permission enforcement, duplicate handling, parent-child validation, version conflicts, public ancestor filtering, compatibility precedence and the lawful-catalogue gate.
 - Test the order lifecycle against the state-transition rules and existing secure-file quarantine/download checks.
 - Test customer isolation, internal-note visibility, one-answer-per-question enforcement and portal notification routing for file-order messages.
+- Test customer revision requests on delivered items, duplicate/version conflicts, MFA-protected staff decisions, customer redaction, refund/revision mutual exclusion and zero additional wallet debits for an included revision; verify that quote-required revisions cannot be claimed or uploaded before the separate quote acceptance workflow exists.
 - Run the complete backend and frontend suites in the project test environment before calling the module production-ready.
 
 The current slice is a catalogue foundation; it does not make the full specification production-complete.

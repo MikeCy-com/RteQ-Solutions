@@ -221,6 +221,8 @@ def visible_order_status_history(history,include_internal=False):
 def visible_item_quality_reviews(items,include_internal=False):
     rows=[]
     visible_fields={'technician_note','revision_number','decision','submitted_at','action','reason','checklist','reviewed_at','output_version_no','additional_charge_tokens','billing_status'}
+    customer_revision_fields={'id','status','reason','requested_at','output_version_no','included','billing_status',
+        'additional_charge_tokens','revision_number','completed_at','completed_output_version_no'}
     for source in items or []:
         item=dict(source)
         if not include_internal:
@@ -230,6 +232,10 @@ def visible_item_quality_reviews(items,include_internal=False):
             if isinstance(history,list):
                 item['quality_review_history']=[{key:value for key,value in entry.items() if key in visible_fields}
                     for entry in history if isinstance(entry,dict)]
+            requests=item.get('customer_revision_requests')
+            if isinstance(requests,list):
+                item['customer_revision_requests']=[{key:value for key,value in entry.items() if key in customer_revision_fields}
+                    for entry in requests if isinstance(entry,dict)]
         rows.append(item)
     return rows
 

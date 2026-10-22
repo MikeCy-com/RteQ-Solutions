@@ -8,8 +8,47 @@ from customer360_notifications import create_file_order_status_notice
 
 router=APIRouter()
 
+def latest_customer_revision_request(item):
+    requests=item.get('customer_revision_requests',[])
+    return requests[-1] if isinstance(requests,list) and requests and isinstance(requests[-1],dict) else {}
+
+
+def is_included_customer_revision(item):
+    request=latest_customer_revision_request(item)
+    return request.get('status')=='approved' and request.get('included') is True and request.get('billing_status')=='included'
+
+
+def quality_approval_capture_plan(item,price):
+    if not is_included_customer_revision(item):
+        return {'additional_charge_tokens':price,'captured_tokens':price,'refunded_tokens':0}
+    try:captured_tokens=max(0,int(item.get('captured_tokens',0) or 0))
+    except (TypeError,ValueError):captured_tokens=0
+    try:refunded_tokens=max(0,int(item.get('refunded_tokens',0) or 0))
+    except (TypeError,ValueError):refunded_tokens=0
+    if captured_tokens<price or refunded_tokens>captured_tokens:return None
+    return {'additional_charge_tokens':0,'captured_tokens':captured_tokens,'refunded_tokens':refunded_tokens}
+
+
+def completed_customer_revision_requests(item,asset_id,version_no,completed_at):
+    requests=item.get('customer_revision_requests',[])
+    if not isinstance(requests,list):return []
+    if not requests or not is_included_customer_revision(item):return requests
+    return requests[:-1]+[{**requests[-1],'status':'completed','completed_at':completed_at,
+        'completed_asset_id':asset_id,'completed_output_version_no':version_no}]
+
+
+def pending_refund_total(rows):
+    total=0
+    for row in rows:
+        try:total+=max(0,int(row.get('amount_tokens',0) or 0))
+        except (TypeError,ValueError):continue
+    return total
+
+
 def order_status_after_items(items):
     states=[item.get('state') for item in items]
+    if any(latest_customer_revision_request(item).get('status')=='pending' for item in items):
+        return 'revision_requested'
     if states and all(state in ('fulfilled','cancelled') for state in states):
         return 'fulfilled' if 'fulfilled' in states else 'cancelled'
     if 'quality_review' in states:return 'quality_review'
@@ -53,6 +92,14 @@ def tuning_unassigned_summary(row):
             for item in row.get('items',[])]}
 
 
+def customer_revision_review_only(row):
+    requests_pending=any(latest_customer_revision_request(item).get('status')=='pending'
+        for item in row.get('items',[]))
+    work_pending=any(item.get('state') in ('draft','working','quality_review','revision_requested')
+        for item in row.get('items',[]))
+    return requests_pending and not work_pending
+
+
 @router.get('/tuning/orders',response_model=list[Result])
 async def tuning_orders(user=Depends(current_user)):
     if not staff(user):fail(403,'STAFF_REQUIRED','Tuning File Services orders are available to staff only.')
@@ -69,7 +116,7 @@ async def tuning_orders(user=Depends(current_user)):
     rows=await db.file_orders.find(query,{'_id':0}).sort('updated_at',-1).limit(300).to_list(300)
     if technician_queue:
         assigned=[row for row in rows if row.get('assigned_user_id')==user['id']]
-        unassigned=[row for row in rows if not row.get('assigned_user_id')]
+        unassigned=[row for row in rows if not row.get('assigned_user_id') and not customer_revision_review_only(row)]
         names={user['id']:user.get('name','')}
         summaries=[tuning_order_summary(row,names) for row in assigned]
         summaries.extend(tuning_unassigned_summary(row) for row in unassigned)
@@ -166,6 +213,7 @@ async def claim(id:str,user=Depends(current_user)):
     order=await db.file_orders.find_one({'id':id},{'_id':0})
     if not order:fail(404,'NOT_FOUND','Order not found.')
     if order['status'] not in CLAIMABLE_ORDER_STATUSES:fail(409,'ORDER_NOT_FUNDED','Only submitted, funded work can be claimed.')
+    if customer_revision_review_only(order):fail(409,'REVISION_REVIEW_REQUIRED','A manager must review the customer revision request before work can be claimed.')
     if order.get('assigned_user_id') and order['assigned_user_id']!=user['id']:
         fail(409,'ALREADY_ASSIGNED','This order is assigned to another technician.')
     if order.get('assigned_user_id')==user['id'] and order['status']=='working':return await order_detail(id,user)
@@ -194,6 +242,7 @@ async def assign(id:str,body:Assignment,user=Depends(current_user)):
     target=await db.users.find_one({'id':body.technician_user_id,'status':'active','roles':'technician'},{'_id':0,'id':1,'name':1})
     if not target:fail(422,'INVALID_TECHNICIAN','Select an active technician.')
     if order.get('status') not in ('submitted','working','revision_requested','partially_fulfilled'):fail(409,'INVALID_STATE','This order cannot be assigned in its current state.')
+    if customer_revision_review_only(order):fail(409,'REVISION_REVIEW_REQUIRED','A manager must review the customer revision request before assigning work.')
     previous=order.get('assigned_user_id')
     changed=await db.file_orders.update_one({'id':id,'record_version':order.get('record_version',1),
         'status':order['status']},{'$set':{'status':'working','assigned_user_id':target['id'],'updated_at':now()},'$inc':{'record_version':1},
@@ -260,6 +309,123 @@ class QualityDecision(Input):
         return self
 
 
+class CustomerRevisionRequest(Input):
+    reason:str=Field(min_length=5,max_length=2000)
+
+    @field_validator('reason')
+    @classmethod
+    def validate_reason(cls,value):
+        value=value.strip()
+        if len(value)<5:raise ValueError('Describe the requested revision.')
+        return value
+
+
+class CustomerRevisionDecision(Input):
+    request_id:str=Field(min_length=1,max_length=100)
+    action:Literal['approve_included','require_quote','decline']
+    reason:str=Field(min_length=5,max_length=2000)
+
+    @field_validator('reason')
+    @classmethod
+    def validate_reason(cls,value):
+        value=value.strip()
+        if len(value)<5:raise ValueError('Add a review reason.')
+        return value
+
+
+@router.post('/file-orders/{id}/items/{item_id}/revision-requests',response_model=Result)
+async def request_customer_revision(id:str,item_id:str,body:CustomerRevisionRequest,user=Depends(current_user)):
+    if staff(user):fail(403,'CUSTOMER_REQUIRED','Only the customer can create a customer revision request.')
+    order=await order_detail(id,user)
+    await customer_record(user,order['customer_id'],'file.write')
+    if order.get('status') in ('cancelled','draft'):fail(409,'INVALID_STATE','Revision requests are available only for delivered service items.')
+    item=next((row for row in order.get('items',[]) if row.get('id')==item_id),None)
+    if not item:fail(404,'NOT_FOUND','Order item not found.')
+    if item.get('state')!='fulfilled' or not item.get('delivery_asset_id'):
+        fail(409,'NOT_DELIVERED','Only delivered service items can be revised.')
+    requests=item.get('customer_revision_requests',[])
+    if not isinstance(requests,list):requests=[]
+    current=latest_customer_revision_request(item)
+    if current.get('status') in ('pending','approved','awaiting_quote'):
+        fail(409,'REVISION_REQUEST_OPEN','This service item already has an open revision request.')
+    pending_refund=await db.refund_requests.find_one({'order_id':id,'item_id':item_id,
+        'status':{'$in':['pending','pending_approval']}},{'_id':0,'id':1})
+    if pending_refund:fail(409,'REFUND_REVIEW_OPEN','A revision request cannot be opened while this item has a refund under review.')
+    asset=await db.file_assets.find_one({'id':item['delivery_asset_id'],'order_id':id,
+        'customer_id':order['customer_id'],'role':'output','status':'clean','is_deleted':False},
+        {'_id':0,'id':1,'item_id':1,'version_no':1})
+    if not asset or not file_asset_matches_item(asset,item_id,len(order.get('items',[]))):
+        fail(409,'DELIVERY_UNAVAILABLE','The delivered output is not currently available for revision review.')
+    request=document(status='pending',reason=body.reason.strip(),requested_by=user['id'],
+        requested_at=now(),output_asset_id=asset['id'],output_version_no=asset.get('version_no'),
+        included=None,billing_status='pending_review')
+    updated_item={**item,'customer_revision_requests':requests+[request]}
+    items=[updated_item if row.get('id')==item_id else row for row in order['items']]
+    next_status=order_status_after_items(items)
+    changed=await db.file_orders.update_one({'id':id,'record_version':order.get('record_version',1),
+        'items':{'$elemMatch':{'id':item_id,'state':'fulfilled'} }},
+        {'$set':{'items':items,'status':next_status,'updated_at':now()},'$inc':{'record_version':1},
+         **order_status_history_push(order['status'],next_status,user,body.reason,
+             'Your revision request was submitted for review.',{'item_id':item_id,'request_id':request['id'],
+                 'output_version_no':asset.get('version_no')})})
+    if not changed.modified_count:fail(409,'VERSION_CONFLICT','The delivered item changed. Reload and try again.')
+    await create_file_order_status_notice(order,order['status'],next_status,order.get('record_version',1)+1,
+        'Your revision request was submitted for review.')
+    await audit(user,'file_order.customer_revision_requested','file_order',id,
+        after={'item_id':item_id,'request_id':request['id'],'reason':body.reason.strip(),
+            'output_version_no':asset.get('version_no')})
+    await event('file_order.customer_revision_requested',order['customer_id'],id)
+    return {'ok':True,'item_id':item_id,'request_id':request['id'],'status':'pending'}
+
+
+@router.post('/file-orders/{id}/items/{item_id}/revision-requests/decision',response_model=Result)
+async def decide_customer_revision(id:str,item_id:str,body:CustomerRevisionDecision,user=Depends(current_user)):
+    await require(user,'tuning.orders.manage')
+    if not user.get('_session',{}).get('mfa_verified'):fail(403,'MFA_REQUIRED','MFA is required to review a customer revision request.')
+    order=await order_detail(id,user)
+    item=next((row for row in order.get('items',[]) if row.get('id')==item_id),None)
+    if not item:fail(404,'NOT_FOUND','Order item not found.')
+    requests=item.get('customer_revision_requests',[])
+    requests=list(requests) if isinstance(requests,list) else []
+    if not requests or requests[-1].get('id')!=body.request_id or requests[-1].get('status')!='pending':
+        fail(409,'REVISION_REQUEST_CHANGED','This customer revision request is no longer awaiting review.')
+    request={**requests[-1],'reviewed_by':user['id'],'reviewed_at':now(),
+        'review_reason':body.reason.strip(),'decision':body.action}
+    updated_item=dict(item)
+    if body.action=='approve_included':
+        try:revision_number=max(0,int(item.get('revision_count',0) or 0))+1
+        except (TypeError,ValueError):revision_number=1
+        request.update(status='approved',included=True,billing_status='included',additional_charge_tokens=0,
+            revision_number=revision_number)
+        updated_item.update(state='revision_requested',review_asset_id=None,revision_count=revision_number)
+    elif body.action=='require_quote':
+        request.update(status='awaiting_quote',included=False,billing_status='quote_required',additional_charge_tokens=None)
+    else:
+        request.update(status='declined',included=False,billing_status='no_work_authorized')
+    requests[-1]=request
+    updated_item['customer_revision_requests']=requests
+    items=[updated_item if row.get('id')==item_id else row for row in order['items']]
+    next_status=order_status_after_items(items)
+    customer_message={
+        'approve_included':'Your included revision was approved and assigned for rework.',
+        'require_quote':'A quote is required before this revision can proceed.',
+        'decline':'Your revision request was declined after review.'}[body.action]
+    changed=await db.file_orders.update_one({'id':id,'record_version':order.get('record_version',1),
+        'items':{'$elemMatch':{'id':item_id,'customer_revision_requests':{'$elemMatch':{'id':body.request_id,'status':'pending'}}}}},
+        {'$set':{'items':items,'status':next_status,'updated_at':now()},'$inc':{'record_version':1},
+         **order_status_history_push(order['status'],next_status,user,body.reason,customer_message,
+             {'item_id':item_id,'request_id':body.request_id,'decision':body.action})})
+    if not changed.modified_count:fail(409,'VERSION_CONFLICT','The customer revision request changed. Reload and retry.')
+    await create_file_order_status_notice(order,order['status'],next_status,order.get('record_version',1)+1,customer_message)
+    await audit(user,'file_order.customer_revision_decided','file_order',id,
+        before={'item_id':item_id,'request_id':body.request_id,'status':'pending'},
+        after={'item_id':item_id,'request_id':body.request_id,'status':request['status'],
+            'decision':body.action,'included':request.get('included'),'review_reason':body.reason.strip()})
+    await event('file_order.customer_revision_decided',order['customer_id'],id)
+    return {'ok':True,'item_id':item_id,'request_id':body.request_id,'status':request['status'],
+        'order_status':next_status,'revision_number':request.get('revision_number')}
+
+
 @router.post('/file-orders/{id}/items/{item_id}/quality-review',response_model=Result)
 async def quality_review(id:str,item_id:str,body:QualityDecision,user=Depends(current_user)):
     await require(user,'tuning.quality.review')
@@ -306,17 +472,24 @@ async def quality_review(id:str,item_id:str,body:QualityDecision,user=Depends(cu
         if current_item.get('state')=='fulfilled':return {'ok':True,'already_approved':True}
         if current_item.get('state')!='quality_review' or current_item.get('review_asset_id')!=asset_id:
             fail(409,'VERSION_CONFLICT','The proposed work changed during review.')
-        clean=await db.file_assets.find_one({'id':asset_id,'order_id':id,'customer_id':current['customer_id'],'role':'output','status':'clean','is_deleted':False},{'_id':0,'id':1,'item_id':1},session=session)
+        clean=await db.file_assets.find_one({'id':asset_id,'order_id':id,'customer_id':current['customer_id'],'role':'output','status':'clean','is_deleted':False},{'_id':0,'id':1,'item_id':1,'version_no':1},session=session)
         if not clean:fail(409,'CLEAN_OUTPUT_REQUIRED','Output clearance changed. Review the file again.')
         if not file_asset_matches_item(clean,item_id,len(current.get('items',[]))):
             fail(409,'OUTPUT_ITEM_MISMATCH','The output file belongs to a different service item.')
         price=current_item['token_price'];cid=current['customer_id']
-        wallet=await db.wallets.update_one({'customer_id':cid,'reserved':{'$gte':price}},{'$inc':{'reserved':-price,'record_version':1}},session=session)
-        if not wallet.matched_count:fail(409,'RESERVATION_MISMATCH','The wallet reservation does not match this order.')
-        for kind in ('release','debit'):
-            await db.wallet_entries.insert_one(document(customer_id=cid,type=kind,amount_tokens=price,reference_id=id,item_id=item_id,
-                idempotency_key=f'capture:{kind}:{id}:{item_id}',created_by=user['id']),session=session)
-        items=[{**i,'state':'fulfilled','captured_tokens':price,'refunded_tokens':0,'delivery_asset_id':asset_id,'fulfilled_at':now(),
+        included_revision=is_included_customer_revision(current_item)
+        capture=quality_approval_capture_plan(current_item,price)
+        if capture is None:
+            fail(409,'REVISION_BILLING_REVIEW_REQUIRED','The original token capture cannot be verified for this included revision.')
+        if capture['additional_charge_tokens']:
+            wallet=await db.wallets.update_one({'customer_id':cid,'reserved':{'$gte':price}},{'$inc':{'reserved':-price,'record_version':1}},session=session)
+            if not wallet.matched_count:fail(409,'RESERVATION_MISMATCH','The wallet reservation does not match this order.')
+            for kind in ('release','debit'):
+                await db.wallet_entries.insert_one(document(customer_id=cid,type=kind,amount_tokens=price,reference_id=id,item_id=item_id,
+                    idempotency_key=f'capture:{kind}:{id}:{item_id}',created_by=user['id']),session=session)
+        captured_tokens=capture['captured_tokens'];refunded_tokens=capture['refunded_tokens']
+        items=[{**i,'state':'fulfilled','captured_tokens':captured_tokens,'refunded_tokens':refunded_tokens,'delivery_asset_id':asset_id,'fulfilled_at':now(),
+            'customer_revision_requests':completed_customer_revision_requests(i,asset_id,clean.get('version_no'),now()),
             'quality_review_history':i.get('quality_review_history',[])+[{**i.get('quality_review',{}),**review_entry}]}
             if i['id']==item_id else i for i in current['items']]
         next_status=order_status_after_items(items)
@@ -325,7 +498,9 @@ async def quality_review(id:str,item_id:str,body:QualityDecision,user=Depends(cu
              **order_status_history_push(current['status'],next_status,user,body.reason,evidence={'item_id':item_id,'asset_id':asset_id})},session=session)
         if not saved.matched_count:fail(409,'VERSION_CONFLICT','The order changed during quality review.')
         await create_file_order_status_notice(current,current['status'],next_status,current.get('record_version',1)+1,'Quality review is complete. Your file is ready.',session=session)
-        await audit(user,'file_order.quality_approved','file_order',id,after={'item_id':item_id,'tokens':price,'reason':body.reason},session=session)
+        await audit(user,'file_order.quality_approved','file_order',id,after={'item_id':item_id,
+            'tokens':capture['additional_charge_tokens'],'included_revision':included_revision,
+            'additional_charge_tokens':capture['additional_charge_tokens'],'reason':body.reason},session=session)
         await event('file_order.item_delivered',cid,id,session)
         return {'ok':True,'item_id':item_id,'status':next_status}
     return await transaction(commit)
@@ -374,8 +549,18 @@ async def request_refund(id:str,body:Refund,user=Depends(current_user)):
     order=await order_detail(id,user)
     item=next((i for i in order['items'] if i['id']==body.item_id),None)
     if not item or item.get('state')!='fulfilled':fail(409,'NOT_FULFILLED','Only delivered items can be refunded.')
-    if body.amount_tokens>item.get('captured_tokens',0)-item.get('refunded_tokens',0):fail(422,'REFUND_EXCEEDED','The refund exceeds the unrefunded captured tokens.')
+    if latest_customer_revision_request(item).get('status') in ('pending','approved','awaiting_quote'):
+        fail(409,'REVISION_REQUEST_OPEN','This item has an open revision request. Resolve it before requesting a refund.')
+    available=item.get('captured_tokens',0)-item.get('refunded_tokens',0)
+    pending=await db.refund_requests.find({'order_id':id,'item_id':body.item_id,
+        'status':{'$in':['pending','pending_approval']}},{'_id':0,'amount_tokens':1}).to_list(1000)
+    pending_amount=pending_refund_total(pending)
+    if body.amount_tokens>available-pending_amount:fail(409,'REFUND_EXCEEDED','The refund and pending requests exceed the unrefunded token balance.')
     row=document(**body.model_dump(),order_id=id,customer_id=order['customer_id'],status='pending',created_by=user['id'])
+    locked=await db.file_orders.update_one({'id':id,'record_version':order.get('record_version',1),
+        'items':{'$elemMatch':{'id':body.item_id,'state':'fulfilled'}}},
+        {'$set':{'updated_at':row['created_at']},'$inc':{'record_version':1}})
+    if not locked.modified_count:fail(409,'VERSION_CONFLICT','The item changed while the refund was being requested. Reload and retry.')
     await db.refund_requests.insert_one(row.copy());await audit(user,'wallet.refund_requested','refund',row['id']);return row
 
 @router.get('/finance/refunds',response_model=list[Result])
@@ -408,7 +593,9 @@ async def decide_refund(id:str,body:RefundDecision,user=Depends(current_user)):
         await db.wallets.update_one({'customer_id':cid},{'$inc':{'available':amount,'record_version':1}},session=session)
         await db.wallet_entries.insert_one(document(customer_id=cid,type='refund',amount_tokens=amount,reference_id=r['order_id'],item_id=r['item_id'],idempotency_key='refund:'+id,created_by=user['id'],reason=body.reason),session=session)
         items=[{**i,'refunded_tokens':i.get('refunded_tokens',0)+amount} if i['id']==r['item_id'] else i for i in order['items']]
-        await db.file_orders.update_one({'id':order['id']},{'$set':{'items':items}},session=session)
+        order_updated=await db.file_orders.update_one({'id':order['id'],'record_version':order.get('record_version',1)},
+            {'$set':{'items':items,'updated_at':now()},'$inc':{'record_version':1}},session=session)
+        if not order_updated.matched_count:fail(409,'VERSION_CONFLICT','The order changed while the refund was being approved.')
         await db.refund_requests.update_one({'id':id},{'$set':{'status':'approved','reviewed_by':user['id'],'decision_reason':body.reason,'reviewed_at':now()}},session=session)
         await audit(user,'wallet.refund_approved','refund',id,after={'tokens':amount,'reason':body.reason},session=session)
         return {'ok':True,'refunded_tokens':amount}
