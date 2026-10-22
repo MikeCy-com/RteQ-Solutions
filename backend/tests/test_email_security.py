@@ -1,7 +1,7 @@
 import unittest
 
 from email_delivery import account_action_link, account_email_content, public_app_url, smtp_settings
-from email_retry import retry_delay_seconds
+from email_retry import retry_delay_seconds, retries_exhausted
 from email_tokens import email_action_token_digest, new_email_action_token
 
 
@@ -52,6 +52,9 @@ class EmailSecurityTests(unittest.TestCase):
     def test_email_retry_schedule_is_exponential_and_bounded(self):
         self.assertEqual([retry_delay_seconds(n) for n in (1, 2, 3, 4)], [15, 30, 60, 120])
         self.assertEqual(retry_delay_seconds(20), 3600)
+        self.assertFalse(retries_exhausted(7))
+        self.assertTrue(retries_exhausted(8))
+        self.assertTrue(retries_exhausted(9))
 
 
 if __name__ == "__main__":

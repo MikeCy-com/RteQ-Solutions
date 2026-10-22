@@ -17,7 +17,7 @@ from core import db, Input, Result, document, digest, now, fail, audit, permissi
 from mfa_recovery import generate_recovery_codes, recovery_code_hash
 from email_delivery import EmailDeliveryError, account_action_link, account_email_content, public_app_url, send_account_email, smtp_configured
 from email_tokens import email_action_token_digest, new_email_action_token
-from email_retry import retry_delay_seconds
+from email_retry import retry_delay_seconds, retries_exhausted
 from notification_policy import notification_email_eligible
 
 router = APIRouter(prefix='/auth')
@@ -325,13 +325,16 @@ async def account_email_worker():
             raise
         except Exception as exc:
             logging.warning('account_email_worker_failed error_type=%s',type(exc).__name__)
+            try:await _retry_account_email_job(job,type(exc).__name__,lease_token if job else '')
+            except Exception as retry_exc:
+                logging.warning('account_email_retry_failed error_type=%s',type(retry_exc).__name__)
             await asyncio.sleep(2)
 
 async def _retry_account_email_job(job,error_type,lease_token):
     if not job:return
     attempts=job.get('attempts',1)
     current=now()
-    if attempts>=8:
+    if retries_exhausted(attempts):
         changes={'state':'dead','last_error':error_type,'updated_at':current,
             'purge_at':datetime.now(timezone.utc)+timedelta(days=30)}
         unset={'token_ciphertext':'','lease_expires_at':'','lease_token':''}
@@ -339,11 +342,12 @@ async def _retry_account_email_job(job,error_type,lease_token):
         changes={'state':'retry','last_error':error_type,'updated_at':current,
             'next_attempt_at':(datetime.now(timezone.utc)+timedelta(seconds=retry_delay_seconds(attempts))).isoformat()}
         unset={'lease_expires_at':'','lease_token':''}
-    await db.account_email_outbox.update_one({'id':job['id'],'state':'sending','lease_token':lease_token},
+    retried=await db.account_email_outbox.update_one({'id':job['id'],'state':'sending','lease_token':lease_token},
         {'$set':changes,'$unset':unset})
-    delivery_state='dead' if attempts>=8 else 'retry'
+    if not retried.modified_count:return
+    delivery_state='dead' if retries_exhausted(attempts) else 'retry'
     delivery_fields={'last_error':error_type,'attempts':attempts}
-    if attempts<8:delivery_fields['next_attempt_at']=changes['next_attempt_at']
+    if not retries_exhausted(attempts):delivery_fields['next_attempt_at']=changes['next_attempt_at']
     await _set_notification_delivery(job,delivery_state,**delivery_fields)
 
 @router.post('/verify-email', response_model=Result)
