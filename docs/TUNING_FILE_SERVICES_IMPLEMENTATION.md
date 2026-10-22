@@ -60,10 +60,18 @@ This adds the dynamic form foundation required by the specification. It does not
 - Staff: `/api/v1/tuning-catalog/vehicle-makes`, `vehicle-models`, `vehicle-variants`, `control-units`, and `compatibility-rules` (GET/POST/PUT).
 - Public selectors: `/api/v1/tuning-catalog/public/vehicle-makes`, `vehicle-models`, `vehicle-variants`, `control-units`, and `compatibility` (GET only).
 
+## Fitment selection and submission gate
+
+- Customer and staff order forms use cascading active make/model/variant/control-unit selectors. Selected service fitment is evaluated by the server and snapshotted on each draft item; customer-saved vehicles may be linked only when their make/model/year/engine data matches the selected catalogue variant.
+- Drafts may be saved with manual or unreviewed fitment so staff can resolve missing catalogue coverage. Submission rechecks every service against the current compatibility rules and lawful-catalogue approval inside the wallet transaction. Missing, mismatched, unsupported, restricted or unapproved fitment returns `FITMENT_REVIEW_REQUIRED` before a token hold is created.
+- Customer and technical order details show the fitment state. A confirmed catalogue fitment does not unlock final monetary pricing or statutory payment actions.
+
+The catalogue currently contains starter make names only. Model, variant, control-unit and compatibility records require verified source evidence; orders remain drafts until those records and the lawful-catalogue approval exist.
+
 ## Later phases
 
-1. **Catalogue completion and customer vehicle matching:** add verified market-specific data, source attribution and customer-owned vehicle references without exposing VIN or plate data. Build a review queue for uncertain matches.
-2. **Order intake and customer experience:** the order form can now attach a customer's saved vehicle record and prefill its make/model/year/engine; manual vehicle details remain available. Verified catalogue variant/control-unit matching, technical intake, missing-information and revision conversations, immutable originals and a complete file-version history remain pending.
+1. **Catalogue completion and customer vehicle matching:** add verified market-specific model, variant and control-unit data, source attribution and a review queue for uncertain matches. Customer VIN or plate data is never added to the shared catalogue.
+2. **Order intake and customer experience:** the order form attaches customer vehicles to verified catalogue variants/control units when their recorded details match; service compatibility is rechecked before submission. Full technical intake, missing-information and revision conversations, immutable originals and a complete file-version history remain pending.
 3. **Pricing and promotions:** add central quote and price rules only after compatibility, service scope, tax treatment and legal classification are approved. Do not infer prices from the current token catalogue.
 4. **Monetary wallet and payments:** keep distinct from token balances and loyalty points. Deposits, withdrawals, refunds and stored value stay disabled until the required legal, tax, transaction and provider approvals are in place.
 5. **Loyalty, reporting and customer design studio:** add separate points ledger, consent-aware communications, staff/customer reporting and design tools after the order and service model is settled.

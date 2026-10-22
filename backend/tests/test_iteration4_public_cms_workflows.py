@@ -420,7 +420,7 @@ def test_file_workflow_safety_gates(owner_session, customers, state):
             "token_price": 50,
             "category": "qa",
             "status": "active",
-            "requires_file": True,
+            "requires_file": False,
             "fields": [],
         },
         headers=h_owner,
@@ -438,6 +438,10 @@ def test_file_workflow_safety_gates(owner_session, customers, state):
     assert order.status_code == 200
     order_id = order.json()["id"]
     state["created"]["file_orders"].append(order_id)
+
+    submit = cust_a["session"].post(f"{API}/file-orders/{order_id}/submit", json={}, timeout=30)
+    assert submit.status_code == 409, submit.text
+    assert submit.json()["error"]["code"] == "FITMENT_REVIEW_REQUIRED"
 
     cancel = cust_a["session"].post(f"{API}/file-orders/{order_id}/cancel", json={"reason": "No longer needed"}, timeout=30)
     assert cancel.status_code == 200

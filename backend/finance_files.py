@@ -3,10 +3,11 @@ import re
 from datetime import date
 from typing import Literal
 from fastapi import APIRouter,Depends,Header
-from pydantic import Field
+from pydantic import Field, model_validator
 from core import db,Input,Result,document,now,uid,fail,audit,event,require,customer_record,scoped_rows,staff,transaction
 from auth import current_user
 from customer360_notifications import create_file_order_status_notice
+from tuning_catalog import resolve_compatibility_batch, variant_matches_customer_vehicle
 
 router=APIRouter()
 class Funding(Input):
@@ -240,11 +241,19 @@ async def update_service(service_id:str,body:Service,user=Depends(current_user))
 class FileOrder(Input):
     customer_id:str|None=None
     vehicle_id:str|None=Field(default=None,max_length=100)
+    catalog_variant_id:str|None=Field(default=None,max_length=100)
+    control_unit_id:str|None=Field(default=None,max_length=100)
     service_ids:list[str]=Field(min_length=1,max_length=20)
     vehicle:str=Field(min_length=2,max_length=200)
     ecu:str=Field(default='',max_length=120)
     notes:str=Field(default='',max_length=5000)
     answers:dict=Field(default_factory=dict,max_length=600)
+
+    @model_validator(mode='after')
+    def control_unit_needs_variant(self):
+        if self.control_unit_id and not self.catalog_variant_id:
+            raise ValueError('Select a catalogue vehicle variant before selecting a control unit.')
+        return self
 
 @router.get('/file-orders',response_model=list[Result])
 async def orders(user=Depends(current_user)):
@@ -259,11 +268,27 @@ async def order_create(body:FileOrder,user=Depends(current_user)):
     if c.get('file_services_enabled') is False:fail(403,'FILE_SERVICES_DISABLED','File services are disabled for this customer.')
     if staff(user):await require(user,'file.write')
     services=await db.file_services.find({'id':{'$in':body.service_ids},'status':'active'},{'_id':0}).to_list(20)
-    if body.vehicle_id and not await db.vehicles.find_one({'id':body.vehicle_id,'customer_id':cid},{'_id':0,'id':1}):fail(404,'NOT_FOUND','Vehicle not found for this customer.')
     if len(body.service_ids)!=len(set(body.service_ids)) or len(services)!=len(set(body.service_ids)):
         fail(422,'INVALID_SERVICE','One or more selected services are duplicated or unavailable.')
+    customer_vehicle=None
+    if body.vehicle_id:
+        customer_vehicle=await db.vehicles.find_one({'id':body.vehicle_id,'customer_id':cid},{'_id':0})
+        if not customer_vehicle:fail(404,'NOT_FOUND','Vehicle not found for this customer.')
+    vehicle_fitment_matches=True
+    if body.catalog_variant_id and customer_vehicle:
+        vehicle_fitment_matches=await variant_matches_customer_vehicle(customer_vehicle,body.catalog_variant_id)
+    if body.catalog_variant_id:
+        fitment_by_service=await resolve_compatibility_batch(body.service_ids,body.catalog_variant_id,body.control_unit_id)
+        if not vehicle_fitment_matches:
+            fitment_by_service={service_id:{**fitment,'state':'needs_review','verified_on':None,'confidence':None,
+                'message':'The selected catalogue fitment does not match the linked customer vehicle.'}
+                for service_id,fitment in fitment_by_service.items()}
+    else:
+        fitment_by_service={service_id:{'state':'needs_review','verified_on':None,'confidence':None,'final_price_available':False,
+            'message':'A verified catalogue vehicle fitment has not been selected.'} for service_id in body.service_ids}
     answers=validate_file_answers(services,body.answers)
-    items=[{'id':document()['id'],'service_id':s['id'],'name':s['name'],'token_price':s['token_price'],'schema_version':s['record_version'],'fields':s['fields'],'requires_file':s['requires_file'],'state':'draft'} for s in services]
+    items=[{'id':document()['id'],'service_id':s['id'],'name':s['name'],'token_price':s['token_price'],'schema_version':s['record_version'],
+        'fields':s['fields'],'requires_file':s['requires_file'],'state':'draft','fitment':fitment_by_service[s['id']]} for s in services]
     created_at=now()
     row=document(customer_id=cid,customer_name=c['business_name'],vehicle=body.vehicle,ecu=body.ecu,notes=body.notes,answers=answers,
         items=items,token_total=sum(s['token_price'] for s in services),status='draft',assigned_user_id=None,created_by=user['id'],
@@ -272,6 +297,9 @@ async def order_create(body:FileOrder,user=Depends(current_user)):
             'occurred_at':created_at,'reason':'','customer_message':'','customer_visible':True}])
     row['order_no']='FS-'+row['id'][:8].upper()
     row['vehicle_id']=body.vehicle_id
+    row['catalog_variant_id']=body.catalog_variant_id
+    row['control_unit_id']=body.control_unit_id
+    row['fitment_by_service']=fitment_by_service
     await db.file_orders.insert_one(row.copy());await audit(user,'file_order.draft_created','file_order',row['id']);return row
 
 @router.get('/file-orders/{order_id}',response_model=Result)
@@ -296,11 +324,28 @@ async def submit_order(order_id:str,user=Depends(current_user)):
         current=await db.file_orders.find_one({'id':order_id},{'_id':0},session=session)
         if current['status']=='submitted':return {'ok':True,'status':'submitted'}
         if current['status']!='draft':fail(409,'INVALID_STATE','Order is not a draft.')
-        amount=current['token_total'];cid=current['customer_id']
+        cid=current['customer_id']
+        if not current.get('items'):fail(409,'INVALID_STATE','The draft no longer contains services.')
+        variant_id=current.get('catalog_variant_id')
+        if not variant_id:fail(409,'FITMENT_REVIEW_REQUIRED','Select a catalogue vehicle fitment before submitting this order.')
+        linked_vehicle=None
+        if current.get('vehicle_id'):
+            linked_vehicle=await db.vehicles.find_one({'id':current['vehicle_id'],'customer_id':cid},{'_id':0},session=session)
+            if not linked_vehicle:fail(409,'FITMENT_REVIEW_REQUIRED','The linked customer vehicle is no longer available.')
+            if not await variant_matches_customer_vehicle(linked_vehicle,variant_id,session=session):
+                fail(409,'FITMENT_REVIEW_REQUIRED','The selected catalogue fitment does not match the linked customer vehicle.')
+        current_fitments=await resolve_compatibility_batch([item['service_id'] for item in current['items']],variant_id,
+            current.get('control_unit_id'),session=session)
+        for fitment in current_fitments.values():
+            if fitment.get('state')!='confirmed':
+                fail(409,'FITMENT_REVIEW_REQUIRED',fitment.get('message') or 'The selected service fitment requires review.')
+        current_items=[{**item,'fitment':current_fitments[item['service_id']]} for item in current.get('items',[])]
+        amount=current['token_total']
         updated=await db.wallets.update_one({'customer_id':cid,'available':{'$gte':amount}}, {'$inc':{'available':-amount,'reserved':amount,'record_version':1}},session=session)
         if not updated.matched_count:fail(409,'INSUFFICIENT_TOKENS','Insufficient available tokens.')
         await db.wallet_entries.insert_one(document(customer_id=cid,type='hold',amount_tokens=amount,reference_id=order_id,idempotency_key='reserve:'+order_id,created_by=user['id']),session=session)
-        saved=await db.file_orders.update_one({'id':order_id,'status':'draft','record_version':current.get('record_version',1)},{'$set':{'status':'submitted','updated_at':now()},'$inc':{'record_version':1},
+        saved=await db.file_orders.update_one({'id':order_id,'status':'draft','record_version':current.get('record_version',1)},{'$set':{
+            'status':'submitted','updated_at':now(),'items':current_items,'fitment_by_service':current_fitments},'$inc':{'record_version':1},
             **order_status_history_push('draft','submitted',user)},session=session)
         if not saved.matched_count:fail(409,'VERSION_CONFLICT','The order changed during submission. Reload and retry.')
         await create_file_order_status_notice(current,'draft','submitted',current.get('record_version',1)+1,session=session)

@@ -5,6 +5,7 @@ unreviewed variant is supported, and they contain no customer VIN or plate data.
 """
 import re
 import json
+import unicodedata
 from datetime import date
 from hashlib import sha256
 from typing import Literal
@@ -159,6 +160,38 @@ def choose_rule(rules: list[dict], control_unit_id: str | None) -> dict | None:
         if exact:
             return exact
     return next((row for row in rules if not row.get('control_unit_id')), None)
+
+
+def _normalized_vehicle_name(value: str) -> str:
+    ascii_value = unicodedata.normalize('NFKD', value or '').encode('ascii', 'ignore').decode('ascii')
+    return re.sub(r'[^a-z0-9]+', '', ascii_value.casefold())
+
+
+def vehicle_matches_catalog(vehicle: dict, make: dict, model: dict, variant: dict | None = None) -> bool:
+    make_values = [make.get('name', ''), *make.get('aliases', [])]
+    model_values = [model.get('name', ''), *model.get('aliases', [])]
+    if (_normalized_vehicle_name(vehicle.get('make', '')) not in {_normalized_vehicle_name(x) for x in make_values}
+            or _normalized_vehicle_name(vehicle.get('model', '')) not in {_normalized_vehicle_name(x) for x in model_values}):
+        return False
+    if variant:
+        year=vehicle.get('year')
+        year_start,year_end=variant.get('model_year_start'),variant.get('model_year_end')
+        if year and (not year_start or (year_end and year>year_end) or year<year_start):return False
+        for customer_key,catalog_key in (('engine','engine_code'),('fuel_type','fuel_type')):
+            customer_value, catalog_value=vehicle.get(customer_key),variant.get(catalog_key)
+            if customer_value and (not catalog_value or _normalized_vehicle_name(customer_value)!=_normalized_vehicle_name(catalog_value)):
+                return False
+    return True
+
+
+async def variant_matches_customer_vehicle(vehicle: dict, variant_id: str, session=None) -> bool:
+    variant = await db.vehicle_variants.find_one({'id': variant_id, 'status': 'active'},
+        {'_id': 0, 'model_id': 1, 'model_year_start': 1, 'model_year_end': 1, 'engine_code': 1, 'fuel_type': 1}, session=session)
+    model = await db.vehicle_models.find_one({'id': variant.get('model_id') if variant else None, 'status': 'active'},
+        {'_id': 0, 'make_id': 1, 'name': 1, 'aliases': 1}, session=session)
+    make = await db.vehicle_makes.find_one({'id': model.get('make_id') if model else None, 'status': 'active'},
+        {'_id': 0, 'name': 1, 'aliases': 1}, session=session)
+    return bool(variant and model and make and vehicle_matches_catalog(vehicle, make, model, variant))
 
 
 async def init_catalog():
@@ -526,31 +559,47 @@ async def public_control_units(variant_id: str = ''):
 
 @router.get('/public/compatibility', response_model=Result)
 async def public_compatibility(service_id: str, variant_id: str, control_unit_id: str | None = None):
-    service = await db.file_services.find_one({'id': service_id, 'status': 'active'}, {'_id': 0, 'id': 1})
-    variant = await db.vehicle_variants.find_one({'id': variant_id, 'status': 'active'}, {'_id': 0, 'id': 1, 'model_id': 1})
-    model = await db.vehicle_models.find_one({'id': variant.get('model_id') if variant else None, 'status': 'active'}, {'_id': 0, 'make_id': 1})
-    make = await db.vehicle_makes.find_one({'id': model.get('make_id') if model else None, 'status': 'active'}, {'_id': 0, 'id': 1})
-    if not service or not variant or not model or not make:
+    return await resolve_compatibility(service_id, variant_id, control_unit_id)
+
+
+async def resolve_compatibility(service_id: str, variant_id: str, control_unit_id: str | None = None, session=None):
+    return (await resolve_compatibility_batch([service_id], variant_id, control_unit_id, session=session))[service_id]
+
+
+async def resolve_compatibility_batch(service_ids: list[str], variant_id: str, control_unit_id: str | None = None, session=None):
+    service_ids=list(dict.fromkeys(service_ids))
+    if not service_ids:return {}
+    services=await db.file_services.find({'id':{'$in':service_ids},'status':'active'},
+        {'_id':0,'id':1},session=session).to_list(len(service_ids))
+    variant = await db.vehicle_variants.find_one({'id': variant_id, 'status': 'active'}, {'_id': 0, 'id': 1, 'model_id': 1}, session=session)
+    model = await db.vehicle_models.find_one({'id': variant.get('model_id') if variant else None, 'status': 'active'}, {'_id': 0, 'make_id': 1}, session=session)
+    make = await db.vehicle_makes.find_one({'id': model.get('make_id') if model else None, 'status': 'active'}, {'_id': 0, 'id': 1}, session=session)
+    if len(services)!=len(service_ids) or not variant or not model or not make:
         fail(404, 'NOT_FOUND', 'Service or vehicle variant not found.')
     control_unit = None
-    if control_unit_id and not await db.vehicle_control_units.find_one(
-        {'id': control_unit_id, 'variant_id': variant_id, 'status': 'active'}, {'_id': 0, 'id': 1}):
-        fail(404, 'NOT_FOUND', 'Control unit not found for this vehicle variant.')
     if control_unit_id:
         control_unit = await db.vehicle_control_units.find_one({'id': control_unit_id, 'variant_id': variant_id, 'status': 'active'},
-            {'_id': 0, 'verification_state': 1})
-    rules = await db.file_service_compatibility.find({'service_id': service_id, 'variant_id': variant_id},
-        {'_id': 0, 'id': 1, 'control_unit_id': 1, 'state': 1, 'confidence': 1, 'verified_on': 1, 'source_reference': 1}).to_list(100)
-    rule = choose_rule(rules, control_unit_id)
-    state = rule['state'] if rule else 'needs_review'
+            {'_id': 0, 'verification_state': 1}, session=session)
+        if not control_unit:fail(404, 'NOT_FOUND', 'Control unit not found for this vehicle variant.')
+    rule_query={'service_id':{'$in':service_ids},'variant_id':variant_id,
+        '$or':[{'control_unit_id':control_unit_id},{'control_unit_id':None},{'control_unit_id':{'$exists':False}}]}
+    if not control_unit_id:rule_query['$or']=[{'control_unit_id':None},{'control_unit_id':{'$exists':False}}]
+    rules = await db.file_service_compatibility.find(rule_query,
+        {'_id': 0, 'id': 1, 'control_unit_id': 1, 'state': 1, 'confidence': 1, 'verified_on': 1, 'source_reference': 1}, session=session).to_list(100)
     lawful = await db.launch_approvals.find_one({'gate': 'lawful_catalog', 'status': 'approved',
-        'evidence_reference': {'$type': 'string', '$ne': ''}}, {'_id': 0, 'gate': 1})
-    if state == 'confirmed' and (not lawful or not rule.get('source_reference') or not rule.get('verified_on')
-            or (control_unit and control_unit.get('verification_state') != 'confirmed')):
-        state = 'needs_review'
-    message = {'needs_review': 'Compatibility and lawful service availability are not fully confirmed.',
-        'unsupported': 'This service is not supported for the selected vehicle fitment.',
-        'restricted': 'This service is restricted for the selected vehicle fitment.'}.get(state)
-    return {'state': state, 'verified_on': rule.get('verified_on') if rule and state == 'confirmed' else None,
-        'confidence': rule.get('confidence') if rule and state == 'confirmed' else None, 'final_price_available': False,
-        'message': message}
+        'evidence_reference': {'$type': 'string', '$ne': ''}}, {'_id': 0, 'gate': 1}, session=session)
+    grouped={service_id:[] for service_id in service_ids}
+    for rule in rules:grouped.setdefault(rule['service_id'],[]).append(rule)
+    results={}
+    for service_id in service_ids:
+        rule=choose_rule(grouped.get(service_id,[]),control_unit_id)
+        state=rule['state'] if rule else 'needs_review'
+        if state=='confirmed' and (not lawful or not rule.get('source_reference') or not rule.get('verified_on')
+                or (control_unit and control_unit.get('verification_state')!='confirmed')):
+            state='needs_review'
+        message={'needs_review':'Compatibility and lawful service availability are not fully confirmed.',
+            'unsupported':'This service is not supported for the selected vehicle fitment.',
+            'restricted':'This service is restricted for the selected vehicle fitment.'}.get(state)
+        results[service_id]={'state':state,'verified_on':rule.get('verified_on') if rule and state=='confirmed' else None,
+            'confidence':rule.get('confidence') if rule and state=='confirmed' else None,'final_price_available':False,'message':message}
+    return results

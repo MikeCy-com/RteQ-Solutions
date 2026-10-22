@@ -9,8 +9,9 @@ import pytest
 from pydantic import ValidationError
 
 from core import permissions
-from tuning_catalog import CompatibilityRule, ControlUnit, Make, Variant, _key, choose_rule
+from tuning_catalog import CompatibilityRule, ControlUnit, Make, Variant, _key, choose_rule, vehicle_matches_catalog
 from file_workflow import order_status_after_items, tuning_order_summary
+from finance_files import FileOrder
 
 
 def test_make_requires_a_vehicle_type_and_normalizes_duplicate_aliases():
@@ -55,6 +56,23 @@ def test_exact_control_unit_rule_takes_precedence_over_variant_wide_rule():
     assert choose_rule(rules, 'ecu-2')['state'] == 'confirmed'
     assert choose_rule(rules, None)['state'] == 'confirmed'
     assert choose_rule([], 'ecu-1') is None
+
+
+def test_customer_vehicle_must_match_catalogue_make_and_model_with_aliases():
+    make = {'name': 'Škoda', 'aliases': ['Skoda']}
+    model = {'name': 'Octavia', 'aliases': ['Octavia III']}
+    variant = {'model_year_start': 2017, 'model_year_end': 2020, 'engine_code': 'EA288', 'fuel_type': 'diesel'}
+    assert vehicle_matches_catalog({'make': 'SKODA', 'model': 'Octavia III', 'year': 2019, 'engine': 'EA288', 'fuel_type': 'Diesel'}, make, model, variant)
+    assert not vehicle_matches_catalog({'make': 'SKODA', 'model': 'Octavia III', 'year': 2022}, make, model, variant)
+    assert not vehicle_matches_catalog({'make': 'SKODA', 'model': 'Octavia III', 'engine': 'EA211'}, make, model, variant)
+    assert not vehicle_matches_catalog({'make': 'Audi', 'model': 'Octavia'}, make, model)
+
+
+def test_order_control_unit_requires_a_catalogue_variant():
+    with pytest.raises(ValidationError):
+        FileOrder(service_ids=['svc-1'], vehicle='Manual vehicle', control_unit_id='ecu-1')
+    row = FileOrder(service_ids=['svc-1'], vehicle='Manual vehicle', catalog_variant_id='variant-1', control_unit_id='ecu-1')
+    assert row.catalog_variant_id == 'variant-1'
 
 
 def test_catalogue_key_uses_unambiguous_normalized_parts():
