@@ -12,6 +12,8 @@ from fastapi import APIRouter, Depends, Request, Response, HTTPException
 from pydantic import EmailStr, Field
 from core import db, Input, Result, document, digest, now, fail, audit, permissions, rate_limit, require, transaction, ORIGIN, ALLOWED_ORIGINS
 from mfa_recovery import generate_recovery_codes, recovery_code_hash
+from email_delivery import EmailDeliveryError, account_action_link, account_email_content, send_account_email, smtp_configured
+from email_tokens import email_action_token_digest, new_email_action_token
 
 router = APIRouter(prefix='/auth')
 hasher = PasswordHasher()
@@ -119,6 +121,17 @@ class MFA(Input):
     code: str = Field(min_length=1, max_length=64)
     remember_device_days: Literal[30,60,90] | None = None
 
+class PasswordResetRequest(Input):
+    email: EmailStr
+
+class PasswordResetComplete(Input):
+    token: str = Field(min_length=32, max_length=100)
+    new_password: str = Field(min_length=12, max_length=256)
+    confirm_password: str = Field(min_length=12, max_length=256)
+
+class EmailVerification(Input):
+    token: str = Field(min_length=32, max_length=100)
+
 def password_policy(password):
     if len(password) < 12 or password.lower() in {'password12345','password123456','rteqsolutions'}:
         fail(422, 'PASSWORD_POLICY', 'Use a unique password of at least 12 characters.')
@@ -170,7 +183,8 @@ async def register(body: Registration, request: Request, response: Response):
     customer = document(business_name=body.business_name, name=body.name, email=email, phone='', country_code='CY',
         city='', customer_type='business', status='active', owner_org_id='rteq', source='website', vat_number='', marketing_consent=False)
     user = document(name=body.name, email=email, password_hash=hasher.hash(body.password), roles=['customer'],
-        grants=[], denials=[], status='active', language=body.language, customer_ids=[customer['id']], organization_id=customer['id'], mfa_enabled=False)
+        grants=[], denials=[], status='active', language=body.language, customer_ids=[customer['id']], organization_id=customer['id'], mfa_enabled=False,
+        email_verified=False,email_verification_status='unverified')
     # Non-financial onboarding is a compensating workflow on a standalone dev DB.
     # Financial posting never uses this fallback (see core.transaction).
     try:
@@ -182,7 +196,80 @@ async def register(body: Registration, request: Request, response: Response):
         await db.wallets.delete_one({'customer_id': customer['id']})
         raise
     await audit(user, 'customer.registered', 'customer', customer['id'])
-    return await issue_session(user, response)
+    verification_sent=await send_verification_email(user)
+    result=await issue_session(user, response)
+    result['email_verification_sent']=verification_sent
+    result['email_verification_available']=smtp_configured()
+    return result
+
+async def send_verification_email(user):
+    if user.get('email_verified') or not smtp_configured():return False
+    token=new_email_action_token();expires=(datetime.now(timezone.utc)+timedelta(minutes=30)).isoformat()
+    result=await db.users.update_one({'id':user['id'],'email':user['email'],'email_verified':{'$ne':True}},
+        {'$set':{'email_verification':{'token_hash':email_action_token_digest(token),'email':user['email'],'expires_at':expires,'created_at':now()},
+            'email_verification_status':'pending'}})
+    if not result.modified_count:return False
+    link=account_action_link('/verify-email',token)
+    subject,text_body,html_body=account_email_content('verify',user.get('name',''),link,user.get('language','en'))
+    try:await send_account_email(user['email'],subject,text_body,html_body)
+    except EmailDeliveryError:return False
+    return True
+
+@router.post('/verify-email', response_model=Result)
+async def verify_email(body:EmailVerification,request:Request):
+    await rate_limit('verify-email-ip:'+(request.client.host if request.client else 'unknown'),20,300)
+    token_hash=email_action_token_digest(body.token)
+    row=await db.users.find_one({'email_verification.token_hash':token_hash,
+        'email_verification.expires_at':{'$gt':now()},'email_verification.email':{'$type':'string'}},
+        {'_id':0,'id':1,'email':1,'email_verification':1})
+    if not row:fail(400,'EMAIL_VERIFICATION_INVALID','This email verification link is invalid or expired. Request a new link.')
+    changed=await db.users.update_one({'id':row['id'],'email':row['email'],
+        'email_verification.token_hash':token_hash,'email_verification.expires_at':{'$gt':now()}},
+        {'$set':{'email_verified':True,'email_verification_status':'verified','email_verified_at':now(),'updated_at':now()},
+         '$unset':{'email_verification':''},'$inc':{'record_version':1}})
+    if not changed.modified_count:fail(400,'EMAIL_VERIFICATION_INVALID','This email verification link is invalid or expired. Request a new link.')
+    await audit({'id':row['id'],'name':'Account user'},'auth.email_verified','user',row['id'])
+    return {'ok':True}
+
+@router.post('/password-reset', response_model=Result)
+async def password_reset_request(body:PasswordResetRequest,request:Request):
+    email=body.email.lower();ip=request.client.host if request.client else 'unknown'
+    await rate_limit('password-reset-ip:'+ip,20,300)
+    await rate_limit('password-reset-email:'+email,5,900)
+    user=await db.users.find_one({'email':email,'status':'active'},{'_id':0,'id':1,'name':1,'email':1,'language':1})
+    if user and smtp_configured():
+        token=new_email_action_token();expires=(datetime.now(timezone.utc)+timedelta(minutes=30)).isoformat()
+        issued=await db.users.update_one({'id':user['id'],'email':email,'status':'active'},
+            {'$set':{'password_reset':{'token_hash':email_action_token_digest(token),'expires_at':expires,'created_at':now()}}})
+        if not issued.modified_count:return {'ok':True,'delivery_available':smtp_configured()}
+        link=account_action_link('/password-reset',token)
+        subject,text_body,html_body=account_email_content('reset',user.get('name',''),link,user.get('language','en'))
+        try:await send_account_email(user['email'],subject,text_body,html_body)
+        except EmailDeliveryError:pass
+    # The same successful response is used for known and unknown addresses.
+    return {'ok':True,'delivery_available':smtp_configured()}
+
+@router.post('/password-reset/complete', response_model=Result)
+async def password_reset_complete(body:PasswordResetComplete,request:Request):
+    ip=request.client.host if request.client else 'unknown'
+    await rate_limit('password-reset-complete-ip:'+ip,20,300)
+    if body.new_password!=body.confirm_password:fail(422,'PASSWORD_MISMATCH','The new passwords do not match.')
+    password_policy(body.new_password)
+    token_hash=email_action_token_digest(body.token)
+    user=await db.users.find_one({'password_reset.token_hash':token_hash,
+        'password_reset.expires_at':{'$gt':now()},'status':'active'},
+        {'_id':0,'id':1,'email_verified':1,'security_version':1})
+    if not user:fail(400,'PASSWORD_RESET_INVALID','This password reset link is invalid or expired. Request a new link.')
+    changed=await db.users.update_one({'id':user['id'],'password_reset.token_hash':token_hash,
+        'password_reset.expires_at':{'$gt':now()},'status':'active'},
+        {'$set':{'password_hash':hasher.hash(body.new_password),'password_changed_at':now(),'updated_at':now(),
+            'email_verified':True,'email_verification_status':'verified','email_verified_at':now()},
+         '$unset':{'password_reset':'','email_verification':''},'$inc':{'security_version':1,'record_version':1}})
+    if not changed.modified_count:fail(400,'PASSWORD_RESET_INVALID','This password reset link is invalid or expired. Request a new link.')
+    await db.sessions.update_many({'user_id':user['id'],'revoked':False},{'$set':{'revoked':True}})
+    await audit({'id':user['id'],'name':'Account user'},'auth.password_reset_completed','user',user['id'],
+        after={'sessions_revoked':True,'email_verified':True})
+    return {'ok':True}
 
 @router.post('/login', response_model=Result)
 async def login(body: Credentials, request: Request, response: Response):

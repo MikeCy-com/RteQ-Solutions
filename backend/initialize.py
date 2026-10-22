@@ -10,6 +10,8 @@ async def initialize():
         if name not in existing:await db.create_collection(name)
         await db[name].create_index('id',unique=True,sparse=True)
     await db.users.create_index('email',unique=True)
+    await db.users.create_index('email_verification.token_hash',unique=True,sparse=True)
+    await db.users.create_index('password_reset.token_hash',unique=True,sparse=True)
     await db.users.create_index('bootstrap_owner',unique=True,partialFilterExpression={'bootstrap_owner':True})
     await db.wallets.create_index('customer_id',unique=True)
     await db.wallet_entries.create_index('idempotency_key',unique=True,sparse=True)

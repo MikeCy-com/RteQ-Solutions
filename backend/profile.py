@@ -9,7 +9,8 @@ from pymongo.errors import DuplicateKeyError
 from PIL import Image,UnidentifiedImageError
 import pyotp
 from core import db,Input,Result,now,digest,fail,audit,rate_limit,document
-from auth import current_user,safe_user,hasher,crypto,issue_session,TRUSTED_DEVICE_COOKIE
+from auth import current_user,safe_user,hasher,crypto,issue_session,TRUSTED_DEVICE_COOKIE,send_verification_email
+from email_delivery import smtp_configured
 from mfa_recovery import generate_recovery_codes as new_mfa_recovery_codes, recovery_code_hash
 from vies import COUNTRIES
 
@@ -94,7 +95,16 @@ async def get_profile(user=Depends(current_user)):
     return {'details':fields,'user':safe_user(user),'mfa_required':needs_mfa(user),'can_disable_mfa':all(r in ('customer','dealer') for r in user['roles']),
         'recovery_codes_remaining':len(user.get('recovery_code_hashes') or []),
         'marketing_customer_id':customer['id'] if customer else None,'marketing_consent':bool(customer and customer.get('marketing_consent')),
-        'email_verified':bool(user.get('email_verified')),'email_verification_available':False,'authenticator_change_pending':bool(user.get('pending_mfa') and user['pending_mfa'].get('expires_at','')>now())}
+        'email_verified':bool(user.get('email_verified')),'email_verification_available':smtp_configured(),'authenticator_change_pending':bool(user.get('pending_mfa') and user['pending_mfa'].get('expires_at','')>now())}
+
+@router.post('/verify-email',response_model=Result)
+async def resend_email_verification(response:Response,user=Depends(current_user)):
+    await rate_limit('email-verification-resend:'+user['id'],4,3600)
+    response.headers['Cache-Control']='no-store'
+    response.headers['Pragma']='no-cache'
+    sent=await send_verification_email(user)
+    await audit(user,'auth.email_verification_requested','user',user['id'],after={'sent':sent})
+    return {'ok':True,'sent':sent,'available':smtp_configured()}
 
 @router.post('/recovery-codes',response_model=Result)
 async def regenerate_recovery_codes(body:StepUp,response:Response,user=Depends(current_user)):
@@ -166,10 +176,13 @@ async def change_email(body:EmailChange,response:Response,user=Depends(current_u
     # The bootstrap email remains reserved if its owner has changed login addresses.
     if email==os.environ['OWNER_EMAIL'].lower() and not user.get('bootstrap_owner'):fail(409,'EMAIL_UNAVAILABLE','This email address is unavailable.')
     await step_up(user,body)
-    result=await db.users.update_one(version_condition(user),{'$set':{'email':email,'email_verified':False,'email_verification_status':'unverified','email_changed_at':now(),'updated_at':now()},'$inc':{'security_version':1},'$unset':{'pending_mfa':''}})
+    result=await db.users.update_one(version_condition(user),{'$set':{'email':email,'email_verified':False,'email_verification_status':'unverified','email_changed_at':now(),'updated_at':now()},'$inc':{'security_version':1},'$unset':{'pending_mfa':'','password_reset':'','email_verification':''}})
     if not result.modified_count:fail(409,'SECURITY_STATE_CHANGED','Account security changed. Sign in again before retrying.')
     await audit(user,'profile.email_changed','user',user['id'],after={'email_verified':False,'other_sessions_revoked':True})
-    return await rotate_after_change(user,response)
+    updated_user=await db.users.find_one({'id':user['id']},{'_id':0})
+    session=await rotate_after_change(user,response)
+    session['email_verification_sent']=await send_verification_email(updated_user)
+    return session
 
 class PasswordChange(StepUp):
     new_password:str=Field(min_length=12,max_length=256)
@@ -182,7 +195,7 @@ async def change_password(body:PasswordChange,response:Response,user=Depends(cur
     if hmac.compare_digest(body.new_password,body.current_password):fail(422,'PASSWORD_UNCHANGED','Choose a different password.')
     password_policy(body.new_password);await step_up(user,body)
     hashed=hasher.hash(body.new_password)
-    result=await db.users.update_one(version_condition(user),{'$set':{'password_hash':hashed,'password_changed_at':now(),'updated_at':now()},'$inc':{'security_version':1},'$unset':{'pending_mfa':''}})
+    result=await db.users.update_one(version_condition(user),{'$set':{'password_hash':hashed,'password_changed_at':now(),'updated_at':now()},'$inc':{'security_version':1},'$unset':{'pending_mfa':'','password_reset':''}})
     if not result.modified_count:fail(409,'SECURITY_STATE_CHANGED','Account security changed. Sign in again before retrying.')
     await audit(user,'profile.password_changed','user',user['id'],after={'other_sessions_revoked':True})
     return await rotate_after_change(user,response)

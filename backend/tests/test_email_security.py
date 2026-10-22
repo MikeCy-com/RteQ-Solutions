@@ -1,0 +1,43 @@
+import unittest
+
+from email_delivery import account_action_link, account_email_content, public_app_url, smtp_settings
+from email_tokens import email_action_token_digest, new_email_action_token
+
+
+class EmailSecurityTests(unittest.TestCase):
+    def test_action_token_is_high_entropy_and_only_digest_is_persisted(self):
+        first = new_email_action_token()
+        second = new_email_action_token()
+        self.assertGreaterEqual(len(first), 40)
+        self.assertNotEqual(first, second)
+        self.assertNotEqual(first, email_action_token_digest(first))
+        self.assertEqual(email_action_token_digest(first), email_action_token_digest(first))
+
+    def test_smtp_configuration_requires_secure_relay_and_valid_sender(self):
+        base = {
+            "SMTP_HOST": "relay.example.test",
+            "SMTP_FROM": "RTEQ <accounts@example.test>",
+            "APP_ORIGIN": "https://portal.example.test",
+        }
+        self.assertEqual(smtp_settings(base).security, "starttls")
+        self.assertEqual(smtp_settings({**base, "SMTP_SECURITY": "ssl", "SMTP_PORT": "465"}).port, 465)
+        self.assertIsNone(smtp_settings({**base, "SMTP_SECURITY": "none"}))
+        self.assertIsNone(smtp_settings({**base, "SMTP_USER": "relay-user"}))
+        self.assertIsNone(smtp_settings({**base, "SMTP_FROM": "not-an-email"}))
+
+    def test_account_links_keep_tokens_in_the_fragment(self):
+        env = {"PUBLIC_APP_URL": "https://portal.example.test", "SMTP_HOST": "relay", "SMTP_FROM": "accounts@example.test"}
+        self.assertEqual(account_action_link("/verify-email", "opaque", env), "https://portal.example.test/verify-email#token=opaque")
+        self.assertEqual(public_app_url({"PUBLIC_APP_URL": "javascript:alert(1)"}), "")
+
+    def test_mail_content_escapes_html_and_supports_both_languages(self):
+        subject, text, html = account_email_content("verify", "<script>", "https://portal.example.test/verify#token=x")
+        self.assertIn("Verify your RTEQ OS", subject)
+        self.assertIn("<script>", text)
+        self.assertNotIn("<script>", html)
+        greek = account_email_content("reset", "Όνομα", "https://portal.example.test/reset#token=x", "el")
+        self.assertIn("Επαναφορά", greek[0])
+
+
+if __name__ == "__main__":
+    unittest.main()

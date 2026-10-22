@@ -7,6 +7,8 @@ from pymongo import ReturnDocument
 from core import db,client,Input,Result,document,now,fail,audit,require,customer_scope,permissions,staff,customer_record,rate_limit
 from auth import current_user,safe_user
 from operations import dashboard_appointments,unread_conversation_summary,_day_window,_user_zone
+from role_admin_policy import roles_requiring_super_admin
+from email_delivery import smtp_configured
 
 router=APIRouter()
 
@@ -17,7 +19,7 @@ async def _operation_customer_ids(scope):
 async def capabilities(user=Depends(current_user)):
     hello=await client.admin.command('hello')
     return {'transactions':bool(hello.get('setName') or hello.get('msg')=='isdbgrid'),'remote':False,'card_payments':False,
-        'email':False,'ai':bool((await db.ai_settings.find_one({'id':'gateway'},{'_id':0,'enabled':1}) or {}).get('enabled')),'scanner':bool(os.environ.get('MALWARE_SCANNER')),'private_storage':True,'release_approved':False}
+        'email':smtp_configured(),'ai':bool((await db.ai_settings.find_one({'id':'gateway'},{'_id':0,'enabled':1}) or {}).get('enabled')),'scanner':bool(os.environ.get('MALWARE_SCANNER')),'private_storage':True,'release_approved':False}
 
 @router.get('/operations',response_model=Result)
 async def operations(user=Depends(current_user)):
@@ -196,7 +198,8 @@ async def user_roles(user_id:str,body:RoleChange,user=Depends(current_user)):
     if not target:fail(404,'NOT_FOUND','User not found.')
     if target.get('bootstrap_owner'):fail(403,'OWNER_PROTECTED','The owner account roles are protected.')
     roles=list(dict.fromkeys(body.roles))
-    if 'super_admin' in roles and 'super_admin' not in user.get('roles',[]):fail(403,'ROLE_ESCALATION','Only a Super Admin can grant Super Admin access.')
+    restricted=roles_requiring_super_admin(target.get('roles',[]),roles,user.get('roles',[]))
+    if restricted:fail(403,'ROLE_ESCALATION','Only a Super Admin can grant or remove privileged roles.')
     if user_id==user['id'] and set(roles)!=set(target['roles']):fail(403,'SELF_ROLE_CHANGE','You cannot change your own roles.')
     if 'super_admin' in target.get('roles',[]) and 'super_admin' not in roles and await db.users.count_documents({'roles':'super_admin','status':'active'})<=1:
         fail(409,'LAST_SUPER_ADMIN','At least one active Super Admin must remain.')
