@@ -41,4 +41,13 @@
 .fitment-state{display:inline-flex;padding:4px 8px;border-radius:20px;background:#fff4e7;color:#775123;font-size:9px;font-weight:700}
 .fitment-state-confirmed{background:#e7f5ee;color:#276145}
 .fitment-state-unsupported,.fitment-state-restricted{background:#fdebea;color:#8a3835}
+.file-order-conversation>h2{display:flex;align-items:center;gap:9px}
+.file-order-action-count{font-size:9px;color:#9b672e;background:#fff4e2;padding:5px 8px;border-radius:4px}
+.file-order-conversation .conversation-messages{padding:10px 0 20px}
+.file-order-conversation .message-bubble>div{align-items:center;flex-wrap:wrap}
+.file-order-conversation .message-bubble>div>small{font-size:9px;color:#87919d}
+.file-order-message-options{display:flex;gap:20px;flex-wrap:wrap;width:100%}
+.file-order-replying{width:100%;display:flex;align-items:center;justify-content:space-between;padding:10px 12px;background:#f5f7f9;border-radius:4px;font-size:10px;color:#687585}
+.file-order-conversation .message-composer>.field{flex:1 0 100%}
+.file-order-conversation .message-composer>.btn{align-self:flex-end}
 @media(max-width:620px){.catalog-fitment-selector,.file-order-fitment{padding:14px}.catalog-fitment-selector .form-grid{grid-template-columns:1fr}}

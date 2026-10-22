@@ -73,7 +73,7 @@ async def portal_notifications(user=Depends(current_user)):
     scope=await customer_scope(user,'message.read')
     customer_ids=await db.customers.distinct('id',{'$and':[scope,{'status':'active'}]})
     if not customer_ids:return []
-    return await db.notifications.find({'customer_id':{'$in':customer_ids},'channel':'in_app','kind':{'$in':['file_order_status','license_expiry']}},
+    return await db.notifications.find({'customer_id':{'$in':customer_ids},'channel':'in_app','kind':{'$in':['file_order_status','file_order_question','license_expiry']}},
         {'_id':0,'dedupe_key':0}).sort('created_at',-1).limit(100).to_list(100)
 
 @router.post('/customers/{cid}/360/notifications/{id}/read',response_model=Result)

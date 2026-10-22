@@ -40,7 +40,7 @@ This is only the authorization foundation. It does not imply that all of the new
 - Approval rechecks the clean output and the reserved balance inside the existing transaction gate. Only then does the order item become fulfilled, the token hold get captured, and the customer download become available. Revision requests preserve review history and allow another output version.
 - Customer downloads remain bound to the approved delivery asset. Files without a configured scanner remain quarantined and cannot enter review or delivery.
 
-This does not complete the tuning module. The order flow still shares the existing token-based file-service foundation; monetary wallet operations, revisions/communications UX, full technical intake, service eligibility and legal approval remain separate requirements.
+This does not complete the tuning module. The order flow still shares the existing token-based file-service foundation; monetary wallet operations, full technical intake, service eligibility and legal approval remain separate requirements.
 
 ## Configurable service intake fields (implemented)
 
@@ -53,7 +53,16 @@ This does not complete the tuning module. The order flow still shares the existi
 - Order status changes are kept in a bounded per-order timeline with prior/new state, actor, timestamp, reason and staff-only evidence references. Customers receive only customer-visible entries; staff-only reasons, evidence and actor details are redacted from customer detail responses.
 - Submission, assignment, processing, quality-review, revision, delivery and cancellation updates create idempotent in-app notices when the customer's in-app notification preference is enabled. Customer portal users can see and mark notices read with per-user state; email delivery remains unconfigured.
 
-This adds the dynamic form foundation required by the specification. It does not replace the remaining technical intake, missing-information, revision, customer-update or full service-eligibility workflows.
+This adds the dynamic form foundation required by the specification. It does not replace the remaining technical intake, guided revision handling, customer-update delivery or full service-eligibility workflows.
+
+## Order questions and customer replies
+
+- Staff can send a customer-visible information request, save a private internal note, or send a normal order message from the tuning or portal order detail workspace.
+- Customers see only customer-visible messages. They can answer a staff information request once; replies remain linked to the original question and the thread shows whether each request has an answer.
+- New information requests create an in-app portal notice when that customer has in-app notifications enabled. The notice links to the order; no email delivery is implied.
+- Messages are stored separately from the order snapshot, scoped through the order's existing customer and technician permissions, audited by message ID/kind, and indexed by order and reply. The server prevents customers from creating internal notes and prevents staff from using the customer reply path.
+
+This is the customer communication foundation for missing-information and revision follow-up. Guided per-item revision checklists, upload-revision prompts, reminders, and configured email delivery remain pending.
 
 **API surface**
 
@@ -71,7 +80,7 @@ The catalogue currently contains starter make names only. Model, variant, contro
 ## Later phases
 
 1. **Catalogue completion and customer vehicle matching:** add verified market-specific model, variant and control-unit data, source attribution and a review queue for uncertain matches. Customer VIN or plate data is never added to the shared catalogue.
-2. **Order intake and customer experience:** the order form attaches customer vehicles to verified catalogue variants/control units when their recorded details match; service compatibility is rechecked before submission. Full technical intake, missing-information and revision conversations, immutable originals and a complete file-version history remain pending.
+2. **Order intake and customer experience:** the order form attaches customer vehicles to verified catalogue variants/control units when their recorded details match; service compatibility is rechecked before submission. Customer question/reply threads are implemented. Full technical intake, guided revision conversations, immutable originals and a complete file-version history remain pending.
 3. **Pricing and promotions:** add central quote and price rules only after compatibility, service scope, tax treatment and legal classification are approved. Do not infer prices from the current token catalogue.
 4. **Monetary wallet and payments:** keep distinct from token balances and loyalty points. Deposits, withdrawals, refunds and stored value stay disabled until the required legal, tax, transaction and provider approvals are in place.
 5. **Loyalty, reporting and customer design studio:** add separate points ledger, consent-aware communications, staff/customer reporting and design tools after the order and service model is settled.
@@ -80,6 +89,7 @@ The catalogue currently contains starter make names only. Model, variant, contro
 
 - Add API-level tests for permission enforcement, duplicate handling, parent-child validation, version conflicts, public ancestor filtering, compatibility precedence and the lawful-catalogue gate.
 - Test the order lifecycle against the state-transition rules and existing secure-file quarantine/download checks.
+- Test customer isolation, internal-note visibility, one-answer-per-question enforcement and portal notification routing for file-order messages.
 - Run the complete backend and frontend suites in the project test environment before calling the module production-ready.
 
 The current slice is a catalogue foundation; it does not make the full specification production-complete.

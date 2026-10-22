@@ -410,7 +410,7 @@ def test_remote_consent_authorize_and_gate(owner_session, customers, state):
 
 def test_file_workflow_safety_gates(owner_session, customers, state):
     h_owner = _mut_headers(state["owner_csrf"])
-    cust_a, _ = customers
+    cust_a, cust_b = customers
 
     svc = owner_session.post(
         f"{API}/file-services",
@@ -438,6 +438,56 @@ def test_file_workflow_safety_gates(owner_session, customers, state):
     assert order.status_code == 200
     order_id = order.json()["id"]
     state["created"]["file_orders"].append(order_id)
+
+    question = owner_session.post(
+        f"{API}/file-orders/{order_id}/messages",
+        json={"kind": "information_request", "body": "Please confirm the ECU label."},
+        headers=h_owner,
+        timeout=30,
+    )
+    assert question.status_code == 200, question.text
+    question_id = question.json()["id"]
+    internal = owner_session.post(
+        f"{API}/file-orders/{order_id}/messages",
+        json={"kind": "internal_note", "body": "Internal QA note."},
+        headers=h_owner,
+        timeout=30,
+    )
+    assert internal.status_code == 200
+    portal_thread = cust_a["session"].get(f"{API}/file-orders/{order_id}/messages", timeout=30)
+    assert portal_thread.status_code == 200
+    assert portal_thread.json()["action_required"] == 1
+    assert [m["id"] for m in portal_thread.json()["messages"]] == [question_id]
+    wrong_customer = cust_b["session"].get(f"{API}/file-orders/{order_id}/messages", timeout=30)
+    assert wrong_customer.status_code in (403, 404)
+    internal_attempt = cust_a["session"].post(
+        f"{API}/file-orders/{order_id}/messages",
+        json={"kind": "internal_note", "body": "Should not be allowed."},
+        timeout=30,
+    )
+    assert internal_attempt.status_code == 403
+    notices = cust_a["session"].get(f"{API}/portal/notifications", timeout=30)
+    assert notices.status_code == 200
+    assert any(n["kind"] == "file_order_question" and n["order_id"] == order_id for n in notices.json())
+    reply = cust_a["session"].post(
+        f"{API}/file-orders/{order_id}/messages",
+        json={"kind": "reply", "reply_to_id": question_id, "body": "The ECU label is readable."},
+        timeout=30,
+    )
+    assert reply.status_code == 200, reply.text
+    answered_thread = cust_a["session"].get(f"{API}/file-orders/{order_id}/messages", timeout=30)
+    assert answered_thread.status_code == 200
+    assert answered_thread.json()["action_required"] == 0
+    assert next(m for m in answered_thread.json()["messages"] if m["id"] == question_id)["answered"] is True
+    duplicate_reply = cust_a["session"].post(
+        f"{API}/file-orders/{order_id}/messages",
+        json={"kind": "reply", "reply_to_id": question_id, "body": "A second answer."},
+        timeout=30,
+    )
+    assert duplicate_reply.status_code == 409
+    staff_thread = owner_session.get(f"{API}/file-orders/{order_id}/messages", headers=h_owner, timeout=30)
+    assert staff_thread.status_code == 200
+    assert any(m["kind"] == "internal_note" for m in staff_thread.json()["messages"])
 
     submit = cust_a["session"].post(f"{API}/file-orders/{order_id}/submit", json={}, timeout=30)
     assert submit.status_code == 409, submit.text
@@ -485,6 +535,8 @@ def cleanup(state):
     if created["file_assets"]:
         db.file_assets.delete_many({"id": {"$in": created["file_assets"]}})
     if created["file_orders"]:
+        db.file_order_messages.delete_many({"order_id": {"$in": created["file_orders"]}})
+        db.notifications.delete_many({"order_id": {"$in": created["file_orders"]}})
         db.file_orders.delete_many({"id": {"$in": created["file_orders"]}})
     if created["file_services"]:
         db.file_services.delete_many({"id": {"$in": created["file_services"]}})

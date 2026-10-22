@@ -1,5 +1,5 @@
 from fastapi import APIRouter,Depends
-from pydantic import Field
+from pydantic import Field,field_validator
 from typing import Literal
 from core import db,Input,Result,document,now,fail,require,audit,event,transaction,scoped_rows,staff,customer_record,customer_scope
 from auth import current_user
@@ -59,6 +59,72 @@ async def file_history(id:str,user=Depends(current_user)):
     order=await order_detail(id,user)
     ids=[id]+[a['id'] for a in order.get('assets',[])]
     return await db.audit_events.find({'entity_id':{'$in':ids},'action':{'$regex':'^(file_order\\.|file\\.|wallet\\.)'}},{'_id':0,'id':1,'created_at':1,'actor_user_id':1,'actor_name':1,'action':1,'entity_type':1,'entity_id':1}).sort('created_at',-1).limit(300).to_list(300)
+
+
+class FileOrderMessage(Input):
+    body:str=Field(min_length=2,max_length=5000)
+    kind:Literal['message','information_request','internal_note','reply']='message'
+    reply_to_id:str|None=Field(default=None,max_length=100)
+
+    @field_validator('body')
+    @classmethod
+    def trim_body(cls,value):
+        value=value.strip()
+        if len(value)<2:raise ValueError('Enter a message.')
+        return value
+
+
+@router.get('/file-orders/{id}/messages',response_model=Result)
+async def file_order_messages(id:str,user=Depends(current_user)):
+    order=await order_detail(id,user)
+    query={'order_id':id}
+    if not staff(user):query['customer_visible']=True
+    messages=await db.file_order_messages.find(query,{'_id':0}).sort([('created_at',1),('id',1)]).limit(500).to_list(500)
+    answered={row.get('reply_to_id') for row in messages if row.get('kind')=='reply' and row.get('reply_to_id')}
+    for message in messages:
+        if message.get('kind')=='information_request':message['answered']=message['id'] in answered
+    return {'messages':messages,'action_required':sum(1 for row in messages if row.get('kind')=='information_request' and row['id'] not in answered)}
+
+
+@router.post('/file-orders/{id}/messages',response_model=Result)
+async def create_file_order_message(id:str,body:FileOrderMessage,user=Depends(current_user)):
+    order=await order_detail(id,user)
+    is_staff=staff(user)
+    if is_staff:
+        await require(user,'file.write')
+        if body.kind=='reply':fail(422,'INVALID_MESSAGE','Only the customer can answer an information request.')
+        if body.reply_to_id:fail(422,'INVALID_MESSAGE','A staff message cannot reply to a customer request.')
+        if body.kind=='information_request' and len(body.body.strip())<5:fail(422,'INVALID_MESSAGE','Information requests must include a clear question.')
+        customer_visible=body.kind!='internal_note'
+        message_kind=body.kind
+    else:
+        await customer_record(user,order['customer_id'],'file.write')
+        if body.kind not in ('message','reply'):fail(403,'FORBIDDEN','Customers can send replies or messages only.')
+        if body.reply_to_id:
+            question=await db.file_order_messages.find_one({'id':body.reply_to_id,'order_id':id,
+                'kind':'information_request','customer_visible':True},{'_id':0,'id':1})
+            if not question:fail(404,'NOT_FOUND','Information request not found.')
+            if await db.file_order_messages.find_one({'reply_to_id':body.reply_to_id},{'_id':0,'id':1}):
+                fail(409,'REQUEST_ALREADY_ANSWERED','This information request already has a reply.')
+            message_kind='reply'
+        else:
+            if body.kind=='reply':fail(422,'INVALID_MESSAGE','Choose the information request you are answering.')
+            message_kind='message'
+        customer_visible=True
+    row=document(order_id=id,customer_id=order['customer_id'],kind=message_kind,body=body.body.strip(),
+        reply_to_id=body.reply_to_id or None,customer_visible=customer_visible,author_id=user['id'],author_name=user.get('name',''))
+    await db.file_order_messages.insert_one(row.copy())
+    await db.file_orders.update_one({'id':id},{'$set':{'updated_at':row['created_at']},'$inc':{'record_version':1}})
+    if message_kind=='information_request':
+        customer=await db.customers.find_one({'id':order['customer_id'],'status':'active','notification_in_app':{'$ne':False}},
+            {'_id':0,'id':1})
+        if customer:
+            notice=document(customer_id=order['customer_id'],kind='file_order_question',title=order.get('order_no') or id,
+                order_id=id,order_no=order.get('order_no'),message_id=row['id'],customer_message=row['body'],
+                channel='in_app',status='available',dedupe_key=f"file-order-question:{id}:{row['id']}",read_by=[])
+            await db.notifications.update_one({'dedupe_key':notice['dedupe_key']},{'$setOnInsert':notice},upsert=True)
+    await audit(user,'file_order.message_created','file_order',id,after={'message_id':row['id'],'kind':message_kind})
+    return row
 
 @router.post('/file-orders/{id}/claim',response_model=Result)
 async def claim(id:str,user=Depends(current_user)):
