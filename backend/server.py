@@ -1,4 +1,4 @@
-import logging,secrets
+import logging,secrets,asyncio
 from contextlib import asynccontextmanager
 from fastapi import FastAPI,APIRouter,Request,HTTPException
 from fastapi.responses import JSONResponse
@@ -19,8 +19,14 @@ import tuning_catalog
 @asynccontextmanager
 async def lifespan(app):
     await initialize()
-    yield
-    client.close()
+    payment_worker=asyncio.create_task(payments.payment_event_worker())
+    try:
+        yield
+    finally:
+        payment_worker.cancel()
+        try:await payment_worker
+        except asyncio.CancelledError:pass
+        client.close()
 
 app=FastAPI(title='RTEQ OS API',version='0.1.0',lifespan=lifespan,docs_url=None,redoc_url=None)
 app.add_middleware(CORSMiddleware,allow_origins=ALLOWED_ORIGINS,allow_credentials=True,allow_methods=['GET','POST','PUT','PATCH','DELETE','OPTIONS'],allow_headers=['Content-Type','X-CSRF-Token','Idempotency-Key','X-Request-ID'])

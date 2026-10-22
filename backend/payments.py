@@ -1,8 +1,10 @@
-import os,asyncio,hashlib,json
+import os,asyncio,hashlib,json,logging
+from datetime import datetime,timezone,timedelta
 from typing import Literal
-from fastapi import APIRouter,Depends,Header,Request
+from fastapi import APIRouter,Depends,Header,Request,Query,HTTPException
 from pydantic import Field
 import stripe
+from pymongo.errors import DuplicateKeyError
 from auth import current_user
 from core import db,Input,Result,document,now,fail,require,audit,customer_record,scoped_rows,ORIGIN,transaction,rate_limit
 from payment_gateway import gateway,GATEWAYS
@@ -103,21 +105,166 @@ async def webhook(request:Request):
     payload=await request.body()
     if len(payload)>1000000:fail(413,'TOO_LARGE','Webhook payload too large.')
     provider=gateway('stripe');evt=provider.verify_event(payload,request.headers.get('stripe-signature',''))
-    existing=await db.payment_events.find_one({'provider':'stripe','event_id':evt['id']},{'_id':0})
+    if not isinstance(evt.get('id'),str) or not evt['id'].startswith('evt_') or len(evt['id'])>128:fail(400,'INVALID_EVENT','Payment event identifier is invalid.')
+    event_data=normalize_stripe_event(evt)
+    event_filter={'provider':'stripe','event_id':evt['id']}
+    try:
+        await db.payment_events.update_one(event_filter,{'$setOnInsert':document(
+            provider='stripe',event_id=evt['id'],event_type=evt['type'],event_data=event_data,
+            status='queued',attempt_count=0,processed=False)},upsert=True)
+    except DuplicateKeyError:
+        # Concurrent Stripe deliveries can race the unique provider/event index.
+        pass
+    existing=await db.payment_events.find_one(event_filter,{'_id':0,'processed':1,'status':1,'event_type':1})
     if existing and existing.get('processed'):return {'received':True}
-    await db.payment_events.update_one({'provider':'stripe','event_id':evt['id']},{'$setOnInsert':document(provider='stripe',event_id=evt['id'],event_type=evt['type'],processed=False)},upsert=True)
-    if evt['type'] in ('checkout.session.completed','checkout.session.async_payment_succeeded','checkout.session.expired'):
-        # Retrieve authoritative provider state; signature alone does not allow arbitrary credit metadata.
-        await record_verified_session('stripe',await provider.retrieve(evt['data']['object']['id']))
-    if evt['type']=='charge.refunded':
-        obj=evt['data']['object']
-        pi=obj.get('payment_intent')
-        if isinstance(pi,str) and pi.startswith('pi_'):
-            await db.checkout_orders.update_many({'provider':'stripe','payment_intent':pi},{'$set':{'refunded_minor':obj.get('amount_refunded',0),'payment_status':'refunded' if obj.get('refunded') else 'partially_refunded','updated_at':now()}})
-    if evt['type']=='charge.dispute.created':
-        obj=evt['data']['object'];await db.financial_exceptions.update_one({'provider_ref':obj['id']},{'$setOnInsert':document(provider='stripe',provider_ref=obj['id'],kind='chargeback',status='review_required',payment_intent=obj.get('payment_intent'))},upsert=True)
-    await db.payment_events.update_one({'provider':'stripe','event_id':evt['id']},{'$set':{'processed':True,'processed_at':now()}})
+    # Backfill the minimal payload for events recorded by earlier releases.
+    await db.payment_events.update_one({**event_filter,'processed':{'$ne':True}}, {'$set':{'event_type':evt['type'],'event_data':event_data},'$setOnInsert':{'status':'queued','attempt_count':0,'processed':False}})
+    await db.payment_events.update_one({**event_filter,'processed':{'$ne':True},'status':{'$exists':False}}, {'$set':{'status':'queued'}})
+    await db.payment_events.update_one({**event_filter,'processed':{'$ne':True},'attempt_count':{'$exists':False}}, {'$set':{'attempt_count':0}})
     return {'received':True}
+
+
+CHECKOUT_EVENTS={'checkout.session.completed','checkout.session.async_payment_succeeded','checkout.session.expired'}
+MAX_AUTOMATIC_EVENT_ATTEMPTS=8
+STALE_PROCESSING_AFTER=timedelta(minutes=5)
+
+def normalize_stripe_event(evt):
+    """Keep only the signed provider fields needed to apply an event later."""
+    event_type=evt.get('type')
+    obj=(evt.get('data') or {}).get('object') or {}
+    object_id=obj.get('id')
+    if event_type in CHECKOUT_EVENTS:
+        if not isinstance(object_id,str) or not object_id.startswith('cs_'):
+            fail(400,'INVALID_EVENT','Payment event is missing its checkout session.')
+        return {'object_id':object_id}
+    if event_type=='charge.refunded':
+        payment_intent=obj.get('payment_intent')
+        amount=obj.get('amount_refunded')
+        if not isinstance(object_id,str) or not object_id.startswith('ch_') or not isinstance(payment_intent,str) or not payment_intent.startswith('pi_') or isinstance(amount,bool) or not isinstance(amount,int) or amount<0:
+            fail(400,'INVALID_EVENT','Payment event is missing its refund details.')
+        return {'object_id':object_id,'payment_intent':payment_intent,'amount_refunded':amount}
+    if event_type=='charge.dispute.created':
+        payment_intent=obj.get('payment_intent')
+        if not isinstance(object_id,str) or not object_id.startswith('ch_'):
+            fail(400,'INVALID_EVENT','Payment event is missing its dispute charge.')
+        return {'object_id':object_id,'payment_intent':payment_intent if isinstance(payment_intent,str) and payment_intent.startswith('pi_') else None}
+    return {}
+
+async def process_payment_event(event):
+    event_type=event.get('event_type')
+    data=event.get('event_data') or {}
+    if event_type in CHECKOUT_EVENTS:
+        # Retrieve authoritative provider state; signed event metadata alone cannot credit an order.
+        await record_verified_session('stripe',await gateway('stripe').retrieve(data['object_id']))
+    elif event_type=='charge.refunded' and data.get('payment_intent'):
+        orders=await db.checkout_orders.find({'provider':'stripe','payment_intent':data['payment_intent']},{'_id':0,'id':1,'refunded_minor':1,'amount_total_minor':1}).to_list(100)
+        for order in orders:
+            refunded=max(order.get('refunded_minor',0),data['amount_refunded'])
+            total=order.get('amount_total_minor')
+            payment_status='refunded' if isinstance(total,int) and refunded>=total else 'partially_refunded'
+            await db.checkout_orders.update_one({'id':order['id']},{'$set':{'refunded_minor':refunded,'payment_status':payment_status,'updated_at':now()}})
+    elif event_type=='charge.dispute.created':
+        await db.financial_exceptions.update_one({'provider_ref':data['object_id']},{'$setOnInsert':document(
+            provider='stripe',provider_ref=data['object_id'],kind='chargeback',status='review_required',payment_intent=data.get('payment_intent'))},upsert=True)
+
+def _event_error_code(exc):
+    if isinstance(exc,HTTPException) and isinstance(exc.detail,dict):
+        code=exc.detail.get('code')
+        if isinstance(code,str) and code.replace('_','').isalnum():return code[:64]
+    if isinstance(exc,stripe.StripeError):return 'PROVIDER_REQUEST_FAILED'
+    return 'PROCESSING_FAILED'
+
+async def claim_payment_event(provider_id,event_id):
+    stamp=now()
+    stale_before=(datetime.now(timezone.utc)-STALE_PROCESSING_AFTER).isoformat()
+    result=await db.payment_events.update_one({
+        'provider':provider_id,'event_id':event_id,'processed':{'$ne':True},
+        '$or':[
+            {'status':{'$in':['queued','failed',None]}},
+            {'status':'processing','$or':[{'processing_started_at':{'$lte':stale_before}},{'processing_started_at':{'$exists':False}}]},
+        ]},
+        {'$set':{'status':'processing','processing_started_at':stamp,'last_attempt_at':stamp},'$unset':{'next_attempt_at':'','manual_retry_required':''},'$inc':{'attempt_count':1}})
+    return bool(result.modified_count)
+
+async def run_payment_event(event):
+    event_filter={'provider':event['provider'],'event_id':event['event_id']}
+    try:
+        await process_payment_event(event)
+        await db.payment_events.update_one(event_filter,{'$set':{'status':'processed','processed':True,'processed_at':now()},'$unset':{'last_error_code':'','next_attempt_at':'','processing_started_at':'','manual_retry_required':''}})
+        return True
+    except Exception as exc:
+        row=await db.payment_events.find_one(event_filter,{'_id':0,'attempt_count':1}) or {}
+        attempts=row.get('attempt_count',1)
+        update={'status':'failed','processed':False,'last_error_code':_event_error_code(exc),'failed_at':now()}
+        if attempts<MAX_AUTOMATIC_EVENT_ATTEMPTS:
+            delay=min(30*(2**max(attempts-1,0)),3600)
+            update['next_attempt_at']=(datetime.now(timezone.utc)+timedelta(seconds=delay)).isoformat()
+        else:
+            update['manual_retry_required']=True
+        await db.payment_events.update_one(event_filter,{'$set':update,'$unset':{'processing_started_at':'','next_attempt_at':''} if attempts>=MAX_AUTOMATIC_EVENT_ATTEMPTS else {'processing_started_at':''}})
+        logging.warning('payment_event_processing_failed event_id=%s error_code=%s',event['event_id'],update['last_error_code'])
+        return False
+
+async def payment_event_worker():
+    """Process persisted events; the database claim is safe across app replicas."""
+    while True:
+        try:
+            stamp=now()
+            stale_before=(datetime.now(timezone.utc)-STALE_PROCESSING_AFTER).isoformat()
+            rows=await db.payment_events.find({
+                'provider':'stripe','processed':{'$ne':True},'attempt_count':{'$lt':MAX_AUTOMATIC_EVENT_ATTEMPTS},
+                '$or':[
+                    {'status':{'$in':['queued','failed']},'$and':[{'$or':[{'next_attempt_at':{'$lte':stamp}},{'next_attempt_at':{'$exists':False}}]}]},
+                    {'status':'processing','$or':[{'processing_started_at':{'$lte':stale_before}},{'processing_started_at':{'$exists':False}}]},
+                ]},
+                {'_id':0}).sort('created_at',1).limit(1).to_list(1)
+            event=rows[0] if rows else None
+            if not event:
+                await asyncio.sleep(1)
+                continue
+            if not await claim_payment_event(event['provider'],event['event_id']):
+                await asyncio.sleep(0)
+                continue
+            event['attempt_count']=event.get('attempt_count',0)+1
+            await run_payment_event(event)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logging.warning('payment_event_worker_failed error_type=%s',type(exc).__name__)
+            await asyncio.sleep(2)
+
+@router.get('/admin/payment-events',response_model=list[Result])
+async def payment_events(status:Literal['queued','processing','failed','processed']|None=None,limit:int=Query(50,ge=1,le=100),user=Depends(current_user)):
+    await require(user,'payments.events.view')
+    query={'provider':'stripe'}
+    if status:query['status']=status
+    projection={'_id':0,'provider':1,'event_id':1,'event_type':1,'status':1,'attempt_count':1,'created_at':1,'processed_at':1,'failed_at':1,'next_attempt_at':1,'last_error_code':1,'manual_retry_required':1}
+    return await db.payment_events.find(query,projection).sort('created_at',-1).limit(limit).to_list(limit)
+
+@router.post('/admin/payment-events/{event_id}/retry',response_model=Result)
+async def retry_payment_event(event_id:str,user=Depends(current_user)):
+    await require(user,'payments.events.retry')
+    await rate_limit('payment-event-retry:'+user['id'],10,60)
+    event=await db.payment_events.find_one({'provider':'stripe','event_id':event_id},{'_id':0})
+    if not event:fail(404,'NOT_FOUND','Payment event not found.')
+    if event.get('processed'):fail(409,'ALREADY_PROCESSED','This payment event has already been processed.')
+    if not event.get('event_type') or not isinstance(event.get('event_data'),dict):fail(409,'EVENT_PAYLOAD_UNAVAILABLE','Stripe must redeliver this legacy event before it can be retried.')
+    stale_before=(datetime.now(timezone.utc)-STALE_PROCESSING_AFTER).isoformat()
+    stale_processing=event.get('status')=='processing' and (not event.get('processing_started_at') or event['processing_started_at']<=stale_before)
+    if event.get('status')!='failed' and not stale_processing:fail(409,'EVENT_NOT_RETRYABLE','Only failed or stale payment events can be retried.')
+    if not await claim_payment_event('stripe',event_id):fail(409,'EVENT_NOT_RETRYABLE','This event is queued or currently processing.')
+    try:
+        await audit(user,'payment.event_retry_requested','payment_event',event_id,after={'attempt_count':event.get('attempt_count',0)+1})
+    except Exception:
+        restore={'status':'failed'}
+        if event.get('next_attempt_at'):restore['next_attempt_at']=event['next_attempt_at']
+        if event.get('manual_retry_required') or event.get('attempt_count',0)+1>=MAX_AUTOMATIC_EVENT_ATTEMPTS:restore['manual_retry_required']=True
+        await db.payment_events.update_one({'provider':'stripe','event_id':event_id,'status':'processing'}, {'$set':restore,'$unset':{'processing_started_at':''}})
+        raise
+    event['attempt_count']=event.get('attempt_count',0)+1
+    await run_payment_event(event)
+    updated=await db.payment_events.find_one({'provider':'stripe','event_id':event_id},{'_id':0,'event_id':1,'event_type':1,'status':1,'attempt_count':1,'last_error_code':1,'processed_at':1,'next_attempt_at':1})
+    return updated
 
 @router.get('/shop/orders',response_model=list[Result])
 async def orders(user=Depends(current_user)):return await scoped_rows(user,'checkout_orders','finance.read')

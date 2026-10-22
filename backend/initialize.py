@@ -116,6 +116,7 @@ async def initialize():
     for name in ('site_drafts','media_assets','payment_settings','checkout_orders','remote_authorizations','refund_requests'):
         await db[name].create_index('id',unique=True)
     await db.payment_events.create_index([('provider',1),('event_id',1)],unique=True)
+    await db.payment_events.create_index([('provider',1),('status',1),('next_attempt_at',1),('created_at',1)],name='payment_event_worker_queue')
     await db.checkout_orders.create_index([('customer_id',1),('idempotency_key',1)],unique=True)
     await db.checkout_orders.create_index([('created_at',-1),('id',-1)])
     await db.checkout_orders.create_index([('payment_status',1),('created_at',-1),('id',-1)])
