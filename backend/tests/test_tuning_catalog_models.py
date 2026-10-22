@@ -1,5 +1,7 @@
 """Focused validation and fitment precedence checks for the tuning catalogue."""
+import asyncio
 import os
+from types import SimpleNamespace
 
 os.environ.setdefault('MONGO_URL', 'mongodb://127.0.0.1:27017')
 os.environ.setdefault('DB_NAME', 'rteq_tuning_catalog_unit_tests')
@@ -8,6 +10,7 @@ os.environ.setdefault('APP_ORIGIN', 'http://localhost')
 import pytest
 from pydantic import ValidationError
 
+import tuning_catalog
 from core import permissions
 from tuning_catalog import CompatibilityRule, ControlUnit, Make, Variant, _key, choose_rule, vehicle_matches_catalog
 from file_workflow import CustomerRevisionRequest, QualityDecision, completed_customer_revision_requests, customer_revision_review_only, file_asset_matches_item, is_included_customer_revision, order_status_after_items, pending_refund_total, quality_approval_capture_plan, technician_tuning_order_query, tuning_order_summary, tuning_unassigned_summary
@@ -20,6 +23,70 @@ def test_make_requires_a_vehicle_type_and_normalizes_duplicate_aliases():
     assert make.vehicle_types == ['car']
     with pytest.raises(ValidationError):
         Make(name='Example', slug='example', vehicle_types=[])
+
+
+def test_catalogue_quality_report_counts_active_completeness_gaps_and_checks_access(monkeypatch):
+    class Cursor:
+        async def to_list(self, limit):
+            assert limit == 1
+            return [{'count': 4}]
+
+    class Collection:
+        def __init__(self, count_values):
+            self.count_values = iter(count_values)
+            self.queries = []
+            self.pipeline = None
+
+        async def count_documents(self, query):
+            self.queries.append(query)
+            return next(self.count_values)
+
+        def aggregate(self, pipeline):
+            self.pipeline = pipeline
+            return Cursor()
+
+    makes = Collection([2])
+    models = Collection([3])
+    variants = Collection([5, 1, 2, 1, 2])
+    units = Collection([6, 2, 3, 1])
+    compatibility = Collection([1, 2])
+    monkeypatch.setattr(tuning_catalog, 'db', SimpleNamespace(
+        vehicle_makes=makes, vehicle_models=models, vehicle_variants=variants,
+        vehicle_control_units=units, file_service_compatibility=compatibility,
+    ))
+    seen_users = []
+
+    async def access(user):
+        seen_users.append(user)
+
+    monkeypatch.setattr(tuning_catalog, '_access', access)
+    user = {'id': 'catalogue-manager'}
+    report = asyncio.run(tuning_catalog.quality_report(user))
+
+    assert seen_users == [user]
+    assert report['counts'] == {
+        'active_makes': 2,
+        'active_models': 3,
+        'active_variants': 5,
+        'variants_missing_model_years': 1,
+        'variants_missing_engine_codes': 2,
+        'variants_missing_fuel_types': 1,
+        'variants_missing_markets': 2,
+        'variants_without_control_units': 4,
+        'active_control_units': 6,
+        'control_units_needs_review': 2,
+        'control_units_missing_hardware_ids': 3,
+        'control_units_missing_software_ids': 1,
+        'compatibility_needs_review': 1,
+        'compatibility_missing_evidence': 2,
+    }
+    assert all(query.get('status') == 'active' for query in [*makes.queries, *models.queries, *variants.queries, *units.queries])
+    assert variants.pipeline[0] == {'$match': {'status': 'active'}}
+    lookup = variants.pipeline[1]['$lookup']
+    assert lookup['from'] == 'vehicle_control_units'
+    assert lookup['pipeline'][0]['$match']['$expr']['$and'][1] == {'$eq': ['$status', 'active']}
+    assert report['scope'] == 'active catalogue records; no compatibility or lawful-service approval implied'
+    assert report['generated_at']
 
 
 def test_variant_rejects_reversed_model_year_range():

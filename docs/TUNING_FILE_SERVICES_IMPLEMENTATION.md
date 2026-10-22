@@ -22,6 +22,7 @@ This document tracks how the tuning file services specification maps onto the cu
 - `confirmed` fitment requires evidence and date. Public confirmation additionally requires a documented `lawful_catalog` approval; an unapproved or unverified result remains `needs_review`.
 - Starter data adds manufacturer names only. It does not seed model, ECU, compatibility, support or price claims.
 - Staff catalogue editor is embedded under File Services. Technicians can read; administrators can manage.
+- The staff-only completeness report counts missing variant years, engine/fuel/market fields, missing control-unit coverage, control-unit review/identifier gaps and fitment rules needing review or evidence. Its tiles link to the corresponding catalogue section. Counts indicate data-quality work only and do not establish compatibility or lawful-service approval.
 
 ## Role foundation (implemented)
 
@@ -67,7 +68,7 @@ This is the customer communication foundation for missing-information and revisi
 
 **API surface**
 
-- Staff: `/api/v1/tuning-catalog/vehicle-makes`, `vehicle-models`, `vehicle-variants`, `control-units`, and `compatibility-rules` (GET/POST/PUT).
+- Staff: `/api/v1/tuning-catalog/vehicle-makes`, `vehicle-models`, `vehicle-variants`, `control-units`, and `compatibility-rules` (GET/POST/PUT); `/api/v1/tuning-catalog/quality-report` (GET, staff permission-scoped completeness counts).
 - Public selectors: `/api/v1/tuning-catalog/public/vehicle-makes`, `vehicle-models`, `vehicle-variants`, `control-units`, and `compatibility` (GET only).
 
 ## Fitment selection and submission gate

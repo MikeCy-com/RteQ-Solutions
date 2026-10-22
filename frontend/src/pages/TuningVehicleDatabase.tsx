@@ -29,14 +29,15 @@ export default function TuningVehicleDatabase(){
  const[section,setSection]=useState<Group>('makes');
  const[rows,setRows]=useState<Record<Group,any[]>>({makes:[],models:[],variants:[],control_units:[],compatibility_rules:[]});
  const[services,setServices]=useState<any[]>([]);
+ const[quality,setQuality]=useState<any>(null);
  const[editing,setEditing]=useState<{group:Group;row:any}|null>(null);
  const[busy,setBusy]=useState(false);
  const canManage=user.permissions?.includes('tuning.catalog.manage');
  const load=async()=>{
   try{
    const keys=Object.keys(endpoints) as Group[];
-   const values=await Promise.all([...keys.map(k=>api(`/tuning-catalog/${endpoints[k]}?include_archived=true`)),api('/file-services')]);
-   const next:any={};keys.forEach((k,i)=>next[k]=values[i]);setRows(next);setServices(values[keys.length]);
+   const values=await Promise.all([...keys.map(k=>api(`/tuning-catalog/${endpoints[k]}?include_archived=true`)),api('/file-services'),api('/tuning-catalog/quality-report').catch(()=>null)]);
+   const next:any={};keys.forEach((k,i)=>next[k]=values[i]);setRows(next);setServices(values[keys.length]);setQuality(values[keys.length+1]);
   }catch(e){error(e);}
  };
  useResourceEffect(()=>{load();},[user.id]);
@@ -81,6 +82,25 @@ export default function TuningVehicleDatabase(){
  return <section className="tuning-catalog" data-testid="tuning-vehicle-database">
   <div className="tuning-catalog-intro"><div><span className="eyebrow">FILE SERVICES · PHASE 1</span><h2>Vehicle database</h2><p>Build exact vehicle and control-unit records, then review compatibility against a file service.</p></div><div className="tuning-catalog-count"><strong>{rows.variants.length}</strong><span>vehicle variants</span></div></div>
   <Notice>Starter make names are catalogue selectors only. Fitment remains unconfirmed until exact evidence and lawful-catalogue approval are recorded. Prices are not quoted from this catalogue.</Notice>
+  {quality?.counts&&<section className="tuning-catalog-quality" data-testid="tuning-catalog-quality-report" aria-labelledby="tuning-catalog-quality-title">
+   <div className="tuning-catalog-quality-heading"><div><h3 id="tuning-catalog-quality-title">Catalogue completeness</h3><p>These counts flag missing or unreviewed data. They do not confirm fitment or service approval.</p></div><small>Updated {new Date(quality.generated_at).toLocaleString()}</small></div>
+   <div className="tuning-catalog-quality-grid">{[
+    {key:'active_makes',label:'Active makes',target:'makes'},
+    {key:'active_models',label:'Active models',target:'models'},
+    {key:'active_variants',label:'Active variants',target:'variants'},
+    {key:'variants_missing_model_years',label:'Variants missing model years',target:'variants'},
+    {key:'variants_missing_engine_codes',label:'Variants missing engine codes',target:'variants'},
+    {key:'variants_missing_fuel_types',label:'Variants missing fuel types',target:'variants'},
+    {key:'variants_missing_markets',label:'Variants missing markets',target:'variants'},
+    {key:'variants_without_control_units',label:'Variants without control units',target:'variants'},
+    {key:'active_control_units',label:'Active control units',target:'control_units'},
+    {key:'control_units_needs_review',label:'Control units needing review',target:'control_units'},
+    {key:'control_units_missing_hardware_ids',label:'Control units missing hardware IDs',target:'control_units'},
+    {key:'control_units_missing_software_ids',label:'Control units missing software IDs',target:'control_units'},
+    {key:'compatibility_needs_review',label:'Fitment rules needing review',target:'compatibility_rules'},
+    {key:'compatibility_missing_evidence',label:'Fitment rules missing evidence',target:'compatibility_rules'}
+   ].map(item=><button type="button" key={item.key} className="tuning-catalog-quality-item" onClick={()=>setSection(item.target as Group)} data-testid={`tuning-quality-${item.key}`}><strong>{quality.counts[item.key]??0}</strong><span>{item.label}</span></button>)}</div>
+  </section>}
   <Tabs items={(Object.keys(endpoints) as Group[]).map(id=>({id,label:groupLabels[id]}))} value={section} onChange={id=>setSection(id as Group)}/>
   <div className="tuning-catalog-toolbar"><div><strong>{rows[section].length}</strong><span>{groupLabels[section].toLowerCase()}</span></div>{canManage&&<Button data-testid="tuning-catalog-create" onClick={openNew}>＋ Add {groupLabels[section].replace(/s$/,'')}</Button>}</div>
   {rows[section].length?<div className="tuning-record-list">{rows[section].map(row=><article key={row.id} data-testid={`tuning-record-${row.id}`}><div className="tuning-record-main"><strong>{getLabel(section,row)}</strong><small>{section==='makes'?row.slug:section==='models'?row.slug:section==='variants'?`${row.model_year_start||'Year unknown'}–${row.model_year_end||'current'} · ${row.fuel_type||'fuel not recorded'}`:section==='control_units'?(row.hardware_ids||[]).join(' · ')||'No hardware ID recorded':row.verified_on?`Verified ${row.verified_on}`:'No verified fitment evidence'}</small></div><Badge value={itemState(section,row)||'needs_review'}/>{canManage&&<Button variant="secondary small" data-testid={`tuning-record-edit-${row.id}`} onClick={()=>openEdit(row)}>Edit</Button>}</article>)}</div>:<Empty title={`No ${groupLabels[section].toLowerCase()} yet`} detail={canManage?'Add a record to build the verified vehicle catalogue.':'Catalogue records will appear here once configured.'} action={canManage&&<Button onClick={openNew}>＋ Add first record</Button>}/>}

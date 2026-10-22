@@ -213,6 +213,47 @@ async def _all(collection, query, limit=500, sort='name'):
     return await db[collection].find(query, {'_id': 0}).sort(sort, 1).limit(limit).to_list(limit)
 
 
+@router.get('/quality-report', response_model=Result)
+async def quality_report(user=Depends(current_user)):
+    """Report catalogue completeness gaps; this never asserts fitment or legality."""
+    await _access(user)
+    active={'status':'active'}
+    missing_year={'status':'active','$or':[{'model_year_start':None},{'model_year_end':None}]}
+    missing_engine={'status':'active','$or':[{'engine_code':None},{'engine_code':''}]}
+    missing_fuel={'status':'active','$or':[{'fuel_type':None},{'fuel_type':''}]}
+    missing_market={'status':'active','$or':[{'market':None},{'market':''}]}
+    missing_hw={'status':'active','$or':[{'hardware_ids':None},{'hardware_ids':{'$size':0}}]}
+    missing_sw={'status':'active','$or':[{'software_ids':None},{'software_ids':{'$size':0}}]}
+    missing_evidence={'state':{'$in':['confirmed','unsupported','restricted']},'$or':[
+        {'source_reference':None},{'source_reference':''},{'verified_on':None},{'verified_on':''}]}
+    uncovered=await db.vehicle_variants.aggregate([
+        {'$match':active},
+        {'$lookup':{'from':'vehicle_control_units','let':{'variant_id':'$id'},'pipeline':[
+            {'$match':{'$expr':{'$and':[{'$eq':['$variant_id','$$variant_id']},{'$eq':['$status','active']}]}}},
+            {'$limit':1},
+        ],'as':'_control_units'}},
+        {'$match':{'_control_units':{'$size':0}}},
+        {'$count':'count'},
+    ]).to_list(1)
+    counts={
+        'active_makes':await db.vehicle_makes.count_documents(active),
+        'active_models':await db.vehicle_models.count_documents(active),
+        'active_variants':await db.vehicle_variants.count_documents(active),
+        'variants_missing_model_years':await db.vehicle_variants.count_documents(missing_year),
+        'variants_missing_engine_codes':await db.vehicle_variants.count_documents(missing_engine),
+        'variants_missing_fuel_types':await db.vehicle_variants.count_documents(missing_fuel),
+        'variants_missing_markets':await db.vehicle_variants.count_documents(missing_market),
+        'variants_without_control_units':uncovered[0]['count'] if uncovered else 0,
+        'active_control_units':await db.vehicle_control_units.count_documents(active),
+        'control_units_needs_review':await db.vehicle_control_units.count_documents({**active,'verification_state':'needs_review'}),
+        'control_units_missing_hardware_ids':await db.vehicle_control_units.count_documents(missing_hw),
+        'control_units_missing_software_ids':await db.vehicle_control_units.count_documents(missing_sw),
+        'compatibility_needs_review':await db.file_service_compatibility.count_documents({'state':'needs_review'}),
+        'compatibility_missing_evidence':await db.file_service_compatibility.count_documents(missing_evidence),
+    }
+    return {'counts':counts,'generated_at':now(),'scope':'active catalogue records; no compatibility or lawful-service approval implied'}
+
+
 async def _history(entity_type, entity_id, actor_id, action, before=None, after=None):
     await db.vehicle_catalog_history.insert_one(document(entity_type=entity_type, entity_id=entity_id,
         action=action, actor_id=actor_id, before=before, after=after))
