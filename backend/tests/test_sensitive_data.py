@@ -53,7 +53,10 @@ def test_vehicle_record_updates_preserve_masked_values_and_encrypt_changes():
     assert protected['vin_encrypted'] != changed.get('vin')
     assert decrypt_identifier(protected, 'vin') == 'WVWZZZ1KZ6W000002'
     assert protected['license_plate_encrypted'] is None
-    parsed = Vehicle.model_validate({'make': 'Volkswagen', 'model': 'Golf', 'vin': mask_identifier(VIN)})
+    parsed = Vehicle.model_validate({'make': 'Volkswagen', 'model': 'Golf', 'transmission': 'DSG',
+        'ecu_identifier': '03L906023', 'tcu_identifier': '0AM300049', 'registration_country': 'CY',
+        'mileage_km': 125000, 'modifications': 'Aftermarket intercooler', 'vin': mask_identifier(VIN)})
+    assert parsed.mileage_km==125000 and parsed.registration_country=='CY'
     round_trip = protect_vehicle_identifiers(parsed.model_dump(), old, parsed.model_fields_set)
     assert decrypt_identifier(round_trip, 'vin') == VIN
 

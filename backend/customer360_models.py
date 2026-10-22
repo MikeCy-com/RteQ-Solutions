@@ -101,11 +101,17 @@ class Vehicle(Versioned):
     model:str=Field(min_length=1,max_length=100)
     year:int|None=Field(default=None,ge=1900,le=datetime.now(timezone.utc).year+2)
     engine:str=Field(default='',max_length=120)
+    transmission:str=Field(default='',max_length=120)
     fuel_type:str=Field(default='',max_length=80)
+    ecu_identifier:str=Field(default='',max_length=160)
+    tcu_identifier:str=Field(default='',max_length=160)
     # Masked values are accepted so an unchanged identifier can round-trip from
     # an ordinary Customer 360 edit without requiring reveal access.
     vin:str=Field(default='',max_length=17,pattern=r'^(?:[A-HJ-NPR-Z0-9]{0,17}|•{1,16}.{1,4})$')
     license_plate:str=Field(default='',max_length=30)
+    registration_country:str=Field(default='',max_length=2,pattern=r'^[A-Z]{0,2}$')
+    mileage_km:int|None=Field(default=None,ge=0,le=2000000)
+    modifications:str=Field(default='',max_length=2000)
     technical_details:str=Field(default='',max_length=2000)
     internal_notes:str=Field(default='',max_length=5000)
 

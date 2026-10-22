@@ -79,6 +79,10 @@ This is the customer communication foundation for missing-information and revisi
 
 The catalogue currently contains starter make names only. Model, variant, control-unit and compatibility records require verified source evidence; orders remain drafts until those records and the lawful-catalogue approval exist.
 
+## Customer vehicle technical profiles
+
+Customer 360 vehicle records now have structured transmission, ECU/TCU identifiers, registration country, mileage and modifications alongside make/model/year/engine/fuel. VIN and plate handling follows the encrypted, masked, audited access path described in the Customer 360 notes. These fields improve saved vehicle intake; they do not supply verified shared vehicle-catalogue data or create photo/diagnostic-report associations. Full technical intake and retention/deletion policy remain pending.
+
 ## Later phases
 
 1. **Catalogue completion and customer vehicle matching:** add verified market-specific model, variant and control-unit data, source attribution and a review queue for uncertain matches. Customer VIN or plate data is never added to the shared catalogue.
