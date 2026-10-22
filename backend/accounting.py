@@ -705,7 +705,7 @@ async def accounting_summary(user=Depends(current_user)):
     customer_ids = await _customer_ids(user)
     if not customer_ids:
         expense_count = await db.expenses.count_documents({'owner_org_id': 'rteq', 'status': 'draft'}) if set(user.get('roles', [])) & {'super_admin', 'finance', 'finance_manager'} else 0
-        return {'currency_totals': [], 'exceptions': {'overdue_invoices': 0, 'payments_to_verify': 0, 'credit_notes_to_review': 0, 'funding_to_review': 0, 'refunds_to_review': 0, 'expense_drafts_to_review': expense_count}}
+        return {'currency_totals': [], 'exceptions': {'overdue_invoices': 0, 'failed_payments': 0, 'payments_to_verify': 0, 'credit_notes_to_review': 0, 'funding_to_review': 0, 'refunds_to_review': 0, 'expense_drafts_to_review': expense_count}}
     today = now()[:10]
     today_date = datetime.strptime(today, '%Y-%m-%d').date()
     cutoff_30 = (today_date - timedelta(days=30)).isoformat()
@@ -742,6 +742,7 @@ async def accounting_summary(user=Depends(current_user)):
     totals = await db.invoices.aggregate(pipeline).to_list(100)
     exceptions = {
         'overdue_invoices': await db.invoices.count_documents({'customer_id': {'$in': customer_ids}, 'status': {'$in': ['issued', 'partially_paid', 'overdue']}, 'due_date': {'$lt': today}}),
+        'failed_payments': await db.checkout_orders.count_documents({'customer_id': {'$in': customer_ids}, 'payment_status': 'failed'}),
         'payments_to_verify': await db.payments.count_documents({'customer_id': {'$in': customer_ids}, 'status': 'pending_verification'}),
         'credit_notes_to_review': await db.credit_notes.count_documents({'customer_id': {'$in': customer_ids}, 'status': 'pending_approval'}),
         'funding_to_review': await db.funding_requests.count_documents({'customer_id': {'$in': customer_ids}, 'status': {'$in': ['pending', 'awaiting_policy_review']}}),
