@@ -3,6 +3,7 @@ from datetime import datetime,timezone,timedelta
 from typing import Literal
 from fastapi import APIRouter,Depends,Header,Request,Query,HTTPException
 from pydantic import Field
+from uuid import UUID
 import stripe
 from pymongo.errors import DuplicateKeyError
 from auth import current_user
@@ -15,6 +16,9 @@ class CartItem(Input):
     quantity:int=Field(ge=1,le=20)
 class Cart(Input):
     items:list[CartItem]=Field(min_length=1,max_length=30)
+    campaign_session_id:UUID|None=None
+    campaign_consent:Literal[True]|None=None
+    campaign_consent_version:Literal['v2']|None=None
 
 def line_taxonomy_snapshot(product):
     category_ids=product.get('category_ids') or []
@@ -47,7 +51,8 @@ async def checkout(body:Cart,user=Depends(current_user),idempotency_key:str=Head
     if not cid:fail(403,'CUSTOMER_ACCOUNT_REQUIRED','Use a customer account to place an order.')
     customer=await customer_record(user,cid,'self.write')
     if customer['status']!='active':fail(403,'CUSTOMER_INACTIVE','Your customer account is inactive.')
-    request_hash=hashlib.sha256(json.dumps(body.model_dump(),sort_keys=True).encode()).hexdigest()
+    # Campaign attribution is optional analytics metadata and must not change cart idempotency.
+    request_hash=hashlib.sha256(json.dumps(body.model_dump(include={'items'}),sort_keys=True).encode()).hexdigest()
     previous=await db.checkout_orders.find_one({'customer_id':cid,'idempotency_key':idempotency_key},{'_id':0})
     if previous:
         if previous['request_hash']!=request_hash:fail(409,'IDEMPOTENCY_CONFLICT','This checkout identifier belongs to a different cart.')
@@ -69,13 +74,33 @@ async def checkout(body:Cart,user=Depends(current_user),idempotency_key:str=Head
         dealer=await db.organizations.find_one({'id':customer['owner_org_id'],'type':{'$in':['dealer','reseller']}},{'_id':0,'id':1})
         if not dealer:fail(409,'DEALER_NOT_FOUND','The customer dealer relationship must be reviewed before checkout.')
         dealer_org_id=dealer['id']
+    campaign_session_id=None
+    if body.campaign_session_id and body.campaign_consent is True and body.campaign_consent_version=='v2':
+        campaign_session_id=str(body.campaign_session_id)
     order=document(customer_id=cid,created_by=user['id'],dealer_org_id=dealer_org_id,items=lines,subtotal_minor=sum(i['price_minor']*i['quantity'] for i in lines),currency='eur',
         provider=provider.id,status='initiated',payment_status='pending',idempotency_key=idempotency_key,request_hash=request_hash,tax_mode=settings['tax_mode'],livemode=is_live)
     # Persist identity and immutable quote BEFORE the external provider call; SDK retries use this ID.
     await db.checkout_orders.insert_one(order.copy())
+    if campaign_session_id:
+        try:
+            consented_session=await db.campaign_sessions.find_one({
+                'id':campaign_session_id,'consent_version':'v2','expires_at':{'$gt':datetime.now(timezone.utc)},
+            },{'_id':0,'id':1,'expires_at':1})
+            if consented_session:
+                attribution=document(session_id=campaign_session_id,order_id=order['id'],expires_at=consented_session['expires_at'])
+                await db.campaign_order_attributions.update_one({'order_id':order['id']},{'$setOnInsert':attribution},upsert=True)
+                still_consented=await db.campaign_sessions.find_one({
+                    'id':campaign_session_id,'consent_version':'v2','expires_at':{'$gt':datetime.now(timezone.utc)},
+                },{'_id':0,'id':1})
+                if not still_consented:
+                    await db.campaign_order_attributions.delete_one({'order_id':order['id'],'session_id':campaign_session_id})
+        except Exception:
+            logging.warning('campaign_order_attribution_capture_failed')
     try:
         session=await provider.checkout(order,ORIGIN+'/payment/success?session_id={CHECKOUT_SESSION_ID}',ORIGIN+'/cart?cancelled=1',settings['tax_mode'])
     except stripe.StripeError as exc:
+        if campaign_session_id:
+            await db.campaign_order_attributions.delete_one({'order_id':order['id']})
         await db.checkout_orders.update_one({'id':order['id']},{'$set':{'status':'setup_required','provider_error_code':getattr(exc,'code',None)}})
         fail(503,'PAYMENT_SETUP_REQUIRED','Payment provider setup is incomplete. Check the tax settings and account configuration.')
     await db.checkout_orders.update_one({'id':order['id']},{'$set':{**session,'provider_session_id':session['session_id']}})
@@ -94,7 +119,8 @@ async def record_verified_session(provider_id,session):
             'payment_status':'paid','status':'paid_awaiting_fulfilment','payment_intent':session.get('payment_intent'),'amount_total_minor':session.get('amount_total'),
             'tax_minor':session.get('total_details',{}).get('amount_tax',0),'verified_at':now(),'verified_source':'provider_api'}})
     elif session.get('status')=='expired':
-        await db.checkout_orders.update_one({'id':order['id'],'payment_status':'pending'},{'$set':{'status':'expired','payment_status':'expired'}})
+        result=await db.checkout_orders.update_one({'id':order['id'],'payment_status':'pending'},{'$set':{'status':'expired','payment_status':'expired'}})
+        if result.modified_count:await db.campaign_order_attributions.delete_one({'order_id':order['id']})
 
 @router.get('/payments/status/{session_id}',response_model=Result)
 async def payment_status(session_id:str):
@@ -173,6 +199,7 @@ async def process_payment_event(event):
     elif event_type=='charge.dispute.created':
         await db.financial_exceptions.update_one({'provider_ref':data['object_id']},{'$setOnInsert':document(
             provider='stripe',provider_ref=data['object_id'],kind='chargeback',status='review_required',payment_intent=data.get('payment_intent'))},upsert=True)
+
 
 def _event_error_code(exc):
     if isinstance(exc,HTTPException) and isinstance(exc.detail,dict):

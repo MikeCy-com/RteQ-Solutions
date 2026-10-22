@@ -6,7 +6,7 @@ import {api,publicApi} from '../api';
 import {PublicLink,localizedPath} from '../public-links';
 import {Icon} from './Elements';
 import {useCart} from '../shop-context';
-import {CAMPAIGN_CONSENT_KEY,campaignSessionStartPayload,campaignSessionVisitPayload,clearCampaignSession,newCampaignSessionId,readCampaignConsent,readCampaignSession,saveCampaignConsent,saveCampaignSession} from '../campaign-tracking';
+import {CAMPAIGN_CONSENT_KEY,campaignSessionStartPayload,campaignSessionVisitPayload,clearCampaignSession,clearLegacyCampaignSession,newCampaignSessionId,readCampaignConsent,readCampaignSession,registerCampaignSessionStart,saveCampaignConsent,saveCampaignSession} from '../campaign-tracking';
 import '../public-v2.css';
 
 export default function PublicLayoutV2(){
@@ -26,6 +26,7 @@ export default function PublicLayoutV2(){
    try{sessionId=newCampaignSessionId();if(!saveCampaignSession(sessionId))return;}catch{return;}
    const promise=publicApi('/public/campaign-sessions/start','POST',campaignSessionStartPayload(sessionId,location.pathname,location.search))
     .then(()=>true).catch(()=>{if(readCampaignSession()===sessionId)clearCampaignSession();return false;});
+   registerCampaignSessionStart(sessionId,promise);
    pendingStart.current={id:sessionId,promise};
    promise.then(()=>{if(pendingStart.current?.id===sessionId)pendingStart.current=null;});
    return;
@@ -42,24 +43,23 @@ export default function PublicLayoutV2(){
  },[trackingChoice,location.pathname,location.search]);
  useEffect(()=>{if(!open)return;const old=document.body.style.overflow;document.body.style.overflow='hidden';menu.current?.querySelector<HTMLElement>('a')?.focus();const close=(e:KeyboardEvent)=>{if(e.key==='Escape')setOpen(false);};window.addEventListener('keydown',close);return()=>{document.body.style.overflow=old;window.removeEventListener('keydown',close);};},[open]);
  const changeLanguage=()=>{const next=language==='en'?'el':'en';setLanguage(next);navigate(localizedPath(bare,next)+location.search);};
+ const revokeCampaignSessions=(sessionIds:string[])=>sessionIds.filter(Boolean).forEach(sessionId=>{const pending=pendingStart.current;const revoke=()=>publicApi('/public/campaign-sessions/revoke','POST',{session_id:sessionId}).catch(()=>{});if(pending&&pending.id===sessionId)pending.promise.then(revoke);else revoke();});
  const chooseTracking=(choice:'allowed'|'declined')=>{
-  saveCampaignConsent(choice);setTrackingChoice(choice);trackingChoiceRef.current=choice;setPrivacyOpen(false);
+  const saved=saveCampaignConsent(choice);
+  if(choice==='allowed'&&!saved){trackingChoiceRef.current='unset';setTrackingChoice('unset');setPrivacyOpen(false);return;}
+  setTrackingChoice(choice);trackingChoiceRef.current=choice;setPrivacyOpen(false);
+  const legacySessionId=clearLegacyCampaignSession();
   if(choice==='declined'){
-   lastTrackedPath.current='';const sessionId=clearCampaignSession();
-   if(sessionId){const pending=pendingStart.current;const revoke=()=>publicApi('/public/campaign-sessions/revoke','POST',{session_id:sessionId}).catch(()=>{});
-    if(pending&&pending.id===sessionId)pending.promise.then(revoke);else revoke();}
-  }
+   lastTrackedPath.current='';revokeCampaignSessions([clearCampaignSession(),legacySessionId]);
+  }else revokeCampaignSessions([legacySessionId]);
  };
  useEffect(()=>{
   const syncChoice=(event:StorageEvent)=>{
    if(event.key!==CAMPAIGN_CONSENT_KEY&&event.key!==null)return;
    const next=readCampaignConsent();if(next===trackingChoiceRef.current)return;
    trackingChoiceRef.current=next;setTrackingChoice(next);setPrivacyOpen(next==='unset');lastTrackedPath.current='';
-   if(next!=='allowed'){
-    const sessionId=clearCampaignSession();
-    if(sessionId){const pending=pendingStart.current;const revoke=()=>publicApi('/public/campaign-sessions/revoke','POST',{session_id:sessionId}).catch(()=>{});
-     if(pending&&pending.id===sessionId)pending.promise.then(revoke);else revoke();}
-   }
+   const legacySessionId=clearLegacyCampaignSession();
+   if(next!=='allowed')revokeCampaignSessions([clearCampaignSession(),legacySessionId]);else revokeCampaignSessions([legacySessionId]);
   };
   window.addEventListener('storage',syncChoice);return()=>window.removeEventListener('storage',syncChoice);
  },[]);
@@ -72,6 +72,6 @@ export default function PublicLayoutV2(){
  <button className="v2-language" data-testid="public-language-toggle" onClick={changeLanguage}><Globe2 size={16}/>{language==='en'?'EN':'ΕΛ'}<span>⌄</span></button>
  <div className="v2-socials">{footer?.socials?.map((s:any,i:number)=>{const I=socials[s.network]||Globe2;return <a href={s.url} target="_blank" rel="noopener noreferrer" key={i} data-testid={`sidebar-social-${i}`} aria-label={s.network}><I size={15}/></a>;})}</div></div></aside>
  <main id="public-content" className="v2-main"><Outlet/><footer className="v2-footer"><div className="v2-footer-top"><div className="v2-footer-brand"><img src={config.brand.logo} alt={config.brand.name} data-testid="footer-logo"/><p data-testid="footer-description">{local(footer?.description)}</p><span>{local(config.composition?.contact?.address)}</span></div>{footer?.columns?.map((column:any,i:number)=><div className="v2-footer-column" key={i}><h3>{local(column.title)}</h3>{column.links.map((l:any,j:number)=><PublicLink key={j} data-testid={`footer-link-${i}-${j}`} to={l.path}>{local(l.label)}</PublicLink>)}</div>)}<div className="v2-newsletter"><h3>{local(footer?.newsletter_title)}</h3><p>{local(footer?.newsletter_text)}</p>{subscribed?<p className="newsletter-success" data-testid="newsletter-success">{t('newsletter_success')}</p>:<form onSubmit={async e=>{e.preventDefault();try{await api('/public/newsletter','POST',{email,consent,language});setSubscribed(true);}catch(e){error(e);}}}><div><input data-testid="newsletter-email" type="email" required placeholder={t('email')} aria-label={t('email')} value={email} onChange={e=>setEmail(e.target.value)}/><button data-testid="newsletter-submit" aria-label={t('submit')}><ArrowRight size={18}/></button></div><label><input data-testid="newsletter-consent" type="checkbox" required checked={consent} onChange={e=>setConsent(e.target.checked)}/><span>{t('newsletter_consent')}</span></label></form>}</div></div><div className="v2-footer-bottom"><span data-testid="footer-copyright">© {new Date().getFullYear()} {config.brand.name}</span><div>{footer?.legal_links?.map((l:any,i:number)=><PublicLink key={i} data-testid={`footer-legal-${i}`} to={l.path}>{local(l.label)}</PublicLink>)}<button data-testid="public-privacy-choices" aria-expanded={privacyOpen} aria-controls="campaign-consent" onClick={()=>setPrivacyOpen(true)}>{language==='el'?'Ρυθμίσεις απορρήτου':'Privacy choices'}</button><button data-testid="footer-language" onClick={changeLanguage}><Globe2 size={14}/>{language.toUpperCase()}</button><button className="back-to-top" data-testid="back-to-top" onClick={()=>window.scrollTo({top:0,behavior:'smooth'})} aria-label={language==='el'?'Στην κορυφή':'Back to top'}><ArrowUp size={17}/></button></div></div></footer></main>
- {privacyOpen&&<aside id="campaign-consent" className="campaign-consent" aria-label={language==='el'?'Επιλογές απορρήτου':'Privacy choices'} aria-live="polite" data-testid="campaign-consent"><div><strong>{language==='el'?'Μέτρηση συνεδρίας':'Session measurement'}</strong><p>{language==='el'?'Επιτρέπετε τη μέτρηση συνεδρίας; Αν επιλέξετε «Αποδοχή», η RTEQ καταγράφει τις ετικέτες καμπάνιας και τις δημόσιες σελίδες που επισκέπτεστε σε αυτήν την καρτέλα. Τα αιτήματα μέτρησης δεν στέλνουν cookies ή παραπέμποντα και δεν περιλαμβάνουν στοιχεία λογαριασμού ή παραμέτρους URL. Τα αρχεία λήγουν μετά από 30 ημέρες. Μπορείτε να αλλάξετε την επιλογή σας από τις Ρυθμίσεις απορρήτου.':'Allow session measurement? If you choose “Allow”, RTEQ records campaign tags and the public pages visited in this browser tab. Measurement requests do not send cookies or referrers and include no account details or URL query strings. Records expire after 30 days. You can change your choice in Privacy choices.'}</p></div><div className="campaign-consent-actions"><button type="button" data-testid="campaign-consent-decline" onClick={()=>chooseTracking('declined')}>{language==='el'?'Απόρριψη':'Decline'}</button><button type="button" data-testid="campaign-consent-allow" onClick={()=>chooseTracking('allowed')}>{language==='el'?'Αποδοχή':'Allow session measurement'}</button><button type="button" data-testid="campaign-consent-close" onClick={()=>setPrivacyOpen(false)}>{language==='el'?'Κλείσιμο':'Close'}</button></div></aside>}
+ {privacyOpen&&<aside id="campaign-consent" className="campaign-consent" aria-label={language==='el'?'Επιλογές απορρήτου':'Privacy choices'} aria-live="polite" data-testid="campaign-consent"><div><strong>{language==='el'?'Μέτρηση συνεδρίας':'Session measurement'}</strong><p>{language==='el'?'Επιτρέπετε τη μέτρηση συνεδρίας; Με την επιλογή «Αποδοχή», η RTEQ μετρά ετικέτες καμπάνιας, δημόσιες σελίδες, κλικ κοινοποίησης προϊόντων, προσθήκες στο καλάθι, έναρξη ολοκλήρωσης αγοράς και επιλέξιμες πληρωμένες παραγγελίες, μόνο σε αυτήν την καρτέλα. Αν ολοκληρωθεί αγορά, ένας προσωρινός σύνδεσμος συσχετίζει τη συνεδρία με τα ποσά πληρωμής και επιστροφών για τις αναφορές· λήγει μαζί με τη συνεδρία μετά από 30 ημέρες. Η ίδια η εγγραφή συνεδρίας δεν αποθηκεύει στοιχεία λογαριασμού, πελάτη ή αριθμό παραγγελίας. Τα αιτήματα μέτρησης δεν στέλνουν cookies, παραπέμποντα ή παραμέτρους URL. Τα αρχεία λήγουν μετά από 30 ημέρες. Η ανάκληση διαγράφει την τρέχουσα συνεδρία και τη σύνδεσή της με παραγγελίες. Μπορείτε να αλλάξετε την επιλογή σας από τις Ρυθμίσεις απορρήτου.':'Allow session measurement? If you choose “Allow”, RTEQ measures campaign tags, public pages, product share clicks, add-to-cart actions, checkout starts and eligible paid orders in this browser tab only. If a purchase completes, a temporary attribution link joins the anonymous session to provider-confirmed payment and refund totals for campaign reporting; the link expires with the session after 30 days. The session itself stores no account or customer details or order number. Measurement requests do not send cookies, referrers or URL query strings. Records expire after 30 days. Withdrawing deletes the current session and removes its link from orders. You can change your choice in Privacy choices.'}</p></div><div className="campaign-consent-actions"><button type="button" data-testid="campaign-consent-decline" onClick={()=>chooseTracking('declined')}>{language==='el'?'Απόρριψη':'Decline'}</button><button type="button" data-testid="campaign-consent-allow" onClick={()=>chooseTracking('allowed')}>{language==='el'?'Αποδοχή':'Allow session measurement'}</button><button type="button" data-testid="campaign-consent-close" onClick={()=>setPrivacyOpen(false)}>{language==='el'?'Κλείσιμο':'Close'}</button></div></aside>}
  </div>;
 }

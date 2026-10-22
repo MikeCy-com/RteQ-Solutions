@@ -2,7 +2,7 @@ from core import db,document,PERMISSIONS
 from content_data import initial_config
 
 # V3 entity names retained, translated to MongoDB collections; no client database access.
-DOMAIN_COLLECTIONS='organizations users roles permissions user_roles role_permissions user_permission_overrides customers customer_contacts customer_consents customer_status_history customer_relationship_history customer_notes customer_documents vehicles vehicle_makes vehicle_models vehicle_variants vehicle_control_units file_service_compatibility vehicle_catalog_history products brands customer_tools devices tool_devices entitlements entitlement_events tickets ticket_messages ticket_attachments remote_sessions remote_session_events service_categories file_services service_fields file_orders file_order_messages file_order_items file_assets file_asset_sequences wallets wallet_entries invoices invoice_lines invoice_sequences payments payment_allocations credit_notes expenses refund_requests conversations communications conversation_reads appointments notifications notification_deliveries cms_pages blog_posts blog_categories seo_metadata redirects campaigns campaign_recipients marketing_consents campaign_sessions audit_events trusted_devices security_events sessions auth_challenges outbox_events funding_requests knowledge_articles contact_enquiries report_exports sales_opportunities sales_activities sales_tasks sales_quotes sales_quote_versions sales_stage_settings sales_targets sales_order_attributions sales_social_posts pos_terminals pos_shifts pos_cash_movements pos_carts pos_transactions pos_receipts inventory_accounts inventory_movements'.split()
+DOMAIN_COLLECTIONS='organizations users roles permissions user_roles role_permissions user_permission_overrides customers customer_contacts customer_consents customer_status_history customer_relationship_history customer_notes customer_documents vehicles vehicle_makes vehicle_models vehicle_variants vehicle_control_units file_service_compatibility vehicle_catalog_history products brands customer_tools devices tool_devices entitlements entitlement_events tickets ticket_messages ticket_attachments remote_sessions remote_session_events service_categories file_services service_fields file_orders file_order_messages file_order_items file_assets file_asset_sequences wallets wallet_entries invoices invoice_lines invoice_sequences payments payment_allocations credit_notes expenses refund_requests conversations communications conversation_reads appointments notifications notification_deliveries cms_pages blog_posts blog_categories seo_metadata redirects campaigns campaign_recipients marketing_consents campaign_sessions campaign_order_attributions audit_events trusted_devices security_events sessions auth_challenges outbox_events funding_requests knowledge_articles contact_enquiries report_exports sales_opportunities sales_activities sales_tasks sales_quotes sales_quote_versions sales_stage_settings sales_targets sales_order_attributions sales_social_posts pos_terminals pos_shifts pos_cash_movements pos_carts pos_transactions pos_receipts inventory_accounts inventory_movements'.split()
 
 async def initialize():
     existing=await db.list_collection_names()
@@ -111,11 +111,15 @@ async def initialize():
             'created_at':{'bsonType':'string'},'updated_at':{'bsonType':'string'}}},
         'campaign_sessions': {'required':['id','consented_at','consent_version','created_at','last_seen_at','expires_at','landing_path','last_path','page_view_count','page_paths'], 'properties':{
             'id':{'bsonType':'string','pattern':'^[0-9a-fA-F-]{36}$'},'consented_at':{'bsonType':'string'},
-            'consent_version':{'enum':['v1']},'created_at':{'bsonType':'string'},'last_seen_at':{'bsonType':'string'},
+            'consent_version':{'enum':['v1','v2']},'created_at':{'bsonType':'string'},'last_seen_at':{'bsonType':'string'},
             'expires_at':{'bsonType':'date'},'landing_path':{'bsonType':'string','maxLength':300},'last_path':{'bsonType':'string','maxLength':300},
             'page_view_count':{'bsonType':['int','long'],'minimum':1},'page_paths':{'bsonType':'array','maxItems':100,'items':{'bsonType':'string','maxLength':300}},
+            'event_counts':{'bsonType':'object','properties':{key:{'bsonType':['int','long'],'minimum':0} for key in ('share_copy','share_email','share_whatsapp','share_facebook','share_linkedin','share_native','add_to_cart','checkout_started')}},
             'utm_source':{'bsonType':'string','maxLength':32},'utm_medium':{'bsonType':'string','maxLength':32},
             'utm_campaign':{'bsonType':'string','maxLength':120},'utm_content':{'bsonType':'string','maxLength':100}}},
+        'campaign_order_attributions': {'required':['id','session_id','order_id','created_at','expires_at'], 'properties':{
+            'id':{'bsonType':'string'},'session_id':{'bsonType':'string','pattern':'^[0-9a-fA-F-]{36}$'},
+            'order_id':{'bsonType':'string'},'created_at':{'bsonType':'string'},'expires_at':{'bsonType':'date'}}},
     }
     for name, schema in validators.items():
         await db.command({'collMod':name,'validator':{'$jsonSchema':{'bsonType':'object',**schema}},'validationLevel':'strict','validationAction':'error'})
@@ -145,6 +149,9 @@ async def initialize():
     await db.campaign_sessions.create_index([('created_at',-1),('expires_at',1)],name='campaign_sessions_by_age')
     await db.campaign_sessions.create_index([('utm_campaign',1),('created_at',-1)],name='campaign_sessions_by_campaign')
     await db.campaign_sessions.create_index('expires_at',expireAfterSeconds=0,name='campaign_sessions_expiry')
+    await db.campaign_order_attributions.create_index('order_id',unique=True,name='campaign_order_attributions_by_order')
+    await db.campaign_order_attributions.create_index([('session_id',1),('expires_at',1)],name='campaign_order_attributions_by_session')
+    await db.campaign_order_attributions.create_index('expires_at',expireAfterSeconds=0,name='campaign_order_attributions_expiry')
     await db.checkout_orders.create_index([('customer_id',1),('idempotency_key',1)],unique=True)
     await db.checkout_orders.create_index([('created_at',-1),('id',-1)])
     await db.checkout_orders.create_index([('payment_status',1),('created_at',-1),('id',-1)])

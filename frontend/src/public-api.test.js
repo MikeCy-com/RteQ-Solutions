@@ -1,4 +1,12 @@
 import {publicApi} from './api';
+import {campaignSessionStartPayload} from './campaign-tracking';
+
+test('campaign sessions use the expanded consent version',()=>{
+ const payload=campaignSessionStartPayload('5ed9c9da-fbfc-4e1d-8e65-daf54c2c295a','/products/phoenix','?utm_source=copy_link&utm_medium=social&utm_campaign=product_share');
+ expect(payload.consent_version).toBe('v2');
+ expect(payload.consent).toBe(true);
+ expect(payload.utm_source).toBe('copy_link');
+});
 
 test('public measurement requests omit cookies and referrer headers',async()=>{
  const originalFetch=global.fetch;

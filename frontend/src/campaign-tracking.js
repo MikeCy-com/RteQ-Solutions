@@ -1,8 +1,13 @@
-export const CAMPAIGN_CONSENT_KEY='rteq-campaign-measurement-v1';
-export const CAMPAIGN_SESSION_KEY='rteq-campaign-session-v1';
+import {publicApi} from './api';
+
+export const CAMPAIGN_CONSENT_KEY='rteq-campaign-measurement-v2';
+export const CAMPAIGN_SESSION_KEY='rteq-campaign-session-v2';
+export const CAMPAIGN_CONSENT_VERSION='v2';
+export const LEGACY_CAMPAIGN_SESSION_KEY='rteq-campaign-session-v1';
+const pendingCampaignStarts=new Map();
 const UTM_FIELDS=['utm_source','utm_medium','utm_campaign','utm_content'];
 const UTM_PATTERNS={
- utm_source:/^(facebook|instagram|linkedin|whatsapp|email|tiktok|native_share|google|bing|youtube|newsletter|partner)$/,
+ utm_source:/^(copy_link|facebook|instagram|linkedin|whatsapp|email|tiktok|native_share|google|bing|youtube|newsletter|partner)$/,
  utm_medium:/^(social|email|referral|organic|cpc)$/,
  utm_campaign:/^(product_share|social_post_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i,
  utm_content:/^[A-Za-z0-9][A-Za-z0-9-]{0,99}$/,
@@ -33,6 +38,10 @@ export function clearCampaignSession(storage=browserStorage('sessionStorage')){
  try{const value=storage?.getItem(CAMPAIGN_SESSION_KEY)||'';storage?.removeItem(CAMPAIGN_SESSION_KEY);return value;}catch{return '';}
 }
 
+export function clearLegacyCampaignSession(storage=browserStorage('sessionStorage')){
+ try{const value=storage?.getItem(LEGACY_CAMPAIGN_SESSION_KEY)||'';storage?.removeItem(LEGACY_CAMPAIGN_SESSION_KEY);return value;}catch{return '';}
+}
+
 export function newCampaignSessionId(cryptoApi=globalThis.crypto){
  if(typeof cryptoApi?.randomUUID==='function')return cryptoApi.randomUUID();
  if(typeof cryptoApi?.getRandomValues!=='function')throw new Error('Secure session identifiers are unavailable.');
@@ -48,7 +57,7 @@ function publicPath(path){
 
 export function campaignSessionStartPayload(sessionId,path,search=''){
  const params=new URLSearchParams(search);
- const payload={session_id:sessionId,consent:true,consent_version:'v1',path:publicPath(path)};
+ const payload={session_id:sessionId,consent:true,consent_version:CAMPAIGN_CONSENT_VERSION,path:publicPath(path)};
  UTM_FIELDS.forEach((key)=>{
   const value=(params.get(key)||'').trim().toLowerCase();
   if(value&&value.length<=120&&UTM_PATTERNS[key].test(value))payload[key]=value;
@@ -58,4 +67,30 @@ export function campaignSessionStartPayload(sessionId,path,search=''){
 
 export function campaignSessionVisitPayload(sessionId,path){
  return {session_id:sessionId,path:publicPath(path)};
+}
+
+export function campaignEventPayload(sessionId,event,path){
+ return {session_id:sessionId,consent:true,consent_version:CAMPAIGN_CONSENT_VERSION,event,path:publicPath(path)};
+}
+
+export function campaignCheckoutAttribution(){
+ if(readCampaignConsent()!=='allowed')return {};
+ const sessionId=readCampaignSession();
+ return sessionId?{campaign_session_id:sessionId,campaign_consent:true,campaign_consent_version:CAMPAIGN_CONSENT_VERSION}:{};
+}
+
+export function registerCampaignSessionStart(sessionId,promise){
+ pendingCampaignStarts.set(sessionId,promise);
+ const clear=()=>{if(pendingCampaignStarts.get(sessionId)===promise)pendingCampaignStarts.delete(sessionId);};
+ promise.then(clear,clear);
+}
+
+export function recordCampaignEvent(event,path=typeof window==='undefined'?'/':window.location.pathname){
+ if(readCampaignConsent()!=='allowed')return Promise.resolve(false);
+ const sessionId=readCampaignSession();
+ if(!sessionId)return Promise.resolve(false);
+ const send=()=>publicApi('/public/campaign-sessions/event','POST',campaignEventPayload(sessionId,event,path))
+  .then(result=>!!result.recorded).catch(()=>false);
+ const pending=pendingCampaignStarts.get(sessionId);
+ return pending?pending.then(started=>started?send():false).catch(()=>false):send();
 }

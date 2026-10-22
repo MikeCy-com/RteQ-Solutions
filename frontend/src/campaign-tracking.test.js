@@ -1,42 +1,54 @@
-import {campaignSessionStartPayload,campaignSessionVisitPayload,clearCampaignSession,newCampaignSessionId,readCampaignConsent,readCampaignSession,saveCampaignConsent,saveCampaignSession} from './campaign-tracking';
+jest.mock('./api',()=>({publicApi:jest.fn()}));
 
-const memoryStorage=()=>{
- const values=new Map();
- return {getItem:key=>values.get(key)||null,setItem:(key,value)=>values.set(key,String(value)),removeItem:key=>values.delete(key)};
-};
+import {publicApi} from './api';
+import {CAMPAIGN_CONSENT_KEY,CAMPAIGN_SESSION_KEY,LEGACY_CAMPAIGN_SESSION_KEY,campaignCheckoutAttribution,campaignEventPayload,clearLegacyCampaignSession,readCampaignConsent,recordCampaignEvent,registerCampaignSessionStart,saveCampaignConsent,saveCampaignSession} from './campaign-tracking';
 
-test('campaign measurement remains off unless the visitor explicitly opts in',()=>{
- const storage=memoryStorage();
- expect(readCampaignConsent(storage)).toBe('unset');
- saveCampaignConsent('declined',storage);
- expect(readCampaignConsent(storage)).toBe('declined');
- saveCampaignConsent('allowed',storage);
- expect(readCampaignConsent(storage)).toBe('allowed');
+beforeEach(()=>{
+ localStorage.clear();sessionStorage.clear();jest.clearAllMocks();
 });
 
-test('campaign session storage is tab-scoped and can be cleared on withdrawal',()=>{
- const storage=memoryStorage();
- expect(saveCampaignSession('session-1',storage)).toBe(true);
- expect(readCampaignSession(storage)).toBe('session-1');
- expect(clearCampaignSession(storage)).toBe('session-1');
- expect(readCampaignSession(storage)).toBe('');
+test('older page-only consent does not silently authorize expanded attribution',()=>{
+ localStorage.setItem('rteq-campaign-measurement-v1','allowed');
+ expect(readCampaignConsent()).toBe('unset');
+ expect(CAMPAIGN_CONSENT_KEY).toBe('rteq-campaign-measurement-v2');
+ expect(CAMPAIGN_SESSION_KEY).toBe('rteq-campaign-session-v2');
+ sessionStorage.setItem(LEGACY_CAMPAIGN_SESSION_KEY,'legacy-session-id');
+ expect(clearLegacyCampaignSession()).toBe('legacy-session-id');
+ expect(sessionStorage.getItem(LEGACY_CAMPAIGN_SESSION_KEY)).toBeNull();
 });
 
-test('session start includes only allowlisted campaign tags after consent and excludes query data',()=>{
- const payload=campaignSessionStartPayload('a5a2ee8c-8bd1-4fab-bd3d-75bd8fdf6a34','/products/phoenix','?utm_source=facebook&utm_medium=social&utm_campaign=social_post_a5a2ee8c-8bd1-4fab-bd3d-75bd8fdf6a34&utm_content=phoenix&utm_term=private%20search&q=private');
- expect(payload).toEqual({session_id:'a5a2ee8c-8bd1-4fab-bd3d-75bd8fdf6a34',consent:true,consent_version:'v1',path:'/products/phoenix',utm_source:'facebook',utm_medium:'social',utm_campaign:'social_post_a5a2ee8c-8bd1-4fab-bd3d-75bd8fdf6a34',utm_content:'phoenix'});
+test('checkout carries only the active opt-in session and event payload is scoped to a public path',()=>{
+ saveCampaignConsent('allowed');
+ const sessionId='5ed9c9da-fbfc-4e1d-8e65-daf54c2c295a';
+ saveCampaignSession(sessionId);
+ expect(campaignCheckoutAttribution()).toEqual({campaign_session_id:sessionId,campaign_consent:true,campaign_consent_version:'v2'});
+ expect(campaignEventPayload(sessionId,'add_to_cart','/products/phoenix?private=value')).toEqual({session_id:sessionId,consent:true,consent_version:'v2',event:'add_to_cart',path:'/products/phoenix'});
 });
 
-test('unsafe UTM values and query strings are omitted from session records',()=>{
- const payload=campaignSessionStartPayload('session-2','/products/phoenix?email=person@example.com','?utm_source=person%40example.com&utm_campaign=alice_smith&utm_content=customer@example.com');
- expect(payload.path).toBe('/products/phoenix');
- expect(payload).not.toHaveProperty('utm_source');
- expect(payload).not.toHaveProperty('utm_campaign');
- expect(payload).not.toHaveProperty('utm_content');
- expect(campaignSessionVisitPayload('session-2','/products/phoenix?q=private')).toEqual({session_id:'session-2',path:'/products/phoenix'});
+test('event tracking sends nothing until the visitor opts in',async()=>{
+ await expect(recordCampaignEvent('add_to_cart')).resolves.toBe(false);
+ expect(campaignCheckoutAttribution()).toEqual({});
+ expect(publicApi).not.toHaveBeenCalled();
 });
 
-test('campaign session identifiers use secure UUIDs',()=>{
- const id=newCampaignSessionId({randomUUID:()=> 'a5a2ee8c-8bd1-4fab-bd3d-75bd8fdf6a34'});
- expect(id).toMatch(/^[0-9a-f-]{36}$/i);
+test('event tracking waits for the consented session start before sending events',async()=>{
+ saveCampaignConsent('allowed');
+ const sessionId='5ed9c9da-fbfc-4e1d-8e65-daf54c2c295a';
+ saveCampaignSession(sessionId);
+ let start;
+ registerCampaignSessionStart(sessionId,new Promise(resolve=>{start=resolve;}));
+ publicApi.mockResolvedValue({recorded:true});
+ const event=recordCampaignEvent('add_to_cart','/products/phoenix');
+ expect(publicApi).not.toHaveBeenCalled();
+ start(true);
+ await expect(event).resolves.toBe(true);
+ expect(publicApi).toHaveBeenCalledTimes(1);
+});
+
+test('opted-in event tracking uses the public request boundary',async()=>{
+ saveCampaignConsent('allowed');
+ saveCampaignSession('5ed9c9da-fbfc-4e1d-8e65-daf54c2c295a');
+ publicApi.mockResolvedValue({recorded:true});
+ await expect(recordCampaignEvent('add_to_cart','/products/phoenix')).resolves.toBe(true);
+ expect(publicApi).toHaveBeenCalledWith('/public/campaign-sessions/event','POST',expect.objectContaining({consent:true,consent_version:'v2',event:'add_to_cart',path:'/products/phoenix'}));
 });
