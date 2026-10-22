@@ -77,6 +77,35 @@ class Product(Input):
 def normalize_barcode(value):
     return str(value or '').strip().casefold()
 
+
+def _products_query(q='',status='',product_type='',brand_id='',category_id='',channel='',currency='',price_min_minor=None,price_max_minor=None):
+    clauses=[]
+    if q:
+        term={'$regex':re.escape(q[:100]),'$options':'i'}
+        clauses.append({'$or':[
+            {'title.en':term},{'title.el':term},{'sku':term},{'variants.sku':term},
+            {'barcode':term},{'barcodes':term},{'variants.barcode':term},{'variants.barcodes':term},
+            {'manufacturer_part_number':term},{'variants.manufacturer_part_number':term},
+        ]})
+    if status:clauses.append({'status':status})
+    if product_type:clauses.append({'product_type':product_type})
+    if brand_id:clauses.append({'brand_id':brand_id})
+    if category_id:clauses.append({'category_ids':category_id})
+    if channel:clauses.append({'channels':channel})
+    if currency:clauses.append({'currency':currency})
+    if price_min_minor is not None or price_max_minor is not None:
+        if not currency:fail(422,'PRICE_CURRENCY_REQUIRED','Choose a currency when filtering by price.')
+        if price_min_minor is not None and price_max_minor is not None and price_min_minor>price_max_minor:
+            fail(422,'INVALID_PRICE_RANGE','Minimum price must not exceed maximum price.')
+        price_filter={}
+        if price_min_minor is not None:price_filter['$gte']=price_min_minor
+        if price_max_minor is not None:price_filter['$lte']=price_max_minor
+        clauses.append({'$or':[
+            {'price_minor':price_filter},
+            {'variants':{'$elemMatch':{'price_minor':price_filter,'status':{'$ne':'archived'}}}},
+        ]})
+    return {'$and':clauses} if clauses else {}
+
 def duplicate_key_failure(error):
     details=getattr(error,'details',{}) or {}
     pattern=details.get('keyPattern',{})
@@ -210,18 +239,20 @@ async def prepare(data,user,old=None):
     return data
 
 @router.get('/products',response_model=Result)
-async def products(q:str='',status:str='',product_type:str='',brand_id:str='',category_id:str='',page:int=Query(1,ge=1),page_size:int=Query(25,ge=1,le=100),sort:Literal['updated','name','sku']='updated',user=Depends(current_user)):
-    await action(user,'shop.products.view');query={}
-    if q:
-        term={'$regex':re.escape(q[:100]),'$options':'i'};query['$or']=[
-            {'title.en':term},{'title.el':term},{'sku':term},{'variants.sku':term},
-            {'barcode':term},{'barcodes':term},{'variants.barcode':term},{'variants.barcodes':term},
-            {'manufacturer_part_number':term},{'variants.manufacturer_part_number':term},
-        ]
-    if status:query['status']=status
-    if product_type:query['product_type']=product_type
-    if brand_id:query['brand_id']=brand_id
-    if category_id:query['category_ids']=category_id
+async def products(q:str=Query('',max_length=100),status:str='',product_type:str='',brand_id:str=Query('',max_length=100),category_id:str=Query('',max_length=100),channel:Literal['','website','dealer','staff']='',currency:str=Query('',pattern=r'^(|[A-Z]{3})$'),price_min_minor:int|None=Query(None,ge=0,le=10000000000),price_max_minor:int|None=Query(None,ge=0,le=10000000000),stock_status:Literal['','in_stock','low_stock','out_of_stock']='',page:int=Query(1,ge=1),page_size:int=Query(25,ge=1,le=100),sort:Literal['updated','name','sku']='updated',user=Depends(current_user)):
+    await action(user,'shop.products.view')
+    if (price_min_minor is not None or price_max_minor is not None) and 'shop.pricing.view' not in permissions(user):
+        fail(403,'PRICE_FILTER_FORBIDDEN','Viewing products by price requires pricing permission.')
+    query=_products_query(q,status,product_type,brand_id,category_id,channel,currency,price_min_minor,price_max_minor)
+    if stock_status:
+        await action(user,'shop.inventory.view')
+        from shop_inventory import stock_items_pipeline
+        stock_rows=await db.products.aggregate([
+            *stock_items_pipeline(query),{'$match':{'status':stock_status}},
+            {'$group':{'_id':'$product_id'}},{'$limit':10001},
+        ],allowDiskUse=True).to_list(10001)
+        if len(stock_rows)>10000:fail(413,'STOCK_FILTER_TOO_BROAD','Add a product, brand or category filter before filtering stock status.')
+        query={'$and':[query,{'id':{'$in':[row['_id'] for row in stock_rows]}}]}
     field,direction={'updated':('updated_at',-1),'name':('title.en',1),'sku':('sku',1)}[sort]
     total=await db.products.count_documents(query)
     rows=await db.products.find(query,{'_id':0}).sort(field,direction).skip((page-1)*page_size).limit(page_size).to_list(page_size)
