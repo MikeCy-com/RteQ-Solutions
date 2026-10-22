@@ -10,6 +10,14 @@ export async function api<T = any>(path:string, method='GET', body?:unknown, ext
   if(!response.ok) { const e=data.error || data.detail || data; throw new ApiError(e.message || (typeof e==='string'?e:'Please check the form and try again.'), e.code || 'REQUEST_FAILED', response.status,e.details||[]); }
   return data;
 }
+export async function publicApi<T = any>(path:string, method='GET', body?:unknown):Promise<T> {
+  let response:Response;
+  try { response = await fetch(`${API}${path}`, {method, credentials:'omit', referrerPolicy:'no-referrer', headers:{'Content-Type':'application/json'}, ...(body !== undefined ? {body:JSON.stringify(body)} : {})}); }
+  catch { throw new ApiError('Connection unavailable. Please try again.','NETWORK',0); }
+  const data = await response.json();
+  if(!response.ok) { const e=data.error || data.detail || data; throw new ApiError(e.message || (typeof e==='string'?e:'Please check the form and try again.'), e.code || 'REQUEST_FAILED', response.status,e.details||[]); }
+  return data;
+}
 export async function download(path:string, filename:string) {
   const r=await fetch(`${API}${path}`,{credentials:'include'});
   if(!r.ok) throw new ApiError('Download unavailable.','DOWNLOAD_FAILED',r.status);
