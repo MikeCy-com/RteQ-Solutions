@@ -26,7 +26,7 @@ RECORDS = {
     'payments': ('payments', ('id', 'customer_id', 'customer_name', 'amount_minor', 'allocated_minor', 'currency', 'status', 'payment_date', 'method', 'reference', 'invoice_id', 'created_at', 'verified_at', 'verified_by', 'reviewed_by', 'verification_reference', 'verification_reason', 'rejected_at')),
     'allocations': ('payment_allocations', ('id', 'customer_id', 'customer_name', 'amount_minor', 'currency', 'status', 'reference', 'invoice_id', 'payment_id', 'created_at')),
     'credit_notes': ('credit_notes', ('id', 'credit_note_no', 'invoice_id', 'invoice_no', 'customer_id', 'customer_name', 'amount_minor', 'subtotal_minor', 'amount_total_minor', 'currency', 'status', 'reason', 'tax_status', 'revision', 'voided_at', 'void_reason', 'created_at', 'issued_at')),
-    'expenses': ('expenses', ('id', 'expense_no', 'customer_id', 'vendor_name', 'category', 'description', 'amount_minor', 'currency', 'status', 'reference', 'expense_date', 'notes', 'tax_status', 'amount_basis', 'revision', 'voided_at', 'voided_by', 'void_reason', 'created_at')),
+    'expenses': ('expenses', ('id', 'expense_no', 'customer_id', 'vendor_name', 'category', 'description', 'amount_minor', 'currency', 'status', 'reference', 'expense_date', 'notes', 'tax_status', 'amount_basis', 'revision', 'submitted_at', 'reviewed_at', 'review_reason', 'voided_at', 'voided_by', 'void_reason', 'created_at')),
     'funding_requests': ('funding_requests', ('id', 'customer_id', 'customer_name', 'amount_minor', 'amount_tokens', 'currency', 'method', 'reference', 'status', 'payment_status', 'transaction_date', 'created_at')),
     'refund_requests': ('refund_requests', ('id', 'customer_id', 'customer_name', 'amount_minor', 'amount_tokens', 'currency', 'reference', 'reason', 'status', 'created_at')),
 }
@@ -100,6 +100,15 @@ class ExpenseDraftVoid(Input):
     reason: str = Field(min_length=5, max_length=500)
 
 
+class ExpenseSubmission(Input):
+    revision: int = Field(ge=1)
+
+
+class ExpenseDecision(Input):
+    action: str = Field(pattern=r'^(approve|reject)$')
+    reason: str = Field(min_length=5, max_length=500)
+
+
 class AccountingInvoiceDraft(InvoiceDraft):
     customer_id: str = Field(min_length=1, max_length=100)
 
@@ -161,7 +170,7 @@ def _payment_unallocated_balance(total_minor, allocation_total_minor, cached_all
 async def _editable_expense(user, expense_id):
     await require(user, 'finance.write')
     row = await db.expenses.find_one({'id': expense_id, 'owner_org_id': 'rteq'}, {'_id': 0})
-    if not row or row.get('status') != 'draft':
+    if not row or row.get('status') not in ('draft', 'rejected'):
         fail(404, 'EXPENSE_DRAFT_NOT_FOUND', 'Expense draft not found.')
     if row.get('created_by') != user['id'] and 'finance.approve' not in permissions(user):
         fail(404, 'EXPENSE_DRAFT_NOT_FOUND', 'Expense draft not found.')
@@ -194,8 +203,8 @@ async def _editable_credit_note(user, credit_note_id):
     return row
 
 
-def _expense_revision_filter(expense_id, revision):
-    query = {'id': expense_id, 'owner_org_id': 'rteq', 'status': 'draft'}
+def _expense_revision_filter(expense_id, revision, status='draft'):
+    query = {'id': expense_id, 'owner_org_id': 'rteq', 'status': status}
     query['$or'] = [{'revision': revision}, {'revision': {'$exists': False}}] if revision == 1 else [{'revision': revision}]
     return query
 
@@ -670,9 +679,10 @@ async def update_expense_draft(expense_id: str, body: ExpenseDraftUpdate, user=D
     old = await _editable_expense(user, expense_id)
     _date(body.expense_date, 'expense')
     changes = _expense_payload(body)
-    changes.update({'updated_at': now(), 'updated_by': user['id'], 'revision': body.revision + 1,
+    changes.update({'status': 'draft', 'updated_at': now(), 'updated_by': user['id'], 'revision': body.revision + 1,
                     'tax_status': 'pending_review', 'amount_basis': 'unverified'})
-    result = await db.expenses.update_one(_expense_revision_filter(expense_id, body.revision), {'$set': changes})
+    result = await db.expenses.update_one(_expense_revision_filter(expense_id, body.revision, old['status']), {'$set': changes,
+        '$unset': {'submitted_at': '', 'submitted_by': '', 'reviewed_at': '', 'reviewed_by': '', 'review_reason': ''}})
     if not result.modified_count:
         fail(409, 'VERSION_CONFLICT', 'Expense draft changed. Reload it before editing.')
     await audit(user, 'finance.expense_draft_updated', 'expense', expense_id,
@@ -682,13 +692,64 @@ async def update_expense_draft(expense_id: str, body: ExpenseDraftUpdate, user=D
     return {k: v for k, v in row.items() if k not in ('request_key', 'request_hash')}
 
 
+@router.post('/finance/accounting/expenses/{expense_id}/submit', response_model=Result)
+async def submit_expense_for_review(expense_id: str, body: ExpenseSubmission, user=Depends(current_user)):
+    old = await _editable_expense(user, expense_id)
+    if old.get('status') != 'draft':
+        fail(409, 'EXPENSE_NOT_DRAFT', 'Only an editable expense draft can be submitted for review.')
+    submitted_at = now()
+    result = await db.expenses.update_one(_expense_revision_filter(expense_id, body.revision), {'$set': {
+        'status': 'pending_approval', 'submitted_at': submitted_at, 'submitted_by': user['id'],
+        'updated_at': submitted_at, 'updated_by': user['id'], 'revision': body.revision + 1,
+    }})
+    if not result.modified_count:
+        fail(409, 'VERSION_CONFLICT', 'Expense draft changed. Reload it before submitting.')
+    await audit(user, 'finance.expense_submitted', 'expense', expense_id,
+        before={'status': old['status'], 'revision': body.revision},
+        after={'status': 'pending_approval', 'revision': body.revision + 1})
+    return {'id': expense_id, 'status': 'pending_approval', 'revision': body.revision + 1}
+
+
+@router.post('/finance/accounting/expenses/{expense_id}/decision', response_model=Result)
+async def decide_expense(expense_id: str, body: ExpenseDecision, user=Depends(current_user)):
+    await require(user, 'finance.approve')
+    if not user.get('_session', {}).get('mfa_verified'):
+        fail(403, 'MFA_REQUIRED', 'MFA is required to review an expense.')
+    reason = body.reason.strip()
+    if len(reason) < 5:
+        fail(422, 'REASON_REQUIRED', 'Enter a review note of at least five characters.')
+    row = await db.expenses.find_one({'id': expense_id, 'owner_org_id': 'rteq'}, {'_id': 0})
+    if not row:
+        fail(404, 'EXPENSE_NOT_FOUND', 'Expense record not found.')
+    if row.get('created_by') == user['id'] or row.get('submitted_by') == user['id']:
+        fail(403, 'SELF_APPROVAL', 'A different Finance approver must review this expense.')
+    if row.get('status') != 'pending_approval':
+        fail(409, 'EXPENSE_NOT_PENDING', 'This expense is no longer awaiting review.')
+    revision = row.get('revision') or 1
+    reviewed_at = now()
+    status = 'approved' if body.action == 'approve' else 'rejected'
+    result = await db.expenses.update_one({
+        'id': expense_id, 'owner_org_id': 'rteq', 'status': 'pending_approval', 'revision': revision,
+        'created_by': {'$ne': user['id']}, 'submitted_by': {'$ne': user['id']},
+    }, {'$set': {
+        'status': status, 'review_reason': reason, 'reviewed_at': reviewed_at, 'reviewed_by': user['id'],
+        'updated_at': reviewed_at, 'updated_by': user['id'], 'revision': revision + 1,
+    }})
+    if not result.modified_count:
+        fail(409, 'EXPENSE_NOT_PENDING', 'This expense changed or is no longer awaiting review.')
+    await audit(user, f'finance.expense_{status}', 'expense', expense_id,
+        before={'status': 'pending_approval', 'revision': revision},
+        after={'status': status, 'reason': reason, 'revision': revision + 1})
+    return {'id': expense_id, 'status': status, 'revision': revision + 1}
+
+
 @router.post('/finance/accounting/expenses/{expense_id}/void', response_model=Result)
 async def void_expense_draft(expense_id: str, body: ExpenseDraftVoid, user=Depends(current_user)):
     old = await _editable_expense(user, expense_id)
     reason = body.reason.strip()
     if len(reason) < 5:
         fail(422, 'REASON_REQUIRED', 'Enter a reason of at least five characters.')
-    result = await db.expenses.update_one(_expense_revision_filter(expense_id, body.revision), {'$set': {
+    result = await db.expenses.update_one(_expense_revision_filter(expense_id, body.revision, old['status']), {'$set': {
         'status': 'void', 'void_reason': reason, 'voided_at': now(), 'voided_by': user['id'],
         'updated_at': now(), 'updated_by': user['id'], 'revision': body.revision + 1,
     }})
@@ -704,8 +765,10 @@ async def void_expense_draft(expense_id: str, body: ExpenseDraftVoid, user=Depen
 async def accounting_summary(user=Depends(current_user)):
     customer_ids = await _customer_ids(user)
     if not customer_ids:
-        expense_count = await db.expenses.count_documents({'owner_org_id': 'rteq', 'status': 'draft'}) if set(user.get('roles', [])) & {'super_admin', 'finance', 'finance_manager'} else 0
-        return {'currency_totals': [], 'exceptions': {'overdue_invoices': 0, 'failed_payments': 0, 'payments_to_verify': 0, 'credit_notes_to_review': 0, 'funding_to_review': 0, 'refunds_to_review': 0, 'expense_drafts_to_review': expense_count}}
+        can_read_expenses = bool(set(user.get('roles', [])) & {'super_admin', 'finance', 'finance_manager'})
+        return {'currency_totals': [], 'exceptions': {'overdue_invoices': 0, 'failed_payments': 0, 'payments_to_verify': 0, 'credit_notes_to_review': 0, 'funding_to_review': 0, 'refunds_to_review': 0,
+            'expense_drafts_to_review': await db.expenses.count_documents({'owner_org_id': 'rteq', 'status': 'pending_approval'}) if can_read_expenses else 0,
+            'expense_drafts': await db.expenses.count_documents({'owner_org_id': 'rteq', 'status': 'draft'}) if can_read_expenses else 0}}
     today = now()[:10]
     today_date = datetime.strptime(today, '%Y-%m-%d').date()
     cutoff_30 = (today_date - timedelta(days=30)).isoformat()
@@ -747,7 +810,8 @@ async def accounting_summary(user=Depends(current_user)):
         'credit_notes_to_review': await db.credit_notes.count_documents({'customer_id': {'$in': customer_ids}, 'status': 'pending_approval'}),
         'funding_to_review': await db.funding_requests.count_documents({'customer_id': {'$in': customer_ids}, 'status': {'$in': ['pending', 'awaiting_policy_review']}}),
         'refunds_to_review': await db.refund_requests.count_documents({'customer_id': {'$in': customer_ids}, 'status': {'$in': ['pending', 'pending_approval']}}),
-        'expense_drafts_to_review': await db.expenses.count_documents({'owner_org_id': 'rteq', 'status': 'draft'}) if set(user.get('roles', [])) & {'super_admin', 'finance', 'finance_manager'} else 0,
+        'expense_drafts_to_review': await db.expenses.count_documents({'owner_org_id': 'rteq', 'status': 'pending_approval'}) if set(user.get('roles', [])) & {'super_admin', 'finance', 'finance_manager'} else 0,
+        'expense_drafts': await db.expenses.count_documents({'owner_org_id': 'rteq', 'status': 'draft'}) if set(user.get('roles', [])) & {'super_admin', 'finance', 'finance_manager'} else 0,
     }
     return {'currency_totals': totals, 'exceptions': exceptions, 'posting_enabled': False,
         'gate': 'Invoice issue, tax calculation and financial posting still require approved policy and transaction-capable infrastructure.'}

@@ -13,7 +13,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 import accounting
-from accounting import AccountingCreditNoteDraft, AccountingCreditNoteDraftUpdate, AccountingCreditNoteDraftVoid, AccountingInvoiceDraft, AccountingInvoiceDraftUpdate, AccountingInvoiceDraftVoid, ExpenseDraft, ExpenseDraftUpdate, ExpenseDraftVoid, PaymentAllocationRequest, PaymentDecision, RECORDS, _cursor_context, _decode_cursor, _encode_cursor, _date, _expense_revision_filter, _expense_payload, _invoice_lines, _invoice_revision_filter, _invoice_payment_balance, _payment_unallocated_balance, _credit_note_revision_filter, _credit_note_payload, _validate_credit_note_amount
+from accounting import AccountingCreditNoteDraft, AccountingCreditNoteDraftUpdate, AccountingCreditNoteDraftVoid, AccountingInvoiceDraft, AccountingInvoiceDraftUpdate, AccountingInvoiceDraftVoid, ExpenseDraft, ExpenseDraftUpdate, ExpenseDraftVoid, ExpenseSubmission, ExpenseDecision, PaymentAllocationRequest, PaymentDecision, RECORDS, _cursor_context, _decode_cursor, _encode_cursor, _date, _expense_revision_filter, _expense_payload, _invoice_lines, _invoice_revision_filter, _invoice_payment_balance, _payment_unallocated_balance, _credit_note_revision_filter, _credit_note_payload, _validate_credit_note_amount
 
 
 def test_finance_read_models_use_explicit_record_allowlists():
@@ -67,11 +67,24 @@ def test_expense_draft_edits_and_voids_require_optimistic_revision_and_reason():
     assert ExpenseDraftVoid(revision=1, reason='Entered in error').reason == 'Entered in error'
 
 
+def test_expense_review_models_require_revision_and_meaningful_decision_reason():
+    assert ExpenseSubmission(revision=2).revision == 2
+    with pytest.raises(ValidationError):
+        ExpenseSubmission()
+    assert ExpenseDecision(action='approve', reason='Receipt and vendor verified').action == 'approve'
+    assert ExpenseDecision(action='reject', reason='Missing supporting receipt').action == 'reject'
+    with pytest.raises(ValidationError):
+        ExpenseDecision(action='approved', reason='Verified')
+    with pytest.raises(ValidationError):
+        ExpenseDecision(action='approve', reason='No')
+
+
 def test_expense_revision_filter_supports_legacy_drafts_at_revision_one():
     query = _expense_revision_filter('expense-1', 1)
     assert query['id'] == 'expense-1'
     assert query['$or'] == [{'revision': 1}, {'revision': {'$exists': False}}]
     assert _expense_revision_filter('expense-1', 3)['$or'] == [{'revision': 3}]
+    assert _expense_revision_filter('expense-1', 3, 'rejected')['status'] == 'rejected'
 
 
 def test_expense_payload_trims_text_and_rejects_whitespace_only_required_fields():

@@ -232,8 +232,16 @@ async def initialize():
         'labels.en.expense_description':'Description','labels.el.expense_description':'Περιγραφή',
         'labels.en.expense_date':'Expense date','labels.el.expense_date':'Ημερομηνία εξόδου',
         'labels.en.unverified_amount':'Entered amount · tax treatment unverified','labels.el.unverified_amount':'Καταχωρισμένο ποσό · φορολογική μεταχείριση μη επαληθευμένη',
-        'labels.en.expense_drafts_to_review':'Expense drafts','labels.el.expense_drafts_to_review':'Προσχέδια εξόδων',
+        'labels.en.expense_drafts_to_review':'Expenses to review','labels.el.expense_drafts_to_review':'Έξοδα προς έλεγχο',
+        'labels.en.expense_drafts':'Expense drafts','labels.el.expense_drafts':'Προσχέδια εξόδων',
+        'labels.en.submit_for_review':'Submit for review','labels.el.submit_for_review':'Υποβολή για έλεγχο',
+        'labels.en.review_expense':'Review expense','labels.el.review_expense':'Έλεγχος εξόδου',
+        'labels.en.expense_approval_notice':'Approval records Finance review only. It does not verify VAT or post the expense.','labels.el.expense_approval_notice':'Η έγκριση καταγράφει μόνο τον έλεγχο του οικονομικού τμήματος. Δεν επαληθεύει ΦΠΑ ούτε καταχωρίζει το έξοδο.',
+        'labels.en.status.pending_approval':'Pending review','labels.el.status.pending_approval':'Σε αναμονή ελέγχου',
+        'labels.en.status.approved':'Approved','labels.el.status.approved':'Εγκρίθηκε',
+        'labels.en.status.rejected':'Rejected','labels.el.status.rejected':'Απορρίφθηκε',
         'labels.en.review':'Review','labels.el.review':'Έλεγχος',
+        'labels.en.review_note':'Review note','labels.el.review_note':'Σημείωση ελέγχου',
     }})
     if not await db.schema_versions.find_one({'id':'public-v2-taxonomy-metadata'}):
         from site_v2 import tr
