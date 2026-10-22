@@ -10,7 +10,7 @@ import pytest
 from fastapi import HTTPException
 
 from core import permissions
-from payments import normalize_stripe_event, _event_error_code
+from payments import line_taxonomy_snapshot, normalize_stripe_event, _event_error_code
 
 
 def test_checkout_event_keeps_only_the_session_reference():
@@ -48,3 +48,10 @@ def test_event_queue_permissions_separate_read_from_manual_retry():
 
 def test_internal_error_text_is_not_saved_as_an_event_error_code():
     assert _event_error_code(ValueError('private provider response')) == 'PROCESSING_FAILED'
+
+
+def test_checkout_line_taxonomy_snapshot_keeps_brand_and_deduplicates_categories():
+    assert line_taxonomy_snapshot({
+        'brand_id': 'brand-1',
+        'category_ids': ['category-1', 'category-1', '', None, 'category-2'],
+    }) == {'brand_id': 'brand-1', 'category_ids': ['category-1', 'category-2']}

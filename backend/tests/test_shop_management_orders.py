@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from pydantic import ValidationError
 
-from shop_management import OrderInternalNote, _add_dealer_revenue, _best_sellers_pipeline, _net_collected_minor, _order_query, _report_window
+from shop_management import OrderInternalNote, _add_dealer_revenue, _best_sellers_pipeline, _net_collected_minor, _order_query, _report_window, _taxonomy_sales_pipeline
 
 
 def test_shop_order_filters_keep_the_server_scope_and_use_escaped_search():
@@ -24,6 +24,15 @@ def test_shop_orders_can_filter_to_provider_verified_records_for_report_drilldow
     assert {'payment_status': 'paid'} in query['$and']
     assert {'items.product_id': 'product-1'} in query['$and']
     assert {'verified_source': 'provider_api'} in query['$and']
+
+
+def test_shop_orders_can_filter_by_immutable_report_taxonomy_ids():
+    query = _order_query({}, brand_id='brand-1', category_id='category-1')
+    assert {'items.brand_id': 'brand-1'} in query['$and']
+    assert {'items.category_ids': 'category-1'} in query['$and']
+    unassigned = _order_query({}, brand_unassigned=True, category_unassigned=True)
+    assert {'$or': [{'items.brand_id': None}, {'items.brand_id': {'$exists': False}}]} in unassigned['$and']
+    assert {'$or': [{'items.category_ids': None}, {'items.category_ids': {'$exists': False}}, {'items.category_ids': []}]} in unassigned['$and']
 
 
 def test_shop_order_date_filters_are_utc_and_end_date_is_inclusive():
@@ -52,6 +61,25 @@ def test_best_sellers_use_verified_paid_order_line_snapshots_and_separate_curren
     assert pipeline[5]['$limit'] == 10
     without_prices = _best_sellers_pipeline({}, 'start', 'end', include_amounts=False)
     assert 'gross_merchandise_minor' not in without_prices[3]['$group']
+
+
+def test_category_sales_deduplicate_category_ids_and_preserve_unassigned_lines():
+    pipeline = _taxonomy_sales_pipeline({}, 'start', 'end', 'category')
+    assert {'verified_source': 'provider_api'} in pipeline[0]['$match']['$and']
+    assert {'payment_status': 'paid'} in pipeline[0]['$match']['$and']
+    assert pipeline[3]['$set']['items.category_ids'] == {'$setUnion': [{'$ifNull': ['$items.category_ids', []]}, []]}
+    assert pipeline[4]['$unwind'] == {'path': '$items.category_ids', 'preserveNullAndEmptyArrays': True}
+    assert pipeline[5]['$group']['_id']['currency'] == {'$toUpper': {'$ifNull': ['$currency', 'EUR']}}
+    assert pipeline[7]['$lookup']['from'] == 'product_categories'
+    assert pipeline[-1]['$project']['title']['$ifNull'][1]['en'] == 'Unassigned category'
+
+
+def test_brand_sales_keep_unassigned_lines_and_omit_amounts_without_pricing_permission():
+    pipeline = _taxonomy_sales_pipeline({}, 'start', 'end', 'brand', include_amounts=False)
+    assert pipeline[3]['$group']['_id']['taxonomy_id'] == '$items.brand_id'
+    assert 'gross_merchandise_minor' not in pipeline[3]['$group']
+    assert pipeline[5]['$lookup']['from'] == 'brands'
+    assert pipeline[-1]['$project']['title']['$ifNull'][1]['en'] == 'Unassigned brand'
 
 
 def test_internal_order_notes_require_revision_and_trim_whitespace():

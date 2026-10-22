@@ -16,6 +16,13 @@ class CartItem(Input):
 class Cart(Input):
     items:list[CartItem]=Field(min_length=1,max_length=30)
 
+def line_taxonomy_snapshot(product):
+    category_ids=product.get('category_ids') or []
+    return {
+        'brand_id':product.get('brand_id'),
+        'category_ids':list(dict.fromkeys(value for value in category_ids if isinstance(value,str) and value)),
+    }
+
 async def quote_items(items):
     if len({x.product_id for x in items})!=len(items):fail(422,'DUPLICATE_ITEM','Each product must appear only once.')
     lines=[]
@@ -24,7 +31,7 @@ async def quote_items(items):
         if not row:fail(409,'PRODUCT_UNAVAILABLE','A product is no longer published.')
         p=row['publication']
         if p.get('purchase_mode')!='purchase' or p.get('price_minor',0)<=0:fail(409,'ENQUIRY_ONLY','This product requires an approved quote before purchase.')
-        lines.append({'product_id':item.product_id,'title':p['title']['en'],'title_localized':p['title'],'quantity':item.quantity,'price_minor':p['price_minor'],'image':p.get('image'),'sku':p.get('sku')})
+        lines.append({'product_id':item.product_id,'title':p['title']['en'],'title_localized':p['title'],'quantity':item.quantity,'price_minor':p['price_minor'],'image':p.get('image'),'sku':p.get('sku'),**line_taxonomy_snapshot(p)})
     return lines
 
 @router.post('/shop/quote',response_model=Result)

@@ -67,6 +67,50 @@ def _best_sellers_pipeline(scope,start_at,end_at,include_amounts=True):
     ]
 
 
+def _taxonomy_sales_pipeline(scope,start_at,end_at,dimension,include_amounts=True):
+    if dimension=='brand':
+        taxonomy_field='brand_id';collection='brands';unassigned={'en':'Unassigned brand','el':'Χωρίς μάρκα'}
+    elif dimension=='category':
+        taxonomy_field='category_ids';collection='product_categories';unassigned={'en':'Unassigned category','el':'Χωρίς κατηγορία'}
+    else:
+        raise ValueError('Unsupported Shop taxonomy report dimension.')
+    group={'_id': {
+        'taxonomy_id': f'$items.{taxonomy_field}' if dimension=='brand' else '$items.category_ids',
+        'currency': {'$toUpper': {'$ifNull': ['$currency', 'EUR']}},
+    }, 'units_sold': {'$sum': {'$ifNull': ['$items.quantity', 0]}}}
+    if include_amounts:
+        group['gross_merchandise_minor']={'$sum': {'$multiply': [
+            {'$ifNull': ['$items.price_minor', 0]}, {'$ifNull': ['$items.quantity', 0]},
+        ]}}
+    sort={'units_sold': -1}
+    if include_amounts:
+        sort['gross_merchandise_minor']=-1
+    sort['_id.taxonomy_id']=1;sort['_id.currency']=1
+    pipeline=[
+        {'$match': {'$and': [scope, {'created_at': {'$gte': start_at, '$lt': end_at}},
+                             {'verified_source': 'provider_api'}, {'payment_status': 'paid'}]}},
+        {'$unwind': '$items'},
+        {'$match': {'items.product_id': {'$type': 'string'}}},
+    ]
+    if dimension=='category':
+        pipeline.extend([
+            {'$set': {'items.category_ids': {'$setUnion': [{'$ifNull': ['$items.category_ids', []]}, []]}}},
+            {'$unwind': {'path': '$items.category_ids', 'preserveNullAndEmptyArrays': True}},
+        ])
+    pipeline.extend([
+        {'$group': group},
+        {'$sort': sort},
+        {'$lookup': {'from': collection, 'localField': '_id.taxonomy_id', 'foreignField': 'id', 'as': 'taxonomy_record'}},
+        {'$set': {'taxonomy_record': {'$arrayElemAt': ['$taxonomy_record', 0]}}},
+        {'$project': {
+            '_id': 0, 'taxonomy_id': '$_id.taxonomy_id', 'title': {'$ifNull': ['$taxonomy_record.title', unassigned]},
+            'currency': '$_id.currency', 'units_sold': 1,
+            **({'gross_merchandise_minor': 1} if include_amounts else {}),
+        }},
+    ])
+    return pipeline
+
+
 def _add_dealer_revenue(totals,order,currency):
     dealer_id=order.get('dealer_org_id')
     if not dealer_id:return
@@ -78,7 +122,7 @@ def _add_dealer_revenue(totals,order,currency):
 async def dashboard(start:date|None=None,end:date|None=None,user=Depends(current_user)):
     await action(user,'shop.view');zone=_report_zone(user);end=end or datetime.now(zone).date();start=start or end-timedelta(days=29)
     if start>end:fail(422,'INVALID_PERIOD','Start date must not follow the end date.')
-    data={'period':{'start':start.isoformat(),'end':end.isoformat()},'products':{},'orders':{},'inventory':None,'best_sellers':None,'finance':None,'dealer_revenue':[]}
+    data={'period':{'start':start.isoformat(),'end':end.isoformat()},'products':{},'orders':{},'inventory':None,'best_sellers':None,'taxonomy_sales':None,'finance':None,'dealer_revenue':[]}
     if 'shop.products.view' in permissions(user):
         for status in ('published','draft','archived','discontinued'):data['products'][status]=await db.products.count_documents({'status':status})
         data['products']['unclassified']=await db.products.count_documents({'product_type':'unclassified'})
@@ -105,13 +149,19 @@ async def dashboard(start:date|None=None,end:date|None=None,user=Depends(current
                 _best_sellers_pipeline(scope,start_at,end_at,'shop.pricing.view' in permissions(user)),
                 allowDiskUse=True,
             ).to_list(10)
+            data['taxonomy_sales']={}
+            for dimension in ('category','brand'):
+                data['taxonomy_sales'][dimension]=await db.checkout_orders.aggregate(
+                    _taxonomy_sales_pipeline(scope,start_at,end_at,dimension,'shop.pricing.view' in permissions(user)),
+                    allowDiskUse=True,
+                ).to_list(None)
     if 'shop.inventory.view' in permissions(user):
         data['inventory']=await inventory_status_counts()
-    data['definitions']={'gross_merchandise':'Sum of immutable merchandise subtotals on verified-paid/refunded orders created in the selected period.','net_collected':'Verified collected total including tax and shipping, less provider-confirmed refunds. Not a tax-exclusive net-sales figure.','dealer_revenue':'Net collected on verified-paid/refunded dealer-channel orders. Includes tax and shipping and is not a dealer payout, commission, or revenue-share calculation.','best_sellers':'Top items by units on provider-verified paid online-shop orders in the selected period. Fully or partially refunded orders are excluded; product quantities and merchandise value use immutable checkout line snapshots and are not adjusted by product-level returns. Currency amounts are shown separately.','currency':'Currencies are never added together.'}
+    data['definitions']={'gross_merchandise':'Sum of immutable merchandise subtotals on verified-paid/refunded orders created in the selected period.','net_collected':'Verified collected total including tax and shipping, less provider-confirmed refunds. Not a tax-exclusive net-sales figure.','dealer_revenue':'Net collected on verified-paid/refunded dealer-channel orders. Includes tax and shipping and is not a dealer payout, commission, or revenue-share calculation.','best_sellers':'Top items by units on provider-verified paid online-shop orders in the selected period. Fully or partially refunded orders are excluded; product quantities and merchandise value use immutable checkout line snapshots and are not adjusted by product-level returns. Currency amounts are shown separately.','taxonomy_sales':'Sales by brand or product category on provider-verified paid online-shop orders. Brand and category IDs come from the checkout line snapshot. Older lines without taxonomy IDs appear as unassigned. Current directory labels are displayed. Products assigned to multiple categories count once in each category, so category totals are not additive. Fully or partially refunded orders are excluded. Currency amounts are shown separately.','currency':'Currencies are never added together.'}
     data['gates']={'checkout':False,'financial_posting':False,'paid_fulfilment':False,'guest_checkout':False}
     return data
 
-def _order_query(scope,q='',customer_id='',dealer_org_id='',product_id='',assigned_user_id='',payment_status='',fulfilment_status='',start_date=None,end_date=None,zone=timezone.utc,provider_verified=False):
+def _order_query(scope,q='',customer_id='',dealer_org_id='',product_id='',assigned_user_id='',payment_status='',fulfilment_status='',start_date=None,end_date=None,zone=timezone.utc,provider_verified=False,brand_id='',category_id='',brand_unassigned=False,category_unassigned=False):
     clauses=[scope]
     if q.strip():
         term={'$regex':re.escape(q.strip()[:100]),'$options':'i'}
@@ -120,6 +170,10 @@ def _order_query(scope,q='',customer_id='',dealer_org_id='',product_id='',assign
     if customer_id:clauses.append({'$or':[{'customer_id':customer_id},{'buyer_customer_id':customer_id}]})
     if dealer_org_id:clauses.append({'dealer_org_id':dealer_org_id})
     if product_id:clauses.append({'items.product_id':product_id})
+    if brand_id:clauses.append({'items.brand_id':brand_id})
+    if category_id:clauses.append({'items.category_ids':category_id})
+    if brand_unassigned:clauses.append({'$or':[{'items.brand_id':None},{'items.brand_id':{'$exists':False}}]})
+    if category_unassigned:clauses.append({'$or':[{'items.category_ids':None},{'items.category_ids':{'$exists':False}},{'items.category_ids':[]}]})
     if assigned_user_id:clauses.append({'assigned_user_id':assigned_user_id})
     if payment_status:clauses.append({'payment_status':payment_status})
     if provider_verified:clauses.append({'verified_source':'provider_api'})
@@ -143,11 +197,12 @@ async def _order_view(row,user):
 async def orders(q:str=Query(default='',max_length=100),customer_id:str=Query(default='',max_length=128),dealer_org_id:str=Query(default='',max_length=128),product_id:str=Query(default='',max_length=128),assigned_user_id:str=Query(default='',max_length=128),
     payment_status:Literal['','pending','paid','failed','expired','refunded','partially_refunded']='',
     provider_verified:bool=False,
+    brand_id:str=Query(default='',max_length=128),category_id:str=Query(default='',max_length=128),brand_unassigned:bool=False,category_unassigned:bool=False,
     fulfilment_status:Literal['','not_started','pending','processing','partially_fulfilled','fulfilled','shipped','completed','cancelled']='',
     start_date:date|None=None,end_date:date|None=None,page:int|None=Query(default=None,ge=1),page_size:int|None=Query(default=None,ge=1,le=100),user=Depends(current_user)):
     if start_date and end_date and start_date>end_date:fail(422,'INVALID_PERIOD','Start date must not follow the end date.')
     scope=await order_scope(user)
-    query=_order_query(scope,q,customer_id,dealer_org_id,product_id,assigned_user_id,payment_status,fulfilment_status,start_date,end_date,_report_zone(user),provider_verified)
+    query=_order_query(scope,q,customer_id,dealer_org_id,product_id,assigned_user_id,payment_status,fulfilment_status,start_date,end_date,_report_zone(user),provider_verified,brand_id,category_id,brand_unassigned,category_unassigned)
     total=await db.checkout_orders.count_documents(query)
     paginated=page is not None or page_size is not None
     if not paginated:
