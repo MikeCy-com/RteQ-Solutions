@@ -120,9 +120,20 @@ class Note(Versioned):
     category:str=Field(default='',max_length=80)
     priority:Literal['normal','high','urgent']='normal'
     pinned:bool=False
-    attachment_id:str|None=None
-    reminder_at:str|None=None
-    mention_user_id:str|None=None
+    attachment_id:str|None=Field(default=None,max_length=100)
+    reminder_at:str|None=Field(default=None,max_length=40)
+    mention_user_id:str|None=Field(default=None,max_length=100)
+    @model_validator(mode='after')
+    def reminder_is_utc(self):
+        if self.reminder_at:
+            try:
+                value=datetime.fromisoformat(self.reminder_at.replace('Z','+00:00'))
+            except ValueError as exc:
+                raise ValueError('Enter a valid reminder date and time.') from exc
+            if value.tzinfo is None:
+                raise ValueError('Reminder date and time must include a timezone.')
+            self.reminder_at=value.astimezone(timezone.utc).isoformat()
+        return self
 
 class Settings(Versioned):
     status:Literal['active','inactive','suspended','blocked']='active'

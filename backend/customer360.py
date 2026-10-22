@@ -1,7 +1,7 @@
 from datetime import datetime,timezone,timedelta
 from fastapi import APIRouter,Depends,Query
 from auth import current_user
-from core import db,Result,now,fail,staff,permissions,customer_record
+from core import db,Result,now,fail,staff,permissions,customer_record,customer_scope
 from customer360_policy import authorize,allowed,DOMAINS,customer_view,technical_view
 from customer360_records import effective_status
 from customer360_finance import wallet_totals,accounting_totals
@@ -90,14 +90,22 @@ async def linked(cid:str,domain:str,skip:int=Query(0,ge=0),user=Depends(current_
 @router.get('/options',response_model=Result)
 async def options(cid:str,user=Depends(current_user)):
     await customer_record(user,cid)
-    products=[];people=[];orgs=[];members=[]
+    products=[];people=[];orgs=[];members=[];note_staff=[]
     if await allowed(user,cid,'tools.read'):
         products=await db.products.find({},{'_id':0,'id':1,'title':1,'brand':1,'sku':1}).to_list(1000)
     if staff(user) and 'customer.settings.write' in permissions(user):
         people=await db.users.find({'status':'active','roles':{'$in':['super_admin','admin','technician']}},{'_id':0,'id':1,'name':1,'roles':1}).to_list(200)
         orgs=await db.organizations.find({'type':{'$in':['rteq','dealer','reseller']}},{'_id':0,'id':1,'name':1}).to_list(200)
         members=await db.users.find({'customer_ids':cid,'roles':{'$in':['customer','dealer']}},{'_id':0,'id':1,'name':1,'email':1}).to_list(200)
-    return {'products':products,'staff':people,'organizations':orgs,'members':members}
+    if staff(user) and 'customer.notes.write' in permissions(user):
+        await customer_record(user,cid,'customer.notes.write')
+        candidates=await db.users.find({'status':'active','roles':{'$nin':['customer','dealer']}},{'_id':0,'id':1,'name':1,'roles':1,'grants':1,'denials':1}).to_list(500)
+        for person in candidates:
+            if 'customer.notes.read' not in permissions(person):continue
+            scope=await customer_scope(person,'customer.notes.read')
+            if await db.customers.find_one({'$and':[scope,{'id':cid}]},{'_id':0,'id':1}):
+                note_staff.append({'id':person['id'],'name':person.get('name','Staff')})
+    return {'products':products,'staff':people,'note_staff':note_staff,'organizations':orgs,'members':members}
 
 @router.get('/endpoints',response_model=list[Result])
 async def endpoints(cid:str,user=Depends(current_user)):

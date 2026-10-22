@@ -2,10 +2,11 @@ from datetime import datetime,timezone
 from fastapi import APIRouter,Depends,Query
 from pydantic import ValidationError
 from auth import current_user
-from core import db,Result,document,now,uid,digest,fail,audit,event,permissions,staff
+from core import db,Result,document,now,uid,digest,fail,audit,event,permissions,staff,customer_scope
 from customer360_models import Tool,License,LicenseAction,Contact,Vehicle,Note,Settings,ConsentRecord
 from customer360_policy import authorize,technical_view,allowed
 from sensitive_data import SensitiveDataError,decrypt_identifier,protect_vehicle_identifiers
+from customer360_notifications import create_staff_note_notification
 
 router=APIRouter(prefix='/customers/{cid}/360')
 KINDS={'tools':('customer_tools',Tool,'tools'), 'updates':('update_licenses',License,'licenses'),
@@ -95,11 +96,17 @@ async def save_record(cid,kind,body,user,record_id=None):
             if duplicate:fail(409,'DUPLICATE_MEMBER','This portal member is already linked to a contact.')
         data['portal_access']='enabled' if data['portal_user_id'] and data['portal_enabled'] else 'disabled' if data['portal_user_id'] else 'not_linked'
     if kind=='notes':
-        if data['attachment_id'] and not await db.customer_documents.find_one({'id':data['attachment_id'],'customer_id':cid},{'_id':0,'id':1}):fail(404,'NOT_FOUND','Attachment not found.')
-        if data['reminder_at']:
-            try:datetime.fromisoformat(data['reminder_at'])
-            except ValueError:fail(422,'INVALID_DATE','Enter a valid reminder date.')
-        if data['mention_user_id']:fail(409,'MENTIONS_UNAVAILABLE','Staff mention delivery is not configured.')
+        if data['attachment_id'] and data['attachment_id']!=(old or {}).get('attachment_id'):
+            await authorize(user,cid,'customer.documents.read')
+            attachment=await db.customer_documents.find_one({'id':data['attachment_id'],'customer_id':cid,'is_deleted':{'$ne':True},'status':'clean'},{'_id':0,'id':1})
+            if not attachment:fail(404,'NOT_FOUND','Select an available, scanned document for this note.')
+        if data['mention_user_id'] and data['mention_user_id']!=(old or {}).get('mention_user_id'):
+            recipient=await db.users.find_one({'id':data['mention_user_id'],'status':'active'},{'_id':0,'id':1,'name':1,'roles':1,'grants':1,'denials':1})
+            if not recipient or not staff(recipient) or 'customer.notes.read' not in permissions(recipient):
+                fail(422,'INVALID_MENTION','Select an active staff member who can read private notes.')
+            scope=await customer_scope(recipient,'customer.notes.read')
+            if not await db.customers.find_one({'$and':[scope,{'id':cid}]},{'_id':0,'id':1}):
+                fail(422,'INVALID_MENTION','The selected staff member cannot access this customer.')
         data['author_name']=(old or {}).get('author_name',user['name'])
         data['history']=(old or {}).get('history',[])+([{'text':old['text'],'at':now(),'actor_id':user['id']}] if old else [])
     if old:
@@ -110,6 +117,8 @@ async def save_record(cid,kind,body,user,record_id=None):
         row=await db[collection].find_one({'id':record_id,'customer_id':cid},{'_id':0})
     else:
         row=document(**data,customer_id=cid,created_by=user['id']);await db[collection].insert_one(row.copy())
+    if kind=='notes' and row.get('mention_user_id') and row.get('mention_user_id')!=(old or {}).get('mention_user_id'):
+        await create_staff_note_notification(row,'customer_note_mention',row['mention_user_id'],revision=row.get('record_version',1))
     if kind=='contacts' and data['primary']:
         await db.customers.update_one({'id':cid},{'$set':{'primary_contact_id':row['id']}})
     elif kind=='contacts':

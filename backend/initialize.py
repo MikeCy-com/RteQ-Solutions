@@ -2,7 +2,7 @@ from core import db,document,PERMISSIONS
 from content_data import initial_config
 
 # V3 entity names retained, translated to MongoDB collections; no client database access.
-DOMAIN_COLLECTIONS='organizations users roles permissions user_roles role_permissions user_permission_overrides customers customer_contacts customer_consents customer_status_history customer_relationship_history customer_notes customer_documents vehicles vehicle_makes vehicle_models vehicle_variants vehicle_control_units file_service_compatibility vehicle_catalog_history products brands customer_tools devices tool_devices entitlements entitlement_events tickets ticket_messages ticket_attachments remote_sessions remote_session_events service_categories file_services service_fields file_orders file_order_messages file_order_items file_assets file_asset_sequences wallets wallet_entries invoices invoice_lines invoice_sequences payments payment_allocations credit_notes expenses refund_requests conversations communications conversation_reads appointments notifications notification_deliveries cms_pages blog_posts blog_categories seo_metadata redirects campaigns campaign_recipients marketing_consents campaign_sessions campaign_order_attributions audit_events trusted_devices security_events sessions auth_challenges outbox_events funding_requests knowledge_articles contact_enquiries report_exports sales_opportunities sales_activities sales_tasks sales_quotes sales_quote_versions sales_stage_settings sales_targets sales_order_attributions sales_social_posts pos_terminals pos_shifts pos_cash_movements pos_carts pos_transactions pos_receipts inventory_accounts inventory_movements'.split()
+DOMAIN_COLLECTIONS='organizations users roles permissions user_roles role_permissions user_permission_overrides customers customer_contacts customer_consents customer_status_history customer_relationship_history customer_notes customer_documents vehicles vehicle_makes vehicle_models vehicle_variants vehicle_control_units file_service_compatibility vehicle_catalog_history products brands customer_tools devices tool_devices entitlements entitlement_events tickets ticket_messages ticket_attachments remote_sessions remote_session_events service_categories file_services service_fields file_orders file_order_messages file_order_items file_assets file_asset_sequences wallets wallet_entries invoices invoice_lines invoice_sequences payments payment_allocations credit_notes expenses refund_requests conversations communications conversation_reads appointments notifications staff_notifications notification_deliveries cms_pages blog_posts blog_categories seo_metadata redirects campaigns campaign_recipients marketing_consents campaign_sessions campaign_order_attributions audit_events trusted_devices security_events sessions auth_challenges outbox_events funding_requests knowledge_articles contact_enquiries report_exports sales_opportunities sales_activities sales_tasks sales_quotes sales_quote_versions sales_stage_settings sales_targets sales_order_attributions sales_social_posts pos_terminals pos_shifts pos_cash_movements pos_carts pos_transactions pos_receipts inventory_accounts inventory_movements'.split()
 
 async def initialize():
     existing=await db.list_collection_names()
@@ -14,6 +14,8 @@ async def initialize():
     await db.wallets.create_index('customer_id',unique=True)
     await db.wallet_entries.create_index('idempotency_key',unique=True,sparse=True)
     await db.notifications.create_index('dedupe_key',unique=True,sparse=True)
+    await db.staff_notifications.create_index('dedupe_key',unique=True,sparse=True)
+    await db.staff_notifications.create_index([('recipient_user_id',1),('read_at',1),('created_at',-1)])
     await db.cms_pages.create_index('slug',unique=True)
     await db.products.create_index('sku',unique=True)
     await db.products.create_index([('product_type',1),('stock_tracking',1)])
@@ -63,6 +65,7 @@ async def initialize():
     for field in ('email','vat_number','phone_normalized','assigned_technician_id'):
         await db.customers.create_index(field)
     await db.customer_tools.create_index('serial_number')
+    await db.customer_notes.create_index([('deleted_at',1),('reminder_at',1)])
     for field in ('serial_number','device_identifier','teamviewer_id'):
         await db.devices.create_index(field)
     await db.invoices.create_index('invoice_no',partialFilterExpression={'invoice_no':{'$type':'string'}})

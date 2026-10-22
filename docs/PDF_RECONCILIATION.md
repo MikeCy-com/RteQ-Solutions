@@ -73,7 +73,7 @@ Source IDs below are preserved exactly; they are not the same IDs as the earlier
 |---|---|---|
 | §1 p2 standards | UUID strings, UTC ISO dates, created/updated/version envelope; integer minor units; no ObjectId response | Applied to current models |
 | §2 p3 identity/permissions | users, organizations, role capability bundles, grants/denials, hashed sessions | Basic identity live; full role/membership administration pending |
-| §3 pp3–4 CRM | customers, contacts, consent/status events, explicit owner_org_id; contacts/reference queries scoped | Current basic CRUD live; merge/import/ownership transfer/private note/document workflows pending |
+| §3 pp3–4 CRM | customers, contacts, consent/status events, explicit owner_org_id; contacts/reference queries scoped | Customer 360 and private note/document workflows are implemented; merge/import/ownership transfer remain pending |
 | §4 pp4–5 assets | vehicles, products, customer_tools, devices; UUID customer references | Basic scoped creation/read; full edit/serial uniqueness/link policy pending |
 | §5 pp5–6 entitlements | entitlements dates/status; authoritative support check | Customer-wide support implemented; tool/product/tier event lifecycle pending |
 | §6 pp6–7 support/remote | tickets/messages; reserved remote/session event collections | Tickets work; remote provider session unavailable |

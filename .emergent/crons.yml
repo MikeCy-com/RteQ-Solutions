@@ -6,3 +6,10 @@ crons:
     method: POST
     enabled: true
     # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
+  - name: customer-note-reminders
+    description: "Delivers due private-note reminders to their staff authors"
+    cron: "*/5 * * * *"
+    endpoint: "{{BASE_URL}}/api/v1/cron/customer-note-reminders"
+    method: POST
+    enabled: true
+    # The endpoint authenticates the scheduled envelope and queues an idempotent worker.
