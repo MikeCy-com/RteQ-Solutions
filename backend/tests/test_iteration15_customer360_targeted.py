@@ -810,6 +810,9 @@ def test_notification_read_state_is_per_user_across_two_sessions(qa_state15):
     before_b = user_b_session.get(f"{API}/customers/{cid_a}/360/notifications", timeout=30)
     assert before_a.status_code == 200, before_a.text
     assert before_b.status_code == 200, before_b.text
+    portal_notices = user_a_session.get(f"{API}/portal/notifications", timeout=30)
+    assert portal_notices.status_code == 200, portal_notices.text
+    assert any(row['id'] == notice_id for row in portal_notices.json())
 
     mark = user_a_session.post(
         f"{API}/customers/{cid_a}/360/notifications/{notice_id}/read", headers=_headers(user_a_csrf), timeout=30

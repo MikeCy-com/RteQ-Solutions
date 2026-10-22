@@ -13,6 +13,7 @@ async def initialize():
     await db.users.create_index('bootstrap_owner',unique=True,partialFilterExpression={'bootstrap_owner':True})
     await db.wallets.create_index('customer_id',unique=True)
     await db.wallet_entries.create_index('idempotency_key',unique=True,sparse=True)
+    await db.notifications.create_index('dedupe_key',unique=True,sparse=True)
     await db.cms_pages.create_index('slug',unique=True)
     await db.products.create_index('sku',unique=True)
     await db.products.create_index([('product_type',1),('stock_tracking',1)])

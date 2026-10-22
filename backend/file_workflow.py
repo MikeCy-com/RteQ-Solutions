@@ -4,6 +4,7 @@ from typing import Literal
 from core import db,Input,Result,document,now,fail,require,audit,event,transaction,scoped_rows,staff,customer_record,customer_scope
 from auth import current_user
 from finance_files import order_detail,order_status_history_push
+from customer360_notifications import create_file_order_status_notice
 
 router=APIRouter()
 
@@ -71,6 +72,7 @@ async def claim(id:str,user=Depends(current_user)):
         {'$set':{'status':'working','assigned_user_id':user['id'],'updated_at':now()},'$inc':{'record_version':1},
          **order_status_history_push(order['status'],'working',user,'Claimed by the assigned technician.')})
     if not changed.modified_count:fail(409,'ALREADY_ASSIGNED','This order changed or was assigned to another technician.')
+    await create_file_order_status_notice(order,order['status'],'working',order.get('record_version',1)+1)
     await audit(user,'file_order.assigned','file_order',id);return await order_detail(id,user)
 
 
@@ -93,6 +95,7 @@ async def assign(id:str,body:Assignment,user=Depends(current_user)):
         'status':order['status']},{'$set':{'status':'working','assigned_user_id':target['id'],'updated_at':now()},'$inc':{'record_version':1},
         **order_status_history_push(order['status'],'working',user,body.reason,evidence={'technician_user_id':target['id']})})
     if not changed.modified_count:fail(409,'VERSION_CONFLICT','The order changed. Reload before assigning it.')
+    await create_file_order_status_notice(order,order['status'],'working',order.get('record_version',1)+1,'Your order is being processed.')
     await audit(user,'file_order.assigned','file_order',id,before={'assigned_user_id':previous},after={'assigned_user_id':target['id'],'reason':body.reason})
     await event('file_order.assigned',order['customer_id'],id)
     return {'ok':True,'id':id,'assigned_user_id':target['id'],'assigned_user_name':target['name'],'status':'working'}
@@ -119,6 +122,7 @@ async def fulfil(id:str,body:Fulfil,user=Depends(current_user)):
         {'$set':{'items':new_items,'status':next_status,'updated_at':now()},'$inc':{'record_version':1},
          **order_status_history_push(order['status'],next_status,user,body.note,evidence={'item_id':body.item_id,'asset_id':body.asset_id})})
     if not changed.modified_count:fail(409,'VERSION_CONFLICT','The order changed. Reload before submitting work.')
+    await create_file_order_status_notice(order,order['status'],next_status,order.get('record_version',1)+1,'Your order has moved to quality review.')
     await audit(user,'file_order.quality_review_requested','file_order',id,after={'item_id':body.item_id,'asset_id':body.asset_id,'note':body.note})
     await event('file_order.quality_review_requested',order['customer_id'],id)
     return {'ok':True,'item_id':body.item_id,'status':'quality_review'}
@@ -153,6 +157,7 @@ async def quality_review(id:str,item_id:str,body:QualityDecision,user=Depends(cu
             {'$set':{'items':items,'status':next_status,'updated_at':now()},'$inc':{'record_version':1},
              **order_status_history_push(order['status'],next_status,user,body.reason,body.reason,evidence={'item_id':item_id,'asset_id':asset_id})})
         if not changed.modified_count:fail(409,'VERSION_CONFLICT','The item changed during review. Reload before deciding.')
+        await create_file_order_status_notice(order,order['status'],next_status,order.get('record_version',1)+1,body.reason)
         await audit(user,'file_order.revision_requested','file_order',id,after={'item_id':item_id,'reason':body.reason})
         await event('file_order.revision_requested',order['customer_id'],id)
         return {'ok':True,'item_id':item_id,'status':'revision_requested'}
@@ -180,6 +185,7 @@ async def quality_review(id:str,item_id:str,body:QualityDecision,user=Depends(cu
             {'$set':{'items':items,'status':next_status,'updated_at':now()},'$inc':{'record_version':1},
              **order_status_history_push(current['status'],next_status,user,body.reason,evidence={'item_id':item_id,'asset_id':asset_id})},session=session)
         if not saved.matched_count:fail(409,'VERSION_CONFLICT','The order changed during quality review.')
+        await create_file_order_status_notice(current,current['status'],next_status,current.get('record_version',1)+1,'Quality review is complete. Your file is ready.',session=session)
         await audit(user,'file_order.quality_approved','file_order',id,after={'item_id':item_id,'tokens':price,'reason':body.reason},session=session)
         await event('file_order.item_delivered',cid,id,session)
         return {'ok':True,'item_id':item_id,'status':next_status}
@@ -197,6 +203,7 @@ async def cancel(id:str,body:Cancellation,user=Depends(current_user)):
             {'$set':{'status':'cancelled','cancel_reason':body.reason,'updated_at':now()},'$inc':{'record_version':1},
              **order_status_history_push('draft','cancelled',user,body.reason,body.reason if not staff(user) else '')})
         if not changed.modified_count:fail(409,'INVALID_STATE','Order state changed. Reload before cancelling.')
+        await create_file_order_status_notice(order,'draft','cancelled',order.get('record_version',1)+1,body.reason if not staff(user) else '')
         await audit(user,'file_order.draft_cancelled','file_order',id);return {'ok':True}
     async def commit(session):
         current=await db.file_orders.find_one({'id':id},{'_id':0},session=session)
@@ -213,6 +220,7 @@ async def cancel(id:str,body:Cancellation,user=Depends(current_user)):
             {'$set':{'items':items,'status':next_status,'cancel_reason':body.reason,'updated_at':now()},'$inc':{'record_version':1},
              **order_status_history_push(current['status'],next_status,user,body.reason,body.reason if not staff(user) else '')},session=session)
         if not changed.modified_count:fail(409,'VERSION_CONFLICT','The order changed during cancellation. Reload and retry.')
+        await create_file_order_status_notice(current,current['status'],next_status,current.get('record_version',1)+1,body.reason if not staff(user) else '',session=session)
         await audit(user,'file_order.cancelled','file_order',id,after={'released_tokens':amount,'reason':body.reason},session=session)
         return {'ok':True,'released_tokens':amount}
     return await transaction(commit)

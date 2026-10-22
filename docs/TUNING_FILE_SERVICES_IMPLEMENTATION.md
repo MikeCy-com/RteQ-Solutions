@@ -51,6 +51,7 @@ This does not complete the tuning module. The order flow still shares the existi
 - Customer and authorized technical order detail pages display saved answers with localized labels and explicit yes/no values. The restricted Customer Support queue does not expose technical answers.
 - Service catalogue editing and draft-order creation confirm before discarding unsaved changes. Submitting a draft asks the customer to confirm the token reservation amount before the wallet hold begins.
 - Order status changes are kept in a bounded per-order timeline with prior/new state, actor, timestamp, reason and staff-only evidence references. Customers receive only customer-visible entries; staff-only reasons, evidence and actor details are redacted from customer detail responses.
+- Submission, assignment, processing, quality-review, revision, delivery and cancellation updates create idempotent in-app notices when the customer's in-app notification preference is enabled. Customer portal users can see and mark notices read with per-user state; email delivery remains unconfigured.
 
 This adds the dynamic form foundation required by the specification. It does not replace the remaining technical intake, missing-information, revision, customer-update or full service-eligibility workflows.
 

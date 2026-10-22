@@ -6,6 +6,7 @@ from fastapi import APIRouter,Depends,Header
 from pydantic import Field
 from core import db,Input,Result,document,now,uid,fail,audit,event,require,customer_record,scoped_rows,staff,transaction
 from auth import current_user
+from customer360_notifications import create_file_order_status_notice
 
 router=APIRouter()
 class Funding(Input):
@@ -299,8 +300,10 @@ async def submit_order(order_id:str,user=Depends(current_user)):
         updated=await db.wallets.update_one({'customer_id':cid,'available':{'$gte':amount}}, {'$inc':{'available':-amount,'reserved':amount,'record_version':1}},session=session)
         if not updated.matched_count:fail(409,'INSUFFICIENT_TOKENS','Insufficient available tokens.')
         await db.wallet_entries.insert_one(document(customer_id=cid,type='hold',amount_tokens=amount,reference_id=order_id,idempotency_key='reserve:'+order_id,created_by=user['id']),session=session)
-        await db.file_orders.update_one({'id':order_id,'status':'draft'},{'$set':{'status':'submitted','updated_at':now()},
+        saved=await db.file_orders.update_one({'id':order_id,'status':'draft','record_version':current.get('record_version',1)},{'$set':{'status':'submitted','updated_at':now()},'$inc':{'record_version':1},
             **order_status_history_push('draft','submitted',user)},session=session)
+        if not saved.matched_count:fail(409,'VERSION_CONFLICT','The order changed during submission. Reload and retry.')
+        await create_file_order_status_notice(current,'draft','submitted',current.get('record_version',1)+1,session=session)
         await audit(user,'file_order.submitted','file_order',order_id,session=session)
         await event('file_order.created',cid,order_id,session)
         return {'ok':True,'status':'submitted'}

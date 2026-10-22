@@ -13,6 +13,7 @@ from finance_files import (
     order_status_history_entry, order_status_history_push, validate_fields,
     validate_file_answers, visible_order_status_history,
 )
+from customer360_notifications import file_order_status_notice_document
 
 
 def fields():
@@ -116,6 +117,20 @@ def test_status_history_keeps_actor_and_reason_for_staff_but_redacts_them_for_cu
     assert 'reason' not in customer_event
     assert 'evidence' not in customer_event
     assert order_status_history_push('working', 'working', actor) == {}
+
+
+def test_file_order_status_notice_is_customer_scoped_and_deduped_by_order_version():
+    order = {'id': 'order-1', 'customer_id': 'customer-1', 'order_no': 'FS-2026-001'}
+    notice = file_order_status_notice_document(order, 'submitted', 'working', 4, 'Your order is being processed.')
+    assert notice['kind'] == 'file_order_status'
+    assert notice['customer_id'] == 'customer-1'
+    assert notice['order_id'] == 'order-1'
+    assert notice['from_status'] == 'submitted'
+    assert notice['to_status'] == 'working'
+    assert notice['dedupe_key'] == 'file-order:order-1:4'
+    assert notice['customer_message'] == 'Your order is being processed.'
+    assert notice['channel'] == 'in_app'
+    assert notice['read_by'] == []
 
 
 @pytest.mark.parametrize('answers', [
