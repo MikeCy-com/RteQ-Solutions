@@ -13,7 +13,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 import accounting
-from accounting import AccountingCreditNoteDraft, AccountingCreditNoteDraftUpdate, AccountingCreditNoteDraftVoid, AccountingInvoiceDraft, AccountingInvoiceDraftUpdate, AccountingInvoiceDraftVoid, ExpenseDraft, ExpenseDraftUpdate, ExpenseDraftVoid, RECORDS, _cursor_context, _decode_cursor, _encode_cursor, _date, _expense_revision_filter, _expense_payload, _invoice_lines, _invoice_revision_filter, _credit_note_revision_filter, _credit_note_payload, _validate_credit_note_amount
+from accounting import AccountingCreditNoteDraft, AccountingCreditNoteDraftUpdate, AccountingCreditNoteDraftVoid, AccountingInvoiceDraft, AccountingInvoiceDraftUpdate, AccountingInvoiceDraftVoid, ExpenseDraft, ExpenseDraftUpdate, ExpenseDraftVoid, PaymentDecision, RECORDS, _cursor_context, _decode_cursor, _encode_cursor, _date, _expense_revision_filter, _expense_payload, _invoice_lines, _invoice_revision_filter, _invoice_payment_balance, _credit_note_revision_filter, _credit_note_payload, _validate_credit_note_amount
 
 
 def test_finance_read_models_use_explicit_record_allowlists():
@@ -132,6 +132,22 @@ def test_credit_note_draft_edits_and_voids_use_revision_checks():
         AccountingCreditNoteDraftVoid(revision=1, reason='No')
     assert _credit_note_revision_filter('credit-1', 1)['$or'] == [{'revision': 1}, {'revision': {'$exists': False}}]
     assert _credit_note_revision_filter('credit-1', 3)['$or'] == [{'revision': 3}]
+
+
+def test_manual_payment_decision_requires_an_explicit_action_and_evidence():
+    assert PaymentDecision(action='confirm', reason='Bank statement 2026-10-21').action == 'confirm'
+    assert PaymentDecision(action='reject', reason='No matching bank receipt').action == 'reject'
+    with pytest.raises(ValidationError):
+        PaymentDecision(action='approve', reason='Bank statement 2026-10-21')
+    with pytest.raises(ValidationError):
+        PaymentDecision(action='confirm', reason='     ')
+
+
+def test_invoice_payment_balance_preserves_legacy_paid_amounts_and_issued_credits():
+    outstanding, paid = _invoice_payment_balance(10_000, 4_000, 4_500, 1_000)
+    assert (outstanding, paid) == (4_500, 4_500)
+    assert _invoice_payment_balance(10_000, 5_000, 4_500, 1_000) == (4_000, 5_000)
+    assert _invoice_payment_balance(10_000, 0, 0, 10_000) == (0, 0)
 
 
 def test_credit_note_draft_only_references_issued_invoice_and_respects_remaining_value(monkeypatch):

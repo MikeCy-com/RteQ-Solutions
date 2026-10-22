@@ -16,14 +16,14 @@ from pydantic import Field
 from pymongo.errors import DuplicateKeyError
 
 from auth import current_user
-from core import db, Input, Result, document, fail, require, customer_scope, audit, now, digest, permissions
+from core import db, Input, Result, document, fail, require, customer_scope, audit, now, digest, permissions, transaction
 from customer360_models import InvoiceDraft
 
 router = APIRouter()
 
 RECORDS = {
     'invoices': ('invoices', ('id', 'invoice_no', 'customer_id', 'customer_name', 'currency', 'subtotal_minor', 'amount_total_minor', 'total_minor', 'paid_minor', 'status', 'due_date', 'lines', 'notes', 'tax_status', 'revision', 'voided_at', 'voided_by', 'void_reason', 'created_at', 'issued_at')),
-    'payments': ('payments', ('id', 'customer_id', 'customer_name', 'amount_minor', 'currency', 'status', 'payment_date', 'method', 'reference', 'invoice_id', 'created_at', 'verified_at')),
+    'payments': ('payments', ('id', 'customer_id', 'customer_name', 'amount_minor', 'currency', 'status', 'payment_date', 'method', 'reference', 'invoice_id', 'created_at', 'verified_at', 'verified_by', 'reviewed_by', 'verification_reference', 'verification_reason', 'rejected_at')),
     'allocations': ('payment_allocations', ('id', 'customer_id', 'customer_name', 'amount_minor', 'currency', 'status', 'reference', 'invoice_id', 'payment_id', 'created_at')),
     'credit_notes': ('credit_notes', ('id', 'credit_note_no', 'invoice_id', 'invoice_no', 'customer_id', 'customer_name', 'amount_minor', 'subtotal_minor', 'amount_total_minor', 'currency', 'status', 'reason', 'tax_status', 'revision', 'voided_at', 'void_reason', 'created_at', 'issued_at')),
     'expenses': ('expenses', ('id', 'expense_no', 'customer_id', 'vendor_name', 'category', 'description', 'amount_minor', 'currency', 'status', 'reference', 'expense_date', 'notes', 'tax_status', 'amount_basis', 'revision', 'voided_at', 'voided_by', 'void_reason', 'created_at')),
@@ -134,6 +134,17 @@ class AccountingCreditNoteDraftUpdate(Input):
 class AccountingCreditNoteDraftVoid(Input):
     revision: int = Field(ge=1)
     reason: str = Field(min_length=5, max_length=500)
+
+
+class PaymentDecision(Input):
+    action: str = Field(pattern=r'^(confirm|reject)$')
+    reason: str = Field(min_length=5, max_length=500)
+
+
+def _invoice_payment_balance(total_minor, allocation_paid_minor, invoice_paid_minor, credited_minor):
+    paid_minor = max(allocation_paid_minor or 0, invoice_paid_minor or 0)
+    credited_minor = credited_minor or 0
+    return max(0, total_minor - paid_minor - credited_minor), paid_minor
 
 
 async def _editable_expense(user, expense_id):
@@ -430,6 +441,100 @@ async def void_credit_note_draft(credit_note_id: str, body: AccountingCreditNote
     return {'id': credit_note_id, 'status': 'void', 'revision': body.revision + 1}
 
 
+@router.post('/finance/accounting/payments/{payment_id}/decision', response_model=Result)
+async def decide_manual_payment(payment_id: str, body: PaymentDecision, user=Depends(current_user)):
+    await require(user, 'finance.approve')
+    if not user.get('_session', {}).get('mfa_verified'):
+        fail(403, 'MFA_REQUIRED', 'MFA is required for payment verification.')
+    customer_ids = await _customer_ids(user)
+    payment = await db.payments.find_one({'id': payment_id, 'customer_id': {'$in': customer_ids}}, {'_id': 0})
+    if not payment:
+        fail(404, 'PAYMENT_NOT_FOUND', 'Payment record not found.')
+    if payment.get('created_by') == user['id']:
+        fail(403, 'SELF_APPROVAL', 'A different Finance approver must review this payment.')
+    if payment.get('status') != 'pending_verification':
+        if body.action == 'confirm' and payment.get('status') == 'confirmed':
+            return {'id': payment_id, 'status': 'confirmed', 'already_verified': True}
+        fail(409, 'PAYMENT_NOT_PENDING', 'This payment is no longer awaiting verification.')
+    if body.action == 'reject':
+        result = await db.payments.update_one({'id': payment_id, 'status': 'pending_verification'}, {'$set': {
+            'status': 'rejected', 'verification_reason': body.reason.strip(), 'reviewed_by': user['id'],
+            'rejected_at': now(), 'updated_at': now(),
+        }})
+        if not result.modified_count:
+            fail(409, 'PAYMENT_NOT_PENDING', 'This payment is no longer awaiting verification.')
+        await audit(user, 'finance.payment_rejected', 'payment', payment_id,
+            before={'status': 'pending_verification'}, after={'reason': body.reason.strip()})
+        return {'id': payment_id, 'status': 'rejected'}
+    if payment.get('method') in ('card', 'online'):
+        fail(409, 'PROVIDER_CONFIRMATION_REQUIRED', 'Card and online payments must be confirmed by the configured payment provider.')
+    evidence = body.reason.strip()
+
+    async def commit(session):
+        current = await db.payments.find_one({'id': payment_id, 'customer_id': {'$in': customer_ids}}, {'_id': 0}, session=session)
+        if not current:
+            fail(404, 'PAYMENT_NOT_FOUND', 'Payment record not found.')
+        if current.get('status') == 'confirmed':
+            return {'id': payment_id, 'status': 'confirmed', 'already_verified': True}
+        if current.get('status') != 'pending_verification' or current.get('created_by') == user['id']:
+            fail(409, 'PAYMENT_NOT_PENDING', 'This payment is no longer eligible for verification.')
+        if current.get('method') in ('card', 'online'):
+            fail(409, 'PROVIDER_CONFIRMATION_REQUIRED', 'Card and online payments must be confirmed by the configured payment provider.')
+        allocation = None
+        invoice = None
+        if current.get('invoice_id'):
+            invoice = await db.invoices.find_one({'id': current['invoice_id'], 'customer_id': current['customer_id']}, {'_id': 0}, session=session)
+            if not invoice or invoice.get('status') not in ('issued', 'partially_paid', 'overdue', 'paid'):
+                fail(409, 'INVOICE_NOT_PAYABLE', 'The linked invoice is not an issued invoice that can receive payment.')
+            if current.get('currency', 'EUR') != invoice.get('currency', 'EUR'):
+                fail(409, 'CURRENCY_MISMATCH', 'The payment currency does not match the linked invoice.')
+            total = invoice.get('amount_total_minor') or invoice.get('total_minor')
+            if not isinstance(total, int) or total <= 0:
+                fail(409, 'INVOICE_TOTAL_UNAVAILABLE', 'The invoice total must be verified before allocating this payment.')
+            allocations = await db.payment_allocations.aggregate([
+                {'$match': {'invoice_id': invoice['id'], 'customer_id': invoice['customer_id'], 'status': {'$in': ['confirmed', 'posted']}}},
+                {'$group': {'_id': None, 'total': {'$sum': '$amount_minor'}}},
+            ], session=session).to_list(1)
+            allocation_paid = allocations[0]['total'] if allocations else 0
+            credits = await db.credit_notes.aggregate([
+                {'$match': {'invoice_id': invoice['id'], 'customer_id': invoice['customer_id'], 'status': 'issued'}},
+                {'$group': {'_id': None, 'total': {'$sum': '$amount_total_minor'}}},
+            ], session=session).to_list(1)
+            credited = credits[0]['total'] if credits else 0
+            outstanding, paid = _invoice_payment_balance(total, allocation_paid, invoice.get('paid_minor', 0), credited)
+            if current['amount_minor'] > outstanding:
+                fail(409, 'PAYMENT_EXCEEDS_BALANCE', 'The payment exceeds the invoice balance. Remove the invoice link or review the invoice first.')
+            paid_after = paid + current['amount_minor']
+            remaining_after_credits = max(0, total - credited)
+            invoice_status = 'paid' if paid_after >= remaining_after_credits else 'partially_paid'
+            update = await db.invoices.update_one(
+                {'id': invoice['id'], 'revision': invoice.get('revision', 1), 'status': invoice['status']},
+                {'$set': {'paid_minor': paid_after, 'status': invoice_status, 'updated_at': now(), 'updated_by': user['id']},
+                 '$inc': {'revision': 1}}, session=session)
+            if not update.modified_count:
+                fail(409, 'INVOICE_CHANGED', 'The invoice changed during payment review. Reload and retry.')
+            allocation = document(customer_id=current['customer_id'], customer_name=current.get('customer_name', ''),
+                payment_id=payment_id, invoice_id=invoice['id'], amount_minor=current['amount_minor'],
+                currency=current.get('currency', 'EUR'), status='confirmed', reference=evidence,
+                source='manual_finance_verification', created_by=user['id'])
+            await db.payment_allocations.insert_one(allocation.copy(), session=session)
+        changes = {
+            'status': 'confirmed', 'verification_reference': evidence, 'verified_by': user['id'], 'verified_at': now(),
+            'updated_at': now(),
+        }
+        if allocation:
+            changes['allocation_id'] = allocation['id']
+        result = await db.payments.update_one({'id': payment_id, 'status': 'pending_verification'}, {'$set': changes}, session=session)
+        if not result.modified_count:
+            fail(409, 'PAYMENT_NOT_PENDING', 'This payment is no longer awaiting verification.')
+        await audit(user, 'finance.payment_verified', 'payment', payment_id,
+            before={'status': 'pending_verification'}, after={'invoice_id': invoice['id'] if invoice else None,
+                'amount_minor': current['amount_minor'], 'evidence_reference': evidence}, session=session)
+        return {'id': payment_id, 'status': 'confirmed', 'allocation_id': allocation['id'] if allocation else None}
+
+    return await transaction(commit)
+
+
 @router.put('/finance/accounting/expenses/{expense_id}/draft', response_model=Result)
 async def update_expense_draft(expense_id: str, body: ExpenseDraftUpdate, user=Depends(current_user)):
     old = await _editable_expense(user, expense_id)
@@ -487,7 +592,7 @@ async def accounting_summary(user=Depends(current_user)):
         {'$project': {
             'currency': {'$ifNull': ['$currency', 'EUR']},
             'amount': {'$ifNull': ['$amount_total_minor', {'$ifNull': ['$total_minor', 0]}]},
-            'paid': {'$ifNull': [{'$arrayElemAt': ['$allocations.total', 0]}, {'$ifNull': ['$paid_minor', 0]}]},
+            'paid': {'$max': [{'$ifNull': [{'$arrayElemAt': ['$allocations.total', 0]}, 0]}, {'$ifNull': ['$paid_minor', 0]}]},
             'credit': {'$ifNull': [{'$arrayElemAt': ['$credits.total', 0]}, 0]},
             'due_date': 1}},
         {'$project': {'currency': 1, 'amount': 1, 'paid': 1, 'credit': 1,

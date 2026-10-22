@@ -27,7 +27,7 @@ async def accounting_totals(cid):
         currency=i.get('currency','EUR');v=totals.setdefault(currency,{'invoiced_minor':0,'paid_minor':0,'outstanding_minor':0,'overdue_minor':0,'credit_notes_minor':0})
         amount=i.get('amount_total_minor',i.get('total_minor',0));v['invoiced_minor']+=amount
         allocated=await db.payment_allocations.aggregate([{'$match':{'customer_id':cid,'invoice_id':i['id'],'status':{'$in':['posted','confirmed']}}},{'$group':{'_id':None,'total':{'$sum':'$amount_minor'}}},{'$project':{'_id':0,'total':1}}]).to_list(1)
-        paid=allocated[0]['total'] if allocated else i.get('paid_minor',0)
+        paid=max(allocated[0]['total'] if allocated else 0,i.get('paid_minor',0) or 0)
         credits=await db.credit_notes.aggregate([{'$match':{'customer_id':cid,'invoice_id':i['id'],'status':'issued'}},{'$group':{'_id':None,'total':{'$sum':'$amount_total_minor'}}},{'$project':{'_id':0,'total':1}}]).to_list(1)
         credit=credits[0]['total'] if credits else 0;due=max(0,amount-paid-credit)
         v['paid_minor']+=paid;v['credit_notes_minor']+=credit;v['outstanding_minor']+=due
