@@ -354,14 +354,19 @@ async def orders_page(limit:int=Query(50,ge=1,le=100),cursor:str|None=Query(None
     next_cursor=_encode_file_order_cursor(rows[-1],context,user['id']) if has_more and rows else None
     return {'items':items,'next_cursor':next_cursor}
 
+def require_customer_file_order_request(user):
+    if staff(user):
+        fail(403,'CUSTOMER_REQUEST_REQUIRED','Customers must request file services from their portal; staff continue work inside the submitted order.')
+
+
 @router.post('/file-orders',response_model=Result)
 async def order_create(body:FileOrder,user=Depends(current_user)):
+    require_customer_file_order_request(user)
     cid=body.customer_id or next(iter(user.get('customer_ids',[])),None)
     if not cid:fail(422,'CUSTOMER_REQUIRED','Select a customer.')
     c=await customer_record(user,cid,'file.write')
     if c['status']!='active':fail(403,'CUSTOMER_INACTIVE','This customer account is inactive.')
     if c.get('file_services_enabled') is False:fail(403,'FILE_SERVICES_DISABLED','File services are disabled for this customer.')
-    if staff(user):await require(user,'file.write')
     services=await db.file_services.find({'id':{'$in':body.service_ids},'status':'active'},{'_id':0}).to_list(20)
     if len(body.service_ids)!=len(set(body.service_ids)) or len(services)!=len(set(body.service_ids)):
         fail(422,'INVALID_SERVICE','One or more selected services are duplicated or unavailable.')

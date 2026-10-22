@@ -124,7 +124,7 @@ LABELS = {
  'sku':('SKU','SKU'), 'brand':('Brand','Μάρκα'), 'enquire':('Enquire about this product','Ερώτηση για το προϊόν'),
  'marketing_subtitle':('Consent comes first. Relationships come next.','Πρώτα η συγκατάθεση. Έπειτα οι σχέσεις.'),
  'sales_access':('Sales access','Πρόσβαση πωλήσεων'), 'module_access':('Module access','Πρόσβαση στις ενότητες'),
- 'tuning_services':('Tuning File Services','Υπηρεσίες αρχείων βελτίωσης'),
+ 'tuning_services':('File Services','Υπηρεσίες αρχείων'),
  'tuning_orders_subtitle':('Vehicle fitment, technician work and quality review.','Συμβατότητα οχημάτων, εργασία τεχνικών και ποιοτικός έλεγχος.'),
  'tuning_support_privacy_note':('Support view hides vehicle details, technical notes, file records and wallet amounts.','Η προβολή υποστήριξης αποκρύπτει στοιχεία οχήματος, τεχνικές σημειώσεις, αρχεία και ποσά πορτοφολιού.'),
  'all_orders':('All orders','Όλες οι παραγγελίες'), 'open':('Open','Άνοιγμα'), 'unassigned':('Unassigned','Χωρίς ανάθεση'),
@@ -195,7 +195,11 @@ LABELS = {
 }
 
 def nav(key, path, icon, permission=None):
-    return {'id':key, 'label_key':key, 'path':path, 'icon':icon, 'visible':True, 'permission':permission}
+    entry={'id':key, 'label_key':key, 'path':path, 'icon':icon, 'visible':True, 'permission':permission}
+    if isinstance(permission,(list,tuple)):
+        entry['permission']=None
+        entry['permissions']=list(permission)
+    return entry
 
 def initial_config():
     return {
@@ -211,7 +215,7 @@ def initial_config():
               'company_title':'Εξειδίκευση αυτοκινήτου χωρίς σύνορα.', 'company_body':'Η RTEQ Solutions συνδέει συνεργεία και επαγγελματίες αυτοκινήτου με εξειδικευμένες υπηρεσίες αρχείων, διαγνωστικά εργαλεία και απομακρυσμένη τεχνική υποστήριξη. Με έδρα τη Λεμεσό, υποστηρίζουμε αυτοκίνητα, μοτοσικλέτες, σκάφη, φορτηγά και γεωργικά οχήματα.'}},
       'labels':{lang:{k:v[i] for k,v in LABELS.items()} for i,lang in enumerate(['en','el'])},
       'public_nav':[nav('home','/','home'),nav('services','/services','gauge'),nav('shop','/shop','shopping'),nav('company','/company','building'),nav('contact','/contact','message')],
-      'admin_nav':[nav('operations','/workspace','layout','customer.read'),nav('crm','/workspace/customers','users','customer.read'),nav('support','/workspace/support','headset','support.read'),nav('files','/workspace/files','files','file.read'),nav('tuning_services','/workspace/tuning','files','tuning.orders.read'),nav('accounting','/workspace/accounting','receipt','finance.read'),nav('messages','/workspace/messages','message','message.read'),nav('cms','/workspace/cms','globe','cms.write'),nav('marketing','/workspace/marketing','megaphone','marketing.write'),nav('knowledge','/workspace/knowledge','book','knowledge.write'),nav('reports','/workspace/reports','chart','report.read'),nav('settings','/workspace/settings','settings','settings.write')],
+      'admin_nav':[nav('operations','/workspace','layout','customer.read'),nav('crm','/workspace/customers','users','customer.read'),nav('support','/workspace/support','headset','support.read'),nav('files','/workspace/files','files',['file.read','tuning.orders.read']),nav('accounting','/workspace/accounting','receipt','finance.read'),nav('messages','/workspace/messages','message','message.read'),nav('cms','/workspace/cms','globe','cms.write'),nav('marketing','/workspace/marketing','megaphone','marketing.write'),nav('knowledge','/workspace/knowledge','book','knowledge.write'),nav('reports','/workspace/reports','chart','report.read'),nav('settings','/workspace/settings','settings','settings.write')],
       'portal_nav':[nav('overview','/portal','layout'),nav('vehicles','/portal/vehicles','car'),nav('tools','/portal/tools','wrench'),nav('support','/portal/support','headset'),nav('files','/portal/files','files'),nav('wallet','/portal/wallet','wallet'),nav('invoices','/portal/invoices','receipt'),nav('messages','/portal/messages','message'),nav('knowledge','/portal/knowledge','book'),nav('profile','/portal/profile','user')],
       'categories':[
         {'id':'cars','name':{'en':'Cars','el':'Αυτοκίνητα'},'image':'/brand/cars.jpg'},

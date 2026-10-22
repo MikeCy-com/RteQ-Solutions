@@ -196,7 +196,8 @@ async def initialize():
     await db.settings.update_one({'id':'site','admin_nav.id':{'$ne':'remote_sessions'}},{'$push':{'admin_nav':{'$each':[{'id':'remote_sessions','label_key':'remote_sessions','path':'/workspace/remote','icon':'monitor','visible':True,'permission':'remote.manage'}],'$position':3}}})
     await db.settings.update_one({'id':'site','portal_nav.id':{'$ne':'remote_sessions'}},{'$push':{'portal_nav':{'$each':[{'id':'remote_sessions','label_key':'remote_sessions','path':'/portal/remote','icon':'monitor','visible':True,'permission':None},{'id':'devices','label_key':'devices','path':'/portal/devices','icon':'monitor','visible':True,'permission':None}],'$position':4}}})
     await db.settings.update_one({'id':'site','admin_nav.id':{'$ne':'pos'}},{'$push':{'admin_nav':{'id':'pos','label_key':'pos','path':'/workspace/pos','icon':'receipt','visible':True,'permission':'pos.read'}}})
-    await db.settings.update_one({'id':'site','admin_nav.id':{'$ne':'tuning_services'}},{'$push':{'admin_nav':{'$each':[{'id':'tuning_services','label_key':'tuning_services','path':'/workspace/tuning','icon':'files','visible':True,'permission':'tuning.orders.read'}],'$position':4}}})
+    await db.settings.update_one({'id':'site'},{'$pull':{'admin_nav':{'id':'tuning_services'}}})
+    await db.settings.update_one({'id':'site','admin_nav.id':'files'},{'$set':{'admin_nav.$.permission':None,'admin_nav.$.permissions':['file.read','tuning.orders.read']}})
     await db.settings.update_one({'id':'site'},{'$set':{
         'labels.en.pos':'Point of Sale','labels.el.pos':'Ταμείο',
         'labels.en.sales_access':'Sales access','labels.el.sales_access':'Πρόσβαση πωλήσεων',
@@ -212,7 +213,7 @@ async def initialize():
         'labels.en.finance_manager':'Finance Manager','labels.el.finance_manager':'Υπεύθυνος οικονομικών',
         'labels.en.auditor_read_only':'Auditor / Read-only','labels.el.auditor_read_only':'Ελεγκτής / Μόνο για ανάγνωση',
         'labels.en.module_access':'Module access','labels.el.module_access':'Πρόσβαση στις ενότητες',
-        'labels.en.tuning_services':'Tuning File Services','labels.el.tuning_services':'Υπηρεσίες αρχείων βελτίωσης',
+        'labels.en.tuning_services':'File Services','labels.el.tuning_services':'Υπηρεσίες αρχείων',
         'labels.en.tuning_orders_subtitle':'Vehicle fitment, technician work and quality review.','labels.el.tuning_orders_subtitle':'Συμβατότητα οχημάτων, εργασία τεχνικών και ποιοτικός έλεγχος.',
         'labels.en.tuning_support_privacy_note':'Support view hides vehicle details, technical notes, file records and wallet amounts.','labels.el.tuning_support_privacy_note':'Η προβολή υποστήριξης αποκρύπτει στοιχεία οχήματος, τεχνικές σημειώσεις, αρχεία και ποσά πορτοφολιού.',
         'labels.en.all_orders':'All orders','labels.el.all_orders':'Όλες οι παραγγελίες',

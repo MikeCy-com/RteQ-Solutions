@@ -1,10 +1,14 @@
-# Tuning File Services implementation map
+# File Services implementation map
 
 This document tracks how the tuning file services specification maps onto the current RTEQ OS. It separates the existing system behavior from the new scope and records gates that must remain closed until evidence or approvals exist.
 
+## Unified customer request and staff workflow
+
+File Services and the former Tuning File Services workspace are one module. The staff navigation has one File Services entry, with customer orders, catalogue services and the vehicle/fitment database in the same workspace. The former tuning queue is now the staff order view, with its assignment, claim, status filters, target dates and quality workflow preserved. Staff open the submitted order and continue work there; they cannot create a customer file order. Customers submit requests from their portal, and Customer 360 links to existing orders without offering a second create action. The old `/workspace/tuning` URL redirects to File Services, and old tuning order links redirect to the shared order detail path.
+
 ## Existing system reused
 
-- `backend/finance_files.py` remains the authoritative file-service catalogue and file-order creation path. Its prices and wallet are token-based; tokens are not a monetary wallet.
+- `backend/finance_files.py` remains the authoritative file-service catalogue and customer file-order creation path. Its prices and wallet are token-based; tokens are not a monetary wallet. Staff can manage catalogue definitions but must continue work within a customer-submitted order.
 - `backend/file_workflow.py` remains the order and technician workflow. Uploading an input or output file does not complete an order.
 - `backend/storage.py` remains the private file store, quarantine, malware scan and controlled download path.
 - `backend/customer360_records.py` remains the customer-owned vehicle record path. The new fitment catalogue contains no customer VIN or registration-plate fields.

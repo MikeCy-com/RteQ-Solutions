@@ -14,9 +14,11 @@ from pydantic import ValidationError
 
 import tuning_catalog
 import file_workflow
+from content_data import initial_config
 from core import permissions
 from tuning_catalog import CompatibilityRule, ControlUnit, Make, Variant, _key, choose_rule, vehicle_matches_catalog
 from file_workflow import CustomerRevisionRequest, QualityDecision, completed_customer_revision_requests, customer_revision_review_only, file_asset_matches_item, is_included_customer_revision, order_status_after_items, pending_refund_total, quality_approval_capture_plan, technician_tuning_order_query, tuning_order_summary, tuning_unassigned_summary, file_history_page, _tuning_queue_cursor_context, _encode_tuning_queue_cursor, _decode_tuning_queue_cursor, _after_tuning_queue_cursor, _file_history_cursor_context, _encode_file_history_cursor, _decode_file_history_cursor, _after_file_history_cursor
+import finance_files
 from finance_files import FileOrder, visible_file_order, visible_item_quality_reviews, _file_order_cursor_context, _encode_file_order_cursor, _decode_file_order_cursor, _after_file_order_cursor
 
 
@@ -26,6 +28,23 @@ def test_make_requires_a_vehicle_type_and_normalizes_duplicate_aliases():
     assert make.vehicle_types == ['car']
     with pytest.raises(ValidationError):
         Make(name='Example', slug='example', vehicle_types=[])
+
+
+def test_staff_must_continue_work_inside_customer_requested_file_order(monkeypatch):
+    monkeypatch.setattr(finance_files, 'staff', lambda user: True)
+
+    with pytest.raises(HTTPException) as exc:
+        finance_files.require_customer_file_order_request({'id': 'staff-1', 'roles': ['admin']})
+
+    assert exc.value.status_code == 403
+
+
+def test_file_services_has_one_shared_staff_navigation_entry():
+    entries = [item for item in initial_config()['admin_nav'] if item['path'] in ('/workspace/files', '/workspace/tuning')]
+
+    assert len(entries) == 1
+    assert entries[0]['id'] == 'files'
+    assert set(entries[0]['permissions']) == {'file.read', 'tuning.orders.read'}
 
 
 def test_catalogue_quality_report_counts_active_completeness_gaps_and_checks_access(monkeypatch):

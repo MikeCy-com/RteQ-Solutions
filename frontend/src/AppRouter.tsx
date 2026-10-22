@@ -1,5 +1,5 @@
 import React from 'react';
-import {BrowserRouter,Routes,Route,Navigate} from 'react-router-dom';
+import {BrowserRouter,Routes,Route,Navigate,useParams} from 'react-router-dom';
 import {Toaster} from './components/ui/sonner';
 import {AppProvider} from './context';
 import {CartProvider} from './shop-context';
@@ -22,8 +22,7 @@ import PosWorkspace from './pages/PosWorkspace';
 import Support,{TicketDetail} from './pages/Support';
 import CmsV2 from './pages/CmsV2';
 import FileServices from './pages/FileServices';
-import TuningWorkspace from './pages/TuningWorkspace';
-import TuningOrderDetail from './pages/TuningOrderDetail';
+import UnifiedFileOrderDetail from './pages/UnifiedFileOrderDetail';
 import WalletPage,{Accounting} from './pages/Finance';
 import Messages from './pages/Messages';
 import {Marketing,Reports} from './pages/Management';
@@ -40,6 +39,7 @@ import AiLegacyRedirect from './components/AiLegacyRedirect';
 import {AI_ADMIN_ROOT} from './ai-paths';
 import './App.css';
 const withSEO=(element:React.ReactNode)=><><PublicSEO/>{element}</>;
+const LegacyTuningOrderRedirect=()=>{const{id}=useParams();return <Navigate to={id?`/workspace/files/${id}`:'/workspace/files'} replace/>;};
 const publicRoutes=()=> <>
  <Route index element={<HomeV2/>}/><Route path="products" element={<CatalogV2/>}/><Route path="shop" element={<CatalogV2 shop/>}/><Route path="products/compare" element={<ProductCompareV2/>}/><Route path="products/:slug" element={<PublicDetailV2 kind="products"/>}/><Route path="brands/:slug" element={<PublicDetailV2 kind="brands"/>}/><Route path="assistant" element={<PublicAiAssistant/>}/>
  <Route path="knowledge" element={<LibraryV2/>}/><Route path="knowledge/:slug" element={<PublicDetailV2 kind="articles"/>}/><Route path="knowledge/category/:slug" element={<LibraryV2/>}/><Route path="training" element={<LibraryV2 kind="training"/>}/><Route path="training/:slug" element={<PublicDetailV2 kind="training"/>}/><Route path="blog" element={<BlogLibrary/>}/><Route path="blog/category/:slug" element={<BlogCategoryPage/>}/><Route path="blog/:slug" element={<PublicDetailV2 kind="blog_posts"/>}/>
@@ -54,6 +54,6 @@ export default function AppRouter(){return <BrowserRouter><AppProvider><CartProv
  <Route path="/workspace/pos" element={<WorkspaceLayout/>}><Route index element={<PosWorkspace/>}/></Route>
  <Route path={AI_ADMIN_ROOT} element={<WorkspaceLayout/>}><Route index element={<AiAssistant/>}/><Route path="readiness" element={<AiReadiness/>}/><Route path="knowledge" element={<Navigate to="/workspace/knowledge" replace/>}/><Route path="providers" element={<AiSettings/>}/><Route path="settings" element={<Navigate to={AI_ADMIN_ROOT+'/providers'} replace/>}/><Route path="connectors" element={<AiConnectors/>}/></Route>
  <Route path="/portal/assistant" element={<WorkspaceLayout/>}><Route index element={<AiAssistant/>}/><Route path="readiness" element={<AiReadiness/>}/></Route>
- <Route path="/workspace" element={<WorkspaceLayout/>}><Route index element={<Dashboard/>}/><Route path="profile" element={<Profile/>}/><Route path="customers" element={<Customers/>}/><Route path="customers/:id" element={<CustomerDetail/>}/><Route path="support" element={<Support/>}/><Route path="support/:id" element={<TicketDetail/>}/><Route path="appointments" element={<Appointments/>}/><Route path="remote" element={<RemoteRequests/>}/><Route path="files" element={<FileServices/>}/><Route path="files/:id" element={<FileOrderWorkspace/>}/><Route path="tuning" element={<TuningWorkspace/>}/><Route path="tuning/:id" element={<TuningOrderDetail/>}/><Route path="accounting" element={<FinancialWorkspace/>}/><Route path="payments" element={<PaymentsAdmin/>}/><Route path="messages" element={<Messages/>}/><Route path="cms" element={<CmsV2/>}/><Route path="marketing" element={<Marketing/>}/><Route path="knowledge" element={<AiKnowledge/>}/><Route path="reports" element={<Reports/>}/><Route path="settings" element={<Settings/>}/></Route>
+ <Route path="/workspace" element={<WorkspaceLayout/>}><Route index element={<Dashboard/>}/><Route path="profile" element={<Profile/>}/><Route path="customers" element={<Customers/>}/><Route path="customers/:id" element={<CustomerDetail/>}/><Route path="support" element={<Support/>}/><Route path="support/:id" element={<TicketDetail/>}/><Route path="appointments" element={<Appointments/>}/><Route path="remote" element={<RemoteRequests/>}/><Route path="files" element={<FileServices/>}/><Route path="files/:id" element={<UnifiedFileOrderDetail/>}/><Route path="tuning" element={<Navigate to="/workspace/files" replace/>}/><Route path="tuning/:id" element={<LegacyTuningOrderRedirect/>}/><Route path="accounting" element={<FinancialWorkspace/>}/><Route path="payments" element={<PaymentsAdmin/>}/><Route path="messages" element={<Messages/>}/><Route path="cms" element={<CmsV2/>}/><Route path="marketing" element={<Marketing/>}/><Route path="knowledge" element={<AiKnowledge/>}/><Route path="reports" element={<Reports/>}/><Route path="settings" element={<Settings/>}/></Route>
  <Route path="/portal" element={<WorkspaceLayout/>}><Route index element={<Dashboard/>}/><Route path="vehicles" element={<PortalRecords kind="vehicles"/>}/><Route path="tools" element={<PortalRecords kind="tools"/>}/><Route path="devices" element={<PortalRecords kind="devices"/>}/><Route path="support" element={<Support/>}/><Route path="support/:id" element={<TicketDetail/>}/><Route path="remote" element={<RemoteRequests/>}/><Route path="files" element={<FileServices/>}/><Route path="files/:id" element={<FileOrderWorkspace/>}/><Route path="wallet" element={<WalletPage/>}/><Route path="invoices" element={<Accounting portal/>}/><Route path="messages" element={<Messages/>}/><Route path="knowledge" element={<AiKnowledge/>}/><Route path="profile" element={<Profile/>}/></Route>
  </Routes><Toaster position="bottom-right" richColors/></CartProvider></AppProvider></BrowserRouter>;}
