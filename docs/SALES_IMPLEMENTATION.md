@@ -27,6 +27,7 @@ This document tracks the Sales increment against the user-provided Sales & Comme
 - Sales follow-up tasks support manager assignment and representative ownership, optional opportunity links, due dates, priorities, overdue filtering, completion/reopening, revision checks and audit events. Task visibility is scoped to the representative and currently assigned opportunities.
 - Sales managers can configure the ordered pipeline, maintain English/Greek stage labels and add open stages. Won and Lost remain reserved outcomes; a stage with active opportunities cannot be removed. Changes use optimistic revisions and audit history.
 - Pipeline dashboard reports each stage's estimated values separately by currency and keeps an explicit weighted open-opportunity estimate, calculated by probability. Won and lost outcomes remain reported by currency but are excluded from the open forecast; these estimates are not actual revenue.
+- Dashboard win rate is the count of currently won opportunities divided by currently won plus lost opportunities. It is an all-time status ratio, not revenue, a payment metric or a date-filtered result.
 
 ## Provider validation
 

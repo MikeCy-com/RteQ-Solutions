@@ -271,16 +271,27 @@ def summarize_pipeline(rows, stage_definitions=None):
             open_weighted_estimate_by_currency.get(currency, 0) + weighted_amount
         )
 
+    won_opportunity_count = closed_outcomes['won']['count']
+    closed_opportunity_count = won_opportunity_count + closed_outcomes['lost']['count']
+    win_rate_percentage = None
+    if closed_opportunity_count:
+        win_rate_tenths = (won_opportunity_count * 1000 + closed_opportunity_count // 2) // closed_opportunity_count
+        win_rate_percentage = win_rate_tenths / 10
+
     return {
         'stages': stages,
         'stage_definitions': stage_definitions,
         'open_opportunity_count': open_opportunity_count,
         'open_weighted_estimate_by_currency': open_weighted_estimate_by_currency,
         'closed_outcomes': closed_outcomes,
+        'won_opportunity_count': won_opportunity_count,
+        'closed_opportunity_count': closed_opportunity_count,
+        'win_rate_percentage': win_rate_percentage,
         'definitions': {
             'stage_estimates': 'Unweighted estimated opportunity value by stage and currency.',
             'open_weighted_estimate': 'Estimated value multiplied by probability for open opportunities only; excludes won and lost opportunities and is not actual revenue.',
             'closed_outcomes': 'Won and lost opportunity estimates are reported separately and are excluded from the open weighted estimate.',
+            'win_rate': 'Won opportunity count divided by currently closed won and lost opportunities; all-time current status, not actual revenue or a period sales metric.',
         },
     }
 

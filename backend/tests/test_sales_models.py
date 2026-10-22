@@ -75,6 +75,20 @@ def test_pipeline_dashboard_keeps_currencies_separate_and_excludes_closed_outcom
     assert summary['open_weighted_estimate_by_currency'] == {'EUR': 5000, 'USD': 2500}
     assert summary['closed_outcomes']['won']['count'] == 1
     assert summary['closed_outcomes']['lost']['estimated_values_by_currency'] == {'GBP': 30000}
+    assert summary['won_opportunity_count'] == 1
+    assert summary['closed_opportunity_count'] == 2
+    assert summary['win_rate_percentage'] == 50.0
+
+
+def test_pipeline_win_rate_is_none_until_an_opportunity_is_closed():
+    assert summarize_pipeline([])['win_rate_percentage'] is None
+    summary = summarize_pipeline([
+        {'stage': 'won', 'estimated_value_minor': 100, 'currency': 'EUR', 'probability': 100},
+        {'stage': 'lost', 'estimated_value_minor': 100, 'currency': 'EUR', 'probability': 100},
+        {'stage': 'new', 'estimated_value_minor': 100, 'currency': 'EUR', 'probability': 0},
+    ])
+    assert summary['win_rate_percentage'] == 50.0
+    assert summary['closed_opportunity_count'] == 2
 
 
 def test_weighted_forecast_uses_half_up_minor_unit_rounding_and_zero_probability():
