@@ -102,6 +102,8 @@ async def initialize():
     from editorial import COLLECTIONS
     for name in COLLECTIONS.values():
         await db[name].create_index('publication.slug',unique=True,partialFilterExpression={'publication.slug':{'$type':'string'}})
+    from blog_foundation import initialize_blog
+    await initialize_blog()
     for name in ('site_drafts','media_assets','payment_settings','checkout_orders','remote_authorizations','refund_requests'):
         await db[name].create_index('id',unique=True)
     await db.payment_events.create_index([('provider',1),('event_id',1)],unique=True)

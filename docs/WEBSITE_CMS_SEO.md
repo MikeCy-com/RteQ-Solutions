@@ -1,6 +1,6 @@
 # RTEQ website expansion — CMS, SEO and controlled workflows
 
-Updated 2026-10-03, workspace UTC. This is an internal development milestone, **not** completion of all V1–V5 release gates.
+Updated 2026-10-22, workspace local date. This is an internal development milestone, **not** completion of all V1–V5 release gates.
 
 ## User decisions for this milestone
 
@@ -25,6 +25,7 @@ Initial public knowledge comprises the three existing RTEQ service summaries, wi
 - **Brand and site content:** logo/accent, legacy public-page copy, contact details, footer columns, legal links and social URLs.
 - **Navigation:** create, rename, remove, reorder and hide public links; reorder/hide staff/portal links while the backend rejects protected-path or permission changes. Public navigation never grants authorization.
 - **Content:** pages, products, public knowledge/articles, training, brands and categories. Bilingual title/description/body, clean slug, image/alt, category/tags, source URL, ordering and SEO fields; products add SKU/brand/price and enquiry versus purchasing availability.
+- **Blog:** bilingual post and category drafts use the same audited review, publication snapshot, revision history and restore workflow. Published categories filter their posts; stable `/blog/{slug}` and `/blog/category/{slug}` pages have public navigation, localized category filters, sitemap entries and server-rendered SEO metadata. A post may be uncategorized; if assigned a category, that category must exist, and it must be published before the post can be published.
 - **Media:** image upload, safe decode/re-encode to WebP, dimensions, name/alt metadata, copy URL and archive. Private customer files use a separate authorized path and remain quarantined without scanning.
 - **Translations:** editable English/Greek interface labels.
 - **SEO:** global title suffix/description/social image, index switch and per-static-page title/description/noindex; redirect manager and actual sitemap/robots links.
@@ -65,6 +66,9 @@ English uses unprefixed public routes. Greek uses `/el`. `/en` aliases redirect 
 | Public knowledge | `/knowledge` | `/el/knowledge` |
 | Article detail | `/knowledge/{slug}` | `/el/knowledge/{slug}` |
 | Knowledge category | `/knowledge/category/{slug}` | `/el/knowledge/category/{slug}` |
+| Blog | `/blog` | `/el/blog` |
+| Blog post | `/blog/{slug}` | `/el/blog/{slug}` |
+| Blog category | `/blog/category/{slug}` | `/el/blog/category/{slug}` |
 | Training | `/training`, `/training/{slug}` | `/el/training`, `/el/training/{slug}` |
 | Technology brand | `/brands/{slug}` | `/el/brands/{slug}` |
 | Custom CMS page | `/pages/{slug}` | `/el/pages/{slug}` |

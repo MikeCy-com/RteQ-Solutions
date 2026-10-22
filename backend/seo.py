@@ -8,7 +8,7 @@ from editorial import COLLECTIONS,PREFIX,public_list,public_detail,safe_url
 from knowledge_store import public_article,public_slugs
 
 router=APIRouter()
-STATIC={'/':('Home','Αρχική'),'/products':('Products','Προϊόντα'),'/shop':('Shop','Κατάστημα'),'/services':('Services','Υπηρεσίες'),'/support':('Technical support','Τεχνική υποστήριξη'),'/training':('Training','Εκπαίδευση'),'/knowledge':('Knowledge Base','Βάση γνώσεων'),'/assistant':('RTEQ AI Assistant','Βοηθός AI RTEQ'),'/partners':('Technology brands','Μάρκες τεχνολογίας'),'/company':('About RTEQ','Σχετικά με την RTEQ'),'/contact':('Contact','Επικοινωνία'),'/search':('Search','Αναζήτηση'),'/cart':('Your cart','Το καλάθι σας')}
+STATIC={'/':('Home','Αρχική'),'/products':('Products','Προϊόντα'),'/shop':('Shop','Κατάστημα'),'/services':('Services','Υπηρεσίες'),'/support':('Technical support','Τεχνική υποστήριξη'),'/training':('Training','Εκπαίδευση'),'/knowledge':('Knowledge Base','Βάση γνώσεων'),'/blog':('Blog','Ιστολόγιο'),'/assistant':('RTEQ AI Assistant','Βοηθός AI RTEQ'),'/partners':('Technology brands','Μάρκες τεχνολογίας'),'/company':('About RTEQ','Σχετικά με την RTEQ'),'/contact':('Contact','Επικοινωνία'),'/search':('Search','Αναζήτηση'),'/cart':('Your cart','Το καλάθι σας')}
 
 def loc(value,lang):return value.get(lang,value.get('en','')) if isinstance(value,dict) else str(value or '')
 def esc(value):return html.escape(str(value),quote=True)
@@ -36,7 +36,7 @@ async def metadata(path):
             title=loc(hero.get('title',''),lang)+' '+loc(hero.get('highlight',''),lang)
             body='\n\n'.join(loc(s.get('title',''),lang)+'\n'+loc(s.get('description',''),lang) for s in cfg['composition']['sections'] if s['enabled'])
         else:body=description
-        kind={'/products':'products','/shop':'products','/knowledge':'articles','/training':'training','/partners':'brands'}.get(bare)
+        kind={'/products':'products','/shop':'products','/knowledge':'articles','/blog':'blog_posts','/training':'training','/partners':'brands'}.get(bare)
         if kind:
             items=await public_list(kind,limit=100)
             links=[{'title':loc(i['title'],lang),'description':loc(i['description'],lang),'path':local_path(i['path'],lang)} for i in items]
@@ -50,7 +50,11 @@ async def metadata(path):
                 else:row=await db[COLLECTIONS[kind]].find_one({'publication.slug':bare[len(prefix):]},{'_id':0,'publication':1,'id':1})
                 if row:
                     entry=row['publication'];found=entry;title=loc(entry.get('seo_title'),lang) or loc(entry['title'],lang);description=loc(entry.get('seo_description'),lang) or loc(entry.get('description'),lang);body=loc(entry.get('body'),lang);image=entry.get('image') or image;noindex=noindex or entry.get('noindex',False)
-                    if kind=='articles':schema={'@type':'Article','headline':loc(entry['title'],lang),'datePublished':entry.get('published_at'),'publisher':{'@type':'Organization','name':cfg['brand']['name']}}
+                    if kind in ('articles','blog_posts'):schema={'@type':'Article','headline':loc(entry['title'],lang),'datePublished':entry.get('published_at'),'publisher':{'@type':'Organization','name':cfg['brand']['name']}}
+                    if kind=='blog_categories':
+                        schema={'@type':'CollectionPage','name':title}
+                        posts=await public_list('blog_posts',category_id=row['id'],limit=100)
+                        links=[{'title':loc(i['title'],lang),'description':loc(i['description'],lang),'path':local_path(i['path'],lang)} for i in posts]
                     if kind=='products':schema={'@type':'Product','name':loc(entry['title'],lang),'description':description,'sku':entry.get('sku'),'brand':{'@type':'Brand','name':entry.get('brand')},'image':absolute(image)}
                     break
         if not found:

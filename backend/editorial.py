@@ -10,9 +10,9 @@ from core import db, Input, Result, document, now, fail, require, audit, permiss
 from cms import validate_text_tree, validate_localized
 
 router=APIRouter()
-COLLECTIONS={'pages':'cms_pages','products':'products','articles':'articles','training':'training','brands':'brands','categories':'content_categories'}
-PREFIX={'pages':'/pages/','products':'/products/','articles':'/knowledge/','training':'/training/','brands':'/brands/','categories':'/knowledge/category/'}
-EDITABLE=('title','slug','description','body','image','alt','seo_title','seo_description','noindex','category','source_url','price_minor','sku','brand','purchase_mode','order','tags')
+COLLECTIONS={'pages':'cms_pages','products':'products','articles':'articles','training':'training','brands':'brands','categories':'content_categories','blog_posts':'blog_posts','blog_categories':'blog_categories'}
+PREFIX={'pages':'/pages/','products':'/products/','articles':'/knowledge/','training':'/training/','brands':'/brands/','categories':'/knowledge/category/','blog_posts':'/blog/','blog_categories':'/blog/category/'}
+EDITABLE=('title','slug','description','body','image','alt','seo_title','seo_description','noindex','category','category_id','source_url','price_minor','sku','brand','purchase_mode','order','tags')
 
 class Entry(Input):
     title:dict=Field(default_factory=dict)
@@ -25,6 +25,7 @@ class Entry(Input):
     seo_description:dict=Field(default_factory=dict)
     noindex:bool=False
     category:str=Field(default='',max_length=100)
+    category_id:str|None=Field(default=None,max_length=100)
     source_url:str=Field(default='',max_length=1000)
     price_minor:int=Field(default=0,ge=0,le=100000000)
     sku:str=Field(default='',max_length=100)
@@ -55,6 +56,14 @@ def validate_entry(data,publishing=False):
         if any(not (data.get('description',{}).get(l) or data.get('body',{}).get(l)) for l in ('en','el')):fail(422,'TRANSLATIONS_REQUIRED','English and Greek content is required.')
         if data.get('image') and any(not data.get('alt',{}).get(l) for l in ('en','el')):fail(422,'ALT_REQUIRED','English and Greek image descriptions are required.')
         if data.get('kind')=='products' and data.get('purchase_mode')=='purchase' and data.get('price_minor',0)<=0:fail(422,'PRICE_REQUIRED','A positive approved price is required for purchasing.')
+
+async def validate_blog_category(data,publishing=False):
+    category_id=data.get('category_id')
+    if not category_id:return
+    category=await db.blog_categories.find_one({'id':category_id},{'_id':0,'id':1,'publication':1})
+    if not category:fail(422,'BLOG_CATEGORY_NOT_FOUND','Select an existing blog category.')
+    if publishing and not category.get('publication'):
+        fail(409,'BLOG_CATEGORY_UNPUBLISHED','Publish the selected blog category before publishing this post.')
 
 def public_entry(row):
     if row['publication'].get('kind')=='products':
@@ -98,7 +107,7 @@ async def public_product_entries(rows):
     return output
 
 @router.get('/public/content/{kind}',response_model=list[Result])
-async def public_list(kind:str,q:str='',category:str='',brand:str='',limit:int=Query(100,ge=1,le=200)):
+async def public_list(kind:str,q:str='',category:str='',brand:str='',category_id:str='',limit:int=Query(100,ge=1,le=200)):
     if kind=='products':
         cfg=await db.shop_settings.find_one({'id':'shop'},{'_id':0,'storefront_enabled':1})
         if cfg and not cfg['storefront_enabled']:return []
@@ -107,6 +116,7 @@ async def public_list(kind:str,q:str='',category:str='',brand:str='',limit:int=Q
         return await public_articles(q,category,limit)
     query={'publication':{'$type':'object'}}
     if category:query['publication.category']=category
+    if category_id:query['publication.category_id']=category_id
     if brand:query['publication.brand']={'$regex':'^'+re.escape(brand)+'$','$options':'i'}
     if q:
         match={'$regex':re.escape(q[:100]),'$options':'i'}
@@ -140,6 +150,7 @@ async def create(kind:str,body:Entry,user=Depends(current_user)):
     if kind in ('products','brands'):fail(410,'SHOP_AUTHORITY_REQUIRED','Create catalogue records in the Shop module.')
     if kind=='articles':fail(410,'UNIFIED_KNOWLEDGE_REQUIRED','Use the Knowledge Base editor and approval workflow.')
     await require(user,'cms.write');data=body.model_dump(exclude={'revision'});data['kind']=kind;validate_entry(data)
+    if kind=='blog_posts':data['category']='';await validate_blog_category(data)
     row=document(**data,workflow='draft',publication=None,revision=1,created_by=user['id'])
     # Sparse SKU index in old products cannot accept multiple empty values.
     if kind=='products' and not row['sku']:row['sku']='RTEQ-'+row['id'][:8].upper()
@@ -150,6 +161,7 @@ async def save(kind:str,entry_id:str,body:Entry,user=Depends(current_user)):
     if kind in ('products','brands'):fail(410,'SHOP_AUTHORITY_REQUIRED','Edit catalogue records in the Shop module.')
     if kind=='articles':fail(410,'UNIFIED_KNOWLEDGE_REQUIRED','Use the Knowledge Base editor and approval workflow.')
     await require(user,'cms.write');data=body.model_dump(exclude={'revision'});data['kind']=kind;validate_entry(data)
+    if kind=='blog_posts':data['category']='';await validate_blog_category(data)
     old=await collection(kind).find_one({'id':entry_id},{'_id':0})
     if not old:fail(404,'NOT_FOUND','Content not found.')
     if kind=='products' and not data['sku']:data['sku']=old.get('sku') or 'RTEQ-'+entry_id[:8].upper()
@@ -174,12 +186,15 @@ async def review(kind:str,entry_id:str,body:Review,user=Depends(current_user)):
     if body.revision!=old['revision']:fail(409,'VERSION_CONFLICT','The draft has changed.')
     update={'updated_at':now(),'review_note':body.reason}
     if body.action=='submit':
-        validate_entry(old,True);update['workflow']='in_review'
+        validate_entry(old,True)
+        if kind=='blog_posts':await validate_blog_category(old)
+        update['workflow']='in_review'
     else:
         await require(user,'cms.publish')
         if body.action=='publish':
             if old['workflow']!='in_review':fail(409,'REVIEW_REQUIRED','Submit the draft for review before publishing.')
             validate_entry(old,True)
+            if kind=='blog_posts':await validate_blog_category(old,True)
             snapshot={k:old.get(k) for k in EDITABLE};snapshot.update(kind=kind,published_at=now())
             update.update(publication=snapshot,workflow='published',reviewed_by=user['id'],published_at=now())
         elif body.action=='request_changes':update['workflow']='changes_requested'
