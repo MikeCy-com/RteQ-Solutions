@@ -7,6 +7,7 @@ from pydantic import Field,model_validator
 from core import db,Input,Result,now,fail,audit,permissions
 from auth import current_user
 from shop_policy import action,order_scope,order_record,order_projection,PROFILES
+from shop_inventory import inventory_status_counts
 
 router=APIRouter(prefix='/shop/management')
 
@@ -40,7 +41,7 @@ def _add_dealer_revenue(totals,order,currency):
 async def dashboard(start:date|None=None,end:date|None=None,user=Depends(current_user)):
     await action(user,'shop.view');zone=_report_zone(user);end=end or datetime.now(zone).date();start=start or end-timedelta(days=29)
     if start>end:fail(422,'INVALID_PERIOD','Start date must not follow the end date.')
-    data={'period':{'start':start.isoformat(),'end':end.isoformat()},'products':{},'orders':{},'finance':None,'dealer_revenue':[]}
+    data={'period':{'start':start.isoformat(),'end':end.isoformat()},'products':{},'orders':{},'inventory':None,'finance':None,'dealer_revenue':[]}
     if 'shop.products.view' in permissions(user):
         for status in ('published','draft','archived','discontinued'):data['products'][status]=await db.products.count_documents({'status':status})
         data['products']['unclassified']=await db.products.count_documents({'product_type':'unclassified'})
@@ -62,6 +63,8 @@ async def dashboard(start:date|None=None,end:date|None=None,user=Depends(current
             organization_names={organization['id']:organization.get('name') or organization['id'] for organization in organizations}
             data['dealer_revenue']=[{**dealer,'dealer_name':organization_names.get(dealer['dealer_org_id'],dealer['dealer_org_id'])}
                 for dealer in sorted(dealer_totals.values(),key=lambda item:(organization_names.get(item['dealer_org_id'],item['dealer_org_id']).casefold(),item['currency']))]
+    if 'shop.inventory.view' in permissions(user):
+        data['inventory']=await inventory_status_counts()
     data['definitions']={'gross_merchandise':'Sum of immutable merchandise subtotals on verified-paid/refunded orders created in the selected period.','net_collected':'Verified collected total including tax and shipping, less provider-confirmed refunds. Not a tax-exclusive net-sales figure.','dealer_revenue':'Net collected on verified-paid/refunded dealer-channel orders. Includes tax and shipping and is not a dealer payout, commission, or revenue-share calculation.','currency':'Currencies are never added together.'}
     data['gates']={'checkout':False,'financial_posting':False,'paid_fulfilment':False,'guest_checkout':False}
     return data

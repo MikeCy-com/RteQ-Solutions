@@ -6,6 +6,7 @@ for checkout or create financial/valuation entries.
 import hashlib
 import json
 import re
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, Query
 from pydantic import Field, model_validator
@@ -48,42 +49,80 @@ def _stock_status(available, threshold):
     return 'in_stock'
 
 
-@router.get('/inventory', response_model=Result)
-async def inventory(q: str = '', page: int = Query(1, ge=1), page_size: int = Query(25, ge=1, le=100), user=Depends(current_user)):
-    await action(user, 'shop.inventory.view')
+def _tracked_product_query(q=''):
     query = {'$and': [{'product_type': {'$in': ['physical', 'accessory']}},
                       {'$or': [{'stock_tracking': True}, {'variants.stock_tracking': True}]}]}
     if q.strip():
         term = {'$regex': re.escape(q.strip()[:100]), '$options': 'i'}
         query = {'$and': [query, {'$or': [{'title.en': term}, {'title.el': term}, {'sku': term}, {'variants.sku': term}]}]}
-    total = await db.products.count_documents(query)
-    products = await db.products.find(query, {'_id': 0, 'id': 1, 'title': 1, 'sku': 1, 'product_type': 1, 'stock_tracking': 1, 'low_stock_threshold': 1, 'variants': 1}).sort('title.en', 1).skip((page - 1) * page_size).limit(page_size).to_list(page_size)
+    return query
 
-    entries = []
-    for product in products:
-        title = product.get('title', {}).get('en') or product.get('title', {}).get('el') or product['id']
-        if product.get('stock_tracking'):
-            entries.append({'product_id': product['id'], 'variant_id': None, 'name': title, 'sku': product.get('sku', ''),
-                            'threshold': product.get('low_stock_threshold', 0)})
-        for variant in product.get('variants', []):
-            if variant.get('stock_tracking'):
-                variant_name = variant.get('name', {}).get('en') or variant.get('name', {}).get('el') or variant.get('sku', '')
-                entries.append({'product_id': product['id'], 'variant_id': variant['id'], 'name': f'{title} · {variant_name}',
-                                'sku': variant.get('sku', ''), 'threshold': variant.get('low_stock_threshold', 0)})
 
-    keys = [stock_key(row['product_id'], row['variant_id']) for row in entries]
-    account_rows = await db.inventory_accounts.find({'stock_key': {'$in': keys}}, {'_id': 0}).to_list(len(keys)) if keys else []
-    accounts = {row['stock_key']: row for row in account_rows}
-    items = []
-    for entry in entries:
-        key = stock_key(entry['product_id'], entry['variant_id'])
-        account = accounts.get(key, {})
-        on_hand = int(account.get('on_hand', 0))
-        reserved = int(account.get('reserved', 0))
-        available = on_hand - reserved
-        items.append({**entry, 'stock_key': key, 'on_hand': on_hand, 'reserved': reserved, 'available': available,
-                      'revision': int(account.get('revision', 0)), 'status': _stock_status(available, entry['threshold'])})
-    return {'items': items, 'total_products': total, 'page': page, 'page_size': page_size}
+def stock_items_pipeline(query=None):
+    product_title = {'$ifNull': ['$title.en', {'$ifNull': ['$title.el', '$id']}]}
+    variant_title = {'$ifNull': ['$$variant.name.en', {'$ifNull': ['$$variant.name.el', {'$ifNull': ['$$variant.sku', '']}]}]}
+    base_entry = {'product_id': '$id', 'variant_id': None, 'name': product_title,
+                  'sku': {'$ifNull': ['$sku', '']}, 'threshold': {'$ifNull': ['$low_stock_threshold', 0]},
+                  'stock_key': {'$concat': ['$id', ':base']}}
+    variant_entries = {'$map': {
+        'input': {'$filter': {'input': {'$ifNull': ['$variants', []]}, 'as': 'variant',
+                              'cond': {'$eq': ['$$variant.stock_tracking', True]}}},
+        'as': 'variant',
+        'in': {'product_id': '$id', 'variant_id': '$$variant.id',
+              'name': {'$concat': [product_title, ' · ', variant_title]},
+              'sku': {'$ifNull': ['$$variant.sku', {'$ifNull': ['$sku', '']}]},
+              'threshold': {'$ifNull': ['$$variant.low_stock_threshold', 0]},
+              'stock_key': {'$concat': ['$id', ':variant:', {'$toString': '$$variant.id'}]}},
+    }}
+    return [
+        {'$match': query or _tracked_product_query()},
+        {'$project': {'_id': 0, 'stock_items': {'$concatArrays': [
+            {'$cond': [{'$eq': ['$stock_tracking', True]}, [base_entry], []]}, variant_entries,
+        ]}}},
+        {'$unwind': '$stock_items'},
+        {'$lookup': {'from': 'inventory_accounts', 'localField': 'stock_items.stock_key',
+                     'foreignField': 'stock_key', 'as': 'stock_account'}},
+        {'$set': {
+            'stock_items.on_hand': {'$ifNull': [{'$arrayElemAt': ['$stock_account.on_hand', 0]}, 0]},
+            'stock_items.reserved': {'$ifNull': [{'$arrayElemAt': ['$stock_account.reserved', 0]}, 0]},
+            'stock_items.revision': {'$ifNull': [{'$arrayElemAt': ['$stock_account.revision', 0]}, 0]},
+        }},
+        {'$set': {
+            'stock_items.available': {'$subtract': ['$stock_items.on_hand', '$stock_items.reserved']},
+            'stock_items.status': {'$switch': {'branches': [
+                {'case': {'$lte': [{'$subtract': ['$stock_items.on_hand', '$stock_items.reserved']}, 0]}, 'then': 'out_of_stock'},
+                {'case': {'$lte': [{'$subtract': ['$stock_items.on_hand', '$stock_items.reserved']}, '$stock_items.threshold']}, 'then': 'low_stock'},
+            ], 'default': 'in_stock'}},
+        }},
+        {'$replaceRoot': {'newRoot': '$stock_items'}},
+    ]
+
+
+async def inventory_status_counts():
+    counts = {'in_stock': 0, 'low_stock': 0, 'out_of_stock': 0}
+    async for row in db.products.aggregate([*stock_items_pipeline(), {'$group': {'_id': '$status', 'count': {'$sum': 1}}}]):
+        if row.get('_id') in counts:
+            counts[row['_id']] = row.get('count', 0)
+    return {'tracked_items': sum(counts.values()), **counts}
+
+
+@router.get('/inventory', response_model=Result)
+async def inventory(q: str = '', status: Literal['', 'in_stock', 'low_stock', 'out_of_stock'] = '',
+                    page: int = Query(1, ge=1), page_size: int = Query(25, ge=1, le=100), user=Depends(current_user)):
+    await action(user, 'shop.inventory.view')
+    pipeline = stock_items_pipeline(_tracked_product_query(q))
+    if status:
+        pipeline.append({'$match': {'status': status}})
+    pipeline.append({'$facet': {
+        'items': [{'$sort': {'name': 1, 'stock_key': 1}}, {'$skip': (page - 1) * page_size}, {'$limit': page_size}],
+        'total_items': [{'$count': 'count'}],
+        'total_products': [{'$group': {'_id': '$product_id'}}, {'$count': 'count'}],
+    }})
+    result = (await db.products.aggregate(pipeline, allowDiskUse=True).to_list(1))[0]
+    total_items = result['total_items'][0]['count'] if result['total_items'] else 0
+    total_products = result['total_products'][0]['count'] if result['total_products'] else 0
+    return {'items': result['items'], 'total_items': total_items, 'total_products': total_products,
+            'page': page, 'page_size': page_size, 'status': status}
 
 
 @router.get('/inventory/movements', response_model=list[Result])

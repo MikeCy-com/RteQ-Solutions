@@ -15,6 +15,8 @@ async def initialize():
     await db.wallet_entries.create_index('idempotency_key',unique=True,sparse=True)
     await db.cms_pages.create_index('slug',unique=True)
     await db.products.create_index('sku',unique=True)
+    await db.products.create_index([('product_type',1),('stock_tracking',1)])
+    await db.products.create_index([('product_type',1),('variants.stock_tracking',1)])
     await db.vehicle_makes.create_index('slug_key',unique=True,sparse=True)
     await db.vehicle_models.create_index('dedupe_key',unique=True,sparse=True)
     await db.vehicle_models.create_index([('make_id',1),('status',1),('name',1)])
