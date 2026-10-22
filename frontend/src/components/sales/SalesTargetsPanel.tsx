@@ -22,8 +22,13 @@ export default function SalesTargetsPanel({canView, canManage, canAssign, refres
   const [busy, setBusy] = useState(false);
   const t=(en:string,el:string)=>language==='el'?el:en;
 
-  const load=()=>api(`/sales/targets?month=${month}${ownerUserId?`&owner_user_id=${encodeURIComponent(ownerUserId)}`:''}`).then(setData).catch(error);
-  useResourceEffect(()=>{if(canView)load();},[canView,month,ownerUserId,refreshKey]);
+  const load=()=>api(`/sales/targets?month=${month}${ownerUserId?`&owner_user_id=${encodeURIComponent(ownerUserId)}`:''}`).then(result=>{setData(result);return result;}).catch(error);
+  useResourceEffect(()=>{
+    let current=true;
+    setData(null);
+    if(canView)api(`/sales/targets?month=${month}${ownerUserId?`&owner_user_id=${encodeURIComponent(ownerUserId)}`:''}`).then(result=>{if(current)setData(result);}).catch(error);
+    return ()=>{current=false;};
+  },[canView,month,ownerUserId,refreshKey]);
   useResourceEffect(()=>{if(canManage&&canAssign)api('/sales/owners').then(setOwners).catch(error);},[canManage,canAssign]);
 
   if(!canView)return null;
@@ -50,19 +55,19 @@ export default function SalesTargetsPanel({canView, canManage, canAssign, refres
       <h2>{t(ownerUserId?'Monthly salesperson collection target':'Monthly collection target',ownerUserId?'Μηνιαίος στόχος εισπράξεων πωλητή':'Μηνιαίος στόχος εισπράξεων')}</h2>
       <p>{t('Progress counts paid orders net of current provider-confirmed refunds. Team totals include verified online Shop orders. Individual totals include orders explicitly attributed by a Sales Manager to a Won opportunity. Amounts include tax and shipping; POS is not yet connected.','Η πρόοδος υπολογίζει πληρωμένες παραγγελίες μείον τις τρέχουσες επιστροφές που επιβεβαίωσε ο πάροχος. Τα ομαδικά σύνολα περιλαμβάνουν επαληθευμένες παραγγελίες του ηλεκτρονικού καταστήματος. Τα ατομικά σύνολα περιλαμβάνουν παραγγελίες που αποδόθηκαν ρητά από υπεύθυνο πωλήσεων σε κερδισμένη ευκαιρία. Τα ποσά περιλαμβάνουν φόρο και αποστολή· το POS δεν έχει συνδεθεί ακόμη.')}</p>
     </div><div className="sales-target-filters">
-      {canManage&&canAssign&&<label>{t('Target owner','Υπεύθυνος στόχου')}<select value={ownerUserId} onChange={e=>setOwnerUserId(e.target.value)} data-testid="sales-target-owner"><option value="">{t('Whole team','Ομάδα')}</option>{owners.map(owner=><option key={owner.id} value={owner.id}>{owner.name}</option>)}</select></label>}
-      <label>{t('Month','Μήνας')}<input type="month" value={month} onChange={e=>setMonth(e.target.value)} data-testid="sales-target-month"/></label>
+      {canManage&&canAssign&&<label>{t('Target owner','Υπεύθυνος στόχου')}<select value={ownerUserId} disabled={busy} onChange={e=>{setData(null);setOwnerUserId(e.target.value);}} data-testid="sales-target-owner"><option value="">{t('Whole team','Ομάδα')}</option>{owners.map(owner=><option key={owner.id} value={owner.id}>{owner.name}</option>)}</select></label>}
+      <label>{t('Month','Μήνας')}<input type="month" value={month} disabled={busy} onChange={e=>{setData(null);setMonth(e.target.value);}} data-testid="sales-target-month"/></label>
     </div></div>
-    <div className="sales-target-list">{currencies.map((currency:any)=>{
+    <div className="sales-target-list">{!data?<p role="status">{t('Loading target progress…','Φόρτωση προόδου στόχου…')}</p>:currencies.map((currency:any)=>{
       const target=(data?.targets||[]).find((row:any)=>row.currency===currency&&(row.owner_user_id||'')===targetOwnerId);
       const actual=data?.actuals_by_currency?.[currency]?.net_collected_minor||0;
       const progress=target?Math.min(100,Math.round(actual*100/target.target_minor)):0;
       return <article key={currency} data-testid={`sales-target-${currency}`}><div className="sales-target-heading"><strong>{currency}</strong><span>{target?`${money(actual,currency,language)} / ${money(target.target_minor,currency,language)}`:money(actual,currency,language)}</span></div>{target&&<div className="sales-target-track"><span style={{width:`${progress}%`}}/></div>}<small>{target?`${progress}% ${t('of monthly target','του μηνιαίου στόχου')}`:t('No target set for this currency','Δεν έχει οριστεί στόχος για αυτό το νόμισμα')}</small></article>;
-    })}{!data?.targets?.length&&!Object.keys(data?.actuals_by_currency||{}).length&&<p className="sales-actuals-empty">{t('No collections or targets for this month yet.','Δεν υπάρχουν ακόμη εισπράξεις ή στόχοι για αυτόν τον μήνα.')}</p>}</div>
+    })}{data&&!data.targets?.length&&!Object.keys(data.actuals_by_currency||{}).length&&<p className="sales-actuals-empty">{t('No collections or targets for this month yet.','Δεν υπάρχουν ακόμη εισπράξεις ή στόχοι για αυτόν τον μήνα.')}</p>}</div>
     {canManage&&<form className="sales-target-form" onSubmit={save}>
       <Field label={t('Currency','Νόμισμα')}><select value={targetCurrency} onChange={e=>setTargetCurrency(e.target.value)} data-testid="sales-target-currency">{currencies.map((currency:any)=><option key={currency} value={currency}>{currency}</option>)}</select></Field>
       <Field label={t('Target amount','Ποσό στόχου')}><input type="number" required min="0.01" step="0.01" value={targetAmount} onChange={e=>setTargetAmount(e.target.value)} data-testid="sales-target-amount"/></Field>
-      <Button disabled={busy} data-testid="sales-target-save">{busy?t('Saving…','Αποθήκευση…'):t('Save monthly target','Αποθήκευση μηνιαίου στόχου')}</Button>
+      <Button disabled={busy||!data} data-testid="sales-target-save">{busy?t('Saving…','Αποθήκευση…'):t('Save monthly target','Αποθήκευση μηνιαίου στόχου')}</Button>
     </form>}
   </section>;
 }
