@@ -12,3 +12,5 @@ export const socialPostPayload=(editor)=>({
 });
 
 export const socialProductPath=(product,language)=>product?`/${language==='el'?'el/':''}products/${encodeURIComponent(product.slug)}`:'#';
+
+export const absoluteSocialLink=(path,origin)=>new URL(path,origin).toString();

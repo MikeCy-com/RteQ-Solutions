@@ -1,4 +1,4 @@
-import {SOCIAL_CHANNELS,socialPostPayload,socialProductPath} from './sales-social';
+import {absoluteSocialLink,SOCIAL_CHANNELS,socialPostPayload,socialProductPath} from './sales-social';
 
 test('social post payload carries only selected content and channels',()=>{
  const payload=socialPostPayload({product_id:'p1',channels:['instagram','email'],language:'el',caption:'Νέο προϊόν',hashtags:'#RTEQ, diagnostics, ',asset_url:'/approved/front.webp',scheduled_at:'2026-12-01T09:30',id:'post-1',revision:4});
@@ -13,4 +13,8 @@ test('social preview paths are localized and product slug escaped',()=>{
 
 test('only supported draft channels are offered',()=>{
  expect(SOCIAL_CHANNELS.map(([key])=>key)).toEqual(['facebook','instagram','linkedin','whatsapp','email','tiktok']);
+});
+
+test('channel campaign paths become absolute shareable site links',()=>{
+ expect(absoluteSocialLink('/products/phoenix?utm_campaign=social_post_1','https://rteq.example')).toBe('https://rteq.example/products/phoenix?utm_campaign=social_post_1');
 });
