@@ -4,22 +4,27 @@ Posting remains in the existing gated financial commands. This module adds a
 single, audited read surface with stable pagination and safe field projection.
 """
 import base64
+import csv
 import hashlib
 import hmac
+import io
 import json
 import os
 import re
 from datetime import datetime, timedelta
 
-from fastapi import APIRouter, Depends, Query, Header
+from fastapi import APIRouter, Depends, Query, Header, Response
 from pydantic import Field
 from pymongo.errors import DuplicateKeyError
 
 from auth import current_user
-from core import db, Input, Result, document, fail, require, customer_scope, audit, now, digest, permissions, transaction
+from core import db, Input, Result, document, fail, require, customer_scope, audit, now, digest, permissions, transaction, rate_limit
 from customer360_models import InvoiceDraft
 
 router = APIRouter()
+
+ACCOUNTING_EXPORT_MAX_ROWS = 10000
+ACCOUNTING_EXPORT_MAX_BYTES = 8 * 1024 * 1024
 
 RECORDS = {
     'invoices': ('invoices', ('id', 'invoice_no', 'customer_id', 'customer_name', 'currency', 'subtotal_minor', 'amount_total_minor', 'total_minor', 'paid_minor', 'status', 'due_date', 'lines', 'notes', 'tax_status', 'revision', 'voided_at', 'voided_by', 'void_reason', 'created_at', 'issued_at')),
@@ -912,3 +917,87 @@ async def accounting_records(
     next_cursor = _encode_cursor(rows[-1], context, user['id']) if has_more and rows else None
     await audit(user, 'finance.accounting_list_viewed', collection, after={'kind': kind, 'count': len(rows), 'filtered': bool(status or q or start or end)})
     return {'items': rows, 'next_cursor': next_cursor}
+
+
+def _accounting_csv_value(value):
+    if value is None:
+        text = ''
+    elif isinstance(value, (dict, list)):
+        text = json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
+    elif isinstance(value, datetime):
+        text = value.isoformat()
+    else:
+        text = str(value)
+    if isinstance(value, str) and text.lstrip()[:1] in ('=', '+', '-', '@'):
+        return "'" + text
+    return text
+
+
+@router.get('/finance/accounting/{kind}/export')
+async def export_accounting_records(
+    kind: str,
+    status: str = Query('', max_length=40),
+    q: str = Query('', max_length=100),
+    start_date: str = Query('', max_length=10),
+    end_date: str = Query('', max_length=10),
+    user=Depends(current_user),
+):
+    definition = RECORDS.get(kind)
+    if not definition:
+        fail(404, 'NOT_FOUND', 'Accounting record type not found.')
+    await rate_limit('finance-accounting-export:' + user['id'], 5, 60)
+    if kind == 'expenses':
+        await require(user, 'finance.read')
+        customer_ids = None
+    else:
+        customer_ids = await _customer_ids(user)
+    collection, fields = definition
+    start = _date(start_date, 'start')
+    end = _date(end_date, 'end')
+    if start and end and start > end:
+        fail(422, 'INVALID_DATE_RANGE', 'The start date must be on or before the end date.')
+    parts = []
+    if kind == 'expenses':
+        expense_scope = {'owner_org_id': 'rteq'}
+        if not set(user.get('roles', [])) & {'super_admin', 'finance', 'finance_manager'}:
+            expense_scope['created_by'] = user['id']
+        parts.append(expense_scope)
+    else:
+        parts.append({'customer_id': {'$in': customer_ids}})
+    if status:
+        parts.append({'status': status})
+    search = q.strip()
+    if search:
+        pattern = re.escape(search)
+        parts.append({'$or': [{'id': {'$regex': pattern, '$options': 'i'}}, {'customer_id': {'$regex': pattern, '$options': 'i'}},
+            {'customer_name': {'$regex': pattern, '$options': 'i'}}, {'reference': {'$regex': pattern, '$options': 'i'}},
+            {'invoice_no': {'$regex': pattern, '$options': 'i'}}, {'credit_note_no': {'$regex': pattern, '$options': 'i'}},
+            {'expense_no': {'$regex': pattern, '$options': 'i'}}, {'vendor_name': {'$regex': pattern, '$options': 'i'}}]})
+    if start or end:
+        date_filter = {}
+        if start:
+            date_filter['$gte'] = start
+        if end:
+            date_filter['$lte'] = end + 'T23:59:59.999999'
+        parts.append({'expense_date' if kind == 'expenses' else 'created_at': date_filter})
+    projection = {field: 1 for field in fields}
+    projection['_id'] = 0
+    rows = await db[collection].find({'$and': parts}, projection).sort([('created_at', -1), ('id', -1)])\
+        .limit(ACCOUNTING_EXPORT_MAX_ROWS + 1).to_list(ACCOUNTING_EXPORT_MAX_ROWS + 1)
+    if len(rows) > ACCOUNTING_EXPORT_MAX_ROWS:
+        fail(413, 'EXPORT_TOO_LARGE', 'Narrow the filters; a single Finance export can contain at most 10,000 records.')
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(fields)
+    for row in rows:
+        writer.writerow([_accounting_csv_value(row.get(field)) for field in fields])
+    csv_content = '\ufeff' + output.getvalue()
+    if len(csv_content.encode('utf-8')) > ACCOUNTING_EXPORT_MAX_BYTES:
+        fail(413, 'EXPORT_TOO_LARGE', 'Narrow the filters; this Finance export exceeds the 8 MB limit.')
+    filters = {'kind': kind, 'status': status or None, 'q': search or None, 'start_date': start, 'end_date': end}
+    await audit(user, 'finance.accounting_export_downloaded', collection,
+        after={'kind': kind, 'row_count': len(rows), 'filters': filters})
+    filename = f"rteq-finance-{kind}-{now()[:10]}.csv"
+    return Response(csv_content, media_type='text/csv; charset=utf-8', headers={
+        'Content-Disposition': f'attachment; filename="{filename}"', 'Cache-Control': 'no-store',
+    })

@@ -13,7 +13,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 import accounting
-from accounting import AccountingCreditNoteDraft, AccountingCreditNoteDraftUpdate, AccountingCreditNoteDraftVoid, AccountingInvoiceDraft, AccountingInvoiceDraftUpdate, AccountingInvoiceDraftVoid, ExpenseDraft, ExpenseDraftUpdate, ExpenseDraftVoid, ExpenseSubmission, ExpenseDecision, PaymentAllocationRequest, PaymentDecision, RECORDS, _cursor_context, _decode_cursor, _encode_cursor, _date, _expense_revision_filter, _expense_payload, _invoice_lines, _invoice_revision_filter, _invoice_payment_balance, _payment_unallocated_balance, _credit_note_revision_filter, _credit_note_payload, _validate_credit_note_amount, _format_invoice_number
+from accounting import AccountingCreditNoteDraft, AccountingCreditNoteDraftUpdate, AccountingCreditNoteDraftVoid, AccountingInvoiceDraft, AccountingInvoiceDraftUpdate, AccountingInvoiceDraftVoid, ExpenseDraft, ExpenseDraftUpdate, ExpenseDraftVoid, ExpenseSubmission, ExpenseDecision, PaymentAllocationRequest, PaymentDecision, RECORDS, _accounting_csv_value, _cursor_context, _decode_cursor, _encode_cursor, _date, _expense_revision_filter, _expense_payload, _invoice_lines, _invoice_revision_filter, _invoice_payment_balance, _payment_unallocated_balance, _credit_note_revision_filter, _credit_note_payload, _validate_credit_note_amount, _format_invoice_number
 
 
 def test_finance_read_models_use_explicit_record_allowlists():
@@ -36,6 +36,67 @@ def test_accounting_cursor_is_bound_to_user_and_filters():
     with pytest.raises(HTTPException) as filter_error:
         _decode_cursor(token, other_context, user_id)
     assert filter_error.value.status_code == 400
+
+
+@pytest.mark.parametrize('value', ['=2+2', ' +SUM(A1:A2)', '-1+1', '@cmd'])
+def test_finance_csv_export_neutralizes_spreadsheet_formulas(value):
+    assert _accounting_csv_value(value) == "'" + value
+
+
+def test_finance_csv_export_serializes_structured_values_without_exposing_object_ids():
+    assert _accounting_csv_value({'line': 1}) == '{"line": 1}'
+    assert _accounting_csv_value(None) == ''
+    assert _accounting_csv_value(-1250) == '-1250'
+
+
+def test_finance_csv_export_is_scoped_filtered_audited_and_private(monkeypatch):
+    class Cursor:
+        def sort(self, value):
+            return self
+
+        def limit(self, value):
+            self.row_limit = value
+            return self
+
+        async def to_list(self, limit):
+            return [{'id': 'invoice-1', 'invoice_no': 'INV-1', 'customer_id': 'customer-1',
+                'customer_name': '=2+2', 'currency': 'EUR', 'status': 'paid', 'created_at': '2026-01-12'}]
+
+    class Collection:
+        query = None
+
+        def find(self, query, _projection):
+            self.query = query
+            return Cursor()
+
+    class Database:
+        collection = Collection()
+
+        def __getitem__(self, _name):
+            return self.collection
+
+    database = Database()
+    async def allow(*_args):
+        return None
+    async def ids(*_args):
+        return ['customer-1']
+    async def audit_event(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(accounting, 'db', database)
+    monkeypatch.setattr(accounting, 'rate_limit', allow)
+    monkeypatch.setattr(accounting, '_customer_ids', ids)
+    monkeypatch.setattr(accounting, 'audit', audit_event)
+    response = asyncio.run(accounting.export_accounting_records(
+        'invoices', 'paid', 'INV', '2026-01-01', '2026-01-31', {'id': 'finance-1', 'roles': ['finance']}))
+    assert response.status_code == 200
+    assert response.headers['cache-control'] == 'no-store'
+    assert response.headers['content-disposition'].endswith('.csv"')
+    assert "'=2+2" in response.body.decode('utf-8')
+    query_parts = database.collection.query['$and']
+    assert {'customer_id': {'$in': ['customer-1']}} in query_parts
+    assert {'status': 'paid'} in query_parts
+    assert {'created_at': {'$gte': '2026-01-01', '$lte': '2026-01-31T23:59:59.999999'}} in query_parts
 
 
 @pytest.mark.parametrize('value', ['2026-02-30', '21-10-2026', '2026/10/21'])
