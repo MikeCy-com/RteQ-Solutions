@@ -233,6 +233,15 @@ def visible_item_quality_reviews(items,include_internal=False):
         rows.append(item)
     return rows
 
+def visible_file_order(row,user):
+    view=dict(row)
+    quality_permissions={'tuning.quality.review','tuning.files.work','tuning.orders.manage','tuning.audit.read'}
+    include_internal=bool(quality_permissions & set(user.get('permissions',[])))
+    view['status_history']=visible_order_status_history(view.get('status_history'),include_internal=include_internal)
+    view['items']=visible_item_quality_reviews(view.get('items'),include_internal=include_internal)
+    if not staff(user):view.pop('cancel_reason',None)
+    return view
+
 @router.get('/file-services',response_model=list[Result])
 async def services(user=Depends(current_user)):
     from core import permissions
@@ -272,7 +281,8 @@ class FileOrder(Input):
 
 @router.get('/file-orders',response_model=list[Result])
 async def orders(user=Depends(current_user)):
-    return await scoped_rows(user,'file_orders','file.read')
+    rows=await scoped_rows(user,'file_orders','file.read')
+    return [visible_file_order(row,user) for row in rows]
 
 @router.post('/file-orders',response_model=Result)
 async def order_create(body:FileOrder,user=Depends(current_user)):
@@ -321,11 +331,7 @@ async def order_create(body:FileOrder,user=Depends(current_user)):
 async def order_detail(order_id:str,user=Depends(current_user)):
     rows=await scoped_rows(user,'file_orders','file.read',{'id':order_id},1)
     if not rows:fail(404,'NOT_FOUND','Order not found.')
-    row=dict(rows[0])
-    row['status_history']=visible_order_status_history(row.get('status_history'),include_internal=staff(user))
-    quality_permissions={'tuning.quality.review','tuning.files.work','tuning.orders.manage','tuning.audit.read'}
-    row['items']=visible_item_quality_reviews(row.get('items'),include_internal=bool(quality_permissions & set(user.get('permissions',[]))))
-    if not staff(user):row.pop('cancel_reason',None)
+    row=visible_file_order(rows[0],user)
     assets=await db.file_assets.find({'order_id':order_id},{'_id':0,'storage_path':0}).sort([('created_at',1),('id',1)]).to_list(1000)
     return {**row,'assets':assets}
 

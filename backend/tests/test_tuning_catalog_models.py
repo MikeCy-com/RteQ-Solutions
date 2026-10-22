@@ -11,7 +11,7 @@ from pydantic import ValidationError
 from core import permissions
 from tuning_catalog import CompatibilityRule, ControlUnit, Make, Variant, _key, choose_rule, vehicle_matches_catalog
 from file_workflow import QualityDecision, file_asset_matches_item, order_status_after_items, tuning_order_summary
-from finance_files import FileOrder, visible_item_quality_reviews
+from finance_files import FileOrder, visible_file_order, visible_item_quality_reviews
 
 
 def test_make_requires_a_vehicle_type_and_normalizes_duplicate_aliases():
@@ -113,6 +113,23 @@ def test_customer_revision_history_keeps_guidance_but_hides_staff_and_file_ids()
         'additional_charge_tokens': 0, 'billing_status': 'no_additional_charge', 'output_version_no': 3,
     }]
     assert staff_view[0] == source[0]
+
+
+def test_customer_order_list_and_detail_use_the_same_staff_data_redaction():
+    row = {'id': 'order-1', 'cancel_reason': 'internal detail',
+        'status_history': [{'customer_visible': True, 'to_status': 'revision_requested',
+            'actor_user_id': 'reviewer-1', 'reason': 'internal reason', 'evidence': {'asset_id': 'asset-1'}}],
+        'items': [{'id': 'item-1', 'quality_review_history': [{
+            'action': 'request_revision', 'reason': 'Fix the checksum.', 'checklist': ['Run checksum validation'],
+            'reviewer_id': 'reviewer-1', 'asset_id': 'asset-1',
+        }]}]}
+    customer = visible_file_order(row, {'roles': ['customer'], 'permissions': ['file.read']})
+
+    assert 'cancel_reason' not in customer
+    assert customer['status_history'] == [{'customer_visible': True, 'to_status': 'revision_requested'}]
+    assert customer['items'][0]['quality_review_history'] == [{
+        'action': 'request_revision', 'reason': 'Fix the checksum.', 'checklist': ['Run checksum validation'],
+    }]
 
 
 def test_catalogue_key_uses_unambiguous_normalized_parts():
