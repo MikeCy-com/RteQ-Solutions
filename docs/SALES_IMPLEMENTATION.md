@@ -24,6 +24,7 @@ This document tracks the Sales increment against the user-provided Sales & Comme
 - Negotiated unit prices are held for separate-manager approval; the person who last changed a quote cannot approve that version. Approved/rejected quote versions are immutable, and a subsequent draft can be created as a new family version.
 - Quote access follows the opportunity/customer relationship and Sales representative ownership. Quote changes use revision checks and produce audit events.
 - Sales quotes are surfaced in the workspace with draft, approval, rejection and version history actions.
+- Sales follow-up tasks support manager assignment and representative ownership, optional opportunity links, due dates, priorities, overdue filtering, completion/reopening, revision checks and audit events. Task visibility is scoped to the representative and currently assigned opportunities.
 
 ## Provider validation
 
@@ -36,6 +37,7 @@ This document tracks the Sales increment against the user-provided Sales & Comme
 ## Remaining Sales work
 
 - Quote sending, customer acceptance, e-signature, and idempotent quote-to-order conversion.
+- Payment-independent sales workspace improvements: targets, configurable pipeline stages and richer follow-up reporting.
 - Payment request/link records attached to quotes, orders, invoices, renewals, and deposits; provider integration and event/reconciliation workflows.
 - Partner, reseller, affiliate, commission, social attribution, inventory/warehouse, fulfilment, return, and expanded sales reports.
 - Provider sandbox verification, full role-scope tests, and end-to-end acceptance tests before declaring the module complete.

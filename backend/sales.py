@@ -105,6 +105,38 @@ class ActivityNote(Input):
     note: str = Field(min_length=1, max_length=5000)
 
 
+class SalesTaskCreate(Input):
+    opportunity_id: str | None = Field(default=None, max_length=100)
+    owner_user_id: str | None = Field(default=None, max_length=100)
+    title: str = Field(min_length=3, max_length=200)
+    description: str = Field(default='', max_length=3000)
+    due_at: date | None = None
+    priority: Literal['low', 'normal', 'high'] = 'normal'
+
+    @model_validator(mode='after')
+    def owner_must_not_be_null(self):
+        if 'owner_user_id' in self.model_fields_set and self.owner_user_id is None:
+            raise ValueError('owner_user_id cannot be null.')
+        return self
+
+
+class SalesTaskUpdate(Input):
+    revision: int = Field(ge=1)
+    owner_user_id: str | None = Field(default=None, max_length=100)
+    title: str | None = Field(default=None, min_length=3, max_length=200)
+    description: str | None = Field(default=None, max_length=3000)
+    due_at: date | None = None
+    priority: Literal['low', 'normal', 'high'] | None = None
+    status: Literal['open', 'completed'] | None = None
+
+    @model_validator(mode='after')
+    def reject_null_updates(self):
+        for key in ('owner_user_id', 'title', 'description', 'priority', 'status'):
+            if key in self.model_fields_set and getattr(self, key) is None:
+                raise ValueError(f'{key} cannot be null.')
+        return self
+
+
 async def validate_products(ids):
     if not ids:
         return
@@ -297,4 +329,130 @@ async def add_activity(opportunity_id: str, body: ActivityNote, user=Depends(cur
     row = document(opportunity_id=opportunity_id,kind='note',actor_id=user['id'],actor_name=user.get('name',''),summary=body.note)
     await db.sales_activities.insert_one(row.copy())
     await audit(user, 'sales.opportunity_note_added', 'sales_opportunity', opportunity_id)
+    return row
+
+
+async def sales_task_scope(user):
+    await require(user, 'sales.tasks.view')
+    if is_manager(user):
+        return {}
+    if 'sales_rep' in user.get('roles', []):
+        opportunity_ids = await db.sales_opportunities.distinct('id', {'owner_user_id': user['id']})
+        return {'$and': [{'owner_user_id': user['id']}, {'$or': [
+            {'opportunity_id': None}, {'opportunity_id': {'$in': opportunity_ids}},
+        ]}]}
+    fail(403, 'SALES_SCOPE_REQUIRED', 'Sales tasks are limited to assigned representatives.')
+
+
+def sales_task_query(scope, status='open', owner_user_id='', opportunity_id='', due_from=None, due_to=None,
+    overdue_only=False, q='', today=None):
+    clauses = [scope]
+    if status != 'all':
+        clauses.append({'status': status})
+    elif overdue_only:
+        clauses.append({'status': 'open'})
+    if owner_user_id:
+        clauses.append({'owner_user_id': owner_user_id})
+    if opportunity_id:
+        clauses.append({'opportunity_id': opportunity_id})
+    if due_from:
+        clauses.append({'due_at': {'$gte': due_from.isoformat()}})
+    if due_to:
+        clauses.append({'due_at': {'$lte': due_to.isoformat()}})
+    if overdue_only:
+        clauses.append({'due_at': {'$lt': (today or date.today()).isoformat()}})
+    if q.strip():
+        pattern = re.escape(q.strip()[:100])
+        clauses.append({'$or': [{'title': {'$regex': pattern, '$options': 'i'}},
+                                {'description': {'$regex': pattern, '$options': 'i'}},
+                                {'opportunity_title': {'$regex': pattern, '$options': 'i'}},
+                                {'company_name': {'$regex': pattern, '$options': 'i'}}]})
+    return {'$and': clauses}
+
+
+@router.get('/tasks', response_model=Result)
+async def sales_tasks(q: str = Query('', max_length=100), status: Literal['open', 'completed', 'all'] = 'open',
+    owner_user_id: str = Query('', max_length=100), opportunity_id: str = Query('', max_length=100),
+    due_from: date | None = None, due_to: date | None = None, overdue_only: bool = False,
+    page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=100), user=Depends(current_user)):
+    scope = await sales_task_scope(user)
+    if due_from and due_to and due_from > due_to:
+        fail(422, 'INVALID_PERIOD', 'Start date must not follow the end date.')
+    if overdue_only and status == 'completed':
+        fail(422, 'INVALID_TASK_FILTER', 'Completed tasks cannot be overdue.')
+    if owner_user_id:
+        if not is_manager(user) and owner_user_id != user['id']:
+            fail(404, 'NOT_FOUND', 'Sales tasks not found.')
+    if opportunity_id:
+        await scoped_record(user, opportunity_id)
+    query = sales_task_query(scope, status, owner_user_id, opportunity_id, due_from, due_to, overdue_only, q)
+    total = await db.sales_tasks.count_documents(query)
+    rows = await db.sales_tasks.find(query, {'_id': 0}).sort([('due_at_sort', 1), ('created_at', -1), ('id', 1)]).skip((page-1)*page_size).limit(page_size).to_list(page_size)
+    return {'items': rows, 'total': total, 'page': page, 'page_size': page_size}
+
+
+@router.post('/tasks', response_model=Result)
+async def create_sales_task(body: SalesTaskCreate, user=Depends(current_user)):
+    await require(user, 'sales.tasks.create')
+    if not set(user.get('roles', [])) & SALES_ROLES:
+        fail(403, 'STAFF_REQUIRED', 'Only authorized Sales staff can create tasks.')
+    opportunity = await scoped_record(user, body.opportunity_id) if body.opportunity_id else None
+    requested_owner = body.owner_user_id
+    if requested_owner and requested_owner != user['id']:
+        await require(user, 'sales.opportunities.assign')
+        owner = await validate_owner(requested_owner)
+    else:
+        owner_id = requested_owner or (opportunity or {}).get('owner_user_id') or user['id']
+        if owner_id != user['id']:
+            await require(user, 'sales.opportunities.assign')
+            owner = await validate_owner(owner_id)
+        else:
+            owner = {'id': user['id'], 'name': user.get('name', '')}
+    if opportunity and owner['id'] != opportunity['owner_user_id']:
+        fail(422, 'TASK_OWNER_MISMATCH', 'Assign the task to the owner of its linked opportunity.')
+    due_at = body.due_at.isoformat() if body.due_at else None
+    row = document(opportunity_id=body.opportunity_id, opportunity_title=(opportunity or {}).get('title', ''),
+        company_name=(opportunity or {}).get('company_name', ''), owner_user_id=owner['id'], owner_name=owner.get('name', ''),
+        title=body.title, description=body.description, due_at=due_at, due_at_sort=due_at or '9999-12-31',
+        priority=body.priority, status='open', completed_at=None, completed_by=None, revision=1,
+        created_by=user['id'], updated_by=user['id'])
+    await db.sales_tasks.insert_one(row.copy())
+    await audit(user, 'sales.task_created', 'sales_task', row['id'], after={'owner_user_id': row['owner_user_id'], 'opportunity_id': row['opportunity_id'], 'due_at': due_at})
+    return row
+
+
+@router.put('/tasks/{task_id}', response_model=Result)
+async def update_sales_task(task_id: str, body: SalesTaskUpdate, user=Depends(current_user)):
+    await require(user, 'sales.tasks.update')
+    scope = await sales_task_scope(user)
+    old = await db.sales_tasks.find_one({'$and': [scope, {'id': task_id}]}, {'_id': 0})
+    if not old:
+        fail(404, 'NOT_FOUND', 'Sales task not found.')
+    data = body.model_dump(exclude={'revision'}, exclude_unset=True)
+    if not data:
+        return old
+    if 'owner_user_id' in data and data['owner_user_id'] != old['owner_user_id']:
+        await require(user, 'sales.opportunities.assign')
+        owner = await validate_owner(data['owner_user_id'])
+        if old.get('opportunity_id'):
+            opportunity = await scoped_record(user, old['opportunity_id'])
+            if owner['id'] != opportunity['owner_user_id']:
+                fail(422, 'TASK_OWNER_MISMATCH', 'Assign the task to the owner of its linked opportunity.')
+        data['owner_name'] = owner.get('name', '')
+    if 'due_at' in data:
+        data['due_at'] = data['due_at'].isoformat() if data['due_at'] else None
+        data['due_at_sort'] = data['due_at'] or '9999-12-31'
+    if 'status' in data and data['status'] != old['status']:
+        if data['status'] == 'completed':
+            data.update({'completed_at': now(), 'completed_by': user['id']})
+        else:
+            data.update({'completed_at': None, 'completed_by': None})
+    data.update({'updated_at': now(), 'updated_by': user['id']})
+    result = await db.sales_tasks.update_one({'$and': [scope, {'id': task_id, 'revision': body.revision}]}, {'$set': data, '$inc': {'revision': 1}})
+    if not result.modified_count:
+        fail(409, 'VERSION_CONFLICT', 'Sales task changed. Reload before updating it.')
+    row = await db.sales_tasks.find_one({'id': task_id}, {'_id': 0})
+    await audit(user, 'sales.task_updated', 'sales_task', task_id,
+        before={'status': old['status'], 'owner_user_id': old['owner_user_id'], 'due_at': old.get('due_at')},
+        after={'status': row['status'], 'owner_user_id': row['owner_user_id'], 'due_at': row.get('due_at')})
     return row

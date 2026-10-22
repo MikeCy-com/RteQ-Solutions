@@ -82,8 +82,8 @@ PERMISSIONS = {
  'catalogue_manager': {'catalog.write','tuning.catalog.read','tuning.catalog.manage'},
  'auditor': {'report.read','audit.read','tuning.reports.read','tuning.audit.read'},
  'marketing': {'cms.write','marketing.write','knowledge.write'},
- 'sales_manager': {'customer.read','sales.view','sales.opportunities.view','sales.opportunities.create','sales.opportunities.edit','sales.opportunities.assign','sales.opportunities.close','sales.activities.view','sales.activities.create','sales.quotes.view','sales.quotes.create','sales.quotes.edit','sales.quotes.approve','pos.read','pos.sell','pos.manage','pos.report.read'},
- 'sales_rep': {'customer.read','sales.view','sales.opportunities.view','sales.opportunities.create','sales.opportunities.edit','sales.opportunities.close','sales.activities.view','sales.activities.create','sales.quotes.view','sales.quotes.create','sales.quotes.edit','pos.read','pos.sell'},
+ 'sales_manager': {'customer.read','sales.view','sales.opportunities.view','sales.opportunities.create','sales.opportunities.edit','sales.opportunities.assign','sales.opportunities.close','sales.activities.view','sales.activities.create','sales.tasks.view','sales.tasks.create','sales.tasks.update','sales.quotes.view','sales.quotes.create','sales.quotes.edit','sales.quotes.approve','pos.read','pos.sell','pos.manage','pos.report.read'},
+ 'sales_rep': {'customer.read','sales.view','sales.opportunities.view','sales.opportunities.create','sales.opportunities.edit','sales.opportunities.close','sales.activities.view','sales.activities.create','sales.tasks.view','sales.tasks.create','sales.tasks.update','sales.quotes.view','sales.quotes.create','sales.quotes.edit','pos.read','pos.sell'},
  'customer': {'self.read','self.write'}, 'dealer': {'self.read','self.write','dealer.read'}
 }
 for _role in ('super_admin','admin'):

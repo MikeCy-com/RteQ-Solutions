@@ -3,6 +3,7 @@ from core import db, now, PERMISSIONS
 
 SALES_MANAGER = {'sales.view','sales.opportunities.view','sales.opportunities.create','sales.opportunities.edit',
     'sales.opportunities.assign','sales.opportunities.close','sales.activities.view','sales.activities.create',
+    'sales.tasks.view','sales.tasks.create','sales.tasks.update',
     'sales.quotes.view','sales.quotes.create','sales.quotes.edit','sales.quotes.approve'}
 
 
@@ -13,6 +14,8 @@ async def initialize_sales():
     await db.sales_opportunities.create_index([('owner_user_id', 1), ('stage', 1), ('updated_at', -1)])
     await db.sales_opportunities.create_index([('customer_id', 1), ('updated_at', -1)], sparse=True)
     await db.sales_activities.create_index([('opportunity_id', 1), ('created_at', -1)])
+    await db.sales_tasks.create_index([('owner_user_id', 1), ('status', 1), ('due_at_sort', 1), ('id', 1)])
+    await db.sales_tasks.create_index([('opportunity_id', 1), ('status', 1), ('due_at_sort', 1)])
     await db.sales_quotes.create_index([('owner_user_id', 1), ('status', 1), ('updated_at', -1)])
     await db.sales_quotes.create_index([('quote_family_id', 1), ('version', 1)], unique=True)
     await db.sales_quote_versions.create_index([('quote_id', 1), ('revision', 1)], unique=True)
