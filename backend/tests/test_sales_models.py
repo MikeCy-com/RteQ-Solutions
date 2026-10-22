@@ -1,5 +1,5 @@
 """Focused schema and lifecycle checks for the first Sales pipeline increment."""
-import os
+import csv,io,os
 
 os.environ.setdefault('MONGO_URL', 'mongodb://127.0.0.1:27017')
 os.environ.setdefault('DB_NAME', 'rteq_sales_unit_tests')
@@ -12,7 +12,7 @@ from pydantic import ValidationError
 from fastapi import HTTPException
 from core import PERMISSIONS
 
-from sales import OpportunityCreate, OpportunityUpdate, SalesOrderAttributionUpdate, SalesTargetUpdate, WebsiteLeadConversion, opportunity_closed_at, opportunity_status, project, sales_month_bounds, summarize_closed_outcomes, summarize_pipeline, summarize_salesperson_shop_orders, summarize_verified_shop_orders, validate_active_stage, validate_order_attribution, validate_pipeline_stages, validate_stage_removal, validate_stage_transition, website_enquiry_opportunity_values
+from sales import OpportunityCreate, OpportunityUpdate, SalesOrderAttributionUpdate, SalesTargetUpdate, WebsiteLeadConversion, _sales_csv_cell, _sales_target_csv, opportunity_closed_at, opportunity_status, project, sales_month_bounds, summarize_closed_outcomes, summarize_pipeline, summarize_salesperson_shop_orders, summarize_verified_shop_orders, validate_active_stage, validate_order_attribution, validate_pipeline_stages, validate_stage_removal, validate_stage_transition, website_enquiry_opportunity_values
 
 
 def test_opportunity_create_defaults_and_values():
@@ -216,6 +216,24 @@ def test_sales_target_month_boundaries_and_positive_amount_validation():
 def test_sales_target_can_be_scoped_to_a_salesperson():
     target = SalesTargetUpdate(target_minor=10000, revision=2, owner_user_id='rep-1')
     assert target.owner_user_id == 'rep-1'
+
+
+def test_sales_target_csv_preserves_currency_scope_and_net_refund_math():
+    csv_text = _sales_target_csv({
+        'period': '2026-10', 'owner_user_id': 'rep-1',
+        'targets': [{'currency': 'EUR', 'target_minor': 50000}],
+        'actuals_by_currency': {'EUR': {
+            'verified_order_count': 2, 'gross_merchandise_minor': 42000,
+            'provider_refunded_minor': 4500, 'net_collected_minor': 37500,
+        }, 'USD': {'verified_order_count': 1, 'gross_merchandise_minor': 10000,
+            'provider_refunded_minor': 0, 'net_collected_minor': 10000}},
+    })
+    rows = list(csv.reader(io.StringIO(csv_text.lstrip('\ufeff'))))
+    assert rows[0][0:4] == ['Period', 'Scope', 'Owner user ID', 'Currency']
+    assert rows[1] == ['2026-10', 'salesperson', 'rep-1', 'EUR', '500.00', '2', '420.00', '45.00', '375.00', '75.00']
+    assert rows[2][0:4] == ['2026-10', 'salesperson', 'rep-1', 'USD']
+    assert rows[2][4] == '' and rows[2][8] == '100.00' and rows[2][9] == ''
+    assert _sales_csv_cell('=HYPERLINK("unsafe")') == "'=HYPERLINK(\"unsafe\")"
 
 
 def test_order_attribution_requires_an_explicit_opportunity_value():

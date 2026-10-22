@@ -1,10 +1,12 @@
 import React, {useState} from 'react';
+import {Download} from 'lucide-react';
 import {toast} from 'sonner';
 import {useApp} from '../../context';
-import {api} from '../../api';
+import {api,download} from '../../api';
 import {useResourceEffect} from '../../hooks';
 import {Button, Field} from '../Elements';
 import {money} from '../customer360/FinancePanel';
+import {salesTargetExportFilename,salesTargetExportUrl} from './salesTargetExport';
 
 export default function SalesTargetsPanel({canView, canManage, canAssign, refreshKey, defaultCurrency='EUR'}:{
   canView:boolean; canManage:boolean; canAssign:boolean; refreshKey:number; defaultCurrency?:string;
@@ -20,6 +22,7 @@ export default function SalesTargetsPanel({canView, canManage, canAssign, refres
   const [targetCurrency, setTargetCurrency] = useState(defaultCurrency);
   const [targetAmount, setTargetAmount] = useState('');
   const [busy, setBusy] = useState(false);
+  const [exportBusy, setExportBusy] = useState(false);
   const t=(en:string,el:string)=>language==='el'?el:en;
 
   const load=()=>api(`/sales/targets?month=${month}${ownerUserId?`&owner_user_id=${encodeURIComponent(ownerUserId)}`:''}`).then(result=>{setData(result);return result;}).catch(error);
@@ -49,6 +52,12 @@ export default function SalesTargetsPanel({canView, canManage, canAssign, refres
       toast.success(t('Monthly target saved.','Αποθηκεύτηκε ο μηνιαίος στόχος.'));
     }catch(e){error(e);}finally{setBusy(false);}
   };
+  const exportTargets=async()=>{
+    setExportBusy(true);
+    try{await download(salesTargetExportUrl(month,ownerUserId),salesTargetExportFilename(month,ownerUserId));}
+    catch(e){error(e);}
+    finally{setExportBusy(false);}
+  };
 
   return <section className="sales-targets" aria-label={t('Monthly sales targets','Μηνιαίοι στόχοι πωλήσεων')} data-testid="sales-targets">
     <div className="c360-section-top"><div>
@@ -57,6 +66,7 @@ export default function SalesTargetsPanel({canView, canManage, canAssign, refres
     </div><div className="sales-target-filters">
       {canManage&&canAssign&&<label>{t('Target owner','Υπεύθυνος στόχου')}<select value={ownerUserId} disabled={busy} onChange={e=>{setData(null);setOwnerUserId(e.target.value);}} data-testid="sales-target-owner"><option value="">{t('Whole team','Ομάδα')}</option>{owners.map(owner=><option key={owner.id} value={owner.id}>{owner.name}</option>)}</select></label>}
       <label>{t('Month','Μήνας')}<input type="month" value={month} disabled={busy} onChange={e=>{setData(null);setMonth(e.target.value);}} data-testid="sales-target-month"/></label>
+      <Button type="button" variant="secondary small" disabled={!data||busy||exportBusy} onClick={exportTargets} data-testid="sales-target-export"><Download size={15}/>{exportBusy?t('Preparing…','Προετοιμασία…'):t('Export CSV','Εξαγωγή CSV')}</Button>
     </div></div>
     <div className="sales-target-list">{!data?<p role="status">{t('Loading target progress…','Φόρτωση προόδου στόχου…')}</p>:currencies.map((currency:any)=>{
       const target=(data?.targets||[]).find((row:any)=>row.currency===currency&&(row.owner_user_id||'')===targetOwnerId);

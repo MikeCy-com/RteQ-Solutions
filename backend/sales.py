@@ -1,13 +1,13 @@
 """Direct-sales pipeline on top of the shared customer and product records."""
-import re
+import csv,io,re
 from datetime import date, datetime, timedelta, timezone
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 from pydantic import Field, field_validator, model_validator
 
 from auth import current_user
-from core import db, Input, Result, document, now, fail, require, permissions, audit, customer_record
+from core import db, Input, Result, document, now, fail, require, permissions, audit, customer_record, rate_limit
 from pymongo.errors import DuplicateKeyError
 
 router = APIRouter(prefix='/sales')
@@ -331,6 +331,40 @@ def summarize_salesperson_shop_orders(order_rows, attribution_rows, owner_user_i
         if row.get('status') == 'active' and row.get('owner_user_id') == owner_user_id
     }
     return summarize_verified_shop_orders(row for row in order_rows if row.get('id') in attributed_order_ids)
+
+
+def _sales_target_csv(data):
+    output=io.StringIO();writer=csv.writer(output)
+    writer.writerow(['Period','Scope','Owner user ID','Currency','Target amount','Verified order count','Gross merchandise amount','Provider-confirmed refunds','Paid orders net of refunds','Attainment percent'])
+    targets={row['currency']:row for row in data.get('targets',[])}
+    actuals=data.get('actuals_by_currency',{})
+    scope='salesperson' if data.get('owner_user_id') else 'team'
+    for currency in sorted(set(targets)|set(actuals)):
+        target=targets.get(currency,{})
+        actual=actuals.get(currency,{})
+        target_minor=target.get('target_minor')
+        net_minor=actual.get('net_collected_minor',0)
+        attainment=''
+        if isinstance(target_minor,int) and target_minor>0:
+            basis_points=(max(0,int(net_minor))*10000+target_minor//2)//target_minor
+            attainment=f'{basis_points//100}.{basis_points%100:02d}'
+        writer.writerow([_sales_csv_cell(data.get('period','')),scope,_sales_csv_cell(data.get('owner_user_id') or ''),
+            _sales_csv_cell(currency),'' if target_minor is None else _sales_amount(target_minor),actual.get('verified_order_count',0),
+            _sales_amount(actual.get('gross_merchandise_minor',0)),_sales_amount(actual.get('provider_refunded_minor',0)),
+            _sales_amount(net_minor),attainment])
+    return '\ufeff'+output.getvalue()
+
+
+def _sales_amount(value):
+    amount=int(value or 0)
+    sign='-' if amount<0 else ''
+    amount=abs(amount)
+    return f'{sign}{amount//100}.{amount%100:02d}'
+
+
+def _sales_csv_cell(value):
+    text=str(value or '')
+    return "'"+text if text.startswith(('=','+','-','@')) else text
 
 
 def validate_order_attribution(order, opportunity):
@@ -707,6 +741,21 @@ async def sales_targets(month: str = Query(pattern=r'^\d{4}-(0[1-9]|1[0-2])$'), 
     return {'period': month, 'targets': target_rows, 'actuals_by_currency': actuals,
         'owner_user_id': target_owner_id,
         'definitions': {'actual_collections': 'Paid orders net of current provider-confirmed refunds. Team progress includes all provider-verified online-shop orders. Salesperson progress includes only provider-verified online-shop orders explicitly attributed by a Sales Manager to a Won opportunity owned by that salesperson. Progress is grouped by payment verification month; current refunds reduce the original payment month. Amounts include tax and shipping. POS sales are not yet connected to this report.'}}
+
+
+@router.get('/targets.csv')
+async def export_sales_targets(month: str = Query(pattern=r'^\d{4}-(0[1-9]|1[0-2])$'), owner_user_id: str = Query('', max_length=100), user=Depends(current_user)):
+    await rate_limit('sales-target-export:'+user['id'],10,60)
+    data=await sales_targets(month,owner_user_id,user)
+    csv_content=_sales_target_csv(data)
+    await audit(user,'sales.targets_exported','sales_targets',after={
+        'period':month,'scope':'salesperson' if data['owner_user_id'] else 'team',
+        'owner_user_id':data['owner_user_id'],'currency_count':len(data['actuals_by_currency']|{row['currency']:{} for row in data['targets']}),
+    })
+    scope='salesperson' if data['owner_user_id'] else 'team'
+    return Response(csv_content,media_type='text/csv; charset=utf-8',
+        headers={'Content-Disposition':f'attachment; filename=rteq-sales-targets-{scope}-{month}.csv',
+            'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'})
 
 
 @router.put('/targets/{month}/{currency}', response_model=Result)
