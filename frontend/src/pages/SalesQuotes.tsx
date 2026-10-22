@@ -37,7 +37,7 @@ export default function SalesQuotes(){
  useResourceEffect(()=>{
   const p=new URLSearchParams();if(query.trim())p.set('q',query.trim());if(status)p.set('status',status);
   api('/sales/quotes?'+p.toString()).then(setRows).catch(error);
-  api('/sales/products').then(setProducts).catch(error);
+  api('/sales/products?channel=staff').then(setProducts).catch(error);
   api('/sales/opportunities').then(setOpportunities).catch(error);
   if(user.permissions.includes('customer.read'))api('/customers?limit=100').then(setCustomers).catch(()=>setCustomers([]));
  },[query,status,refresh]);

@@ -33,6 +33,13 @@ def quote_net_subtotal(subtotal_minor, discount_minor):
     return subtotal_minor - discount_minor
 
 
+def validate_quote_product_channel(product):
+    """Reject products explicitly excluded from internal Sales; allow legacy rows without channel metadata."""
+    channels = product.get('channels')
+    if channels is not None and (not isinstance(channels, list) or 'staff' not in channels):
+        fail(422, 'PRODUCT_CHANNEL_UNAVAILABLE', 'This product is not enabled for internal Sales quotes.')
+
+
 class QuoteLine(Input):
     product_id: str = Field(min_length=1, max_length=100)
     variant_id: str | None = Field(default=None, max_length=100)
@@ -93,6 +100,7 @@ async def prepare_quote_lines(requested_lines, customer_id, currency):
         product = await db.products.find_one({'id': line.product_id, 'status': 'published'}, {'_id': 0})
         if not product:
             fail(422, 'PRODUCT_UNAVAILABLE', 'One or more quoted products are not published.')
+        validate_quote_product_channel(product)
         variant = None
         if line.variant_id:
             variant = next((row for row in product.get('variants', []) if row.get('id') == line.variant_id and row.get('status', 'active') == 'active'), None)

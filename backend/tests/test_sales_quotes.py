@@ -10,7 +10,7 @@ import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from sales_quotes import QuoteAlternative, QuoteDecision, QuoteInput, QuoteLine, QuoteUpdate, decision_status, quote_status, quote_net_subtotal, validate_decision
+from sales_quotes import QuoteAlternative, QuoteDecision, QuoteInput, QuoteLine, QuoteUpdate, decision_status, quote_status, quote_net_subtotal, validate_decision, validate_quote_product_channel
 
 
 def valid_quote(**overrides):
@@ -114,3 +114,13 @@ def test_quote_creator_cannot_approve_own_negotiated_price():
         validate_decision('manager-1', 'manager-1')
     assert error.value.status_code == 409
     validate_decision('manager-2', 'manager-1')
+
+
+def test_quote_product_must_be_enabled_for_staff_channel_but_legacy_products_remain_usable():
+    validate_quote_product_channel({'channels': ['website', 'staff']})
+    validate_quote_product_channel({})
+    with pytest.raises(HTTPException) as error:
+        validate_quote_product_channel({'channels': ['website', 'dealer']})
+    assert error.value.status_code == 422
+    with pytest.raises(HTTPException):
+        validate_quote_product_channel({'channels': 'website'})

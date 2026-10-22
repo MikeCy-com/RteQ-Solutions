@@ -1045,9 +1045,12 @@ async def owners(user=Depends(current_user)):
 
 
 @router.get('/products', response_model=list[Result])
-async def products(user=Depends(current_user)):
+async def products(channel: Literal['', 'website', 'dealer', 'staff'] = '', user=Depends(current_user)):
     await require(user, 'sales.opportunities.view')
-    rows = await db.products.find({'status': 'published'}, {'_id': 0, 'id': 1, 'title': 1, 'sku': 1, 'product_type': 1, 'variants': 1}).sort('title.en', 1).limit(1000).to_list(1000)
+    query = {'status': 'published'}
+    if channel:
+        query = {'$and': [query, {'$or': [{'channels': channel}, {'channels': {'$exists': False}}]}]}
+    rows = await db.products.find(query, {'_id': 0, 'id': 1, 'title': 1, 'sku': 1, 'product_type': 1, 'variants': 1}).sort('title.en', 1).limit(1000).to_list(1000)
     for row in rows:
         row['variants'] = [{'id': variant.get('id'), 'sku': variant.get('sku', ''), 'title': variant.get('title', ''), 'status': variant.get('status', 'active')}
             for variant in row.get('variants', []) if variant.get('status', 'active') == 'active']
