@@ -218,6 +218,21 @@ def visible_order_status_history(history,include_internal=False):
     return [{key:value for key,value in entry.items() if key not in ('actor_user_id','actor_name','reason','evidence')}
         for entry in rows if entry.get('customer_visible',False)]
 
+def visible_item_quality_reviews(items,include_internal=False):
+    rows=[]
+    visible_fields={'technician_note','revision_number','decision','submitted_at','action','reason','checklist','reviewed_at','output_version_no','additional_charge_tokens','billing_status'}
+    for source in items or []:
+        item=dict(source)
+        if not include_internal:
+            review=item.get('quality_review')
+            if isinstance(review,dict):item['quality_review']={key:value for key,value in review.items() if key in visible_fields}
+            history=item.get('quality_review_history')
+            if isinstance(history,list):
+                item['quality_review_history']=[{key:value for key,value in entry.items() if key in visible_fields}
+                    for entry in history if isinstance(entry,dict)]
+        rows.append(item)
+    return rows
+
 @router.get('/file-services',response_model=list[Result])
 async def services(user=Depends(current_user)):
     from core import permissions
@@ -308,6 +323,8 @@ async def order_detail(order_id:str,user=Depends(current_user)):
     if not rows:fail(404,'NOT_FOUND','Order not found.')
     row=dict(rows[0])
     row['status_history']=visible_order_status_history(row.get('status_history'),include_internal=staff(user))
+    quality_permissions={'tuning.quality.review','tuning.files.work','tuning.orders.manage','tuning.audit.read'}
+    row['items']=visible_item_quality_reviews(row.get('items'),include_internal=bool(quality_permissions & set(user.get('permissions',[]))))
     if not staff(user):row.pop('cancel_reason',None)
     assets=await db.file_assets.find({'order_id':order_id},{'_id':0,'storage_path':0}).sort([('created_at',1),('id',1)]).to_list(1000)
     return {**row,'assets':assets}

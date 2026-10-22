@@ -10,8 +10,8 @@ from pydantic import ValidationError
 
 from core import permissions
 from tuning_catalog import CompatibilityRule, ControlUnit, Make, Variant, _key, choose_rule, vehicle_matches_catalog
-from file_workflow import file_asset_matches_item, order_status_after_items, tuning_order_summary
-from finance_files import FileOrder
+from file_workflow import QualityDecision, file_asset_matches_item, order_status_after_items, tuning_order_summary
+from finance_files import FileOrder, visible_item_quality_reviews
 
 
 def test_make_requires_a_vehicle_type_and_normalizes_duplicate_aliases():
@@ -80,6 +80,39 @@ def test_output_asset_must_match_item_and_legacy_unlinked_files_are_single_item_
     assert not file_asset_matches_item({'item_id': 'item-2'}, 'item-1', 3)
     assert file_asset_matches_item({}, 'item-1', 1)
     assert not file_asset_matches_item({}, 'item-1', 2)
+
+
+def test_revision_request_requires_unique_guided_checklist_entries():
+    decision = QualityDecision(action='request_revision', reason='Please correct these issues.',
+        checklist=['  Confirm the ECU software ID  ', 'Recheck the output checksum'])
+    assert decision.checklist == ['Confirm the ECU software ID', 'Recheck the output checksum']
+    with pytest.raises(ValidationError):
+        QualityDecision(action='request_revision', reason='Please correct these issues.')
+    with pytest.raises(ValidationError):
+        QualityDecision(action='request_revision', reason='Please correct these issues.',
+            checklist=['Verify checksum', ' verify checksum '])
+    assert QualityDecision(action='approve', reason='Quality checks passed.').checklist == []
+
+
+def test_customer_revision_history_keeps_guidance_but_hides_staff_and_file_ids():
+    source = [{'id': 'item-1', 'quality_review': {
+        'submitted_by': 'tech-1', 'asset_id': 'asset-1', 'technician_note': 'Checksum verified.', 'revision_number': 1,
+    }, 'quality_review_history': [{
+        'action': 'request_revision', 'reason': 'Correct the calibration values.', 'checklist': ['Verify torque limit'],
+        'reviewer_id': 'reviewer-1', 'asset_id': 'asset-2', 'reviewed_at': '2026-10-22T10:00:00+00:00',
+        'additional_charge_tokens': 0, 'billing_status': 'no_additional_charge', 'output_version_no': 3,
+    }]}]
+
+    customer_view = visible_item_quality_reviews(source)
+    staff_view = visible_item_quality_reviews(source, include_internal=True)
+
+    assert customer_view[0]['quality_review'] == {'technician_note': 'Checksum verified.', 'revision_number': 1}
+    assert customer_view[0]['quality_review_history'] == [{
+        'action': 'request_revision', 'reason': 'Correct the calibration values.',
+        'checklist': ['Verify torque limit'], 'reviewed_at': '2026-10-22T10:00:00+00:00',
+        'additional_charge_tokens': 0, 'billing_status': 'no_additional_charge', 'output_version_no': 3,
+    }]
+    assert staff_view[0] == source[0]
 
 
 def test_catalogue_key_uses_unambiguous_normalized_parts():

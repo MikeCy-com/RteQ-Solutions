@@ -37,7 +37,7 @@ This is only the authorization foundation. It does not imply that all of the new
 - Tuning Managers can assign or reassign submitted work to an active Technician, with an audited reason. Technicians can claim only unassigned work; they cannot take work assigned to another Technician.
 - The tuning queue has a separate role-aware screen. Customer Support receives only order reference, customer, state, timestamps, service count and assignee; vehicle/ECU details, notes, file records, and token amounts are omitted.
 - A Technician can submit a clean output file for review, but cannot release it or capture the reserved service tokens. A different MFA-verified reviewer with `tuning.quality.review` must approve it or request a revision.
-- Approval rechecks the clean output and the reserved balance inside the existing transaction gate. Only then does the order item become fulfilled, the token hold get captured, and the customer download become available. Revision requests preserve review history and allow another output version.
+- Approval rechecks the clean output and the reserved balance inside the existing transaction gate. Only then does the order item become fulfilled, the token hold get captured, and the customer download become available. A revision request records a numbered, reasoned checklist tied to the reviewed output version; the assigned technician uploads a new item version and submits it for another independent QA pass. A revision does not add a second token charge.
 - Output uploads are bound to one service item. Per-item/role asset version counters are atomic, ordered asset history is retained separately from order snapshots, and quality review rechecks the output's item association before delivery. Legacy unlinked output files can only be used for a single-item order.
 - Customer downloads remain bound to the approved delivery asset. Files without a configured scanner remain quarantined and cannot enter review or delivery.
 
@@ -63,7 +63,7 @@ This adds the dynamic form foundation required by the specification. It does not
 - New information requests create an in-app portal notice when that customer has in-app notifications enabled. The notice links to the order; no email delivery is implied.
 - Messages are stored separately from the order snapshot, scoped through the order's existing customer and technician permissions, audited by message ID/kind, and indexed by order and reply. The server prevents customers from creating internal notes and prevents staff from using the customer reply path.
 
-This is the customer communication foundation for missing-information and revision follow-up. Guided per-item revision checklists, upload-revision prompts, reminders, and configured email delivery remain pending.
+This is the customer communication foundation for missing-information and revision follow-up. QA revision checklists are shown on customer and technician order details, with staff-only reviewer and asset identifiers redacted from customer responses. Customer-initiated revision requests, upload-revision prompts, reminders, and configured email delivery remain pending.
 
 **API surface**
 
@@ -81,7 +81,7 @@ The catalogue currently contains starter make names only. Model, variant, contro
 ## Later phases
 
 1. **Catalogue completion and customer vehicle matching:** add verified market-specific model, variant and control-unit data, source attribution and a review queue for uncertain matches. Customer VIN or plate data is never added to the shared catalogue.
-2. **Order intake and customer experience:** the order form attaches customer vehicles to verified catalogue variants/control units when their recorded details match; service compatibility is rechecked before submission. Customer question/reply threads and per-service output version history are implemented. Full technical intake, guided revision conversations, retention/deletion policy and full-scale history pagination remain pending.
+2. **Order intake and customer experience:** the order form attaches customer vehicles to verified catalogue variants/control units when their recorded details match; service compatibility is rechecked before submission. Customer question/reply threads, per-service output version history, and QA-driven revision checklists are implemented. Full technical intake, customer-initiated revision requests, retention/deletion policy and full-scale history pagination remain pending.
 3. **Pricing and promotions:** add central quote and price rules only after compatibility, service scope, tax treatment and legal classification are approved. Do not infer prices from the current token catalogue.
 4. **Monetary wallet and payments:** keep distinct from token balances and loyalty points. Deposits, withdrawals, refunds and stored value stay disabled until the required legal, tax, transaction and provider approvals are in place.
 5. **Loyalty, reporting and customer design studio:** add separate points ledger, consent-aware communications, staff/customer reporting and design tools after the order and service model is settled.

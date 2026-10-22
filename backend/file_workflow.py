@@ -1,5 +1,5 @@
 from fastapi import APIRouter,Depends
-from pydantic import Field,field_validator
+from pydantic import Field,field_validator,model_validator
 from typing import Literal
 from core import db,Input,Result,document,now,fail,require,audit,event,transaction,scoped_rows,staff,customer_record,customer_scope
 from auth import current_user
@@ -188,7 +188,8 @@ async def fulfil(id:str,body:Fulfil,user=Depends(current_user)):
         fail(409,'OUTPUT_ITEM_MISMATCH','The output file belongs to a different service item.')
     if item.get('state')=='quality_review' and item.get('review_asset_id')==body.asset_id:return {'ok':True,'already_submitted':True}
     if item.get('state') not in ('draft','working','revision_requested'):fail(409,'INVALID_STATE','This item is not ready for a quality review.')
-    review={**item.get('quality_review',{}),'submitted_by':user['id'],'submitted_at':now(),'asset_id':body.asset_id,'technician_note':body.note,'decision':None}
+    review={**item.get('quality_review',{}),'submitted_by':user['id'],'submitted_at':now(),'asset_id':body.asset_id,
+        'technician_note':body.note,'revision_number':item.get('revision_count',0),'decision':None}
     new_items=[{**i,'state':'quality_review','review_asset_id':body.asset_id,'quality_review':review} if i['id']==body.item_id else i for i in items]
     next_status=order_status_after_items(new_items)
     changed=await db.file_orders.update_one({'id':id,'record_version':order.get('record_version',1)},
@@ -204,6 +205,26 @@ async def fulfil(id:str,body:Fulfil,user=Depends(current_user)):
 class QualityDecision(Input):
     action:Literal['approve','request_revision']
     reason:str=Field(min_length=5,max_length=2000)
+    checklist:list[str]=Field(default_factory=list,max_length=20)
+
+    @field_validator('checklist')
+    @classmethod
+    def normalize_checklist(cls,items):
+        normalized=[]
+        for item in items:
+            value=item.strip()
+            if not value or len(value)>300:
+                raise ValueError('Checklist items must contain 1–300 characters.')
+            normalized.append(value)
+        if len({item.casefold() for item in normalized})!=len(normalized):
+            raise ValueError('Checklist items must be unique.')
+        return normalized
+
+    @model_validator(mode='after')
+    def revision_requires_checklist(self):
+        if self.action=='request_revision' and not self.checklist:
+            raise ValueError('Add at least one requested revision check.')
+        return self
 
 
 @router.post('/file-orders/{id}/items/{item_id}/quality-review',response_model=Result)
@@ -218,20 +239,30 @@ async def quality_review(id:str,item_id:str,body:QualityDecision,user=Depends(cu
     if item.get('quality_review',{}).get('submitted_by')==user['id'] or order.get('assigned_user_id')==user['id']:
         fail(403,'INDEPENDENT_REVIEW_REQUIRED','The assigned technician cannot review their own work.')
     asset_id=item.get('review_asset_id')
-    asset=await db.file_assets.find_one({'id':asset_id,'order_id':id,'customer_id':order['customer_id'],'role':'output','status':'clean','is_deleted':False},{'_id':0,'id':1})
+    asset=await db.file_assets.find_one({'id':asset_id,'order_id':id,'customer_id':order['customer_id'],'role':'output','status':'clean','is_deleted':False},{'_id':0,'id':1,'version_no':1})
     if not asset:fail(409,'CLEAN_OUTPUT_REQUIRED','The proposed output is no longer cleared for release.')
-    review_entry={'reviewer_id':user['id'],'reviewed_at':now(),'action':body.action,'reason':body.reason,'asset_id':asset_id}
+    try:current_revision=max(0,int(item.get('revision_count',0) or 0))
+    except (TypeError,ValueError):current_revision=0
+    revision_number=current_revision+1
+    review_entry={'reviewer_id':user['id'],'reviewed_at':now(),'action':body.action,'reason':body.reason,'asset_id':asset_id,
+        'assigned_technician_id':order.get('assigned_user_id'),'output_version_no':asset.get('version_no'),
+        'revision_number':revision_number if body.action=='request_revision' else item.get('quality_review',{}).get('revision_number',current_revision)}
     if body.action=='request_revision':
-        items=[{**i,'state':'revision_requested','review_asset_id':None,
+        review_entry['checklist']=body.checklist
+        review_entry['additional_charge_tokens']=0
+        review_entry['billing_status']='no_additional_charge'
+        items=[{**i,'state':'revision_requested','review_asset_id':None,'revision_count':revision_number,
             'quality_review_history':i.get('quality_review_history',[])+[{**i.get('quality_review',{}),**review_entry}]}
             if i['id']==item_id else i for i in order['items']]
         next_status=order_status_after_items(items)
         changed=await db.file_orders.update_one({'id':id,'record_version':order.get('record_version',1),'items.id':item_id,'items.state':'quality_review'},
             {'$set':{'items':items,'status':next_status,'updated_at':now()},'$inc':{'record_version':1},
-             **order_status_history_push(order['status'],next_status,user,body.reason,body.reason,evidence={'item_id':item_id,'asset_id':asset_id})})
+             **order_status_history_push(order['status'],next_status,user,body.reason,body.reason,evidence={'item_id':item_id,'asset_id':asset_id,
+                 'revision_number':revision_number,'checklist':body.checklist})})
         if not changed.modified_count:fail(409,'VERSION_CONFLICT','The item changed during review. Reload before deciding.')
         await create_file_order_status_notice(order,order['status'],next_status,order.get('record_version',1)+1,body.reason)
-        await audit(user,'file_order.revision_requested','file_order',id,after={'item_id':item_id,'reason':body.reason})
+        await audit(user,'file_order.revision_requested','file_order',id,after={'item_id':item_id,'revision_number':revision_number,
+            'reason':body.reason,'checklist':body.checklist,'additional_charge_tokens':0})
         await event('file_order.revision_requested',order['customer_id'],id)
         return {'ok':True,'item_id':item_id,'status':'revision_requested'}
 
