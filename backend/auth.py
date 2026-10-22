@@ -13,11 +13,12 @@ from pymongo.errors import DuplicateKeyError
 from pymongo import ReturnDocument
 from fastapi import APIRouter, Depends, Request, Response, HTTPException
 from pydantic import EmailStr, Field
-from core import db, Input, Result, document, digest, now, fail, audit, permissions, rate_limit, require, transaction, ORIGIN, ALLOWED_ORIGINS
+from core import db, Input, Result, document, digest, now, fail, audit, permissions, rate_limit, require, transaction, customer_scope, ORIGIN, ALLOWED_ORIGINS
 from mfa_recovery import generate_recovery_codes, recovery_code_hash
-from email_delivery import EmailDeliveryError, account_action_link, account_email_content, send_account_email, smtp_configured
+from email_delivery import EmailDeliveryError, account_action_link, account_email_content, public_app_url, send_account_email, smtp_configured
 from email_tokens import email_action_token_digest, new_email_action_token
 from email_retry import retry_delay_seconds
+from notification_policy import notification_email_eligible
 
 router = APIRouter(prefix='/auth')
 hasher = PasswordHasher()
@@ -229,15 +230,54 @@ async def queue_account_email(user,kind,token,expires):
         state='pending',attempts=0,next_attempt_at=now())
     await db.account_email_outbox.insert_one(row.copy())
 
+async def queue_notification_email(user_id,customer_id,notice_id,session=None):
+    delivery_key=f"notification:{notice_id}:{user_id}:email"
+    delivery=document(notification_id=notice_id,recipient_user_id=user_id,customer_id=customer_id,
+        channel='email',state='queued',attempts=0,next_attempt_at=now(),delivery_key=delivery_key)
+    await db.notification_deliveries.update_one({'delivery_key':delivery_key},
+        {'$setOnInsert':delivery},upsert=True,session=session)
+    saved=await db.notification_deliveries.find_one({'delivery_key':delivery_key},{'_id':0,'id':1},session=session)
+    expires=(datetime.now(timezone.utc)+timedelta(days=7)).isoformat()
+    job=document(user_id=user_id,customer_id=customer_id,notification_id=notice_id,delivery_id=saved['id'],
+        delivery_key=delivery_key,kind='notification',token_expires_at=expires,state='pending',attempts=0,next_attempt_at=now())
+    await db.account_email_outbox.update_one({'delivery_key':delivery_key},
+        {'$setOnInsert':job},upsert=True,session=session)
+
+async def _set_notification_delivery(job,state,**fields):
+    if job and job.get('kind')=='notification' and job.get('delivery_id'):
+        await db.notification_deliveries.update_one({'id':job['delivery_id']},
+            {'$set':{'state':state,'updated_at':now(),**fields}})
+
+async def notification_email_context(job):
+    user=await db.users.find_one({'id':job['user_id'],'status':'active','email_verified':True},
+        {'_id':0,'id':1,'name':1,'email':1,'language':1,'roles':1,'customer_ids':1,'organization_id':1,
+         'grants':1,'denials':1,'notification_preferences':1})
+    if not user:return None
+    roles=set(user.get('roles') or [])
+    if not roles or not roles.issubset({'customer','dealer'}) or 'message.read' in user.get('denials',[]):return None
+    scope=await customer_scope(user,'message.read')
+    customer=await db.customers.find_one({'$and':[scope,{'id':job['customer_id'],'status':'active',
+        'portal_enabled':{'$ne':False},'notification_email':{'$ne':False}}]},{'_id':0,'id':1})
+    if not customer:return None
+    if not notification_email_eligible(user,job['customer_id'],[customer['id']]):return None
+    notice=await db.notifications.find_one({'id':job['notification_id'],'customer_id':job['customer_id'],'channel':{'$in':['in_app','email']}},
+        {'_id':0,'id':1,'read_by':1})
+    if not notice or user['id'] in notice.get('read_by',[]):return None
+    return user
+
 async def account_email_worker():
     collection=db.account_email_outbox
     while True:
         job=None;lease_token=''
         try:
             current=now()
-            await collection.update_many({'state':{'$in':['pending','retry','sending']},'token_expires_at':{'$lte':current}},
+            expired=await collection.find_one_and_update({'state':{'$in':['pending','retry','sending']},'token_expires_at':{'$lte':current}},
                 {'$set':{'state':'expired','updated_at':current,'purge_at':datetime.now(timezone.utc)+timedelta(days=30)},
-                 '$unset':{'token_ciphertext':'','lease_expires_at':'','lease_token':''}})
+                 '$unset':{'token_ciphertext':'','lease_expires_at':'','lease_token':''}},
+                sort=[('token_expires_at',1)],return_document=ReturnDocument.AFTER,projection={'_id':0})
+            if expired:
+                await _set_notification_delivery(expired,'expired')
+                continue
             if not smtp_configured():
                 await asyncio.sleep(5)
                 continue
@@ -250,21 +290,30 @@ async def account_email_worker():
             if not job:
                 await asyncio.sleep(1)
                 continue
-            token=crypto.decrypt(job['token_ciphertext'].encode()).decode()
-            field='email_verification' if job['kind']=='verify' else 'password_reset'
-            user=await db.users.find_one({'id':job['user_id'],'status':'active',field+'.token_hash':email_action_token_digest(token),
-                field+'.expires_at':{'$gt':now()}},{'_id':0,'id':1,'name':1,'email':1,'language':1})
+            await _set_notification_delivery(job,'sending',attempts=job.get('attempts',1))
+            token=''
+            if job['kind']=='notification':
+                user=await notification_email_context(job)
+            elif job['kind'] in {'verify','reset'}:
+                token=crypto.decrypt(job['token_ciphertext'].encode()).decode()
+                field='email_verification' if job['kind']=='verify' else 'password_reset'
+                user=await db.users.find_one({'id':job['user_id'],'status':'active',field+'.token_hash':email_action_token_digest(token),
+                    field+'.expires_at':{'$gt':now()}},{'_id':0,'id':1,'name':1,'email':1,'language':1})
+            else:
+                user=None
             if not user:
                 await collection.update_one({'id':job['id'],'state':'sending','lease_token':lease_token},
                     {'$set':{'state':'cancelled','updated_at':now(),'purge_at':datetime.now(timezone.utc)+timedelta(days=30)},
                      '$unset':{'token_ciphertext':'','lease_expires_at':'','lease_token':''}})
+                await _set_notification_delivery(job,'cancelled')
                 continue
-            link=account_action_link('/verify-email' if job['kind']=='verify' else '/password-reset',token)
+            link=(public_app_url()+'/portal') if job['kind']=='notification' else account_action_link('/verify-email' if job['kind']=='verify' else '/password-reset',token)
             subject,text_body,html_body=account_email_content(job['kind'],user.get('name',''),link,user.get('language','en'))
             await send_account_email(user['email'],subject,text_body,html_body)
             await collection.update_one({'id':job['id'],'state':'sending','lease_token':lease_token},
                 {'$set':{'state':'sent','sent_at':now(),'updated_at':now(),'purge_at':datetime.now(timezone.utc)+timedelta(days=30)},
                  '$unset':{'token_ciphertext':'','lease_expires_at':'','lease_token':'','last_error':''}})
+            await _set_notification_delivery(job,'sent',sent_at=now())
         except EmailDeliveryError as exc:
             try:await _retry_account_email_job(job,type(exc).__name__,lease_token if job else '')
             except Exception as retry_exc:
@@ -290,6 +339,10 @@ async def _retry_account_email_job(job,error_type,lease_token):
         unset={'lease_expires_at':'','lease_token':''}
     await db.account_email_outbox.update_one({'id':job['id'],'state':'sending','lease_token':lease_token},
         {'$set':changes,'$unset':unset})
+    delivery_state='dead' if attempts>=8 else 'retry'
+    delivery_fields={'last_error':error_type,'attempts':attempts}
+    if attempts<8:delivery_fields['next_attempt_at']=changes['next_attempt_at']
+    await _set_notification_delivery(job,delivery_state,**delivery_fields)
 
 @router.post('/verify-email', response_model=Result)
 async def verify_email(body:EmailVerification,request:Request):

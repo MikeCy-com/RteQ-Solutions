@@ -41,6 +41,14 @@ class EmailSecurityTests(unittest.TestCase):
         greek = account_email_content("reset", "Όνομα", "https://portal.example.test/reset#token=x", "el")
         self.assertIn("Επαναφορά", greek[0])
 
+    def test_transactional_notice_email_has_no_action_link_expiry_copy(self):
+        _, text, html = account_email_content("notification", "Customer", "https://portal.example.test/portal")
+        self.assertNotIn("expires", text.lower())
+        self.assertNotIn("expires", html.lower())
+        self.assertIn("profile settings", text)
+        greek = account_email_content("notification", "Πελάτης", "https://portal.example.test/portal", "el")
+        self.assertNotIn("λήγει", greek[2])
+
     def test_email_retry_schedule_is_exponential_and_bounded(self):
         self.assertEqual([retry_delay_seconds(n) for n in (1, 2, 3, 4)], [15, 30, 60, 120])
         self.assertEqual(retry_delay_seconds(20), 3600)

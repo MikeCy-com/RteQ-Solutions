@@ -1,11 +1,13 @@
-"""Idempotent customer in-app notifications. No invented email delivery."""
+"""Idempotent customer notices with optional transactional SMTP outbox delivery."""
 import os,hmac
 from datetime import datetime,timezone
 from fastapi import APIRouter,Request,BackgroundTasks,Depends
 from pymongo.errors import DuplicateKeyError
-from auth import current_user
+from auth import current_user,queue_notification_email
+from email_delivery import smtp_configured
 from core import db,Result,document,now,fail,audit,customer_scope,staff,permissions,require
 from customer360_policy import authorize
+from notification_policy import notification_preferences
 
 router=APIRouter()
 
@@ -17,22 +19,39 @@ async def create_staff_note_notification(note,kind,recipient_user_id,revision=No
         kind=kind,reminder_at=reminder_at,channel='in_app',status='available',read_at=None,dedupe_key=key)
     await db.staff_notifications.update_one({'dedupe_key':key},{'$setOnInsert':notice},upsert=True)
 
-def file_order_status_notice_document(order,previous_status,next_status,version,message=''):
+def file_order_status_notice_document(order,previous_status,next_status,version,message='',channel='in_app'):
     key=f"file-order:{order.get('id')}:{version}"
     return document(customer_id=order.get('customer_id'),kind='file_order_status',title=order.get('order_no') or order.get('id'),
         order_id=order.get('id'),order_no=order.get('order_no'),from_status=previous_status,to_status=next_status,
-        customer_message=(message or '')[:2000],channel='in_app',status='available',dedupe_key=key,read_by=[])
+        customer_message=(message or '')[:2000],channel=channel,status='available',dedupe_key=key,read_by=[])
+
+async def queue_customer_notice_email(notice,customer,session=None):
+    if not smtp_configured() or not customer.get('notification_email',True) or customer.get('portal_enabled') is False:return
+    contact_ids=await db.customer_contacts.distinct('portal_user_id',{'customer_id':customer['id'],'portal_enabled':True},session=session)
+    query={'status':'active','email_verified':True,'$or':[{'customer_ids':customer['id']},{'id':{'$in':contact_ids}}]}
+    users=await db.users.find(query,{'_id':0,'id':1,'roles':1,'email':1,'notification_preferences':1},session=session).limit(500).to_list(500)
+    for recipient in users:
+        if not recipient.get('roles') or not set(recipient['roles']).issubset({'customer','dealer'}):continue
+        if not notification_preferences(recipient)['email']:continue
+        if not recipient.get('email'):continue
+        await queue_notification_email(recipient['id'],customer['id'],notice['id'],session=session)
 
 async def create_file_order_status_notice(order,previous_status,next_status,version,message='',session=None):
     """Create an idempotent in-app notice after a customer-visible order update."""
     customer_id=order.get('customer_id')
     if not customer_id:return
-    customer=await db.customers.find_one(
-        {'id':customer_id,'status':'active','notification_in_app':{'$ne':False}},
-        {'_id':0,'id':1},session=session)
+    customer=await db.customers.find_one({'id':customer_id,'status':'active'},
+        {'_id':0,'id':1,'portal_enabled':1,'notification_in_app':1,'notification_email':1},session=session)
     if not customer:return
-    notice=file_order_status_notice_document(order,previous_status,next_status,version,message)
-    await db.notifications.update_one({'dedupe_key':notice['dedupe_key']},{'$setOnInsert':notice},upsert=True,session=session)
+    in_app=customer.get('notification_in_app',True)
+    email=customer.get('notification_email',True)
+    if not in_app and not email:return
+    channel='in_app' if in_app else 'email'
+    notice=file_order_status_notice_document(order,previous_status,next_status,version,message,channel)
+    await db.notifications.update_one({'dedupe_key':notice['dedupe_key']},
+        {'$setOnInsert':notice},upsert=True,session=session)
+    saved=await db.notifications.find_one({'dedupe_key':notice['dedupe_key']},{'_id':0},session=session)
+    if email:await queue_customer_notice_email(saved,customer,session)
 
 async def generate_expiry_alerts(run_id):
     try:
@@ -45,11 +64,18 @@ async def generate_expiry_alerts(run_id):
                 try:remaining=(datetime.fromisoformat(row['ends_at'].replace('Z','+00:00')).date()-today).days
                 except (ValueError,KeyError):continue
                 if remaining not in row.get('alert_days',[30,14,7]):continue
-                customer=await db.customers.find_one({'id':row['customer_id'],'status':'active','notification_in_app':{'$ne':False}},{'_id':0,'id':1})
+                customer=await db.customers.find_one({'id':row['customer_id'],'status':'active'},
+                    {'_id':0,'id':1,'portal_enabled':1,'notification_in_app':1,'notification_email':1})
                 if not customer:continue
+                in_app=customer.get('notification_in_app',True)
+                email=customer.get('notification_email',True)
+                if not in_app and not email:continue
                 key=f"expiry:{collection}:{row['id']}:{row['ends_at']}:{remaining}"
-                notice=document(customer_id=row['customer_id'],kind='license_expiry',title=row['name'],days_remaining=remaining,license_id=row['id'],license_domain=collection,expires_at=row['ends_at'],channel='in_app',status='available',dedupe_key=key)
+                channel='in_app' if in_app else 'email'
+                notice=document(customer_id=row['customer_id'],kind='license_expiry',title=row['name'],days_remaining=remaining,license_id=row['id'],license_domain=collection,expires_at=row['ends_at'],channel=channel,status='available',dedupe_key=key,read_by=[])
                 await db.notifications.update_one({'dedupe_key':key},{'$setOnInsert':notice},upsert=True)
+                saved=await db.notifications.find_one({'dedupe_key':key},{'_id':0})
+                if email:await queue_customer_notice_email(saved,customer)
         await db.cron_runs.update_one({'id':run_id},{'$set':{'state':'completed','completed_at':now()}})
     except Exception:
         await db.cron_runs.update_one({'id':run_id},{'$set':{'state':'failed','error':'Notification generation failed; inspect application logs.','updated_at':now()}})
@@ -105,6 +131,7 @@ async def notifications(cid:str,user=Depends(current_user)):
 @router.get('/portal/notifications',response_model=list[Result])
 async def portal_notifications(user=Depends(current_user)):
     if staff(user):fail(403,'PORTAL_ONLY','Portal notifications are available to customer accounts only.')
+    if not notification_preferences(user)['in_app']:return []
     scope=await customer_scope(user,'message.read')
     customer_ids=await db.customers.distinct('id',{'$and':[scope,{'status':'active'}]})
     if not customer_ids:return []

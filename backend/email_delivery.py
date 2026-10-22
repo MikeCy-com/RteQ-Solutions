@@ -121,6 +121,18 @@ def account_email_content(kind, name, link, language="en"):
         description = "Επιλέξτε τον σύνδεσμο για να ορίσετε νέο κωδικό πρόσβασης."
         action = "Ορισμός νέου κωδικού"
         text = f"Γεια σας {name},\n\n{description}\n\n{link}\n\nΟ σύνδεσμος λήγει σε 30 λεπτά. Αν δεν ζητήσατε επαναφορά, αγνοήστε το μήνυμα. Ο κωδικός σας δεν θα αλλάξει."
+    elif kind == "notification" and language == "el":
+        subject = "Νέα ειδοποίηση στο RTEQ OS"
+        title = "Νέα ειδοποίηση"
+        description = "Υπάρχει νέα ενημέρωση στον λογαριασμό σας. Συνδεθείτε στην πύλη RTEQ για να τη δείτε."
+        action = "Άνοιγμα πύλης RTEQ"
+        text = f"Γεια σας {name},\n\n{description}\n\n{link}\n\nΜπορείτε να αλλάξετε την προτίμηση ειδοποιήσεων email από τις Προτιμήσεις του προφίλ σας."
+    elif kind == "notification":
+        subject = "A new RTEQ OS notification is available"
+        title = "New account notification"
+        description = "There is a new update in your account. Sign in to the RTEQ portal to view it."
+        action = "Open RTEQ portal"
+        text = f"Hello {name},\n\n{description}\n\n{link}\n\nYou can change your email notification preference in your profile settings."
     elif kind == "verify":
         subject = "Verify your RTEQ OS email address"
         title = "Verify your email"
@@ -133,11 +145,15 @@ def account_email_content(kind, name, link, language="en"):
         description = "Use this link to choose a new password for your account."
         action = "Choose a new password"
         text = f"Hello {name},\n\n{description}\n\n{link}\n\nThis link expires in 30 minutes. If you did not request a reset, ignore this message. Your password will not change."
+    expiry_copy = ""
+    if kind in {"verify", "reset"}:
+        expiry_copy = "Ο σύνδεσμος λήγει σε 30 λεπτά." if language == "el" else "This link expires in 30 minutes."
+    expiry_html = f"<p style='font-size:13px;color:#67717e'>{expiry_copy}</p>" if expiry_copy else ""
     html = (
         "<main style='font:16px/1.6 Arial,sans-serif;color:#202833;max-width:560px;margin:32px auto'>"
         f"<h1 style='font-size:24px'>{title}</h1><p>{'Γεια σας' if language == 'el' else 'Hello'} {safe_name},</p>"
         f"<p>{description}</p><p><a href=\"{safe_link}\" style='display:inline-block;padding:12px 18px;background:#c65b18;color:#fff;text-decoration:none'>{action}</a></p>"
-        f"<p style='font-size:13px;color:#67717e'>{'Ο σύνδεσμος λήγει σε 30 λεπτά.' if language == 'el' else 'This link expires in 30 minutes.'}</p>"
+        f"{expiry_html}"
         "<p style='font-size:12px;color:#87909a'>RTEQ Solutions</p></main>"
     )
     return subject, text, html

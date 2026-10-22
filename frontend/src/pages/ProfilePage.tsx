@@ -1,5 +1,5 @@
 import React,{useState} from 'react';
-import {Save,UserRound,ShieldCheck,KeyRound,Mail,Smartphone,Upload,Trash2,LogOut,ArrowRight,Check,Camera,Monitor,Clock} from 'lucide-react';
+import {Save,UserRound,ShieldCheck,KeyRound,Mail,Bell,Smartphone,Upload,Trash2,LogOut,ArrowRight,Check,Camera,Monitor,Clock} from 'lucide-react';
 import {QRCodeSVG} from 'qrcode.react';
 import {toast} from 'sonner';
 import {useApp} from '../context';
@@ -23,6 +23,7 @@ export default function ProfilePage(){
   <Tabs items={['personal_details','sign_in_security','active_sessions'].map(k=>({id:k,label:t(k)}))} value={tab} onChange={setTab}/>
   {tab==='personal_details'&&form&&<form className="account-details-form" data-testid="profile-details-form" onSubmit={async e=>{e.preventDefault();setBusy(true);setFailure(null);try{const result=await api('/auth/profile','PATCH',form);signIn(result);setLanguage(result.user.language);await load();toast.success(t('profile_saved'));}catch(e){setFailure(e);}finally{setBusy(false);}}}><section className="account-section"><div className="account-section-heading"><UserRound size={20}/><div><h2>{t('personal_details')}</h2><p>{t('roles_readonly')}</p></div></div><div className="form-grid">{field('name',true)}{field('phone',false,'tel')}{field('job_title')}<Field label={t('email')}><div className="readonly-profile-email"><span data-testid="profile-email-readonly">{user.email}</span><button type="button" data-testid="profile-edit-email-shortcut" onClick={()=>setTab('sign_in_security')}>{t('edit')}</button></div></Field><Field label={t('country_code')}><select data-testid="profile-country_code" value={form.country_code} onChange={e=>update('country_code',e.target.value)}><option value="" label="—"/>{options.countries.map((c:string)=><option key={c} value={c} label={`${c} · ${countryName(c,language)}`}/>)}</select></Field>{field('city')}{field('postal_code')}</div><Field label={t('address')}><textarea data-testid="profile-address" rows={2} maxLength={500} value={form.address} onChange={e=>update('address',e.target.value)}/></Field><Field label={t('bio')}><textarea data-testid="profile-bio" rows={3} maxLength={1000} value={form.bio} onChange={e=>update('bio',e.target.value)}/></Field></section><section className="account-section"><div className="account-section-heading"><Clock size={20}/><h2>{t('preferences')}</h2></div><div className="form-grid"><Field label={t('timezone')}><select data-testid="profile-timezone" value={form.timezone} onChange={e=>update('timezone',e.target.value)}>{options.timezones.map((z:string)=><option key={z} value={z} label={z.replaceAll('_',' ')}/>)}</select></Field><Field label={t('preferred_language')}><select data-testid="profile-language" value={form.language} onChange={e=>update('language',e.target.value)}><option value="en" label="English"/><option value="el" label="Ελληνικά"/></select></Field></div></section><div className="profile-save-row"><Button data-testid="profile-save-details" disabled={busy} type="submit"><Save size={16}/>{t(busy?'loading':'save')}</Button></div></form>}
   {tab==='personal_details'&&profile?.marketing_customer_id&&<ProfileMarketing profile={profile} onChanged={load}/>}
+  {tab==='personal_details'&&profile&&user.roles.every((role:string)=>['customer','dealer'].includes(role))&&<ProfileNotificationPreferences profile={profile} onChanged={load}/>}
   {tab==='sign_in_security'&&profile&&<SecuritySettings profile={profile} onChanged={load}/>}
   {tab==='active_sessions'&&<><ProfileSessions/>{user.mfa_enabled&&user.roles.every((role:string)=>['customer','dealer'].includes(role))&&<TrustedDevices/>}</>}
  </>;
@@ -34,6 +35,26 @@ function ProfileMarketing({profile,onChanged}:{profile:any;onChanged:()=>Promise
  const{t,error}=useApp();
  const[busy,setBusy]=useState(false);
  return <section className="account-section"><div className="account-section-heading"><Mail size={20}/><div><h2>{t('marketing')}</h2><p>{t('privacy_detail')}</p></div></div><label className="checkbox-label"><input data-testid="marketing-consent-toggle" type="checkbox" checked={profile.marketing_consent} disabled={busy} onChange={async e=>{setBusy(true);try{await api(`/customers/${profile.marketing_customer_id}/consent`,'POST',{allowed:e.target.checked});await onChanged();toast.success(t('saved'));}catch(e){error(e);}finally{setBusy(false);}}}/>{t('privacy_choice')}</label></section>;
+}
+
+function ProfileNotificationPreferences({profile,onChanged}:{profile:any;onChanged:()=>Promise<void>}){
+ const{t,error}=useApp();
+ const[busy,setBusy]=useState(false);
+ const preferences=profile.notification_preferences||{in_app:true,email:false};
+ const save=async(key:'in_app'|'email',value:boolean)=>{
+  setBusy(true);
+  try{
+   await api('/auth/profile/notifications','PATCH',{...preferences,[key]:value});
+   await onChanged();
+   toast.success(t('notification_preferences_saved'));
+  }catch(e){error(e);}finally{setBusy(false);}
+ };
+ return <section className="account-section" data-testid="profile-notification-preferences">
+  <div className="account-section-heading"><Bell size={20}/><div><h2>{t('notification_preferences')}</h2><p>{t('notification_preferences_description')}</p></div></div>
+  <label className="checkbox-label"><input data-testid="profile-notification-in-app" type="checkbox" checked={preferences.in_app} disabled={busy} onChange={e=>save('in_app',e.target.checked)}/>{t('notification_pref_in_app')}</label>
+  <label className="checkbox-label"><input data-testid="profile-notification-email" type="checkbox" checked={preferences.email} disabled={busy} onChange={e=>save('email',e.target.checked)}/>{t('notification_pref_email')}</label>
+  <p className="profile-notification-help" data-testid="profile-notification-email-help">{t(!profile.email_delivery_available?'notification_email_unavailable':profile.email_verified?'notification_email_verified_help':'notification_email_unverified_help')}</p>
+ </section>;
 }
 
 function SecuritySettings({profile,onChanged}:{profile:any;onChanged:()=>Promise<void>}){

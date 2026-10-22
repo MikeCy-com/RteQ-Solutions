@@ -29,7 +29,7 @@ Controlled implementation plan executed:
 - Financial ledger-derived wallet summaries and CSV; invoice line drafts, unverified payment review requests and token-credit requests with separate source/method, invoice decision, audit and idempotency keys. No posted credits, fabricated payments or issued invoices.
 - Private document upload with category/visibility and authorized downloads only after clean malware scan; quarantine blocks unavailable scanning safely.
 - Sender/channel/purpose-specific consent history. Customer settings restrict existing portal/support/file/wallet operations; status/ownership changes audited.
-- Daily UTC in-app expiration alerts and five-minute due private-note reminders via `.emergent/crons.yml`; bearer-authenticated scheduled envelopes and deduplicated run/notice keys. Customer expiration alerts respect the in-app preference; private-note mentions and reminders are delivered only to their staff recipients. Email delivery remains unconfigured and is not claimed.
+- Daily UTC in-app expiration alerts and five-minute due private-note reminders via `.emergent/crons.yml`; bearer-authenticated scheduled envelopes and deduplicated run/notice keys. Customer expiration alerts respect the in-app preference; private-note mentions and reminders are delivered only to their staff recipients. Customer transactional notices use the durable SMTP outbox when configured and only for verified portal members who opted in; private-note reminders remain in-app and staff-only.
 
 ## Intentionally blocked / remaining
 - Real financial postings, issue/PDF/send invoices, payment allocations, refund/hold/reversal approval workflows require approved Cyprus tax/invoice/refund rules and transactional database infrastructure.

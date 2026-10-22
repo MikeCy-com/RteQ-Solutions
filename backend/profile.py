@@ -11,6 +11,7 @@ import pyotp
 from core import db,Input,Result,now,digest,fail,audit,rate_limit,document
 from auth import current_user,safe_user,hasher,crypto,issue_session,TRUSTED_DEVICE_COOKIE,queue_verification_email
 from email_delivery import smtp_configured
+from notification_policy import notification_preferences
 from mfa_recovery import generate_recovery_codes as new_mfa_recovery_codes, recovery_code_hash
 from vies import COUNTRIES
 
@@ -92,10 +93,31 @@ async def get_profile(user=Depends(current_user)):
     fields.update(language=user.get('language','en'),timezone=user.get('timezone','Europe/Nicosia'))
     cid=next(iter(user.get('customer_ids',[])),None)
     customer=await db.customers.find_one({'id':cid},{'_id':0,'id':1,'marketing_consent':1}) if cid else None
-    return {'details':fields,'user':safe_user(user),'mfa_required':needs_mfa(user),'can_disable_mfa':all(r in ('customer','dealer') for r in user['roles']),
+    result={'details':fields,'user':safe_user(user),'mfa_required':needs_mfa(user),'can_disable_mfa':all(r in ('customer','dealer') for r in user['roles']),
         'recovery_codes_remaining':len(user.get('recovery_code_hashes') or []),
         'marketing_customer_id':customer['id'] if customer else None,'marketing_consent':bool(customer and customer.get('marketing_consent')),
         'email_verified':bool(user.get('email_verified')),'email_verification_available':smtp_configured(),'authenticator_change_pending':bool(user.get('pending_mfa') and user['pending_mfa'].get('expires_at','')>now())}
+    result['notification_preferences']=notification_preferences(user)
+    result['email_delivery_available']=smtp_configured()
+    return result
+
+class NotificationPreferenceChange(Input):
+    in_app:bool|None=None
+    email:bool|None=None
+
+@router.patch('/notifications',response_model=Result)
+async def update_notification_preferences(body:NotificationPreferenceChange,user=Depends(current_user)):
+    await rate_limit('profile-notification-preferences:'+user['id'],12,300)
+    preferences=notification_preferences(user)
+    if body.in_app is not None:preferences['in_app']=body.in_app
+    if body.email is not None:preferences['email']=body.email
+    if body.in_app is None and body.email is None:fail(422,'EMPTY_UPDATE','Choose at least one notification preference to update.')
+    updated=await db.users.update_one(version_condition(user),
+        {'$set':{'notification_preferences':preferences,'updated_at':now()},'$inc':{'record_version':1}})
+    if not updated.matched_count:fail(409,'SECURITY_STATE_CHANGED','Account settings changed. Refresh and try again.')
+    await audit(user,'profile.notification_preferences_changed','user',user['id'],
+        after={'in_app':preferences['in_app'],'email':preferences['email']})
+    return {'notification_preferences':preferences}
 
 @router.post('/verify-email',response_model=Result)
 async def resend_email_verification(response:Response,user=Depends(current_user)):
