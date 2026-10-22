@@ -159,9 +159,9 @@ def test_legacy_close_date_uses_latest_matching_terminal_stage_activity():
 
 def test_actual_shop_collection_report_uses_only_verified_orders_and_keeps_currency_separate():
     totals = summarize_verified_shop_orders([
-        {'verified_source': 'provider_api', 'payment_status': 'paid', 'currency': 'EUR', 'subtotal_minor': 1000, 'amount_total_minor': 1230},
-        {'verified_source': 'provider_api', 'payment_status': 'partially_refunded', 'currency': 'EUR', 'subtotal_minor': 500, 'amount_total_minor': 615, 'refunded_minor': 200},
-        {'verified_source': 'provider_api', 'payment_status': 'refunded', 'currency': 'USD', 'subtotal_minor': 800, 'amount_total_minor': 900, 'refunded_minor': 900},
+        {'verified_source': 'provider_api', 'payment_status': 'paid', 'currency': 'EUR', 'subtotal_minor': 1000, 'amount_total_minor': 1230, 'items': [{'quantity': 2}]},
+        {'verified_source': 'provider_api', 'payment_status': 'partially_refunded', 'currency': 'EUR', 'subtotal_minor': 500, 'amount_total_minor': 615, 'refunded_minor': 200, 'items': [{'quantity': 3}]},
+        {'verified_source': 'provider_api', 'payment_status': 'refunded', 'currency': 'USD', 'subtotal_minor': 800, 'amount_total_minor': 900, 'refunded_minor': 900, 'items': [{'quantity': 1}]},
         {'verified_source': 'provider_api', 'payment_status': 'pending', 'currency': 'EUR', 'subtotal_minor': 99999, 'amount_total_minor': 99999},
         {'payment_status': 'paid', 'currency': 'EUR', 'subtotal_minor': 99999, 'amount_total_minor': 99999},
     ])
@@ -171,9 +171,13 @@ def test_actual_shop_collection_report_uses_only_verified_orders_and_keeps_curre
         'gross_merchandise_minor': 1500,
         'provider_refunded_minor': 200,
         'net_collected_minor': 1645,
+        'units_sold': 5,
+        'average_gross_merchandise_minor': 750,
     }
     assert totals['USD']['net_collected_minor'] == 0
     assert totals['USD']['verified_order_count'] == 1
+    assert totals['USD']['units_sold'] == 1
+    assert totals['USD']['average_gross_merchandise_minor'] == 800
 
 
 def test_actual_shop_collection_report_does_not_treat_unknown_currency_as_eur():
@@ -189,6 +193,8 @@ def test_actual_shop_collection_report_does_not_treat_unknown_currency_as_eur():
             'gross_merchandise_minor': 0,
             'provider_refunded_minor': 0,
             'net_collected_minor': 1200,
+            'units_sold': 0,
+            'average_gross_merchandise_minor': 0,
         },
     }
 
@@ -225,14 +231,17 @@ def test_sales_target_csv_preserves_currency_scope_and_net_refund_math():
         'actuals_by_currency': {'EUR': {
             'verified_order_count': 2, 'gross_merchandise_minor': 42000,
             'provider_refunded_minor': 4500, 'net_collected_minor': 37500,
+            'units_sold': 5, 'average_gross_merchandise_minor': 21000,
         }, 'USD': {'verified_order_count': 1, 'gross_merchandise_minor': 10000,
-            'provider_refunded_minor': 0, 'net_collected_minor': 10000}},
+            'provider_refunded_minor': 0, 'net_collected_minor': 10000,
+            'units_sold': 1, 'average_gross_merchandise_minor': 10000}},
     })
     rows = list(csv.reader(io.StringIO(csv_text.lstrip('\ufeff'))))
     assert rows[0][0:4] == ['Period', 'Scope', 'Owner user ID', 'Currency']
-    assert rows[1] == ['2026-10', 'salesperson', 'rep-1', 'EUR', '500.00', '2', '420.00', '45.00', '375.00', '75.00']
+    assert rows[1] == ['2026-10', 'salesperson', 'rep-1', 'EUR', '500.00', '2', '420.00', '45.00', '375.00', '75.00', '5', '210.00']
     assert rows[2][0:4] == ['2026-10', 'salesperson', 'rep-1', 'USD']
     assert rows[2][4] == '' and rows[2][8] == '100.00' and rows[2][9] == ''
+    assert rows[2][10:] == ['1', '100.00']
     assert _sales_csv_cell('=HYPERLINK("unsafe")') == "'=HYPERLINK(\"unsafe\")"
 
 

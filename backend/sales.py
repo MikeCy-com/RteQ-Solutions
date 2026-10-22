@@ -294,6 +294,8 @@ def add_verified_shop_order(totals, row):
         'gross_merchandise_minor': 0,
         'provider_refunded_minor': 0,
         'net_collected_minor': 0,
+        'units_sold': 0,
+        'average_gross_merchandise_minor': 0,
     })
     try:
         gross_merchandise = max(0, int(row.get('subtotal_minor') or 0))
@@ -314,6 +316,16 @@ def add_verified_shop_order(totals, row):
     summary['gross_merchandise_minor'] += gross_merchandise
     summary['provider_refunded_minor'] += refunded
     summary['net_collected_minor'] += max(0, amount_total - refunded)
+    items = row.get('items')
+    for item in items if isinstance(items, list) else []:
+        try:
+            quantity = int(item.get('quantity') or 0) if isinstance(item, dict) else 0
+        except (TypeError, ValueError):
+            quantity = 0
+        summary['units_sold'] += max(0, quantity)
+    summary['average_gross_merchandise_minor'] = (
+        summary['gross_merchandise_minor'] + summary['verified_order_count'] // 2
+    ) // summary['verified_order_count']
 
 
 def summarize_verified_shop_orders(rows):
@@ -335,7 +347,7 @@ def summarize_salesperson_shop_orders(order_rows, attribution_rows, owner_user_i
 
 def _sales_target_csv(data):
     output=io.StringIO();writer=csv.writer(output)
-    writer.writerow(['Period','Scope','Owner user ID','Currency','Target amount','Verified order count','Gross merchandise amount','Provider-confirmed refunds','Paid orders net of refunds','Attainment percent'])
+    writer.writerow(['Period','Scope','Owner user ID','Currency','Target amount','Verified order count','Gross merchandise amount','Provider-confirmed refunds','Paid orders net of refunds','Attainment percent','Units on verified orders','Average gross merchandise per verified order'])
     targets={row['currency']:row for row in data.get('targets',[])}
     actuals=data.get('actuals_by_currency',{})
     scope='salesperson' if data.get('owner_user_id') else 'team'
@@ -351,7 +363,8 @@ def _sales_target_csv(data):
         writer.writerow([_sales_csv_cell(data.get('period','')),scope,_sales_csv_cell(data.get('owner_user_id') or ''),
             _sales_csv_cell(currency),'' if target_minor is None else _sales_amount(target_minor),actual.get('verified_order_count',0),
             _sales_amount(actual.get('gross_merchandise_minor',0)),_sales_amount(actual.get('provider_refunded_minor',0)),
-            _sales_amount(net_minor),attainment])
+            _sales_amount(net_minor),attainment,actual.get('units_sold',0),
+            _sales_amount(actual.get('average_gross_merchandise_minor',0))])
     return '\ufeff'+output.getvalue()
 
 
@@ -568,7 +581,7 @@ async def dashboard(user=Depends(current_user)):
         order_cursor = db.checkout_orders.find(
             {'verified_source': 'provider_api', 'payment_status': {'$in': ['paid', 'refunded', 'partially_refunded']}},
             {'_id': 0, 'verified_source': 1, 'payment_status': 1, 'currency': 1, 'subtotal_minor': 1,
-             'amount_total_minor': 1, 'total_minor': 1, 'refunded_minor': 1},
+             'amount_total_minor': 1, 'total_minor': 1, 'refunded_minor': 1, 'items.quantity': 1},
         )
         collections = {}
         async for order in order_cursor:
@@ -578,6 +591,9 @@ async def dashboard(user=Depends(current_user)):
         summary['verified_online_shop_collections_by_currency'] = {}
     summary['definitions']['verified_online_shop_collections'] = (
         'All-time verified paid, refunded and partially refunded online-shop orders. Net collected includes tax and shipping, less provider-confirmed refunds. Excludes POS and has no salesperson attribution.'
+    )
+    summary['definitions']['sales_actual_metrics'] = (
+        'Units sum immutable line quantities on provider-verified online Shop orders and are not adjusted for product returns. Average gross merchandise is the provider-verified order subtotal divided by order count, before tax, shipping and refunds. Currencies are separate; POS and direct/partner sales are excluded.'
     )
     return summary
 
@@ -739,7 +755,7 @@ async def sales_targets(month: str = Query(pattern=r'^\d{4}-(0[1-9]|1[0-2])$'), 
         'payment_status': {'$in': ['paid', 'refunded', 'partially_refunded']},
     }
     projection = {'_id': 0, 'id': 1, 'verified_source': 1, 'verified_at': 1, 'payment_status': 1, 'currency': 1,
-        'subtotal_minor': 1, 'amount_total_minor': 1, 'total_minor': 1, 'refunded_minor': 1}
+        'subtotal_minor': 1, 'amount_total_minor': 1, 'total_minor': 1, 'refunded_minor': 1, 'items.quantity': 1}
     if target_owner_id:
         attribution_rows = await db.sales_order_attributions.find(
             {'owner_user_id': target_owner_id, 'payment_month': month, 'status': 'active'},
@@ -767,7 +783,7 @@ async def sales_target_orders(month: str = Query(pattern=r'^\d{4}-(0[1-9]|1[0-2]
     query=_sales_target_order_query(order_ids,start,end)
     total=await db.checkout_orders.count_documents(query) if order_ids else 0
     projection={'_id':0,'id':1,'order_no':1,'verified_at':1,'created_at':1,'payment_status':1,'currency':1,
-        'subtotal_minor':1,'amount_total_minor':1,'total_minor':1,'refunded_minor':1}
+        'subtotal_minor':1,'amount_total_minor':1,'total_minor':1,'refunded_minor':1,'items.quantity':1}
     rows=await db.checkout_orders.find(query,projection).sort([('verified_at',-1),('id',-1)]).skip((page-1)*page_size).limit(page_size).to_list(page_size) if order_ids else []
     owner_by_order={row['order_id']:row.get('owner_user_id') for row in attribution_rows}
     items=[]
@@ -782,6 +798,8 @@ async def sales_target_orders(month: str = Query(pattern=r'^\d{4}-(0[1-9]|1[0-2]
             'gross_merchandise_minor':summary['gross_merchandise_minor'],
             'provider_refunded_minor':summary['provider_refunded_minor'],
             'net_collected_minor':summary['net_collected_minor'],
+            'units_sold':summary['units_sold'],
+            'average_gross_merchandise_minor':summary['average_gross_merchandise_minor'],
             'owner_user_id':owner_by_order.get(row['id']),
         })
     return {'period':month,'owner_user_id':target_owner_id,'items':items,'total':total,'page':page,'page_size':page_size}
