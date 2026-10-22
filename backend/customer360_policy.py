@@ -1,5 +1,6 @@
 """Customer domain authorization and safe response projections, shared by old/new APIs."""
 from core import db,permissions,staff,customer_record,require,fail
+from sensitive_data import decrypt_identifier,mask_identifier
 
 DOMAINS={
  'business':'customer.read','contacts':'customer.read','tools':'tools.read',
@@ -32,6 +33,13 @@ def customer_view(row,user):
 
 def technical_view(row,user):
     r={k:v for k,v in row.items() if k not in ('_id','dedupe_key','active_key')}
+    for field in ('vin','license_plate'):
+        encrypted=f'{field}_encrypted'
+        if field in r or encrypted in r:
+            value=decrypt_identifier(r,field)
+            r[field]=mask_identifier(value)
+            r[f'{field}_available']=bool(value)
+            r.pop(encrypted,None)
     if not staff(user):
         for key in ('internal_notes','history','created_by','activation_reference','reminder_at','mention_user_id'):r.pop(key,None)
     if staff(user) and 'finance.read' not in permissions(user) and 'licenses.write' not in permissions(user):

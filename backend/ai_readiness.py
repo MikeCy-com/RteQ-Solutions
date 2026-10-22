@@ -1,6 +1,7 @@
 """Versioned, explainable completeness/readiness; scores never authorize an action."""
 from core import db,now,customer_record,permissions,fail,require
-from ai_data import FIELDS,OPTIONAL,COLLECTIONS,IDENTITY_FIELDS,current_verification,field_valid,value_hash
+from ai_data import FIELDS,OPTIONAL,COLLECTIONS,IDENTITY_FIELDS,current_verification,field_valid,value_hash,record_value
+from sensitive_data import mask_identifier
 
 POLICY_VERSION='rteq-readiness-v1'
 WEIGHTS={'customer':20,'tools':20,'licenses':20,'communications':20,'vehicles':20}
@@ -16,7 +17,8 @@ def fields_for(record,kind,vat_ok=False,include_values=False):
     results=[];optional=OPTIONAL[kind].copy()
     if kind=='customer' and record.get('customer_type')=='individual':optional|={'business_name','legal_name','vat_number','tax_office','industry','website'}
     for key in FIELDS[kind]:
-        valid=field_valid(kind,key,record.get(key)) and record.get(key)!='unknown'
+        value=record_value(record,key)
+        valid=field_valid(kind,key,value) and value!='unknown'
         verified=valid and (vat_ok if kind=='customer' and key=='vat_number' else current_verification(record,key))
         if kind=='customer' and key in ('primary_first_name','primary_last_name') and record.get('primary_first_name') and record.get('primary_last_name'):
             if (record['primary_first_name']+' '+record['primary_last_name']).strip()!=str(record.get('name','')).strip():verified=False
@@ -26,7 +28,7 @@ def fields_for(record,kind,vat_ok=False,include_values=False):
         state='verified' if verified else 'missing' if not valid else 'stale' if proof and proof.get('state')=='verified' else 'unverified'
         row={'key':key,'state':state,'complete':valid,'verified':verified,'required':key not in optional,'provider_required':key=='vat_number',
             'reviewed_at':proof.get('reviewed_at') if proof else None}
-        if include_values:row['value']=record.get(key)
+        if include_values:row['value']=mask_identifier(value) if kind=='vehicles' and key in ('vin','license_plate') else value
         results.append(row)
     return results
 
@@ -87,7 +89,7 @@ async def readiness(user,cid,include_values=False):
     # transfer of rights occurs when a dealer contract expires.
     rteq_marketing=bool(customer.get('owner_org_id')=='rteq' and marketing_event and marketing_event.get('allowed') is True and customer.get('marketing_consent') is True)
     snapshot={'customer':[(f['key'],value_hash(customer.get(f['key'])),f['verified']) for f in fields]}
-    for kind,rows in all_records.items():snapshot[kind]=[(r['id'],r.get('record_version'),[(k,value_hash(r.get(k)),current_verification(r,k)) for k in FIELDS[kind]]) for r in rows]
+    for kind,rows in all_records.items():snapshot[kind]=[(r['id'],r.get('record_version'),[(k,value_hash(record_value(r,k)),current_verification(r,k)) for k in FIELDS[kind]]) for r in rows]
     core_fields=[f for f in main if f['required']]
     dependencies=[{'key':'registered_tools','complete':bool(all_records['tools'])},{'key':'support_license','complete':any(x.get('type')=='support' for x in all_records['licenses'])},
         {'key':'teamviewer_record','complete':any(bool(x.get('teamviewer_id')) for x in all_records['devices'])}]

@@ -5,6 +5,7 @@ from auth import current_user
 from core import db,Result,document,now,uid,digest,fail,audit,event,permissions,staff
 from customer360_models import Tool,License,LicenseAction,Contact,Vehicle,Note,Settings,ConsentRecord
 from customer360_policy import authorize,technical_view,allowed
+from sensitive_data import SensitiveDataError,decrypt_identifier,protect_vehicle_identifiers
 
 router=APIRouter(prefix='/customers/{cid}/360')
 KINDS={'tools':('customer_tools',Tool,'tools'), 'updates':('update_licenses',License,'licenses'),
@@ -40,6 +41,7 @@ async def save_record(cid,kind,body,user,record_id=None):
     old=await db[collection].find_one({**query_for(cid,kind),'id':record_id},{'_id':0}) if record_id else None
     if record_id and not old:fail(404,'NOT_FOUND','Record not found.')
     if old and parsed.record_version!=old.get('record_version',1):fail(409,'VERSION_CONFLICT','This record changed. Reopen it before saving.')
+    if kind=='vehicles':data.update(protect_vehicle_identifiers(data,old,parsed.model_fields_set))
     if kind=='tools':
         if data['product_id']:
             p=await db.products.find_one({'id':data['product_id']},{'_id':0,'id':1,'sku':1})
@@ -138,6 +140,22 @@ async def list_records(cid:str,kind:str,skip:int=Query(0,ge=0),limit:int=Query(2
         if kind=='contacts':r['primary']=c.get('primary_contact_id')==r['id']
         if kind in ('updates','support-licenses','subscriptions'):r['effective_status']=effective_status(r)
     return [technical_view(r,user) for r in rows]
+
+
+@router.get('/records/vehicles/{record_id}/identifiers',response_model=Result)
+async def vehicle_identifiers(cid:str,record_id:str,user=Depends(current_user)):
+    await authorize(user,cid,'tools.read')
+    customer_self='customer' in set(user.get('roles',[])) and 'dealer' not in set(user.get('roles',[])) and not staff(user)
+    if not customer_self:await require(user,'vehicles.sensitive.read')
+    row=await db.vehicles.find_one({'id':record_id,'customer_id':cid},{'_id':0})
+    if not row:fail(404,'NOT_FOUND','Vehicle not found.')
+    try:
+        identifiers={field:decrypt_identifier(row,field) for field in ('vin','license_plate')}
+    except SensitiveDataError:
+        fail(503,'SENSITIVE_DATA_UNAVAILABLE','This vehicle identifier is temporarily unavailable.')
+    fields=sorted(field for field,value in identifiers.items() if value)
+    await audit(user,'customer360.vehicle_identifiers_revealed','vehicle',record_id,after={'customer_id':cid,'fields':fields})
+    return identifiers
 
 @router.post('/records/{kind}',response_model=Result)
 async def create(cid:str,kind:str,body:dict,user=Depends(current_user)):return await save_record(cid,kind,body,user)

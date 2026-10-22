@@ -1,5 +1,6 @@
 """Additive, repeatable migration: retain legacy records and IDs, never guess tool ownership."""
 from core import db,now,document,digest
+from sensitive_data import migrate_vehicle_identifiers
 
 async def migrate_customer360():
     key='customer360-v1'
@@ -17,6 +18,10 @@ async def migrate_customer360():
             await db.update_licenses.update_one({'id':license['id']},{'$setOnInsert':{**license,'type':'updates','legacy_source':'entitlements','schema_version':1}},upsert=True)
             await db.entitlements.update_one({'id':license['id']},{'$set':{'migrated_to':'update_licenses','legacy_read_only':True}})
         await db.schema_versions.update_one({'id':key},{'$setOnInsert':{'id':key,'applied_at':now()}},upsert=True)
+    async for vehicle in db.vehicles.find({'$or':[{'vin':{'$exists':True}},{'license_plate':{'$exists':True}}]},
+            {'_id':1,'id':1,'vin':1,'license_plate':1,'vin_encrypted':1,'license_plate_encrypted':1}):
+        update=migrate_vehicle_identifiers(vehicle)
+        if update:await db.vehicles.update_one({'_id':vehicle['_id']},update)
     for name in ('update_licenses','subscriptions','customer_notes','customer_documents','customer_migration_review'):
         indexes=await db[name].index_information()
         if 'id_1' not in indexes:await db[name].create_index('id',unique=True,sparse=True)

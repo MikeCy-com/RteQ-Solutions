@@ -6,6 +6,7 @@ from fastapi import APIRouter,Depends
 from pydantic import Field,EmailStr,field_validator
 from core import db,Input,Result,document,now,fail,require,audit,event,customer_record,permissions,staff
 from auth import current_user
+from sensitive_data import SensitiveDataError,decrypt_identifier,mask_identifier
 
 router=APIRouter(prefix='/ai')
 COLLECTIONS={'customer':'customers','tools':'customer_tools','licenses':'entitlements','devices':'devices','vehicles':'vehicles'}
@@ -20,10 +21,16 @@ OPTIONAL={'customer':{'legal_name'},'tools':set(),'licenses':set(),'devices':set
 IDENTITY_FIELDS=['customer_type','country_code','primary_first_name','primary_last_name','email','phone','status']
 
 def value_hash(value):return hashlib.sha256(json.dumps(value,sort_keys=True,ensure_ascii=False,default=str).encode()).hexdigest()
+def record_value(record,field):
+    if field in ('vin','license_plate'):
+        try:return decrypt_identifier(record,field)
+        except SensitiveDataError:return ''
+    return record.get(field)
+
 def current_verification(record,field):
     proofs=record.get('ai_verification')
     proof=proofs.get(field) if isinstance(proofs,dict) else None
-    return bool(isinstance(proof,dict) and proof.get('state')=='verified' and proof.get('value_hash')==value_hash(record.get(field))
+    return bool(isinstance(proof,dict) and proof.get('state')=='verified' and proof.get('value_hash')==value_hash(record_value(record,field))
         and isinstance(proof.get('expires_at'),str) and proof['expires_at']>now() and proof.get('reviewed_by') and proof.get('reviewed_at'))
 
 def present(value):return value is not None and (not isinstance(value,str) or bool(value.strip()))
@@ -186,9 +193,9 @@ async def verify_record(cid:str,kind:str,id:str,body:Verification,user=Depends(c
     if kind=='customer' and id!=cid:fail(404,'NOT_FOUND','Record not found.')
     if any(f not in FIELDS[kind] for f in body.fields):fail(422,'FIELD_NOT_VERIFIABLE','A requested field is not available for staff verification.')
     if 'vat_number' in body.fields:fail(422,'PROVIDER_EVIDENCE_REQUIRED','VAT validity comes from trusted VIES evidence, not a manual verification toggle.')
-    if body.action=='verify' and any(not field_valid(kind,f,record.get(f)) or record.get(f)=='unknown' for f in body.fields):fail(422,'INCOMPLETE_RECORD','Complete the selected fields before verifying them.')
+    if body.action=='verify' and any(not field_valid(kind,f,record_value(record,f)) or record_value(record,f)=='unknown' for f in body.fields):fail(422,'INCOMPLETE_RECORD','Complete the selected fields before verifying them.')
     proof=dict(record.get('ai_verification') or {});expires=(datetime.now(timezone.utc)+timedelta(days=body.valid_days)).isoformat()
-    for field in body.fields:proof[field]={'state':'verified' if body.action=='verify' else 'revoked','value_hash':value_hash(record.get(field)),
+    for field in body.fields:proof[field]={'state':'verified' if body.action=='verify' else 'revoked','value_hash':value_hash(record_value(record,field)),
         'reviewed_by':user['id'],'reviewed_at':now(),'expires_at':expires,'evidence_kind':'staff_review','evidence_reference':body.evidence_reference}
     result=await db[COLLECTIONS[kind]].update_one({'id':record['id'],'record_version':body.revision},{'$set':{'ai_verification':proof},'$inc':{'record_version':1}})
     if not result.modified_count:fail(409,'VERSION_CONFLICT','The record changed. Review its current values before verifying.')

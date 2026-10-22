@@ -72,12 +72,12 @@ async def rate_limit(key, limit=30, seconds=60):
         fail(429, 'RATE_LIMITED', 'Too many attempts. Please wait and try again.')
 
 PERMISSIONS = {
- 'super_admin': {'customer.read','customer.write','support.read','support.write','file.read','file.write','catalog.write','tuning.catalog.read','tuning.catalog.manage','finance.read','finance.approve','cms.write','marketing.write','message.read','message.write','report.read','settings.write','users.write','audit.read','knowledge.write','pos.read','pos.sell','pos.manage','pos.report.read','payments.events.view','payments.events.retry','sales.social.view','sales.social.create','sales.social.manage'},
- 'admin': {'customer.read','customer.write','support.read','support.write','file.read','file.write','catalog.write','tuning.catalog.read','tuning.catalog.manage','cms.write','message.read','message.write','report.read','knowledge.write','pos.read','pos.sell','pos.manage','pos.report.read','payments.events.view','payments.events.retry','sales.social.view','sales.social.create','sales.social.manage'},
+ 'super_admin': {'customer.read','customer.write','support.read','support.write','file.read','file.write','catalog.write','tuning.catalog.read','tuning.catalog.manage','vehicles.sensitive.read','finance.read','finance.approve','cms.write','marketing.write','message.read','message.write','report.read','settings.write','users.write','audit.read','knowledge.write','pos.read','pos.sell','pos.manage','pos.report.read','payments.events.view','payments.events.retry','sales.social.view','sales.social.create','sales.social.manage'},
+ 'admin': {'customer.read','customer.write','support.read','support.write','file.read','file.write','catalog.write','tuning.catalog.read','tuning.catalog.manage','vehicles.sensitive.read','cms.write','message.read','message.write','report.read','knowledge.write','pos.read','pos.sell','pos.manage','pos.report.read','payments.events.view','payments.events.retry','sales.social.view','sales.social.create','sales.social.manage'},
  'finance': {'customer.read','finance.read','finance.approve','report.read','audit.read','pos.read','pos.report.read','payments.events.view'},
  'technician': {'customer.read','support.read','support.write','file.read','file.write','tuning.catalog.read','message.read','message.write'},
  'finance_manager': {'customer.read','finance.read','finance.write','finance.approve','report.read','audit.read','tuning.wallet.read','tuning.wallet.manage','tuning.wallet.approve','tuning.reports.read','tuning.audit.read','pos.read','pos.report.read','payments.events.view','payments.events.retry'},
- 'tuning_manager': {'customer.read','file.read','file.write','catalog.write','tuning.catalog.read','tuning.catalog.manage','tuning.orders.read','tuning.orders.manage','tuning.orders.assign','tuning.quality.review','tuning.technicians.manage','tuning.pricing.manage','tuning.points.read','tuning.promotions.manage','tuning.reports.read','tuning.design.manage','tuning.audit.read','report.read','audit.read'},
+ 'tuning_manager': {'customer.read','tools.read','file.read','file.write','catalog.write','tuning.catalog.read','tuning.catalog.manage','vehicles.sensitive.read','tuning.orders.read','tuning.orders.manage','tuning.orders.assign','tuning.quality.review','tuning.technicians.manage','tuning.pricing.manage','tuning.points.read','tuning.promotions.manage','tuning.reports.read','tuning.design.manage','tuning.audit.read','report.read','audit.read'},
  'customer_support': {'customer.read','support.read','support.write','message.read','message.write','tuning.orders.read','tuning.audit.read'},
  'catalogue_manager': {'catalog.write','tuning.catalog.read','tuning.catalog.manage'},
  'auditor': {'report.read','audit.read','tuning.reports.read','tuning.audit.read'},
@@ -130,7 +130,7 @@ async def customer_scope(user, permission='customer.read'):
         await require(user, permission)
         return {}
     if 'tuning_manager' in roles and permission in {
-        'customer.read','file.read','file.write','tuning.orders.read','tuning.orders.manage',
+        'customer.read','tools.read','file.read','file.write','tuning.orders.read','tuning.orders.manage',
         'tuning.orders.assign','tuning.quality.review','tuning.files.work','tuning.technicians.manage',
         'tuning.points.read','tuning.promotions.manage',
         'tuning.reports.read','tuning.design.manage','tuning.audit.read','report.read','audit.read'
