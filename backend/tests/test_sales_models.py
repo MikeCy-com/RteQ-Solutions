@@ -12,7 +12,7 @@ from pydantic import ValidationError
 from fastapi import HTTPException
 from core import PERMISSIONS
 
-from sales import OpportunityCreate, OpportunityUpdate, SalesOrderAttributionUpdate, SalesTargetUpdate, WebsiteLeadConversion, _sales_csv_cell, _sales_target_csv, _sales_target_order_query, opportunity_closed_at, opportunity_status, project, sales_customer_counts_pipeline, sales_month_bounds, summarize_closed_outcomes, summarize_pipeline, summarize_salesperson_shop_orders, summarize_verified_shop_orders, validate_active_stage, validate_order_attribution, validate_pipeline_stages, validate_stage_removal, validate_stage_transition, website_enquiry_opportunity_values
+from sales import OpportunityCreate, OpportunityUpdate, SalesOrderAttributionUpdate, SalesTargetUpdate, WebsiteLeadConversion, _sales_csv_cell, _sales_target_csv, _sales_target_order_query, opportunity_closed_at, opportunity_status, project, sales_customer_counts_pipeline, sales_month_bounds, summarize_closed_outcomes, summarize_pipeline, summarize_pipeline_sources, summarize_salesperson_shop_orders, summarize_verified_shop_orders, validate_active_stage, validate_order_attribution, validate_pipeline_stages, validate_stage_removal, validate_stage_transition, website_enquiry_opportunity_values
 
 
 def test_opportunity_create_defaults_and_values():
@@ -21,6 +21,11 @@ def test_opportunity_create_defaults_and_values():
     assert row.currency == 'EUR'
     assert row.contact_name == ''
     assert row.estimated_value_minor == 125000
+
+
+def test_opportunity_create_accepts_affiliate_as_a_lead_source():
+    row = OpportunityCreate(title='Workshop scanner', company_name='Example Garage', source='affiliate')
+    assert row.source == 'affiliate'
 
 
 @pytest.mark.parametrize('payload', [
@@ -129,6 +134,27 @@ def test_pipeline_win_rate_is_none_until_an_opportunity_is_closed():
     ])
     assert summary['win_rate_percentage'] == 50.0
     assert summary['closed_opportunity_count'] == 2
+
+
+def test_pipeline_source_summary_separates_currency_and_closed_estimates_from_open_forecasts():
+    summary = summarize_pipeline_sources([
+        {'source': 'website', 'stage': 'qualified', 'estimated_value_minor': 12000, 'currency': 'EUR', 'probability': 50},
+        {'source': 'website', 'stage': 'won', 'estimated_value_minor': 3000, 'currency': 'EUR', 'probability': 100},
+        {'source': 'social', 'stage': 'lost', 'estimated_value_minor': 4000, 'currency': 'USD', 'probability': 100},
+        {'source': 'partner', 'stage': 'new', 'estimated_value_minor': 900, 'currency': 'USD', 'probability': 25},
+        {'source': 'legacy', 'stage': 'new', 'estimated_value_minor': 101, 'currency': 'invalid', 'probability': 100},
+        {'source': {'legacy': True}, 'stage': 'new', 'estimated_value_minor': 99, 'currency': 'EUR', 'probability': 100},
+    ])
+
+    assert summary['website'] == {
+        'opportunity_count': 2, 'open_count': 1, 'won_count': 1, 'lost_count': 0,
+        'estimated_values_by_currency': {'EUR': 15000},
+        'weighted_open_estimate_by_currency': {'EUR': 6000},
+    }
+    assert summary['social']['weighted_open_estimate_by_currency'] == {}
+    assert summary['social']['lost_count'] == 1
+    assert summary['partner']['weighted_open_estimate_by_currency'] == {'USD': 225}
+    assert summary['other']['estimated_values_by_currency'] == {'EUR': 200}
 
 
 def test_closed_outcome_report_filters_by_close_month_and_keeps_currencies_separate():

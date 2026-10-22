@@ -24,6 +24,7 @@ DEFAULT_STAGE_DEFINITIONS = [
 ]
 SALES_ROLES = {'super_admin', 'admin', 'sales_manager', 'sales_rep'}
 MANAGER_ROLES = {'super_admin', 'admin', 'sales_manager'}
+SALES_SOURCES = {'website', 'social', 'email', 'phone', 'referral', 'event', 'campaign', 'partner', 'affiliate', 'manual'}
 
 
 def opportunity_status(stage):
@@ -66,7 +67,7 @@ class OpportunityCreate(Input):
     contact_email: str = Field(default='', max_length=254)
     contact_phone: str = Field(default='', max_length=60)
     customer_id: str | None = None
-    source: Literal['website', 'social', 'email', 'phone', 'referral', 'event', 'campaign', 'partner', 'manual'] = 'manual'
+    source: Literal['website', 'social', 'email', 'phone', 'referral', 'event', 'campaign', 'partner', 'affiliate', 'manual'] = 'manual'
     business_segment: str = Field(default='', max_length=120)
     product_ids: list[str] = Field(default_factory=list, max_length=50)
     estimated_value_minor: int = Field(default=0, ge=0, le=10000000000)
@@ -587,6 +588,47 @@ def summarize_pipeline(rows, stage_definitions=None):
     }
 
 
+def summarize_pipeline_sources(rows, stage_definitions=None):
+    """Break opportunity estimates down by lead source without reporting them as actuals."""
+    stage_outcomes = {stage['key']: stage.get('outcome', 'open') for stage in (stage_definitions or DEFAULT_STAGE_DEFINITIONS)}
+    sources = {}
+    for row in rows:
+        stage = row.get('stage')
+        if stage not in stage_outcomes:
+            continue
+        source_value = row.get('source')
+        source = source_value if isinstance(source_value, str) and source_value in SALES_SOURCES else 'other'
+        report = sources.setdefault(source, {
+            'opportunity_count': 0, 'open_count': 0, 'won_count': 0, 'lost_count': 0,
+            'estimated_values_by_currency': {}, 'weighted_open_estimate_by_currency': {},
+        })
+        currency = str(row.get('currency') or 'EUR').upper()
+        if not re.fullmatch(r'[A-Z]{3}', currency):
+            currency = 'EUR'
+        try:
+            amount = max(0, int(row.get('estimated_value_minor') or 0))
+        except (TypeError, ValueError):
+            amount = 0
+        report['opportunity_count'] += 1
+        estimates = report['estimated_values_by_currency']
+        estimates[currency] = estimates.get(currency, 0) + amount
+        outcome = stage_outcomes[stage]
+        if outcome == 'won':
+            report['won_count'] += 1
+        elif outcome == 'lost':
+            report['lost_count'] += 1
+        else:
+            report['open_count'] += 1
+            try:
+                probability = min(100, max(0, int(row.get('probability') or 0)))
+            except (TypeError, ValueError):
+                probability = 0
+            weighted = (amount * probability + 50) // 100
+            forecasts = report['weighted_open_estimate_by_currency']
+            forecasts[currency] = forecasts.get(currency, 0) + weighted
+    return {source: sources[source] for source in sorted(sources)}
+
+
 @router.get('/dashboard', response_model=Result)
 async def dashboard(user=Depends(current_user)):
     await require(user, 'sales.view')
@@ -600,9 +642,13 @@ async def dashboard(user=Depends(current_user)):
     config = await current_pipeline_config()
     rows = await db.sales_opportunities.find(
         scope,
-        {'_id': 0, 'stage': 1, 'estimated_value_minor': 1, 'currency': 1, 'probability': 1},
+        {'_id': 0, 'stage': 1, 'estimated_value_minor': 1, 'currency': 1, 'probability': 1, 'source': 1},
     ).to_list(None)
     summary = summarize_pipeline(rows, config['stages'])
+    summary['pipeline_by_source'] = summarize_pipeline_sources(rows, config['stages'])
+    summary['definitions']['pipeline_by_source'] = (
+        'Opportunity counts and estimated values grouped by source and currency. Weighted values include open opportunities only; all figures are estimates, not actual revenue.'
+    )
     shop_config = await db.shop_settings.find_one({'id': 'shop'}, {'_id': 0, 'currency': 1})
     summary['currency'] = (shop_config or {}).get('currency', 'EUR')
     if 'sales.reports.view' in permissions(user):
@@ -1009,13 +1055,17 @@ async def products(user=Depends(current_user)):
 
 
 @router.get('/opportunities', response_model=list[Result])
-async def opportunities(q: str = Query('', max_length=100), stage: str = '', owner_user_id: str = '', user=Depends(current_user)):
+async def opportunities(q: str = Query('', max_length=100), stage: str = '', source: Literal['', 'website', 'social', 'email', 'phone', 'referral', 'event', 'campaign', 'partner', 'affiliate', 'manual', 'other'] = '', owner_user_id: str = '', user=Depends(current_user)):
     scope = await scoped_query(user)
     query = dict(scope)
     if stage:
         config = await current_pipeline_config()
         validate_active_stage(stage, config['stages'])
         query['stage'] = stage
+    if source == 'other':
+        query['source'] = {'$nin': list(SALES_SOURCES)}
+    elif source:
+        query['source'] = source
     if owner_user_id and is_manager(user):
         query['owner_user_id'] = owner_user_id
     if q.strip():
