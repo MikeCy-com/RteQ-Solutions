@@ -1,5 +1,6 @@
 from core import db,document,PERMISSIONS
 from content_data import initial_config
+from id_index_migration import ensure_unique_sparse_id_index
 
 # V3 entity names retained, translated to MongoDB collections; no client database access.
 DOMAIN_COLLECTIONS='organizations users roles permissions user_roles role_permissions user_permission_overrides customers customer_contacts customer_consents customer_status_history customer_relationship_history customer_notes customer_documents vehicles vehicle_makes vehicle_models vehicle_variants vehicle_control_units file_service_compatibility vehicle_catalog_history products brands customer_tools devices tool_devices entitlements entitlement_events tickets ticket_messages ticket_attachments remote_sessions remote_session_events service_categories file_services service_fields file_orders file_order_messages file_order_items file_assets file_asset_sequences wallets wallet_entries invoices invoice_lines invoice_sequences payments payment_allocations credit_notes expenses refund_requests conversations communications conversation_reads appointments notifications staff_notifications notification_deliveries cms_pages blog_posts blog_categories seo_metadata redirects campaigns campaign_recipients marketing_consents campaign_sessions campaign_order_attributions audit_events trusted_devices security_events sessions auth_challenges outbox_events account_email_outbox funding_requests knowledge_articles contact_enquiries report_exports sales_opportunities sales_activities sales_tasks sales_quotes sales_quote_versions sales_stage_settings sales_targets sales_order_attributions sales_social_posts pos_terminals pos_shifts pos_cash_movements pos_carts pos_transactions pos_receipts inventory_accounts inventory_movements'.split()
@@ -8,7 +9,7 @@ async def initialize():
     existing=await db.list_collection_names()
     for name in DOMAIN_COLLECTIONS:
         if name not in existing:await db.create_collection(name)
-        await db[name].create_index('id',unique=True,sparse=True)
+        await ensure_unique_sparse_id_index(db[name])
     await db.users.create_index('email',unique=True)
     await db.users.create_index('email_verification.token_hash',unique=True,sparse=True)
     await db.users.create_index('password_reset.token_hash',unique=True,sparse=True)
@@ -153,7 +154,7 @@ async def initialize():
     from blog_foundation import initialize_blog
     await initialize_blog()
     for name in ('site_drafts','media_assets','payment_settings','checkout_orders','remote_authorizations','refund_requests'):
-        await db[name].create_index('id',unique=True)
+        await ensure_unique_sparse_id_index(db[name])
     await db.payment_events.create_index([('provider',1),('event_id',1)],unique=True)
     await db.payment_events.create_index([('provider',1),('status',1),('next_attempt_at',1),('created_at',1)],name='payment_event_worker_queue')
     await db.report_exports.create_index([('user_id',1),('created_at',-1),('id',-1)],name='report_exports_by_user')
