@@ -10,7 +10,7 @@ import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from sales_quotes import QuoteDecision, QuoteInput, QuoteLine, QuoteUpdate, decision_status, quote_status, quote_net_subtotal, validate_decision
+from sales_quotes import QuoteAlternative, QuoteDecision, QuoteInput, QuoteLine, QuoteUpdate, decision_status, quote_status, quote_net_subtotal, validate_decision
 
 
 def valid_quote(**overrides):
@@ -71,6 +71,16 @@ def test_quote_discount_is_bounded_by_the_pre_tax_subtotal():
 def test_quote_with_any_discount_enters_independent_manager_approval():
     assert quote_status(False, discount_minor=1) == 'pending_approval'
     assert quote_status(False, discount_minor=0) == 'draft'
+
+
+def test_optional_quote_alternatives_have_separate_packages_and_may_not_be_empty():
+    option = QuoteAlternative(title='Premium option', discount_minor=100,
+                              lines=[{'product_id': 'product-2', 'quantity': 1}])
+    quote = QuoteInput(**valid_quote(alternatives=[option.model_dump()]))
+    assert quote.alternatives[0].title == 'Premium option'
+    assert quote.alternatives[0].lines[0].product_id == 'product-2'
+    with pytest.raises(ValidationError):
+        QuoteAlternative(title='No lines', lines=[])
 
 
 @pytest.mark.parametrize(('decision', 'expected'), [('approve', 'approved'), ('reject', 'rejected')])

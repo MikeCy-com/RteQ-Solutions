@@ -40,6 +40,12 @@ class QuoteLine(Input):
     unit_price_minor: int | None = Field(default=None, ge=0, le=10000000000)
 
 
+class QuoteAlternative(Input):
+    title: str = Field(min_length=3, max_length=160)
+    discount_minor: int = Field(default=0, ge=0, le=10000000000)
+    lines: list[QuoteLine] = Field(min_length=1, max_length=10)
+
+
 class QuoteInput(Input):
     opportunity_id: str | None = Field(default=None, max_length=100)
     customer_id: str | None = Field(default=None, max_length=100)
@@ -54,6 +60,7 @@ class QuoteInput(Input):
     internal_notes: str = Field(default='', max_length=5000)
     discount_minor: int = Field(default=0, ge=0, le=10000000000)
     lines: list[QuoteLine] = Field(min_length=1, max_length=50)
+    alternatives: list[QuoteAlternative] = Field(default_factory=list, max_length=5)
 
     @model_validator(mode='after')
     def require_related_record(self):
@@ -77,6 +84,46 @@ class QuoteDecision(Input):
         if self.decision == 'reject' and len(self.reason.strip()) < 3:
             raise ValueError('Add a reason when rejecting a quote.')
         return self
+
+
+async def prepare_quote_lines(requested_lines, customer_id, currency):
+    lines = []
+    needs_approval = False
+    for line in requested_lines:
+        product = await db.products.find_one({'id': line.product_id, 'status': 'published'}, {'_id': 0})
+        if not product:
+            fail(422, 'PRODUCT_UNAVAILABLE', 'One or more quoted products are not published.')
+        variant = None
+        if line.variant_id:
+            variant = next((row for row in product.get('variants', []) if row.get('id') == line.variant_id and row.get('status', 'active') == 'active'), None)
+            if not variant:
+                fail(422, 'VARIANT_UNAVAILABLE', 'Choose an active variant for each quoted product.')
+        price = await resolve_price(product, variant, line.quantity, customer_id, None)
+        if price['currency'].upper() != currency:
+            fail(422, 'UNSUPPORTED_CURRENCY', 'The quote must use the configured Shop currency.')
+        if line.unit_price_minor is None:
+            unit_price_minor = price['unit_price_minor']
+            if unit_price_minor <= 0:
+                fail(422, 'QUOTE_PRICE_REQUIRED', 'Enter a proposed unit price for products without an approved price.')
+            overridden = False
+        else:
+            unit_price_minor = line.unit_price_minor
+            overridden = unit_price_minor != price['unit_price_minor']
+        if unit_price_minor <= 0:
+            fail(422, 'QUOTE_PRICE_REQUIRED', 'Quoted unit prices must be greater than zero.')
+        needs_approval = needs_approval or overridden
+        title = product.get('publication', {}).get('title') or product.get('title') or {}
+        if isinstance(title, dict):
+            title = title.get('en') or title.get('el') or product.get('sku') or 'Product'
+        lines.append({
+            'product_id': product['id'], 'variant_id': (variant or {}).get('id'),
+            'title': title, 'sku': (variant or product).get('sku', product.get('sku', '')),
+            'quantity': line.quantity, 'unit_price_minor': unit_price_minor,
+            'subtotal_minor': unit_price_minor * line.quantity,
+            'price_source': 'negotiated' if overridden else price['price_source'],
+            'price_rule_id': price.get('rule_id'), 'approval_required': overridden,
+        })
+    return lines, needs_approval
 
 
 async def prepare_quote(user, body):
@@ -111,47 +158,27 @@ async def prepare_quote(user, body):
         owner_user_id = user['id']
         owner_name = user.get('name', '')
 
-    lines = []
-    needs_approval = False
-    for line in body.lines:
-        product = await db.products.find_one({'id': line.product_id, 'status': 'published'}, {'_id': 0})
-        if not product:
-            fail(422, 'PRODUCT_UNAVAILABLE', 'One or more quoted products are not published.')
-        variant = None
-        if line.variant_id:
-            variant = next((row for row in product.get('variants', []) if row.get('id') == line.variant_id and row.get('status', 'active') == 'active'), None)
-            if not variant:
-                fail(422, 'VARIANT_UNAVAILABLE', 'Choose an active variant for each quoted product.')
-        price = await resolve_price(product, variant, line.quantity, customer_id, None)
-        if price['currency'].upper() != currency:
-            fail(422, 'UNSUPPORTED_CURRENCY', 'The quote must use the configured Shop currency.')
-        if line.unit_price_minor is None:
-            unit_price_minor = price['unit_price_minor']
-            if unit_price_minor <= 0:
-                fail(422, 'QUOTE_PRICE_REQUIRED', 'Enter a proposed unit price for products without an approved price.')
-            overridden = False
-        else:
-            unit_price_minor = line.unit_price_minor
-            overridden = unit_price_minor != price['unit_price_minor']
-        if unit_price_minor <= 0:
-            fail(422, 'QUOTE_PRICE_REQUIRED', 'Quoted unit prices must be greater than zero.')
-        needs_approval = needs_approval or overridden
-        title = product.get('publication', {}).get('title') or product.get('title') or {}
-        if isinstance(title, dict):
-            title = title.get('en') or title.get('el') or product.get('sku') or 'Product'
-        lines.append({
-            'product_id': product['id'], 'variant_id': (variant or {}).get('id'),
-            'title': title, 'sku': (variant or product).get('sku', product.get('sku', '')),
-            'quantity': line.quantity, 'unit_price_minor': unit_price_minor,
-            'subtotal_minor': unit_price_minor * line.quantity,
-            'price_source': 'negotiated' if overridden else price['price_source'],
-            'price_rule_id': price.get('rule_id'), 'approval_required': overridden,
-        })
-
+    lines, needs_approval = await prepare_quote_lines(body.lines, customer_id, currency)
     subtotal_minor = sum(line['subtotal_minor'] for line in lines)
     if subtotal_minor <= 0:
         fail(422, 'QUOTE_TOTAL_REQUIRED', 'The quote subtotal must be greater than zero.')
     net_subtotal_minor = quote_net_subtotal(subtotal_minor, body.discount_minor)
+    alternatives = []
+    for option in body.alternatives:
+        option_title = option.title.strip()
+        if len(option_title) < 3:
+            fail(422, 'QUOTE_ALTERNATIVE_TITLE_REQUIRED', 'Give each alternative option a descriptive title.')
+        option_lines, option_requires_approval = await prepare_quote_lines(option.lines, customer_id, currency)
+        option_subtotal = sum(line['subtotal_minor'] for line in option_lines)
+        if option_subtotal <= 0:
+            fail(422, 'QUOTE_TOTAL_REQUIRED', 'Each alternative option must have a positive subtotal.')
+        option_net = quote_net_subtotal(option_subtotal, option.discount_minor)
+        alternatives.append({
+            'title': option_title, 'lines': option_lines, 'subtotal_minor': option_subtotal,
+            'discount_minor': option.discount_minor, 'net_subtotal_minor': option_net,
+            'tax_minor': None, 'amount_total_minor': None, 'tax_status': 'pending_review',
+        })
+        needs_approval = needs_approval or option_requires_approval or option.discount_minor > 0
     return {
         'opportunity_id': body.opportunity_id, 'customer_id': customer_id,
         'company_name': company_name, 'contact_name': contact_name,
@@ -160,7 +187,7 @@ async def prepare_quote(user, body):
         'valid_until': body.valid_until.isoformat() if body.valid_until else None,
         'payment_terms': body.payment_terms, 'delivery_terms': body.delivery_terms,
         'warranty_terms': body.warranty_terms, 'license_terms': body.license_terms,
-        'internal_notes': body.internal_notes, 'lines': lines, 'currency': currency,
+        'internal_notes': body.internal_notes, 'lines': lines, 'alternatives': alternatives, 'currency': currency,
         'subtotal_minor': subtotal_minor, 'discount_minor': body.discount_minor,
         'net_subtotal_minor': net_subtotal_minor,
         'tax_minor': None, 'amount_total_minor': None,
@@ -226,7 +253,7 @@ async def create_quote(body: QuoteInput, user=Depends(current_user)):
     row['supersedes_quote_id'] = None
     await db.sales_quotes.insert_one(row.copy())
     await save_version(row, user['id'], 'created')
-    await audit(user, 'sales.quote_created', 'sales_quote', row['id'], after={'status': row['status'], 'subtotal_minor': row['subtotal_minor'], 'discount_minor': row['discount_minor'], 'net_subtotal_minor': row['net_subtotal_minor'], 'currency': row['currency'], 'version': 1})
+    await audit(user, 'sales.quote_created', 'sales_quote', row['id'], after={'status': row['status'], 'subtotal_minor': row['subtotal_minor'], 'discount_minor': row['discount_minor'], 'net_subtotal_minor': row['net_subtotal_minor'], 'alternative_count': len(row['alternatives']), 'currency': row['currency'], 'version': 1})
     return row
 
 
@@ -244,7 +271,7 @@ async def update_quote(quote_id: str, body: QuoteUpdate, user=Depends(current_us
     if not result.modified_count:
         fail(409, 'VERSION_CONFLICT', 'Quote changed or was decided. Reload before saving.')
     await save_version(row, user['id'], 'updated')
-    await audit(user, 'sales.quote_updated', 'sales_quote', quote_id, before={'status': old['status'], 'discount_minor': old.get('discount_minor', 0), 'version': old['version']}, after={'status': row['status'], 'subtotal_minor': row['subtotal_minor'], 'discount_minor': row['discount_minor'], 'net_subtotal_minor': row['net_subtotal_minor'], 'currency': row['currency'], 'version': row['version']})
+    await audit(user, 'sales.quote_updated', 'sales_quote', quote_id, before={'status': old['status'], 'discount_minor': old.get('discount_minor', 0), 'alternative_count': len(old.get('alternatives', [])), 'version': old['version']}, after={'status': row['status'], 'subtotal_minor': row['subtotal_minor'], 'discount_minor': row['discount_minor'], 'net_subtotal_minor': row['net_subtotal_minor'], 'alternative_count': len(row['alternatives']), 'currency': row['currency'], 'version': row['version']})
     return row
 
 
@@ -297,6 +324,11 @@ async def create_quote_version(quote_id: str, user=Depends(current_user)):
         delivery_terms=old.get('delivery_terms', ''), warranty_terms=old.get('warranty_terms', ''),
         license_terms=old.get('license_terms', ''), internal_notes=old.get('internal_notes', ''),
         discount_minor=old.get('discount_minor', 0),
+        alternatives=[QuoteAlternative(
+            title=option['title'], discount_minor=option.get('discount_minor', 0),
+            lines=[QuoteLine(product_id=line['product_id'], variant_id=line.get('variant_id'),
+                quantity=line['quantity'], unit_price_minor=line['unit_price_minor']) for line in option.get('lines', [])],
+        ) for option in old.get('alternatives', [])],
         lines=[QuoteLine(product_id=line['product_id'], variant_id=line.get('variant_id'), quantity=line['quantity'], unit_price_minor=line['unit_price_minor']) for line in old['lines']],
     )
     data = await prepare_quote(user, source)
@@ -307,5 +339,5 @@ async def create_quote_version(quote_id: str, user=Depends(current_user)):
         revision=1, created_by=user['id'], updated_by=user['id'], decided_by=None, decision_reason='')
     await db.sales_quotes.insert_one(row.copy())
     await save_version(row, user['id'], 'new_version')
-    await audit(user, 'sales.quote_version_created', 'sales_quote', row['id'], before={'quote_id': old['id'], 'version': old['version']}, after={'quote_id': row['id'], 'version': next_version, 'status': row['status'], 'discount_minor': row['discount_minor'], 'net_subtotal_minor': row['net_subtotal_minor']})
+    await audit(user, 'sales.quote_version_created', 'sales_quote', row['id'], before={'quote_id': old['id'], 'version': old['version']}, after={'quote_id': row['id'], 'version': next_version, 'status': row['status'], 'discount_minor': row['discount_minor'], 'net_subtotal_minor': row['net_subtotal_minor'], 'alternative_count': len(row['alternatives'])})
     return row
