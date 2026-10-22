@@ -345,9 +345,32 @@ def summarize_salesperson_shop_orders(order_rows, attribution_rows, owner_user_i
     return summarize_verified_shop_orders(row for row in order_rows if row.get('id') in attributed_order_ids)
 
 
+def sales_customer_counts_pipeline(report_order_query, period_start):
+    """Count scoped new/repeat buyers without returning customer identifiers."""
+    return [
+        {'$match': report_order_query},
+        {'$match': {'customer_id': {'$type': 'string', '$ne': ''}}},
+        {'$group': {'_id': '$customer_id'}},
+        {'$lookup': {'from': 'checkout_orders', 'let': {'customer_id': '$_id'}, 'pipeline': [
+            {'$match': {'$expr': {'$and': [
+                {'$eq': ['$customer_id', '$$customer_id']},
+                {'$lt': ['$verified_at', period_start]},
+                {'$eq': ['$verified_source', 'provider_api']},
+                {'$in': ['$payment_status', ['paid', 'refunded', 'partially_refunded']]},
+            ]}}},
+            {'$limit': 1},
+        ], 'as': '_prior_verified_orders'}},
+        {'$group': {'_id': None,
+            'new_customer_count': {'$sum': {'$cond': [{'$eq': [{'$size': '$_prior_verified_orders'}, 0]}, 1, 0]}},
+            'returning_customer_count': {'$sum': {'$cond': [{'$gt': [{'$size': '$_prior_verified_orders'}, 0]}, 1, 0]}},
+        }},
+        {'$project': {'_id': 0, 'new_customer_count': 1, 'returning_customer_count': 1}},
+    ]
+
+
 def _sales_target_csv(data):
     output=io.StringIO();writer=csv.writer(output)
-    writer.writerow(['Period','Scope','Owner user ID','Currency','Target amount','Verified order count','Gross merchandise amount','Provider-confirmed refunds','Paid orders net of refunds','Attainment percent','Units on verified orders','Average gross merchandise per verified order'])
+    writer.writerow(['Period','Scope','Owner user ID','Currency','Target amount','Verified order count','Gross merchandise amount','Provider-confirmed refunds','Paid orders net of refunds','Attainment percent','Units on verified orders','Average gross merchandise per verified order','New customers','Returning customers'])
     targets={row['currency']:row for row in data.get('targets',[])}
     actuals=data.get('actuals_by_currency',{})
     scope='salesperson' if data.get('owner_user_id') else 'team'
@@ -364,7 +387,12 @@ def _sales_target_csv(data):
             _sales_csv_cell(currency),'' if target_minor is None else _sales_amount(target_minor),actual.get('verified_order_count',0),
             _sales_amount(actual.get('gross_merchandise_minor',0)),_sales_amount(actual.get('provider_refunded_minor',0)),
             _sales_amount(net_minor),attainment,actual.get('units_sold',0),
-            _sales_amount(actual.get('average_gross_merchandise_minor',0))])
+            _sales_amount(actual.get('average_gross_merchandise_minor',0)),'',''])
+    customer_counts=data.get('customer_counts')
+    if customer_counts is not None:
+        writer.writerow([_sales_csv_cell(data.get('period','')),scope,_sales_csv_cell(data.get('owner_user_id') or ''),
+            'Customers (all currencies)','','','','','','','','',customer_counts.get('new_customer_count',0),
+            customer_counts.get('returning_customer_count',0)])
     return '\ufeff'+output.getvalue()
 
 
@@ -754,6 +782,8 @@ async def sales_targets(month: str = Query(pattern=r'^\d{4}-(0[1-9]|1[0-2])$'), 
         'verified_source': 'provider_api', 'verified_at': {'$gte': start, '$lt': end},
         'payment_status': {'$in': ['paid', 'refunded', 'partially_refunded']},
     }
+    report_order_query = order_query
+    order_ids = []
     projection = {'_id': 0, 'id': 1, 'verified_source': 1, 'verified_at': 1, 'payment_status': 1, 'currency': 1,
         'subtotal_minor': 1, 'amount_total_minor': 1, 'total_minor': 1, 'refunded_minor': 1, 'items.quantity': 1}
     if target_owner_id:
@@ -762,14 +792,22 @@ async def sales_targets(month: str = Query(pattern=r'^\d{4}-(0[1-9]|1[0-2])$'), 
             {'_id': 0, 'order_id': 1, 'owner_user_id': 1, 'status': 1},
         ).to_list(None)
         order_ids = [row['order_id'] for row in attribution_rows]
-        order_rows = await db.checkout_orders.find({**order_query, 'id': {'$in': order_ids}}, projection).to_list(None) if order_ids else []
-        actuals = summarize_salesperson_shop_orders(order_rows, attribution_rows, target_owner_id)
+        report_order_query = {**order_query, 'id': {'$in': order_ids}}
+        report_orders = await db.checkout_orders.find(report_order_query, projection).to_list(None) if order_ids else []
+        actuals = summarize_salesperson_shop_orders(report_orders, attribution_rows, target_owner_id)
     else:
         async for order in db.checkout_orders.find(order_query, projection):
             add_verified_shop_order(actuals, order)
+    customer_count_rows = await db.checkout_orders.aggregate(
+        sales_customer_counts_pipeline(report_order_query, start), allowDiskUse=True,
+    ).to_list(1) if target_owner_id is None or order_ids else []
+    customer_counts = customer_count_rows[0] if customer_count_rows else {
+        'new_customer_count': 0, 'returning_customer_count': 0,
+    }
     return {'period': month, 'targets': target_rows, 'actuals_by_currency': actuals,
-        'owner_user_id': target_owner_id,
-        'definitions': {'actual_collections': 'Paid orders net of current provider-confirmed refunds. Team progress includes all provider-verified online-shop orders. Salesperson progress includes only provider-verified online-shop orders explicitly attributed by a Sales Manager to a Won opportunity owned by that salesperson. Progress is grouped by payment verification month; current refunds reduce the original payment month. Amounts include tax and shipping. POS sales are not yet connected to this report.'}}
+        'owner_user_id': target_owner_id, 'customer_counts': customer_counts,
+        'definitions': {'actual_collections': 'Paid orders net of current provider-confirmed refunds. Team progress includes all provider-verified online-shop orders. Salesperson progress includes only provider-verified online-shop orders explicitly attributed by a Sales Manager to a Won opportunity owned by that salesperson. Progress is grouped by payment verification month; current refunds reduce the original payment month. Amounts include tax and shipping. POS sales are not yet connected to this report.',
+            'customer_counts': 'Unique customer IDs on the selected report scope are classified as new when no earlier provider-verified paid Shop order with a verified_at timestamp exists, and returning otherwise. Counts are aggregate, omit guest/unlinked orders, and are not split by currency.'}}
 
 
 @router.get('/targets/orders', response_model=Result)

@@ -12,7 +12,7 @@ from pydantic import ValidationError
 from fastapi import HTTPException
 from core import PERMISSIONS
 
-from sales import OpportunityCreate, OpportunityUpdate, SalesOrderAttributionUpdate, SalesTargetUpdate, WebsiteLeadConversion, _sales_csv_cell, _sales_target_csv, _sales_target_order_query, opportunity_closed_at, opportunity_status, project, sales_month_bounds, summarize_closed_outcomes, summarize_pipeline, summarize_salesperson_shop_orders, summarize_verified_shop_orders, validate_active_stage, validate_order_attribution, validate_pipeline_stages, validate_stage_removal, validate_stage_transition, website_enquiry_opportunity_values
+from sales import OpportunityCreate, OpportunityUpdate, SalesOrderAttributionUpdate, SalesTargetUpdate, WebsiteLeadConversion, _sales_csv_cell, _sales_target_csv, _sales_target_order_query, opportunity_closed_at, opportunity_status, project, sales_customer_counts_pipeline, sales_month_bounds, summarize_closed_outcomes, summarize_pipeline, summarize_salesperson_shop_orders, summarize_verified_shop_orders, validate_active_stage, validate_order_attribution, validate_pipeline_stages, validate_stage_removal, validate_stage_transition, website_enquiry_opportunity_values
 
 
 def test_opportunity_create_defaults_and_values():
@@ -199,6 +199,26 @@ def test_actual_shop_collection_report_does_not_treat_unknown_currency_as_eur():
     }
 
 
+def test_sales_customer_count_pipeline_uses_verified_history_and_returns_only_aggregates():
+    report_query = {
+        'verified_source': 'provider_api', 'verified_at': {'$gte': '2026-10-01', '$lt': '2026-11-01'},
+        'payment_status': {'$in': ['paid', 'refunded', 'partially_refunded']},
+    }
+    pipeline = sales_customer_counts_pipeline(report_query, '2026-10-01')
+
+    assert pipeline[0] == {'$match': report_query}
+    assert pipeline[1] == {'$match': {'customer_id': {'$type': 'string', '$ne': ''}}}
+    assert pipeline[2] == {'$group': {'_id': '$customer_id'}}
+    lookup = pipeline[3]['$lookup']
+    assert lookup['from'] == 'checkout_orders'
+    prior_match = lookup['pipeline'][0]['$match']['$expr']['$and']
+    assert {'$eq': ['$customer_id', '$$customer_id']} in prior_match
+    assert {'$lt': ['$verified_at', '2026-10-01']} in prior_match
+    assert {'$eq': ['$verified_source', 'provider_api']} in prior_match
+    assert {'$in': ['$payment_status', ['paid', 'refunded', 'partially_refunded']]} in prior_match
+    assert pipeline[-1] == {'$project': {'_id': 0, 'new_customer_count': 1, 'returning_customer_count': 1}}
+
+
 def test_actual_sales_report_permission_is_not_granted_to_sales_representatives():
     assert 'sales.reports.view' in PERMISSIONS['sales_manager']
     assert {'sales.view', 'sales.targets.view', 'sales.targets.manage', 'sales.opportunities.assign'} <= PERMISSIONS['super_admin']
@@ -235,13 +255,15 @@ def test_sales_target_csv_preserves_currency_scope_and_net_refund_math():
         }, 'USD': {'verified_order_count': 1, 'gross_merchandise_minor': 10000,
             'provider_refunded_minor': 0, 'net_collected_minor': 10000,
             'units_sold': 1, 'average_gross_merchandise_minor': 10000}},
+        'customer_counts': {'new_customer_count': 1, 'returning_customer_count': 2},
     })
     rows = list(csv.reader(io.StringIO(csv_text.lstrip('\ufeff'))))
     assert rows[0][0:4] == ['Period', 'Scope', 'Owner user ID', 'Currency']
-    assert rows[1] == ['2026-10', 'salesperson', 'rep-1', 'EUR', '500.00', '2', '420.00', '45.00', '375.00', '75.00', '5', '210.00']
+    assert rows[1] == ['2026-10', 'salesperson', 'rep-1', 'EUR', '500.00', '2', '420.00', '45.00', '375.00', '75.00', '5', '210.00', '', '']
     assert rows[2][0:4] == ['2026-10', 'salesperson', 'rep-1', 'USD']
     assert rows[2][4] == '' and rows[2][8] == '100.00' and rows[2][9] == ''
-    assert rows[2][10:] == ['1', '100.00']
+    assert rows[2][10:] == ['1', '100.00', '', '']
+    assert rows[3] == ['2026-10', 'salesperson', 'rep-1', 'Customers (all currencies)', '', '', '', '', '', '', '', '', '1', '2']
     assert _sales_csv_cell('=HYPERLINK("unsafe")') == "'=HYPERLINK(\"unsafe\")"
 
 
