@@ -1,15 +1,49 @@
+import base64
+import hashlib
+import hmac
+import json
 import math
+import os
 import re
 from datetime import date,datetime,timedelta,timezone
 from typing import Literal
-from fastapi import APIRouter,Depends,Header
+from fastapi import APIRouter,Depends,Header,Query
 from pydantic import Field, model_validator
-from core import db,Input,Result,document,now,uid,fail,audit,event,require,customer_record,scoped_rows,staff,transaction
+from core import db,Input,Result,document,now,uid,fail,audit,event,require,customer_record,customer_scope,scoped_rows,staff,transaction
 from auth import current_user
 from customer360_notifications import create_file_order_status_notice
 from tuning_catalog import resolve_compatibility_batch, variant_matches_customer_vehicle
 
 router=APIRouter()
+
+def _file_order_cursor_key():
+    return hmac.new(os.environ['ENCRYPTION_KEY'].encode(),b'rteq-file-order-cursor-v1',hashlib.sha256).digest()
+
+def _file_order_cursor_context(customer_ids,assigned_user_id,limit,user_id):
+    raw=json.dumps([sorted(customer_ids),assigned_user_id,limit,user_id],separators=(',',':'),ensure_ascii=False)
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+def _encode_file_order_cursor(row,context,user_id):
+    payload=json.dumps({'v':1,'user_id':user_id,'context':context,'created_at':row.get('created_at',''),'id':row['id']},separators=(',',':')).encode()
+    signature=hmac.new(_file_order_cursor_key(),payload,hashlib.sha256).hexdigest().encode()
+    return base64.urlsafe_b64encode(payload+b'.'+signature).decode().rstrip('=')
+
+def _decode_file_order_cursor(token,context,user_id):
+    try:
+        raw=base64.urlsafe_b64decode(token+'='*(-len(token)%4))
+        payload,signature=raw.rsplit(b'.',1)
+        data=json.loads(payload)
+        expected=hmac.new(_file_order_cursor_key(),payload,hashlib.sha256).hexdigest().encode()
+    except Exception:
+        fail(400,'INVALID_CURSOR','This file-order cursor is invalid. Restart the list.')
+    if (not hmac.compare_digest(signature,expected) or data.get('v')!=1 or data.get('user_id')!=user_id
+            or data.get('context')!=context or not isinstance(data.get('created_at'),str) or not isinstance(data.get('id'),str)):
+        fail(400,'INVALID_CURSOR','This file-order cursor does not match the current access scope. Restart the list.')
+    return data
+
+def _after_file_order_cursor(created_at,row_id):
+    return {'$or':[{'created_at':{'$lt':created_at}},{'created_at':created_at,'id':{'$lt':row_id}}]}
+
 class Funding(Input):
     customer_id:str|None=None
     amount_tokens:int=Field(gt=0,le=100000)
@@ -300,6 +334,25 @@ class FileOrder(Input):
 async def orders(user=Depends(current_user)):
     rows=await scoped_rows(user,'file_orders','file.read')
     return [visible_file_order(row,user) for row in rows]
+
+@router.get('/file-orders/page',response_model=Result)
+async def orders_page(limit:int=Query(50,ge=1,le=100),cursor:str|None=Query(None,max_length=1100),user=Depends(current_user)):
+    if staff(user):await require(user,'file.read')
+    scope=await customer_scope(user,'file.read')
+    customer_ids=await db.customers.distinct('id',scope)
+    roles=set(user.get('roles',[]))
+    assigned_user_id=user['id'] if 'technician' in roles and not roles & {'admin','super_admin','tuning_manager','customer_support'} else None
+    query={'customer_id':{'$in':customer_ids}}
+    if assigned_user_id:query['assigned_user_id']=assigned_user_id
+    context=_file_order_cursor_context(customer_ids,assigned_user_id,limit,user['id'])
+    after=_decode_file_order_cursor(cursor,context,user['id']) if cursor else None
+    if after:query={'$and':[query,_after_file_order_cursor(after['created_at'],after['id'])]}
+    rows=await db.file_orders.find(query,{'_id':0}).sort([('created_at',-1),('id',-1)]).limit(limit+1).to_list(limit+1)
+    has_more=len(rows)>limit
+    rows=rows[:limit]
+    items=[visible_file_order(row,user) for row in rows]
+    next_cursor=_encode_file_order_cursor(rows[-1],context,user['id']) if has_more and rows else None
+    return {'items':items,'next_cursor':next_cursor}
 
 @router.post('/file-orders',response_model=Result)
 async def order_create(body:FileOrder,user=Depends(current_user)):

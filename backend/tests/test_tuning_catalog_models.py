@@ -6,15 +6,17 @@ from types import SimpleNamespace
 os.environ.setdefault('MONGO_URL', 'mongodb://127.0.0.1:27017')
 os.environ.setdefault('DB_NAME', 'rteq_tuning_catalog_unit_tests')
 os.environ.setdefault('APP_ORIGIN', 'http://localhost')
+os.environ.setdefault('ENCRYPTION_KEY', 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')
 
 import pytest
+from fastapi import HTTPException
 from pydantic import ValidationError
 
 import tuning_catalog
 from core import permissions
 from tuning_catalog import CompatibilityRule, ControlUnit, Make, Variant, _key, choose_rule, vehicle_matches_catalog
 from file_workflow import CustomerRevisionRequest, QualityDecision, completed_customer_revision_requests, customer_revision_review_only, file_asset_matches_item, is_included_customer_revision, order_status_after_items, pending_refund_total, quality_approval_capture_plan, technician_tuning_order_query, tuning_order_summary, tuning_unassigned_summary
-from finance_files import FileOrder, visible_file_order, visible_item_quality_reviews
+from finance_files import FileOrder, visible_file_order, visible_item_quality_reviews, _file_order_cursor_context, _encode_file_order_cursor, _decode_file_order_cursor, _after_file_order_cursor
 
 
 def test_make_requires_a_vehicle_type_and_normalizes_duplicate_aliases():
@@ -321,3 +323,34 @@ def test_technician_queue_query_includes_only_self_assigned_and_unassigned_claim
     assert query['$or'][0] == {'assigned_user_id':'tech-1'}
     assert query['$or'][1]['$and'][0]['status']['$in'] == ('submitted','working','revision_requested','partially_fulfilled')
     assert query['$or'][1]['$and'][1]['$or'] == [{'assigned_user_id':None},{'assigned_user_id':{'$exists':False}}]
+
+
+def test_file_order_cursor_is_bound_to_user_scope_and_page_size():
+    user_id = 'file-user-1'
+    row = {'id': 'file-order-1', 'created_at': '2026-10-21T09:30:00+00:00'}
+    context = _file_order_cursor_context(['customer-2', 'customer-1'], None, 50, user_id)
+    token = _encode_file_order_cursor(row, context, user_id)
+    assert _decode_file_order_cursor(token, context, user_id)['id'] == row['id']
+
+    with pytest.raises(HTTPException) as user_error:
+        _decode_file_order_cursor(token, context, 'file-user-2')
+    assert user_error.value.status_code == 400
+
+    changed_scope = _file_order_cursor_context(['customer-1'], None, 50, user_id)
+    with pytest.raises(HTTPException) as scope_error:
+        _decode_file_order_cursor(token, changed_scope, user_id)
+    assert scope_error.value.status_code == 400
+
+    changed_page_size = _file_order_cursor_context(['customer-1', 'customer-2'], None, 100, user_id)
+    with pytest.raises(HTTPException) as page_size_error:
+        _decode_file_order_cursor(token, changed_page_size, user_id)
+    assert page_size_error.value.status_code == 400
+
+
+def test_file_order_keyset_filter_uses_created_at_then_id():
+    assert _after_file_order_cursor('2026-10-21T09:30:00+00:00', 'file-order-1') == {
+        '$or': [
+            {'created_at': {'$lt': '2026-10-21T09:30:00+00:00'}},
+            {'created_at': '2026-10-21T09:30:00+00:00', 'id': {'$lt': 'file-order-1'}},
+        ]
+    }
