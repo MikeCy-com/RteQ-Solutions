@@ -1,0 +1,111 @@
+"""Schema and answer validation for configurable File Service intake fields."""
+import os
+
+os.environ.setdefault('MONGO_URL', 'mongodb://127.0.0.1:27017')
+os.environ.setdefault('DB_NAME', 'rteq_file_fields_unit_tests')
+os.environ.setdefault('APP_ORIGIN', 'http://localhost')
+os.environ.setdefault('ENCRYPTION_KEY', 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')
+
+import pytest
+from fastapi import HTTPException
+
+from finance_files import validate_fields, validate_file_answers
+
+
+def fields():
+    return [
+        {'key': 'vehicle_type', 'label': {'en': 'Vehicle type', 'el': 'Τύπος οχήματος'},
+         'type': 'select', 'options': ['car', 'van'], 'required': True},
+        {'key': 'engine_code', 'label': {'en': 'Engine code', 'el': 'Κωδικός κινητήρα'},
+         'type': 'text', 'required': True, 'max_length': 20,
+         'show_if': {'field_key': 'vehicle_type', 'equals': 'car'}},
+        {'key': 'power_kw', 'label': {'en': 'Power (kW)', 'el': 'Ισχύς (kW)'},
+         'type': 'number', 'required': True, 'min': 1, 'max': 1500},
+        {'key': 'contact_email', 'label': {'en': 'Contact email', 'el': 'Email επικοινωνίας'},
+         'type': 'email', 'required': False},
+        {'key': 'consent', 'label': {'en': 'I confirm', 'el': 'Επιβεβαιώνω'},
+         'type': 'checkbox', 'required': True},
+        {'key': 'delivery_date', 'label': {'en': 'Preferred date', 'el': 'Προτιμώμενη ημερομηνία'},
+         'type': 'date', 'required': False},
+        {'key': 'details', 'label': {'en': 'Additional details', 'el': 'Πρόσθετες λεπτομέρειες'},
+         'type': 'textarea', 'required': False, 'max_length': 3000},
+    ]
+
+
+def test_field_schema_accepts_localized_typed_and_conditional_fields():
+    assert validate_fields(fields()) is None
+
+
+@pytest.mark.parametrize('edit', [
+    lambda rows: rows[0].update(key=17),
+    lambda rows: rows[0].update(options=['car', 'car']),
+    lambda rows: rows[1].update(show_if={'field_key': 'missing', 'equals': 'x'}),
+    lambda rows: rows[2].update(min=2000, max=1000),
+    lambda rows: rows[3].update(max_length=5001),
+    lambda rows: rows[4].update(required='yes'),
+    lambda rows: rows[5].update(type='unknown'),
+    lambda rows: rows[6].update(label={'en': 'Details'}),
+])
+def test_field_schema_rejects_invalid_rules(edit):
+    schema = fields()
+    edit(schema)
+    with pytest.raises(HTTPException) as error:
+        validate_fields(schema)
+    assert error.value.status_code == 422
+
+
+def test_answers_are_type_checked_normalized_and_scoped_to_selected_services():
+    service = {'id': 'svc-1', 'fields': fields()}
+    result = validate_file_answers([service], {
+        'svc-1:vehicle_type': 'car', 'svc-1:engine_code': ' EA888 ',
+        'svc-1:power_kw': '245', 'svc-1:contact_email': 'driver@example.com',
+        'svc-1:consent': True, 'svc-1:delivery_date': '2026-11-05',
+        'svc-1:details': 'Please inspect the ECU.',
+    })
+    assert result == {
+        'svc-1:vehicle_type': 'car', 'svc-1:engine_code': 'EA888',
+        'svc-1:power_kw': 245, 'svc-1:contact_email': 'driver@example.com',
+        'svc-1:consent': True, 'svc-1:delivery_date': '2026-11-05',
+        'svc-1:details': 'Please inspect the ECU.',
+    }
+
+
+def test_hidden_conditional_fields_are_optional_and_not_saved():
+    service = {'id': 'svc-1', 'fields': fields()}
+    result = validate_file_answers([service], {
+        'svc-1:vehicle_type': 'van', 'svc-1:power_kw': 100, 'svc-1:consent': True,
+    })
+    assert result == {'svc-1:vehicle_type': 'van', 'svc-1:power_kw': 100, 'svc-1:consent': True}
+    with pytest.raises(HTTPException) as error:
+        validate_file_answers([service], {
+            'svc-1:vehicle_type': 'van', 'svc-1:engine_code': 'stale',
+            'svc-1:power_kw': 100, 'svc-1:consent': True,
+        })
+    assert error.value.status_code == 422
+
+
+def test_numeric_conditions_compare_normalized_answers():
+    service = {'id': 'svc-1', 'fields': [
+        {'key': 'power_kw', 'type': 'number', 'min': 1, 'max': 1500},
+        {'key': 'high_power_note', 'type': 'text', 'required': True,
+         'show_if': {'field_key': 'power_kw', 'equals': 245}},
+    ]}
+    assert validate_file_answers([service], {
+        'svc-1:power_kw': '245', 'svc-1:high_power_note': 'Check transmission limits.',
+    }) == {'svc-1:power_kw': 245, 'svc-1:high_power_note': 'Check transmission limits.'}
+
+
+@pytest.mark.parametrize('answers', [
+    {'svc-1:vehicle_type': 'boat', 'svc-1:power_kw': 100, 'svc-1:consent': True},
+    {'svc-1:vehicle_type': 'car', 'svc-1:power_kw': 0, 'svc-1:consent': True},
+    {'svc-1:vehicle_type': 'car', 'svc-1:engine_code': 'EA888', 'svc-1:power_kw': 2000, 'svc-1:consent': True},
+    {'svc-1:vehicle_type': 'car', 'svc-1:engine_code': 'EA888', 'svc-1:power_kw': 'many', 'svc-1:consent': True},
+    {'svc-1:vehicle_type': 'car', 'svc-1:engine_code': 'EA888', 'svc-1:power_kw': 100, 'svc-1:contact_email': 'not-email', 'svc-1:consent': True},
+    {'svc-1:vehicle_type': 'car', 'svc-1:engine_code': 'EA888', 'svc-1:power_kw': 100, 'svc-1:delivery_date': '05/11/2026', 'svc-1:consent': True},
+    {'svc-1:vehicle_type': 'car', 'svc-1:engine_code': 'EA888', 'svc-1:power_kw': 100, 'svc-1:consent': False},
+    {'svc-1:vehicle_type': 'car', 'svc-1:engine_code': 'EA888', 'svc-1:power_kw': 100, 'svc-1:consent': True, 'svc-1:unselected': 'value'},
+])
+def test_answers_reject_invalid_types_ranges_formats_and_unknown_fields(answers):
+    with pytest.raises(HTTPException) as error:
+        validate_file_answers([{'id': 'svc-1', 'fields': fields()}], answers)
+    assert error.value.status_code == 422

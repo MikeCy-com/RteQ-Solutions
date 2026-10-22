@@ -42,6 +42,15 @@ This is only the authorization foundation. It does not imply that all of the new
 
 This does not complete the tuning module. The order flow still shares the existing token-based file-service foundation; monetary wallet operations, revisions/communications UX, full technical intake, service eligibility and legal approval remain separate requirements.
 
+## Configurable service intake fields (implemented)
+
+- Catalogue managers can add short text, long text, number, dropdown, yes/no, email and date inputs, with required/optional behavior and English/Greek labels.
+- Dropdown choices, numeric bounds, text limits and simple conditions based on an earlier field's value are editable in the service form builder.
+- The customer order form shows only matching conditional fields and removes answers when a condition becomes false or its service is deselected.
+- The server validates schema shape, option values, number bounds, email/date formats, required values and selected-service ownership; hidden, unknown and duplicate-service answers are rejected. Values are normalized before the draft snapshot is saved.
+
+This adds the dynamic form foundation required by the specification. It does not replace the remaining technical intake, missing-information, revision, customer-update or full service-eligibility workflows.
+
 **API surface**
 
 - Staff: `/api/v1/tuning-catalog/vehicle-makes`, `vehicle-models`, `vehicle-variants`, `control-units`, and `compatibility-rules` (GET/POST/PUT).

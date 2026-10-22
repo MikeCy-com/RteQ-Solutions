@@ -1,3 +1,6 @@
+import math
+import re
+from datetime import date
 from typing import Literal
 from fastapi import APIRouter,Depends,Header
 from pydantic import Field
@@ -74,14 +77,123 @@ class Service(Input):
     fields:list[dict]=Field(default_factory=list,max_length=30)
 
 def validate_fields(fields):
-    import re
     keys=[]
     for field in fields:
-        if set(field)-{'key','label','type','required','options'}:fail(422,'INVALID_FIELD_SCHEMA','Invalid dynamic field schema.')
-        if not re.fullmatch(r'[a-z][a-z0-9_]{0,39}',field.get('key','')):fail(422,'INVALID_FIELD_SCHEMA','Invalid field key.')
-        if field.get('type') not in ('text','number','select','checkbox'):fail(422,'INVALID_FIELD_SCHEMA','Invalid field type.')
+        if not isinstance(field,dict) or set(field)-{'key','label','type','required','options','min','max','max_length','show_if'}:
+            fail(422,'INVALID_FIELD_SCHEMA','Invalid dynamic field schema.')
+        key=field.get('key')
+        if not isinstance(key,str) or not re.fullmatch(r'[a-z][a-z0-9_]{0,39}',key):fail(422,'INVALID_FIELD_SCHEMA','Invalid field key.')
+        field_type=field.get('type')
+        if field_type not in ('text','textarea','number','select','checkbox','email','date'):
+            fail(422,'INVALID_FIELD_SCHEMA','Invalid field type.')
+        if 'required' in field and not isinstance(field['required'],bool):
+            fail(422,'INVALID_FIELD_SCHEMA','The required setting must be a boolean.')
+        label=field.get('label')
+        if label is not None:
+            if isinstance(label,str):
+                if len(label)>160:fail(422,'INVALID_FIELD_SCHEMA','Field labels must be 160 characters or less.')
+            elif isinstance(label,dict):
+                if set(label)!={'en','el'} or any(not isinstance(label.get(lang),str) or not label[lang].strip() or len(label[lang])>160 for lang in ('en','el')):
+                    fail(422,'INVALID_FIELD_SCHEMA','Provide English and Greek field labels.')
+            else:fail(422,'INVALID_FIELD_SCHEMA','Field labels must be text or localized text.')
+        if field_type=='select':
+            options=field.get('options')
+            if not isinstance(options,list) or not 1<=len(options)<=100 or any(not isinstance(v,str) or not v.strip() or len(v)>120 for v in options):
+                fail(422,'INVALID_FIELD_SCHEMA','Dropdown fields need 1–100 non-empty options of at most 120 characters.')
+            if len(set(options))!=len(options):fail(422,'INVALID_FIELD_SCHEMA','Dropdown options must be unique.')
+        elif field.get('options') is not None:
+            fail(422,'INVALID_FIELD_SCHEMA','Options are allowed only on dropdown fields.')
+        if field_type=='number':
+            for key in ('min','max'):
+                value=field.get(key)
+                if value is not None and (isinstance(value,bool) or not isinstance(value,(int,float)) or not math.isfinite(value)):
+                    fail(422,'INVALID_FIELD_SCHEMA','Number limits must be finite numeric values.')
+            if field.get('min') is not None and field.get('max') is not None and field['min']>field['max']:
+                fail(422,'INVALID_FIELD_SCHEMA','The minimum cannot exceed the maximum.')
+        elif field.get('min') is not None or field.get('max') is not None:
+            fail(422,'INVALID_FIELD_SCHEMA','Minimum and maximum are allowed only on number fields.')
+        if 'max_length' in field:
+            if field_type not in ('text','textarea','email') or isinstance(field['max_length'],bool) or not isinstance(field['max_length'],int) or not 1<=field['max_length']<=5000:
+                fail(422,'INVALID_FIELD_SCHEMA','Maximum length is invalid for this field type.')
+        condition=field.get('show_if')
+        if condition is not None:
+            if not isinstance(condition,dict) or set(condition)!={'field_key','equals'} or not isinstance(condition.get('field_key'),str) or condition.get('field_key') not in keys:
+                fail(422,'INVALID_FIELD_SCHEMA','Conditional fields must reference an earlier field.')
+            parent=next(item for item in fields if item['key']==condition['field_key'])
+            expected=condition.get('equals')
+            parent_type=parent.get('type')
+            if expected is None:
+                fail(422,'INVALID_FIELD_SCHEMA','A condition must include a value to match.')
+            if parent_type=='checkbox' and not isinstance(expected,bool):
+                fail(422,'INVALID_FIELD_SCHEMA','Checkbox conditions must match true or false.')
+            if parent_type=='number' and (isinstance(expected,bool) or not isinstance(expected,(int,float)) or not math.isfinite(expected)):
+                fail(422,'INVALID_FIELD_SCHEMA','Number conditions must match a finite number.')
+            if parent_type=='number' and ((parent.get('min') is not None and expected<parent['min']) or (parent.get('max') is not None and expected>parent['max'])):
+                fail(422,'INVALID_FIELD_SCHEMA','Number conditions must match a value within the earlier field limits.')
+            if parent_type=='select' and (not isinstance(expected,str) or expected not in parent.get('options',[])):
+                fail(422,'INVALID_FIELD_SCHEMA','Dropdown conditions must match one of the earlier options.')
+            if parent_type in ('text','textarea','email','date') and (not isinstance(expected,str) or not expected or len(expected)>5000):
+                fail(422,'INVALID_FIELD_SCHEMA','Text conditions must match a non-empty value.')
+            if parent_type=='email' and not re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+',expected):
+                fail(422,'INVALID_FIELD_SCHEMA','Email conditions must match a valid email address.')
+            if parent_type=='date':
+                try:
+                    if date.fromisoformat(expected).isoformat()!=expected:raise ValueError
+                except ValueError:fail(422,'INVALID_FIELD_SCHEMA','Date conditions must match a valid date.')
         keys.append(field['key'])
     if len(keys)!=len(set(keys)):fail(422,'INVALID_FIELD_SCHEMA','Field keys must be unique.')
+
+
+def validate_file_answers(services,answers):
+    expected={}
+    for service in services:
+        for field in service.get('fields',[]):
+            expected[f"{service['id']}:{field['key']}"]=(service['id'],field)
+    if set(answers)-set(expected):fail(422,'INVALID_FIELDS','Remove answers that do not belong to the selected services.')
+
+    normalized={}
+    for answer_key,(service_id,field) in expected.items():
+        value=answers.get(answer_key)
+        condition=field.get('show_if')
+        if condition:
+            # Conditions reference earlier fields, so use the normalized value
+            # validated above (for example, "245" becomes 245 for numeric fields).
+            parent_value=normalized.get(f"{service_id}:{condition['field_key']}")
+            if parent_value!=condition['equals']:
+                if value is not None and value!='':fail(422,'INVALID_FIELDS','An answer was provided for a hidden service field.')
+                continue
+        is_blank=value is None or (isinstance(value,str) and not value.strip())
+        field_type=field.get('type','text')
+        if field.get('required') and (is_blank or (field_type=='checkbox' and value is not True)):
+            fail(422,'REQUIRED_FIELDS','Complete all required service fields.')
+        if is_blank:continue
+        if field_type=='checkbox':
+            if not isinstance(value,bool):fail(422,'INVALID_FIELDS','Checkbox answers must be true or false.')
+            normalized[answer_key]=value
+        elif field_type=='number':
+            if isinstance(value,bool):fail(422,'INVALID_FIELDS','Enter a valid number for this service field.')
+            try:number=float(value)
+            except (OverflowError,TypeError,ValueError):fail(422,'INVALID_FIELDS','Enter a valid number for this service field.')
+            if not math.isfinite(number):fail(422,'INVALID_FIELDS','Enter a valid number for this service field.')
+            if (field.get('min') is not None and number<field['min']) or (field.get('max') is not None and number>field['max']):
+                fail(422,'INVALID_FIELDS','A service number is outside its allowed range.')
+            normalized[answer_key]=int(number) if number.is_integer() else number
+        elif field_type=='select':
+            if not isinstance(value,str) or value not in field.get('options',[]):fail(422,'INVALID_FIELDS','Select a valid service option.')
+            normalized[answer_key]=value
+        else:
+            if not isinstance(value,str):fail(422,'INVALID_FIELDS','Enter text for this service field.')
+            text=value.strip()
+            max_length=field.get('max_length',254 if field_type=='email' else 10 if field_type=='date' else 1000 if field_type=='text' else 5000)
+            if len(text)>max_length:fail(422,'INVALID_FIELDS','A service answer is too long.')
+            if field_type=='email' and not re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+',text):
+                fail(422,'INVALID_FIELDS','Enter a valid email address.')
+            if field_type=='date':
+                try:
+                    if date.fromisoformat(text).isoformat()!=text:raise ValueError
+                except ValueError:fail(422,'INVALID_FIELDS','Enter a valid date.')
+            normalized[answer_key]=text
+    return normalized
 
 @router.get('/file-services',response_model=list[Result])
 async def services(user=Depends(current_user)):
@@ -110,7 +222,7 @@ class FileOrder(Input):
     vehicle:str=Field(min_length=2,max_length=200)
     ecu:str=Field(default='',max_length=120)
     notes:str=Field(default='',max_length=5000)
-    answers:dict=Field(default_factory=dict)
+    answers:dict=Field(default_factory=dict,max_length=600)
 
 @router.get('/file-orders',response_model=list[Result])
 async def orders(user=Depends(current_user)):
@@ -126,14 +238,11 @@ async def order_create(body:FileOrder,user=Depends(current_user)):
     if staff(user):await require(user,'file.write')
     services=await db.file_services.find({'id':{'$in':body.service_ids},'status':'active'},{'_id':0}).to_list(20)
     if body.vehicle_id and not await db.vehicles.find_one({'id':body.vehicle_id,'customer_id':cid},{'_id':0,'id':1}):fail(404,'NOT_FOUND','Vehicle not found for this customer.')
-    if len(services)!=len(set(body.service_ids)):fail(422,'INVALID_SERVICE','One or more selected services are unavailable.')
-    for s in services:
-        for field in s['fields']:
-            value=body.answers.get(s['id']+':'+field['key'])
-            if field.get('required') and (value is None or value==''):fail(422,'REQUIRED_FIELDS','Complete all required service fields.')
-            if field.get('type')=='select' and value is not None and value not in field.get('options',[]):fail(422,'INVALID_FIELDS','Invalid service option.')
+    if len(body.service_ids)!=len(set(body.service_ids)) or len(services)!=len(set(body.service_ids)):
+        fail(422,'INVALID_SERVICE','One or more selected services are duplicated or unavailable.')
+    answers=validate_file_answers(services,body.answers)
     items=[{'id':document()['id'],'service_id':s['id'],'name':s['name'],'token_price':s['token_price'],'schema_version':s['record_version'],'fields':s['fields'],'requires_file':s['requires_file'],'state':'draft'} for s in services]
-    row=document(customer_id=cid,customer_name=c['business_name'],vehicle=body.vehicle,ecu=body.ecu,notes=body.notes,answers=body.answers,
+    row=document(customer_id=cid,customer_name=c['business_name'],vehicle=body.vehicle,ecu=body.ecu,notes=body.notes,answers=answers,
         items=items,token_total=sum(s['token_price'] for s in services),status='draft',assigned_user_id=None,created_by=user['id'])
     row['order_no']='FS-'+row['id'][:8].upper()
     row['vehicle_id']=body.vehicle_id
