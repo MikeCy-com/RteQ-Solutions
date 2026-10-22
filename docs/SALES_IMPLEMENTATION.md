@@ -25,6 +25,7 @@ This document tracks the Sales increment against the user-provided Sales & Comme
 - Quote access follows the opportunity/customer relationship and Sales representative ownership. Quote changes use revision checks and produce audit events.
 - Sales quotes are surfaced in the workspace with draft, approval, rejection and version history actions.
 - Sales follow-up tasks support manager assignment and representative ownership, optional opportunity links, due dates, priorities, overdue filtering, completion/reopening, revision checks and audit events. Task visibility is scoped to the representative and currently assigned opportunities.
+- Sales managers can configure the ordered pipeline, maintain English/Greek stage labels and add open stages. Won and Lost remain reserved outcomes; a stage with active opportunities cannot be removed. Changes use optimistic revisions and audit history.
 - Pipeline dashboard reports each stage's estimated values separately by currency and keeps an explicit weighted open-opportunity estimate, calculated by probability. Won and lost outcomes remain reported by currency but are excluded from the open forecast; these estimates are not actual revenue.
 
 ## Provider validation
@@ -38,7 +39,7 @@ This document tracks the Sales increment against the user-provided Sales & Comme
 ## Remaining Sales work
 
 - Quote sending, customer acceptance, e-signature, and idempotent quote-to-order conversion.
-- Payment-independent sales workspace improvements: targets, configurable pipeline stages and broader follow-up reporting.
+- Payment-independent sales workspace improvements: targets and broader follow-up reporting.
 - Payment request/link records attached to quotes, orders, invoices, renewals, and deposits; provider integration and event/reconciliation workflows.
 - Partner, reseller, affiliate, commission, social attribution, inventory/warehouse, fulfilment, return, and expanded sales reports.
 - Provider sandbox verification, full role-scope tests, and end-to-end acceptance tests before declaring the module complete.
@@ -48,4 +49,4 @@ This document tracks the Sales increment against the user-provided Sales & Comme
 - This increment does not initiate payments, issue invoices, reserve inventory, or grant licenses.
 - Quote tax is explicitly `pending_review`; only a subtotal is calculated. The quote workspace is internal-only, with send, accept, payment-request and order-conversion actions disabled pending verified tax and provider setup.
 - Opportunity and weighted forecast values are estimates, not collected sales. The dashboard keeps each currency separate and does not add won or lost opportunity estimates to the open forecast.
-- Opportunity data accepts three-letter currency codes. Tax treatment and provider configuration must be approved before sending payable quotes or live payment requests.
+- Opportunity create currently accepts only the configured Shop currency. Existing records with other three-letter currencies remain separated in summaries and are never combined. Tax treatment and provider configuration must be approved before sending payable quotes or live payment requests.

@@ -11,6 +11,16 @@ from core import db, Input, Result, document, now, fail, require, permissions, a
 
 router = APIRouter(prefix='/sales')
 STAGES = ('new', 'contacted', 'qualified', 'requirements', 'quote_sent', 'negotiation', 'won', 'lost')
+DEFAULT_STAGE_DEFINITIONS = [
+    {'key': 'new', 'label_en': 'New', 'label_el': 'Νέο', 'outcome': 'open'},
+    {'key': 'contacted', 'label_en': 'Contacted', 'label_el': 'Σε επικοινωνία', 'outcome': 'open'},
+    {'key': 'qualified', 'label_en': 'Qualified', 'label_el': 'Κατάλληλος πελάτης', 'outcome': 'open'},
+    {'key': 'requirements', 'label_en': 'Requirements', 'label_el': 'Απαιτήσεις', 'outcome': 'open'},
+    {'key': 'quote_sent', 'label_en': 'Quote Sent', 'label_el': 'Η προσφορά στάλθηκε', 'outcome': 'open'},
+    {'key': 'negotiation', 'label_en': 'Negotiation', 'label_el': 'Διαπραγμάτευση', 'outcome': 'open'},
+    {'key': 'won', 'label_en': 'Won', 'label_el': 'Κερδισμένη', 'outcome': 'won'},
+    {'key': 'lost', 'label_en': 'Lost', 'label_el': 'Χαμένη', 'outcome': 'lost'},
+]
 SALES_ROLES = {'super_admin', 'admin', 'sales_manager', 'sales_rep'}
 MANAGER_ROLES = {'super_admin', 'admin', 'sales_manager'}
 
@@ -87,7 +97,7 @@ class OpportunityUpdate(Input):
     priority: Literal['low', 'normal', 'high'] | None = None
     next_action: str | None = Field(default=None, max_length=1000)
     competitors: str | None = Field(default=None, max_length=500)
-    stage: Literal['new', 'contacted', 'qualified', 'requirements', 'quote_sent', 'negotiation', 'won', 'lost'] | None = None
+    stage: str | None = Field(default=None, min_length=2, max_length=40, pattern=r'^[a-z][a-z0-9_]*$')
     lost_reason: str | None = Field(default=None, max_length=1000)
     owner_user_id: str | None = None
 
@@ -103,6 +113,48 @@ class OpportunityUpdate(Input):
 
 class ActivityNote(Input):
     note: str = Field(min_length=1, max_length=5000)
+
+
+class PipelineStage(Input):
+    key: str = Field(min_length=2, max_length=40, pattern=r'^[a-z][a-z0-9_]*$')
+    label_en: str = Field(min_length=1, max_length=60)
+    label_el: str = Field(min_length=1, max_length=60)
+    outcome: Literal['open', 'won', 'lost'] = 'open'
+
+
+class PipelineStagesUpdate(Input):
+    revision: int = Field(ge=1)
+    stages: list[PipelineStage] = Field(min_length=3, max_length=20)
+
+
+def validate_pipeline_stages(stages):
+    keys = [stage['key'] for stage in stages]
+    if len(keys) != len(set(keys)):
+        fail(422, 'DUPLICATE_STAGE', 'Each pipeline stage must have a unique key.')
+    by_key = {stage['key']: stage for stage in stages}
+    for key, outcome in (('won', 'won'), ('lost', 'lost')):
+        if key not in by_key or by_key[key].get('outcome') != outcome:
+            fail(422, 'REQUIRED_OUTCOME_STAGE', 'Keep exactly one required Won and Lost outcome stage.')
+    if any(stage['outcome'] in ('won', 'lost') and stage['key'] not in ('won', 'lost') for stage in stages):
+        fail(422, 'RESERVED_STAGE_OUTCOME', 'Only the reserved won and lost stages can close an opportunity.')
+    if not any(stage['outcome'] == 'open' for stage in stages):
+        fail(422, 'OPEN_STAGE_REQUIRED', 'Keep at least one open pipeline stage.')
+    return stages
+
+
+def validate_active_stage(stage_key, definitions):
+    if stage_key not in {stage['key'] for stage in definitions}:
+        fail(422, 'INVALID_STAGE', 'Select an active pipeline stage.')
+
+
+def validate_stage_removal(removed_keys, in_use_keys):
+    if set(removed_keys) & set(in_use_keys):
+        fail(409, 'STAGE_IN_USE', 'Move opportunities out of a stage before removing it.')
+
+
+async def current_pipeline_config():
+    row = await db.sales_stage_settings.find_one({'id': 'sales_pipeline'}, {'_id': 0})
+    return row or {'id': 'sales_pipeline', 'revision': 1, 'stages': DEFAULT_STAGE_DEFINITIONS}
 
 
 class SalesTaskCreate(Input):
@@ -171,11 +223,12 @@ def normalized_contact_email(value):
     return value
 
 
-def summarize_pipeline(rows):
+def summarize_pipeline(rows, stage_definitions=None):
     """Summarize opportunity estimates without combining unlike currencies."""
+    stage_definitions = stage_definitions or DEFAULT_STAGE_DEFINITIONS
     stages = {
-        stage: {'count': 0, 'estimated_values_by_currency': {}}
-        for stage in STAGES
+        stage['key']: {'count': 0, 'estimated_values_by_currency': {}}
+        for stage in stage_definitions
     }
     open_weighted_estimate_by_currency = {}
     open_opportunity_count = 0
@@ -220,6 +273,7 @@ def summarize_pipeline(rows):
 
     return {
         'stages': stages,
+        'stage_definitions': stage_definitions,
         'open_opportunity_count': open_opportunity_count,
         'open_weighted_estimate_by_currency': open_weighted_estimate_by_currency,
         'closed_outcomes': closed_outcomes,
@@ -241,11 +295,44 @@ async def dashboard(user=Depends(current_user)):
         scope = {'owner_user_id': user['id']}
     else:
         fail(403, 'SALES_SCOPE_REQUIRED', 'Sales pipeline totals are limited to Sales staff.')
+    config = await current_pipeline_config()
     rows = await db.sales_opportunities.find(
         scope,
         {'_id': 0, 'stage': 1, 'estimated_value_minor': 1, 'currency': 1, 'probability': 1},
     ).to_list(None)
-    return summarize_pipeline(rows)
+    summary = summarize_pipeline(rows, config['stages'])
+    shop_config = await db.shop_settings.find_one({'id': 'shop'}, {'_id': 0, 'currency': 1})
+    summary['currency'] = (shop_config or {}).get('currency', 'EUR')
+    return summary
+
+
+@router.get('/stages', response_model=Result)
+async def pipeline_stages(user=Depends(current_user)):
+    await require(user, 'sales.opportunities.view')
+    config = await current_pipeline_config()
+    return {'stages': config['stages'], 'revision': config.get('revision', 1)}
+
+
+@router.put('/stages', response_model=Result)
+async def update_pipeline_stages(body: PipelineStagesUpdate, user=Depends(current_user)):
+    await require(user, 'sales.pipeline.manage')
+    stages = validate_pipeline_stages([stage.model_dump() for stage in body.stages])
+    old = await current_pipeline_config()
+    previous_keys = {stage['key'] for stage in old['stages']}
+    next_keys = {stage['key'] for stage in stages}
+    removed = previous_keys - next_keys
+    in_use = await db.sales_opportunities.distinct('stage', {'stage': {'$in': sorted(removed)}}) if removed else []
+    validate_stage_removal(removed, in_use)
+    saved = await db.sales_stage_settings.update_one(
+        {'id': 'sales_pipeline', 'revision': body.revision},
+        {'$set': {'stages': stages, 'updated_at': now(), 'updated_by': user['id']}, '$inc': {'revision': 1}},
+    )
+    if not saved.modified_count:
+        fail(409, 'VERSION_CONFLICT', 'Pipeline settings changed. Reload before saving.')
+    result = await current_pipeline_config()
+    await audit(user, 'sales.pipeline_stages_updated', 'sales_pipeline', 'sales_pipeline',
+        before={'stage_keys': sorted(previous_keys)}, after={'stage_keys': [stage['key'] for stage in stages]})
+    return {'stages': result['stages'], 'revision': result['revision']}
 
 
 @router.get('/owners', response_model=list[Result])
@@ -270,8 +357,8 @@ async def opportunities(q: str = Query('', max_length=100), stage: str = '', own
     scope = await scoped_query(user)
     query = dict(scope)
     if stage:
-        if stage not in STAGES:
-            fail(422, 'INVALID_STAGE', 'Select a valid pipeline stage.')
+        config = await current_pipeline_config()
+        validate_active_stage(stage, config['stages'])
         query['stage'] = stage
     if owner_user_id and is_manager(user):
         query['owner_user_id'] = owner_user_id
@@ -298,6 +385,10 @@ async def create_opportunity(body: OpportunityCreate, user=Depends(current_user)
         fail(422, 'UNSUPPORTED_CURRENCY', 'Use the currently configured Sales currency.')
     await validate_products(body.product_ids)
     customer = await validate_customer(user, body.customer_id)
+    stage_config = await current_pipeline_config()
+    initial_stage = next((item for item in stage_config['stages'] if item['key'] == 'new' and item['outcome'] == 'open'), None)
+    if not initial_stage:
+        initial_stage = next(item for item in stage_config['stages'] if item['outcome'] == 'open')
     owner_id = body.owner_user_id or user['id']
     owner = {'id': user['id'], 'name': user.get('name', '')} if owner_id == user['id'] else None
     if owner_id != user['id']:
@@ -308,11 +399,11 @@ async def create_opportunity(body: OpportunityCreate, user=Depends(current_user)
         contact_email=normalized_contact_email(body.contact_email),
         expected_close_at=body.expected_close_at.isoformat() if body.expected_close_at else None,
         next_action_at=body.next_action_at.isoformat() if body.next_action_at else None,
-        currency=currency, owner_user_id=owner_id, owner_name=owner.get('name',''), stage='new', status='open', lost_reason='', revision=1,
+        currency=currency, owner_user_id=owner_id, owner_name=owner.get('name',''), stage=initial_stage['key'], status='open', lost_reason='', revision=1,
         created_by=user['id'], updated_by=user['id'])
     await db.sales_opportunities.insert_one(row.copy())
     await db.sales_activities.insert_one(document(opportunity_id=row['id'],kind='created',actor_id=user['id'],summary='Opportunity created.'))
-    await audit(user, 'sales.opportunity_created', 'sales_opportunity', row['id'], after={'stage': 'new', 'owner_user_id': owner_id, 'source': body.source})
+    await audit(user, 'sales.opportunity_created', 'sales_opportunity', row['id'], after={'stage': initial_stage['key'], 'owner_user_id': owner_id, 'source': body.source})
     return project(row)
 
 
@@ -343,6 +434,8 @@ async def update_opportunity(opportunity_id: str, body: OpportunityUpdate, user=
     if 'estimated_value_minor' in data or 'probability' in data:
         await require(user, 'sales.opportunities.edit')
     next_stage = data.get('stage', old['stage'])
+    config = await current_pipeline_config()
+    validate_active_stage(next_stage, config['stages'])
     validate_stage_transition(old['stage'], next_stage, is_manager(user))
     if next_stage in ('won', 'lost'):
         await require(user, 'sales.opportunities.close')

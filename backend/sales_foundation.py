@@ -1,16 +1,20 @@
 """Additive Sales foundation; opportunities link to existing customer/product records."""
 from core import db, now, PERMISSIONS
+from sales import DEFAULT_STAGE_DEFINITIONS
 
 SALES_MANAGER = {'sales.view','sales.opportunities.view','sales.opportunities.create','sales.opportunities.edit',
     'sales.opportunities.assign','sales.opportunities.close','sales.activities.view','sales.activities.create',
     'sales.tasks.view','sales.tasks.create','sales.tasks.update',
-    'sales.quotes.view','sales.quotes.create','sales.quotes.edit','sales.quotes.approve'}
+    'sales.quotes.view','sales.quotes.create','sales.quotes.edit','sales.quotes.approve','sales.pipeline.manage'}
 
 
 async def initialize_sales():
     PERMISSIONS['super_admin'].update(SALES_MANAGER)
     PERMISSIONS['admin'].update(SALES_MANAGER)
     PERMISSIONS['finance'].update({'sales.view'})
+    await db.sales_stage_settings.update_one({'id': 'sales_pipeline'}, {'$setOnInsert': {
+        'id': 'sales_pipeline', 'revision': 1, 'stages': DEFAULT_STAGE_DEFINITIONS,
+    }}, upsert=True)
     await db.sales_opportunities.create_index([('owner_user_id', 1), ('stage', 1), ('updated_at', -1)])
     await db.sales_opportunities.create_index([('customer_id', 1), ('updated_at', -1)], sparse=True)
     await db.sales_activities.create_index([('opportunity_id', 1), ('created_at', -1)])
@@ -30,3 +34,4 @@ async def initialize_sales():
     await db.settings.update_one({'id':'site'}, {'$set':labels})
     await db.site_drafts.update_many({'data.labels':{'$exists':True}}, {'$set':{'data.'+k:v for k,v in labels.items()}})
     await db.schema_versions.update_one({'id':'sales-foundation-v1'}, {'$setOnInsert':{'id':'sales-foundation-v1','applied_at':now()}}, upsert=True)
+    await db.schema_versions.update_one({'id':'sales-pipeline-config-v1'}, {'$setOnInsert':{'id':'sales-pipeline-config-v1','applied_at':now()}}, upsert=True)

@@ -11,7 +11,7 @@ from pydantic import ValidationError
 
 from fastapi import HTTPException
 
-from sales import OpportunityCreate, OpportunityUpdate, opportunity_status, project, summarize_pipeline, validate_stage_transition
+from sales import OpportunityCreate, OpportunityUpdate, opportunity_status, project, summarize_pipeline, validate_active_stage, validate_pipeline_stages, validate_stage_removal, validate_stage_transition
 
 
 def test_opportunity_create_defaults_and_values():
@@ -84,3 +84,52 @@ def test_weighted_forecast_uses_half_up_minor_unit_rounding_and_zero_probability
     ])
 
     assert summary['open_weighted_estimate_by_currency'] == {'EUR': 1}
+
+
+def test_pipeline_stage_configuration_keeps_required_outcomes_and_allows_custom_open_stages():
+    configured = [
+        {'key': 'new', 'label_en': 'New lead', 'label_el': 'Νέο ενδιαφέρον', 'outcome': 'open'},
+        {'key': 'demo_booked', 'label_en': 'Demo booked', 'label_el': 'Προγραμματισμένη επίδειξη', 'outcome': 'open'},
+        {'key': 'won', 'label_en': 'Won', 'label_el': 'Κερδισμένη', 'outcome': 'won'},
+        {'key': 'lost', 'label_en': 'Lost', 'label_el': 'Χαμένη', 'outcome': 'lost'},
+    ]
+    assert validate_pipeline_stages(configured) == configured
+    assert validate_active_stage('demo_booked', configured) is None
+    summary = summarize_pipeline([{'stage': 'demo_booked', 'estimated_value_minor': 500, 'currency': 'EUR', 'probability': 40}], configured)
+    assert summary['stages']['demo_booked']['count'] == 1
+
+
+@pytest.mark.parametrize('stages', [
+    [
+        {'key': 'new', 'label_en': 'New', 'label_el': 'Νέο', 'outcome': 'open'},
+        {'key': 'new', 'label_en': 'Repeat', 'label_el': 'Επαναλαμβανόμενο', 'outcome': 'open'},
+        {'key': 'won', 'label_en': 'Won', 'label_el': 'Κερδισμένη', 'outcome': 'won'},
+        {'key': 'lost', 'label_en': 'Lost', 'label_el': 'Χαμένη', 'outcome': 'lost'},
+    ],
+    [
+        {'key': 'new', 'label_en': 'New', 'label_el': 'Νέο', 'outcome': 'open'},
+        {'key': 'contacted', 'label_en': 'Contacted', 'label_el': 'Σε επικοινωνία', 'outcome': 'open'},
+        {'key': 'won', 'label_en': 'Won', 'label_el': 'Κερδισμένη', 'outcome': 'won'},
+    ],
+])
+def test_pipeline_stage_configuration_rejects_duplicate_or_missing_terminal_stages(stages):
+    with pytest.raises(HTTPException):
+        validate_pipeline_stages(stages)
+
+
+def test_opportunities_cannot_be_moved_to_a_stage_that_is_no_longer_configured():
+    with pytest.raises(HTTPException) as error:
+        validate_active_stage('deleted_stage', [
+            {'key': 'new'}, {'key': 'won'}, {'key': 'lost'},
+        ])
+    assert error.value.status_code == 422
+
+
+def test_pipeline_stage_removal_is_rejected_while_opportunities_still_use_it():
+    with pytest.raises(HTTPException) as error:
+        validate_stage_removal({'qualified', 'requirements'}, ['requirements'])
+    assert error.value.status_code == 409
+
+
+def test_pipeline_stage_removal_allows_unused_stages():
+    assert validate_stage_removal({'qualified'}, []) is None
