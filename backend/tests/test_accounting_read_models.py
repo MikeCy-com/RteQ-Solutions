@@ -1,5 +1,7 @@
 """Focused scope and pagination contract checks for Finance read models."""
+import asyncio
 import os
+from types import SimpleNamespace
 
 os.environ.setdefault('MONGO_URL', 'mongodb://127.0.0.1:27017')
 os.environ.setdefault('DB_NAME', 'rteq_accounting_unit_tests')
@@ -10,7 +12,8 @@ import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from accounting import AccountingInvoiceDraft, AccountingInvoiceDraftUpdate, AccountingInvoiceDraftVoid, ExpenseDraft, ExpenseDraftUpdate, ExpenseDraftVoid, RECORDS, _cursor_context, _decode_cursor, _encode_cursor, _date, _expense_revision_filter, _expense_payload, _invoice_lines, _invoice_revision_filter
+import accounting
+from accounting import AccountingCreditNoteDraft, AccountingCreditNoteDraftUpdate, AccountingCreditNoteDraftVoid, AccountingInvoiceDraft, AccountingInvoiceDraftUpdate, AccountingInvoiceDraftVoid, ExpenseDraft, ExpenseDraftUpdate, ExpenseDraftVoid, RECORDS, _cursor_context, _decode_cursor, _encode_cursor, _date, _expense_revision_filter, _expense_payload, _invoice_lines, _invoice_revision_filter, _credit_note_revision_filter, _credit_note_payload, _validate_credit_note_amount
 
 
 def test_finance_read_models_use_explicit_record_allowlists():
@@ -104,3 +107,48 @@ def test_invoice_draft_edit_and_void_require_revision_and_reason():
         AccountingInvoiceDraftVoid(revision=1, reason='No')
     assert _invoice_revision_filter('invoice-1', 1)['$or'] == [{'revision': 1}, {'revision': {'$exists': False}}]
     assert _invoice_revision_filter('invoice-1', 4)['$or'] == [{'revision': 4}]
+
+
+def test_credit_note_draft_requires_source_invoice_amount_and_reason():
+    draft = AccountingCreditNoteDraft(customer_id='customer-1', invoice_id='invoice-1', amount_minor=1250,
+        currency='EUR', reason='Returned part', reference='RMA-17')
+    assert draft.amount_minor == 1250 and draft.invoice_id == 'invoice-1'
+    with pytest.raises(ValidationError):
+        AccountingCreditNoteDraft(customer_id='customer-1', invoice_id='invoice-1', amount_minor=0, reason='Returned part')
+    with pytest.raises(ValidationError):
+        AccountingCreditNoteDraft(customer_id='customer-1', invoice_id='invoice-1', amount_minor=100, reason='No')
+    whitespace = AccountingCreditNoteDraft(customer_id='customer-1', invoice_id='invoice-1', amount_minor=100, reason='     ')
+    with pytest.raises(HTTPException) as error:
+        _credit_note_payload(whitespace)
+    assert error.value.status_code == 422
+
+
+def test_credit_note_draft_edits_and_voids_use_revision_checks():
+    values = {'amount_minor': 500, 'reason': 'Price adjustment'}
+    assert AccountingCreditNoteDraftUpdate(**values, revision=2).revision == 2
+    with pytest.raises(ValidationError):
+        AccountingCreditNoteDraftUpdate(**values)
+    with pytest.raises(ValidationError):
+        AccountingCreditNoteDraftVoid(revision=1, reason='No')
+    assert _credit_note_revision_filter('credit-1', 1)['$or'] == [{'revision': 1}, {'revision': {'$exists': False}}]
+    assert _credit_note_revision_filter('credit-1', 3)['$or'] == [{'revision': 3}]
+
+
+def test_credit_note_draft_only_references_issued_invoice_and_respects_remaining_value(monkeypatch):
+    class Cursor:
+        async def to_list(self, _limit):
+            return [{'amount_total_minor': 200}]
+
+    class CreditNotes:
+        def find(self, *_args, **_kwargs):
+            return Cursor()
+
+    monkeypatch.setattr(accounting, 'db', SimpleNamespace(credit_notes=CreditNotes()))
+    invoice = {'id': 'invoice-1', 'customer_id': 'customer-1', 'status': 'issued', 'amount_total_minor': 1000}
+    assert asyncio.run(_validate_credit_note_amount(invoice, 800)) == 1000
+    with pytest.raises(HTTPException) as amount_error:
+        asyncio.run(_validate_credit_note_amount(invoice, 801))
+    assert amount_error.value.status_code == 422
+    with pytest.raises(HTTPException) as status_error:
+        asyncio.run(_validate_credit_note_amount({**invoice, 'status': 'draft'}, 1))
+    assert status_error.value.status_code == 409

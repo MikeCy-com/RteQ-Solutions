@@ -51,6 +51,8 @@ async def initialize():
     await db.invoices.create_index('invoice_no',partialFilterExpression={'invoice_no':{'$type':'string'}})
     await db.expenses.create_index('request_key',unique=True,sparse=True)
     await db.expenses.create_index([('owner_org_id',1),('created_at',-1),('id',-1)])
+    await db.credit_notes.create_index('request_key',unique=True,sparse=True)
+    await db.credit_notes.create_index('credit_note_no',unique=True,partialFilterExpression={'credit_note_no':{'$type':'string'}})
     await db.tickets.create_index('ticket_no',partialFilterExpression={'ticket_no':{'$type':'string'}})
     # Defense in depth beyond request schemas. Relationships remain server-enforced;
     # MongoDB validation is not presented as row-level security.
@@ -178,6 +180,12 @@ async def initialize():
         'labels.en.payments':'Payments','labels.el.payments':'Πληρωμές',
         'labels.en.allocations':'Payment allocations','labels.el.allocations':'Κατανομές πληρωμών',
         'labels.en.credit_notes':'Credit notes','labels.el.credit_notes':'Πιστωτικά σημειώματα',
+        'labels.en.invoice':'Invoice','labels.el.invoice':'Τιμολόγιο',
+        'labels.en.new_credit_note_draft':'New credit note draft','labels.el.new_credit_note_draft':'Νέο προσχέδιο πιστωτικού',
+        'labels.en.edit_credit_note_draft':'Edit credit note draft','labels.el.edit_credit_note_draft':'Επεξεργασία προσχεδίου πιστωτικού',
+        'labels.en.void_credit_note_draft':'Void credit note draft','labels.el.void_credit_note_draft':'Ακύρωση προσχεδίου πιστωτικού',
+        'labels.en.confirm_void_credit_note':'Void draft','labels.el.confirm_void_credit_note':'Ακύρωση προσχεδίου',
+        'labels.en.credit_note_draft_notice':'Credit note drafts do not issue a legal credit note or post a balance.','labels.el.credit_note_draft_notice':'Τα προσχέδια πιστωτικών δεν εκδίδουν νόμιμο πιστωτικό ούτε καταχωρίζουν υπόλοιπο.',
         'labels.en.expenses':'Expenses','labels.el.expenses':'Έξοδα',
         'labels.en.funding_requests':'Token funding requests','labels.el.funding_requests':'Αιτήματα φόρτισης μονάδων',
         'labels.en.refund_requests':'Refund requests','labels.el.refund_requests':'Αιτήματα επιστροφής',

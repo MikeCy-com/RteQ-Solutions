@@ -25,7 +25,7 @@ RECORDS = {
     'invoices': ('invoices', ('id', 'invoice_no', 'customer_id', 'customer_name', 'currency', 'subtotal_minor', 'amount_total_minor', 'total_minor', 'paid_minor', 'status', 'due_date', 'lines', 'notes', 'tax_status', 'revision', 'voided_at', 'voided_by', 'void_reason', 'created_at', 'issued_at')),
     'payments': ('payments', ('id', 'customer_id', 'customer_name', 'amount_minor', 'currency', 'status', 'payment_date', 'method', 'reference', 'invoice_id', 'created_at', 'verified_at')),
     'allocations': ('payment_allocations', ('id', 'customer_id', 'customer_name', 'amount_minor', 'currency', 'status', 'reference', 'invoice_id', 'payment_id', 'created_at')),
-    'credit_notes': ('credit_notes', ('id', 'credit_note_no', 'customer_id', 'customer_name', 'amount_total_minor', 'currency', 'status', 'reason', 'invoice_id', 'created_at', 'issued_at')),
+    'credit_notes': ('credit_notes', ('id', 'credit_note_no', 'invoice_id', 'invoice_no', 'customer_id', 'customer_name', 'amount_minor', 'subtotal_minor', 'amount_total_minor', 'currency', 'status', 'reason', 'tax_status', 'revision', 'voided_at', 'void_reason', 'created_at', 'issued_at')),
     'expenses': ('expenses', ('id', 'expense_no', 'customer_id', 'vendor_name', 'category', 'description', 'amount_minor', 'currency', 'status', 'reference', 'expense_date', 'notes', 'tax_status', 'amount_basis', 'revision', 'voided_at', 'voided_by', 'void_reason', 'created_at')),
     'funding_requests': ('funding_requests', ('id', 'customer_id', 'customer_name', 'amount_minor', 'amount_tokens', 'currency', 'method', 'reference', 'status', 'payment_status', 'transaction_date', 'created_at')),
     'refund_requests': ('refund_requests', ('id', 'customer_id', 'customer_name', 'amount_minor', 'amount_tokens', 'currency', 'reference', 'reason', 'status', 'created_at')),
@@ -113,6 +113,29 @@ class AccountingInvoiceDraftVoid(Input):
     reason: str = Field(min_length=5, max_length=500)
 
 
+class AccountingCreditNoteDraft(Input):
+    customer_id: str = Field(min_length=1, max_length=100)
+    invoice_id: str = Field(min_length=1, max_length=100)
+    amount_minor: int = Field(gt=0, le=10000000000)
+    currency: str = Field(default='EUR', pattern=r'^[A-Z]{3}$')
+    reason: str = Field(min_length=5, max_length=1000)
+    reference: str = Field(default='', max_length=160)
+    notes: str = Field(default='', max_length=2000)
+
+
+class AccountingCreditNoteDraftUpdate(Input):
+    amount_minor: int = Field(gt=0, le=10000000000)
+    reason: str = Field(min_length=5, max_length=1000)
+    reference: str = Field(default='', max_length=160)
+    notes: str = Field(default='', max_length=2000)
+    revision: int = Field(ge=1)
+
+
+class AccountingCreditNoteDraftVoid(Input):
+    revision: int = Field(ge=1)
+    reason: str = Field(min_length=5, max_length=500)
+
+
 async def _editable_expense(user, expense_id):
     await require(user, 'finance.write')
     row = await db.expenses.find_one({'id': expense_id, 'owner_org_id': 'rteq'}, {'_id': 0})
@@ -136,6 +159,19 @@ async def _editable_invoice(user, invoice_id):
     return row
 
 
+async def _editable_credit_note(user, credit_note_id):
+    await require(user, 'finance.write')
+    row = await db.credit_notes.find_one({'id': credit_note_id, 'status': 'draft'}, {'_id': 0})
+    if not row:
+        fail(404, 'CREDIT_NOTE_DRAFT_NOT_FOUND', 'Credit note draft not found.')
+    customer_ids = await _customer_ids(user)
+    if row.get('customer_id') not in set(customer_ids):
+        fail(404, 'CREDIT_NOTE_DRAFT_NOT_FOUND', 'Credit note draft not found.')
+    if row.get('created_by') != user['id'] and 'finance.approve' not in permissions(user):
+        fail(404, 'CREDIT_NOTE_DRAFT_NOT_FOUND', 'Credit note draft not found.')
+    return row
+
+
 def _expense_revision_filter(expense_id, revision):
     query = {'id': expense_id, 'owner_org_id': 'rteq', 'status': 'draft'}
     query['$or'] = [{'revision': revision}, {'revision': {'$exists': False}}] if revision == 1 else [{'revision': revision}]
@@ -146,6 +182,38 @@ def _invoice_revision_filter(invoice_id, revision):
     query = {'id': invoice_id, 'status': 'draft'}
     query['$or'] = [{'revision': revision}, {'revision': {'$exists': False}}] if revision == 1 else [{'revision': revision}]
     return query
+
+
+def _credit_note_revision_filter(credit_note_id, revision):
+    query = {'id': credit_note_id, 'status': 'draft'}
+    query['$or'] = [{'revision': revision}, {'revision': {'$exists': False}}] if revision == 1 else [{'revision': revision}]
+    return query
+
+
+def _credit_note_payload(body):
+    payload = body.model_dump(exclude={'customer_id', 'invoice_id', 'revision', 'amount_minor', 'currency'})
+    payload['reason'] = payload['reason'].strip()
+    payload['reference'] = payload.get('reference', '').strip()
+    payload['notes'] = payload.get('notes', '').strip()
+    if len(payload['reason']) < 5:
+        fail(422, 'REASON_REQUIRED', 'Enter a credit note reason of at least five characters.')
+    return payload
+
+
+async def _validate_credit_note_amount(invoice, amount_minor, exclude_draft_id=None):
+    if invoice.get('status') not in ('issued', 'paid', 'partially_paid', 'overdue'):
+        fail(409, 'INVOICE_NOT_ISSUED', 'A credit note can only reference an issued invoice.')
+    invoice_total = invoice.get('amount_total_minor') or invoice.get('total_minor')
+    if not isinstance(invoice_total, int) or invoice_total <= 0:
+        fail(409, 'INVOICE_TOTAL_UNAVAILABLE', 'The invoice total must be verified before creating a credit note.')
+    parts = [{'invoice_id': invoice['id'], 'customer_id': invoice['customer_id'], 'status': 'issued'}]
+    if exclude_draft_id:
+        parts.append({'id': {'$ne': exclude_draft_id}})
+    issued = await db.credit_notes.find({'$and': parts}, {'_id': 0, 'amount_total_minor': 1, 'amount_minor': 1}).to_list(500)
+    previously_credited = sum(row.get('amount_total_minor') or row.get('amount_minor') or 0 for row in issued)
+    if amount_minor > invoice_total - previously_credited:
+        fail(422, 'CREDIT_EXCEEDS_INVOICE', 'The credit note amount exceeds the remaining invoice value.')
+    return invoice_total
 
 
 def _expense_payload(body):
@@ -280,6 +348,86 @@ async def void_accounting_invoice_draft(invoice_id: str, body: AccountingInvoice
                 before={'status': old['status'], 'revision': old.get('revision', 1)},
                 after={'status': 'void', 'reason': reason})
     return {'id': invoice_id, 'status': 'void', 'revision': body.revision + 1}
+
+
+@router.post('/finance/accounting/credit-notes/drafts', response_model=Result)
+async def create_credit_note_draft(body: AccountingCreditNoteDraft, key: str | None = Header(default=None, alias='Idempotency-Key'), user=Depends(current_user)):
+    await require(user, 'finance.write')
+    if not key or not 8 <= len(key) <= 120:
+        fail(422, 'IDEMPOTENCY_REQUIRED', 'A valid request identifier is required.')
+    customer_ids = await _customer_ids(user)
+    if body.customer_id not in set(customer_ids):
+        fail(404, 'CUSTOMER_NOT_FOUND', 'Customer not found.')
+    invoice = await db.invoices.find_one({'id': body.invoice_id, 'customer_id': body.customer_id}, {'_id': 0})
+    if not invoice:
+        fail(404, 'INVOICE_NOT_FOUND', 'Invoice not found for this customer.')
+    if body.currency != invoice.get('currency', 'EUR'):
+        fail(422, 'CURRENCY_MISMATCH', 'The credit note currency must match its invoice.')
+    await _validate_credit_note_amount(invoice, body.amount_minor)
+    payload = _credit_note_payload(body)
+    request_key = digest(user['id'] + ':credit-note:' + key)
+    request_hash = hashlib.sha256(json.dumps(body.model_dump(), sort_keys=True).encode()).hexdigest()
+    existing = await db.credit_notes.find_one({'request_key': request_key}, {'_id': 0})
+    if existing:
+        if existing.get('request_hash') != request_hash:
+            fail(409, 'REQUEST_CONFLICT', 'This request identifier was used for different credit note details.')
+        return {k: v for k, v in existing.items() if k not in ('request_key', 'request_hash')}
+    customer = await db.customers.find_one({'id': body.customer_id}, {'_id': 0, 'id': 1, 'business_name': 1, 'full_name': 1})
+    row = document(**payload, amount_minor=body.amount_minor, currency=body.currency,
+        customer_id=body.customer_id, customer_name=(customer or {}).get('business_name') or (customer or {}).get('full_name') or '',
+        invoice_id=invoice['id'], invoice_no=invoice.get('invoice_no'), status='draft', revision=1,
+        subtotal_minor=body.amount_minor, tax_minor=None, amount_total_minor=None, credit_note_no=None,
+        tax_status='pending_review', amount_basis='unverified', created_by=user['id'],
+        request_key=request_key, request_hash=request_hash)
+    try:
+        await db.credit_notes.insert_one(row.copy())
+    except DuplicateKeyError:
+        existing = await db.credit_notes.find_one({'request_key': request_key}, {'_id': 0})
+        if not existing or existing.get('request_hash') != request_hash:
+            fail(409, 'REQUEST_CONFLICT', 'This request identifier was used for different credit note details.')
+        return {k: v for k, v in existing.items() if k not in ('request_key', 'request_hash')}
+    await audit(user, 'finance.credit_note_draft_created', 'credit_note', row['id'], after={
+        'customer_id': body.customer_id, 'invoice_id': invoice['id'], 'amount_minor': body.amount_minor,
+    })
+    return {k: v for k, v in row.items() if k not in ('request_key', 'request_hash')}
+
+
+@router.put('/finance/accounting/credit-notes/{credit_note_id}/draft', response_model=Result)
+async def update_credit_note_draft(credit_note_id: str, body: AccountingCreditNoteDraftUpdate, user=Depends(current_user)):
+    old = await _editable_credit_note(user, credit_note_id)
+    invoice = await db.invoices.find_one({'id': old['invoice_id'], 'customer_id': old['customer_id']}, {'_id': 0})
+    if not invoice:
+        fail(409, 'INVOICE_NOT_FOUND', 'The referenced invoice is no longer available.')
+    await _validate_credit_note_amount(invoice, body.amount_minor, exclude_draft_id=credit_note_id)
+    changes = _credit_note_payload(body)
+    changes.update({'amount_minor': body.amount_minor, 'subtotal_minor': body.amount_minor,
+        'tax_minor': None, 'amount_total_minor': None, 'tax_status': 'pending_review',
+        'amount_basis': 'unverified', 'updated_at': now(), 'updated_by': user['id'], 'revision': body.revision + 1})
+    result = await db.credit_notes.update_one(_credit_note_revision_filter(credit_note_id, body.revision), {'$set': changes})
+    if not result.modified_count:
+        fail(409, 'VERSION_CONFLICT', 'Credit note draft changed. Reload it before editing.')
+    await audit(user, 'finance.credit_note_draft_updated', 'credit_note', credit_note_id,
+        before={'revision': old.get('revision', 1), 'amount_minor': old.get('amount_minor')},
+        after={'revision': body.revision + 1, 'amount_minor': body.amount_minor})
+    row = await db.credit_notes.find_one({'id': credit_note_id}, {'_id': 0})
+    return {k: v for k, v in row.items() if k not in ('request_key', 'request_hash')}
+
+
+@router.post('/finance/accounting/credit-notes/{credit_note_id}/void', response_model=Result)
+async def void_credit_note_draft(credit_note_id: str, body: AccountingCreditNoteDraftVoid, user=Depends(current_user)):
+    old = await _editable_credit_note(user, credit_note_id)
+    reason = body.reason.strip()
+    if len(reason) < 5:
+        fail(422, 'REASON_REQUIRED', 'Enter a reason of at least five characters.')
+    result = await db.credit_notes.update_one(_credit_note_revision_filter(credit_note_id, body.revision), {'$set': {
+        'status': 'void', 'void_reason': reason, 'voided_at': now(), 'voided_by': user['id'],
+        'updated_at': now(), 'updated_by': user['id'], 'revision': body.revision + 1,
+    }})
+    if not result.modified_count:
+        fail(409, 'VERSION_CONFLICT', 'Credit note draft changed. Reload it before voiding.')
+    await audit(user, 'finance.credit_note_draft_voided', 'credit_note', credit_note_id,
+        before={'status': old['status'], 'revision': old.get('revision', 1)}, after={'reason': reason})
+    return {'id': credit_note_id, 'status': 'void', 'revision': body.revision + 1}
 
 
 @router.put('/finance/accounting/expenses/{expense_id}/draft', response_model=Result)
