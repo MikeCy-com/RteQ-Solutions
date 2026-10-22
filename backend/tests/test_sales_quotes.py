@@ -47,6 +47,20 @@ def test_quote_requires_at_least_one_line_and_a_related_record():
         QuoteInput(**valid_quote(customer_id=None))
 
 
+def test_quote_captures_commercial_terms_and_internal_notes():
+    quote = QuoteInput(**valid_quote(
+        payment_terms='50% deposit', delivery_terms='Dispatch after confirmation',
+        warranty_terms='Two year supplier warranty', license_terms='One year updates',
+        internal_notes='Verify stock before sending',
+    ))
+
+    assert quote.payment_terms == '50% deposit'
+    assert quote.delivery_terms == 'Dispatch after confirmation'
+    assert quote.warranty_terms == 'Two year supplier warranty'
+    assert quote.license_terms == 'One year updates'
+    assert quote.internal_notes == 'Verify stock before sending'
+
+
 def test_quote_update_requires_revision_for_optimistic_locking():
     with pytest.raises(ValidationError):
         QuoteUpdate(**valid_quote())
