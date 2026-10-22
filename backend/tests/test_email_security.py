@@ -1,6 +1,7 @@
 import unittest
 
 from email_delivery import account_action_link, account_email_content, public_app_url, smtp_settings
+from email_retry import retry_delay_seconds
 from email_tokens import email_action_token_digest, new_email_action_token
 
 
@@ -29,6 +30,8 @@ class EmailSecurityTests(unittest.TestCase):
         env = {"PUBLIC_APP_URL": "https://portal.example.test", "SMTP_HOST": "relay", "SMTP_FROM": "accounts@example.test"}
         self.assertEqual(account_action_link("/verify-email", "opaque", env), "https://portal.example.test/verify-email#token=opaque")
         self.assertEqual(public_app_url({"PUBLIC_APP_URL": "javascript:alert(1)"}), "")
+        self.assertEqual(public_app_url({"PUBLIC_APP_URL": "http://localhost:3000"}), "http://localhost:3000")
+        self.assertEqual(public_app_url({"PUBLIC_APP_URL": "http://portal.example.test"}), "")
 
     def test_mail_content_escapes_html_and_supports_both_languages(self):
         subject, text, html = account_email_content("verify", "<script>", "https://portal.example.test/verify#token=x")
@@ -37,6 +40,10 @@ class EmailSecurityTests(unittest.TestCase):
         self.assertNotIn("<script>", html)
         greek = account_email_content("reset", "Όνομα", "https://portal.example.test/reset#token=x", "el")
         self.assertIn("Επαναφορά", greek[0])
+
+    def test_email_retry_schedule_is_exponential_and_bounded(self):
+        self.assertEqual([retry_delay_seconds(n) for n in (1, 2, 3, 4)], [15, 30, 60, 120])
+        self.assertEqual(retry_delay_seconds(20), 3600)
 
 
 if __name__ == "__main__":

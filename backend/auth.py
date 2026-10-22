@@ -1,6 +1,8 @@
 import os
 import secrets
 import hmac
+import asyncio
+import logging
 from datetime import datetime, timezone, timedelta
 from typing import Literal
 import pyotp
@@ -8,12 +10,14 @@ from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError, VerificationError
 from cryptography.fernet import Fernet
 from pymongo.errors import DuplicateKeyError
+from pymongo import ReturnDocument
 from fastapi import APIRouter, Depends, Request, Response, HTTPException
 from pydantic import EmailStr, Field
 from core import db, Input, Result, document, digest, now, fail, audit, permissions, rate_limit, require, transaction, ORIGIN, ALLOWED_ORIGINS
 from mfa_recovery import generate_recovery_codes, recovery_code_hash
 from email_delivery import EmailDeliveryError, account_action_link, account_email_content, send_account_email, smtp_configured
 from email_tokens import email_action_token_digest, new_email_action_token
+from email_retry import retry_delay_seconds
 
 router = APIRouter(prefix='/auth')
 hasher = PasswordHasher()
@@ -196,24 +200,96 @@ async def register(body: Registration, request: Request, response: Response):
         await db.wallets.delete_one({'customer_id': customer['id']})
         raise
     await audit(user, 'customer.registered', 'customer', customer['id'])
-    verification_sent=await send_verification_email(user)
+    verification_queued=await queue_verification_email(user)
     result=await issue_session(user, response)
-    result['email_verification_sent']=verification_sent
+    result['email_verification_queued']=verification_queued
     result['email_verification_available']=smtp_configured()
     return result
 
-async def send_verification_email(user):
+async def queue_verification_email(user):
     if user.get('email_verified') or not smtp_configured():return False
     token=new_email_action_token();expires=(datetime.now(timezone.utc)+timedelta(minutes=30)).isoformat()
     result=await db.users.update_one({'id':user['id'],'email':user['email'],'email_verified':{'$ne':True}},
         {'$set':{'email_verification':{'token_hash':email_action_token_digest(token),'email':user['email'],'expires_at':expires,'created_at':now()},
             'email_verification_status':'pending'}})
     if not result.modified_count:return False
-    link=account_action_link('/verify-email',token)
-    subject,text_body,html_body=account_email_content('verify',user.get('name',''),link,user.get('language','en'))
-    try:await send_account_email(user['email'],subject,text_body,html_body)
-    except EmailDeliveryError:return False
+    try:await queue_account_email(user,'verify',token,expires)
+    except Exception as exc:
+        try:await db.users.update_one({'id':user['id'],'email_verification.token_hash':email_action_token_digest(token)},
+            {'$unset':{'email_verification':''},'$set':{'email_verification_status':'unverified'}})
+        except Exception:pass
+        logging.warning('account_email_enqueue_failed error_type=%s',type(exc).__name__)
+        return False
     return True
+
+async def queue_account_email(user,kind,token,expires):
+    if kind not in {'verify','reset'}:raise ValueError('Unsupported account email action')
+    row=document(user_id=user['id'],kind=kind,
+        token_ciphertext=crypto.encrypt(token.encode()).decode(),token_expires_at=expires,
+        state='pending',attempts=0,next_attempt_at=now())
+    await db.account_email_outbox.insert_one(row.copy())
+
+async def account_email_worker():
+    collection=db.account_email_outbox
+    while True:
+        job=None;lease_token=''
+        try:
+            current=now()
+            await collection.update_many({'state':{'$in':['pending','retry','sending']},'token_expires_at':{'$lte':current}},
+                {'$set':{'state':'expired','updated_at':current,'purge_at':datetime.now(timezone.utc)+timedelta(days=30)},
+                 '$unset':{'token_ciphertext':'','lease_expires_at':'','lease_token':''}})
+            if not smtp_configured():
+                await asyncio.sleep(5)
+                continue
+            lease_token=secrets.token_urlsafe(18)
+            job=await collection.find_one_and_update({'$or':[
+                {'state':{'$in':['pending','retry']},'next_attempt_at':{'$lte':current}},
+                {'state':'sending','lease_expires_at':{'$lte':current}},
+            ]},{'$set':{'state':'sending','lease_token':lease_token,'lease_expires_at':(datetime.now(timezone.utc)+timedelta(seconds=120)).isoformat(),'updated_at':current},
+                '$inc':{'attempts':1}},sort=[('created_at',1)],return_document=ReturnDocument.AFTER,projection={'_id':0})
+            if not job:
+                await asyncio.sleep(1)
+                continue
+            token=crypto.decrypt(job['token_ciphertext'].encode()).decode()
+            field='email_verification' if job['kind']=='verify' else 'password_reset'
+            user=await db.users.find_one({'id':job['user_id'],'status':'active',field+'.token_hash':email_action_token_digest(token),
+                field+'.expires_at':{'$gt':now()}},{'_id':0,'id':1,'name':1,'email':1,'language':1})
+            if not user:
+                await collection.update_one({'id':job['id'],'state':'sending','lease_token':lease_token},
+                    {'$set':{'state':'cancelled','updated_at':now(),'purge_at':datetime.now(timezone.utc)+timedelta(days=30)},
+                     '$unset':{'token_ciphertext':'','lease_expires_at':'','lease_token':''}})
+                continue
+            link=account_action_link('/verify-email' if job['kind']=='verify' else '/password-reset',token)
+            subject,text_body,html_body=account_email_content(job['kind'],user.get('name',''),link,user.get('language','en'))
+            await send_account_email(user['email'],subject,text_body,html_body)
+            await collection.update_one({'id':job['id'],'state':'sending','lease_token':lease_token},
+                {'$set':{'state':'sent','sent_at':now(),'updated_at':now(),'purge_at':datetime.now(timezone.utc)+timedelta(days=30)},
+                 '$unset':{'token_ciphertext':'','lease_expires_at':'','lease_token':'','last_error':''}})
+        except EmailDeliveryError as exc:
+            try:await _retry_account_email_job(job,type(exc).__name__,lease_token if job else '')
+            except Exception as retry_exc:
+                logging.warning('account_email_retry_failed error_type=%s',type(retry_exc).__name__)
+                await asyncio.sleep(2)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logging.warning('account_email_worker_failed error_type=%s',type(exc).__name__)
+            await asyncio.sleep(2)
+
+async def _retry_account_email_job(job,error_type,lease_token):
+    if not job:return
+    attempts=job.get('attempts',1)
+    current=now()
+    if attempts>=8:
+        changes={'state':'dead','last_error':error_type,'updated_at':current,
+            'purge_at':datetime.now(timezone.utc)+timedelta(days=30)}
+        unset={'token_ciphertext':'','lease_expires_at':'','lease_token':''}
+    else:
+        changes={'state':'retry','last_error':error_type,'updated_at':current,
+            'next_attempt_at':(datetime.now(timezone.utc)+timedelta(seconds=retry_delay_seconds(attempts))).isoformat()}
+        unset={'lease_expires_at':'','lease_token':''}
+    await db.account_email_outbox.update_one({'id':job['id'],'state':'sending','lease_token':lease_token},
+        {'$set':changes,'$unset':unset})
 
 @router.post('/verify-email', response_model=Result)
 async def verify_email(body:EmailVerification,request:Request):
@@ -242,10 +318,11 @@ async def password_reset_request(body:PasswordResetRequest,request:Request):
         issued=await db.users.update_one({'id':user['id'],'email':email,'status':'active'},
             {'$set':{'password_reset':{'token_hash':email_action_token_digest(token),'expires_at':expires,'created_at':now()}}})
         if not issued.modified_count:return {'ok':True,'delivery_available':smtp_configured()}
-        link=account_action_link('/password-reset',token)
-        subject,text_body,html_body=account_email_content('reset',user.get('name',''),link,user.get('language','en'))
-        try:await send_account_email(user['email'],subject,text_body,html_body)
-        except EmailDeliveryError:pass
+        try:await queue_account_email(user,'reset',token,expires)
+        except Exception as exc:
+            try:await db.users.update_one({'id':user['id'],'password_reset.token_hash':email_action_token_digest(token)},{'$unset':{'password_reset':''}})
+            except Exception:pass
+            logging.warning('account_email_enqueue_failed error_type=%s',type(exc).__name__)
     # The same successful response is used for known and unknown addresses.
     return {'ok':True,'delivery_available':smtp_configured()}
 

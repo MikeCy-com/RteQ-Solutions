@@ -56,9 +56,12 @@ def public_app_url(environ=None):
     value = env.get("PUBLIC_APP_URL", env.get("APP_ORIGIN", "")).strip().rstrip("/")
     try:
         parts = urlsplit(value)
+        hostname = (parts.hostname or "").lower()
     except ValueError:
         return ""
     if parts.scheme not in {"https", "http"} or not parts.netloc or parts.username or parts.password or parts.query or parts.fragment:
+        return ""
+    if parts.scheme != "https" and hostname not in {"localhost", "127.0.0.1", "::1"}:
         return ""
     return value
 

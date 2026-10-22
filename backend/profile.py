@@ -9,7 +9,7 @@ from pymongo.errors import DuplicateKeyError
 from PIL import Image,UnidentifiedImageError
 import pyotp
 from core import db,Input,Result,now,digest,fail,audit,rate_limit,document
-from auth import current_user,safe_user,hasher,crypto,issue_session,TRUSTED_DEVICE_COOKIE,send_verification_email
+from auth import current_user,safe_user,hasher,crypto,issue_session,TRUSTED_DEVICE_COOKIE,queue_verification_email
 from email_delivery import smtp_configured
 from mfa_recovery import generate_recovery_codes as new_mfa_recovery_codes, recovery_code_hash
 from vies import COUNTRIES
@@ -102,9 +102,9 @@ async def resend_email_verification(response:Response,user=Depends(current_user)
     await rate_limit('email-verification-resend:'+user['id'],4,3600)
     response.headers['Cache-Control']='no-store'
     response.headers['Pragma']='no-cache'
-    sent=await send_verification_email(user)
-    await audit(user,'auth.email_verification_requested','user',user['id'],after={'sent':sent})
-    return {'ok':True,'sent':sent,'available':smtp_configured()}
+    queued=await queue_verification_email(user)
+    await audit(user,'auth.email_verification_requested','user',user['id'],after={'queued':queued})
+    return {'ok':True,'queued':queued,'available':smtp_configured()}
 
 @router.post('/recovery-codes',response_model=Result)
 async def regenerate_recovery_codes(body:StepUp,response:Response,user=Depends(current_user)):
@@ -181,7 +181,8 @@ async def change_email(body:EmailChange,response:Response,user=Depends(current_u
     await audit(user,'profile.email_changed','user',user['id'],after={'email_verified':False,'other_sessions_revoked':True})
     updated_user=await db.users.find_one({'id':user['id']},{'_id':0})
     session=await rotate_after_change(user,response)
-    session['email_verification_sent']=await send_verification_email(updated_user)
+    session['email_verification_queued']=await queue_verification_email(updated_user)
+    session['email_verification_available']=smtp_configured()
     return session
 
 class PasswordChange(StepUp):

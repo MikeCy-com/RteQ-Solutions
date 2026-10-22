@@ -21,11 +21,12 @@ async def lifespan(app):
     await initialize()
     payment_worker=asyncio.create_task(payments.payment_event_worker())
     report_export_worker=asyncio.create_task(admin.report_export_worker())
+    account_email_worker=asyncio.create_task(auth.account_email_worker())
     try:
         yield
     finally:
-        for worker in (payment_worker,report_export_worker):worker.cancel()
-        for worker in (payment_worker,report_export_worker):
+        for worker in (payment_worker,report_export_worker,account_email_worker):worker.cancel()
+        for worker in (payment_worker,report_export_worker,account_email_worker):
             try:await worker
             except asyncio.CancelledError:pass
         client.close()

@@ -17,7 +17,7 @@ LABELS={
  'email_verified_success':('Your email address is verified.','Η διεύθυνση email σας επιβεβαιώθηκε.'),
  'verification_required':('Verify this email address to confirm you can receive account security messages.','Επιβεβαιώστε αυτή τη διεύθυνση email για να λαμβάνετε μηνύματα ασφαλείας του λογαριασμού.'),
  'email_verification_send':('Send verification link','Αποστολή συνδέσμου επιβεβαίωσης'),
- 'email_verification_sent':('A verification link was sent. Check your inbox.','Στάλθηκε σύνδεσμος επιβεβαίωσης. Ελέγξτε τα εισερχόμενά σας.'),
+ 'email_verification_queued':('A verification email is queued. Check your inbox shortly.','Το email επιβεβαίωσης βρίσκεται σε αναμονή αποστολής. Ελέγξτε τα εισερχόμενά σας σύντομα.'),
  'email_delivery_failed':('The relay is configured, but the message could not be sent. Try again later or contact an administrator.','Ο διακομιστής έχει ρυθμιστεί, αλλά το μήνυμα δεν στάλθηκε. Δοκιμάστε αργότερα ή επικοινωνήστε με διαχειριστή.'),
  'email_verification_unavailable':('Email delivery is not configured yet. Ask an administrator to configure the SMTP relay.','Η αποστολή email δεν έχει ρυθμιστεί. Ζητήστε από διαχειριστή να ρυθμίσει τον διακομιστή SMTP.'),
  'email_change_notice':('Your sign-in email changes now. We will send a verification link, and the new address stays unverified until you use it.','Το email σύνδεσής σας αλλάζει τώρα. Θα σας στείλουμε σύνδεσμο επιβεβαίωσης και η νέα διεύθυνση παραμένει ανεπιβεβαίωτη μέχρι να τον χρησιμοποιήσετε.'),
