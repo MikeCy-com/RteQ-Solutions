@@ -35,17 +35,45 @@ def tuning_order_summary(row, assigned_names=None, support_only=False):
     return result
 
 
+CLAIMABLE_ORDER_STATUSES=('submitted','working','revision_requested','partially_fulfilled')
+
+def technician_tuning_order_query(user_id,include_unassigned=False):
+    assigned={'assigned_user_id':user_id}
+    if not include_unassigned:return assigned
+    return {'$or':[assigned,{'$and':[{'status':{'$in':CLAIMABLE_ORDER_STATUSES}},
+        {'$or':[{'assigned_user_id':None},{'assigned_user_id':{'$exists':False}}]}]}]}
+
+def tuning_unassigned_summary(row):
+    return {'id':row['id'],'order_no':row.get('order_no'),'status':row.get('status'),
+        'created_at':row.get('created_at'),'updated_at':row.get('updated_at'),
+        'assigned_user_id':None,'assigned_user_name':'','service_count':len(row.get('items',[])),
+        'queue_state':'unassigned','items':[{'id':item.get('id'),'service_id':item.get('service_id'),
+            'name':item.get('name',{}),'state':item.get('state'),
+            'fitment_state':(item.get('fitment') or {}).get('state')}
+            for item in row.get('items',[])]}
+
+
 @router.get('/tuning/orders',response_model=list[Result])
 async def tuning_orders(user=Depends(current_user)):
     if not staff(user):fail(403,'STAFF_REQUIRED','Tuning File Services orders are available to staff only.')
     await require(user,'tuning.orders.read')
-    scope=await customer_scope(user,'tuning.orders.read')
-    customer_ids=await db.customers.distinct('id',scope)
-    query={'customer_id':{'$in':customer_ids}}
     roles=set(user.get('roles',[]))
-    if 'technician' in roles and not roles & {'super_admin','admin','tuning_manager'}:
-        query['assigned_user_id']=user['id']
+    technician_queue='technician' in roles and not roles & {'super_admin','admin','tuning_manager','customer_support'}
+    if technician_queue:
+        claim_permissions={'tuning.orders.claim','tuning.files.work','file.read'}
+        query=technician_tuning_order_query(user['id'],claim_permissions.issubset(set(user.get('permissions',[]))))
+    else:
+        scope=await customer_scope(user,'tuning.orders.read')
+        customer_ids=await db.customers.distinct('id',scope)
+        query={'customer_id':{'$in':customer_ids}}
     rows=await db.file_orders.find(query,{'_id':0}).sort('updated_at',-1).limit(300).to_list(300)
+    if technician_queue:
+        assigned=[row for row in rows if row.get('assigned_user_id')==user['id']]
+        unassigned=[row for row in rows if not row.get('assigned_user_id')]
+        names={user['id']:user.get('name','')}
+        summaries=[tuning_order_summary(row,names) for row in assigned]
+        summaries.extend(tuning_unassigned_summary(row) for row in unassigned)
+        return summaries
     assigned_ids=list({row.get('assigned_user_id') for row in rows if row.get('assigned_user_id')})
     users=await db.users.find({'id':{'$in':assigned_ids}},{'_id':0,'id':1,'name':1}).to_list(len(assigned_ids)) if assigned_ids else []
     names={row['id']:row['name'] for row in users}
@@ -133,18 +161,23 @@ async def create_file_order_message(id:str,body:FileOrderMessage,user=Depends(cu
 
 @router.post('/file-orders/{id}/claim',response_model=Result)
 async def claim(id:str,user=Depends(current_user)):
-    await require(user,'tuning.orders.claim');order=await order_detail(id,user)
-    if order['status'] not in ('submitted','working','revision_requested','partially_fulfilled'):fail(409,'ORDER_NOT_FUNDED','Only submitted, funded work can be claimed.')
+    if 'technician' not in user.get('roles',[]):fail(403,'TECHNICIAN_REQUIRED','Only an authorized Technician can claim unassigned work.')
+    await require(user,'tuning.orders.claim');await require(user,'tuning.files.work');await require(user,'file.read')
+    order=await db.file_orders.find_one({'id':id},{'_id':0})
+    if not order:fail(404,'NOT_FOUND','Order not found.')
+    if order['status'] not in CLAIMABLE_ORDER_STATUSES:fail(409,'ORDER_NOT_FUNDED','Only submitted, funded work can be claimed.')
     if order.get('assigned_user_id') and order['assigned_user_id']!=user['id']:
         fail(409,'ALREADY_ASSIGNED','This order is assigned to another technician.')
-    if order.get('assigned_user_id')==user['id'] and order['status']=='working':return order
+    if order.get('assigned_user_id')==user['id'] and order['status']=='working':return await order_detail(id,user)
     changed=await db.file_orders.update_one({'id':id,'status':order['status'],'record_version':order.get('record_version',1),
         '$or':[{'assigned_user_id':None},{'assigned_user_id':{'$exists':False}},{'assigned_user_id':user['id']}]},
         {'$set':{'status':'working','assigned_user_id':user['id'],'updated_at':now()},'$inc':{'record_version':1},
          **order_status_history_push(order['status'],'working',user,'Claimed by the assigned technician.')})
     if not changed.modified_count:fail(409,'ALREADY_ASSIGNED','This order changed or was assigned to another technician.')
     await create_file_order_status_notice(order,order['status'],'working',order.get('record_version',1)+1)
-    await audit(user,'file_order.assigned','file_order',id);return await order_detail(id,user)
+    await audit(user,'file_order.assigned','file_order',id,before={'assigned_user_id':order.get('assigned_user_id'),'status':order['status']},
+        after={'assigned_user_id':user['id'],'status':'working','claim':True})
+    return await order_detail(id,user)
 
 
 class Assignment(Input):

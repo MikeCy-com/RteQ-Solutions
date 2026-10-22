@@ -10,7 +10,7 @@ from pydantic import ValidationError
 
 from core import permissions
 from tuning_catalog import CompatibilityRule, ControlUnit, Make, Variant, _key, choose_rule, vehicle_matches_catalog
-from file_workflow import QualityDecision, file_asset_matches_item, order_status_after_items, tuning_order_summary
+from file_workflow import QualityDecision, file_asset_matches_item, order_status_after_items, technician_tuning_order_query, tuning_order_summary, tuning_unassigned_summary
 from finance_files import FileOrder, visible_file_order, visible_item_quality_reviews
 
 
@@ -195,3 +195,25 @@ def test_customer_support_order_summary_omits_financial_vehicle_and_file_details
     assert summary['assigned_user_name']=='Technician'
     assert summary['service_count']==1
     assert not {'customer_id','items','vehicle','ecu','token_total'} & summary.keys()
+
+
+def test_technician_unassigned_queue_preview_only_exposes_service_level_details():
+    row={'id':'order-1','order_no':'FS-1','status':'submitted','customer_id':'customer-secret',
+        'customer_name':'Private Garage','vehicle':'Private vehicle','ecu':'Private ECU','token_total':900,
+        'notes':'Private customer notes','items':[{'id':'item-1','service_id':'service-1','name':{'en':'ECU calibration'},
+            'state':'draft','token_price':900,'answers':{'vin':'private'},'fitment':{'state':'confirmed','variant_id':'variant-1'}}]}
+    preview=tuning_unassigned_summary(row)
+
+    assert preview['queue_state']=='unassigned'
+    assert preview['items']==[{'id':'item-1','service_id':'service-1','name':{'en':'ECU calibration'},
+        'state':'draft','fitment_state':'confirmed'}]
+    assert not {'customer_id','customer_name','vehicle','ecu','token_total','notes'} & set(preview)
+    assert not {'token_price','answers','fitment'} & set(preview['items'][0])
+
+
+def test_technician_queue_query_includes_only_self_assigned_and_unassigned_claimable_orders():
+    assert technician_tuning_order_query('tech-1') == {'assigned_user_id':'tech-1'}
+    query=technician_tuning_order_query('tech-1',include_unassigned=True)
+    assert query['$or'][0] == {'assigned_user_id':'tech-1'}
+    assert query['$or'][1]['$and'][0]['status']['$in'] == ('submitted','working','revision_requested','partially_fulfilled')
+    assert query['$or'][1]['$and'][1]['$or'] == [{'assigned_user_id':None},{'assigned_user_id':{'$exists':False}}]
