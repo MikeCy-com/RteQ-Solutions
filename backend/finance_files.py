@@ -1,6 +1,6 @@
 import math
 import re
-from datetime import date
+from datetime import date,datetime,timedelta,timezone
 from typing import Literal
 from fastapi import APIRouter,Depends,Header
 from pydantic import Field, model_validator
@@ -77,6 +77,13 @@ class Service(Input):
     status:Literal['draft','active','inactive']='draft'
     requires_file:bool=True
     fields:list[dict]=Field(default_factory=list,max_length=30)
+    turnaround_target_hours:int|None=Field(default=None,ge=1,le=8760)
+
+def service_deadline(submitted_at,target_hours):
+    if target_hours is None:return None
+    started=datetime.fromisoformat(str(submitted_at).replace('Z','+00:00'))
+    if started.tzinfo is None:started=started.replace(tzinfo=timezone.utc)
+    return (started+timedelta(hours=target_hours)).isoformat()
 
 def validate_fields(fields):
     keys=[]
@@ -263,7 +270,11 @@ async def create_service(body:Service,user=Depends(current_user)):
 @router.put('/file-services/{service_id}',response_model=Result)
 async def update_service(service_id:str,body:Service,user=Depends(current_user)):
     await require(user,'catalog.write');validate_fields(body.fields)
-    result=await db.file_services.update_one({'id':service_id},{'$set':{**body.model_dump(),'updated_at':now()},'$inc':{'record_version':1}})
+    old=await db.file_services.find_one({'id':service_id},{'_id':0})
+    if not old:fail(404,'NOT_FOUND','Service not found.')
+    data=body.model_dump()
+    if 'turnaround_target_hours' not in body.model_fields_set:data['turnaround_target_hours']=old.get('turnaround_target_hours')
+    result=await db.file_services.update_one({'id':service_id},{'$set':{**data,'updated_at':now()},'$inc':{'record_version':1}})
     if not result.matched_count:fail(404,'NOT_FOUND','Service not found.')
     await audit(user,'file_service.updated','file_service',service_id)
     return await db.file_services.find_one({'id':service_id},{'_id':0})
@@ -319,6 +330,7 @@ async def order_create(body:FileOrder,user=Depends(current_user)):
             'message':'A verified catalogue vehicle fitment has not been selected.'} for service_id in body.service_ids}
     answers=validate_file_answers(services,body.answers)
     items=[{'id':document()['id'],'service_id':s['id'],'name':s['name'],'token_price':s['token_price'],'schema_version':s['record_version'],
+        'turnaround_target_hours':s.get('turnaround_target_hours'),
         'fields':s['fields'],'requires_file':s['requires_file'],'state':'draft','fitment':fitment_by_service[s['id']]} for s in services]
     created_at=now()
     row=document(customer_id=cid,customer_name=c['business_name'],vehicle=body.vehicle,ecu=body.ecu,notes=body.notes,answers=answers,
@@ -368,13 +380,20 @@ async def submit_order(order_id:str,user=Depends(current_user)):
         for fitment in current_fitments.values():
             if fitment.get('state')!='confirmed':
                 fail(409,'FITMENT_REVIEW_REQUIRED',fitment.get('message') or 'The selected service fitment requires review.')
-        current_items=[{**item,'fitment':current_fitments[item['service_id']]} for item in current.get('items',[])]
+        submitted_at=now()
+        current_items=[]
+        for item in current.get('items',[]):
+            saved_item={**item,'fitment':current_fitments[item['service_id']],'submitted_at':submitted_at}
+            due_at=service_deadline(submitted_at,item.get('turnaround_target_hours'))
+            if due_at:saved_item['sla_due_at']=due_at
+            else:saved_item.pop('sla_due_at',None)
+            current_items.append(saved_item)
         amount=current['token_total']
         updated=await db.wallets.update_one({'customer_id':cid,'available':{'$gte':amount}}, {'$inc':{'available':-amount,'reserved':amount,'record_version':1}},session=session)
         if not updated.matched_count:fail(409,'INSUFFICIENT_TOKENS','Insufficient available tokens.')
         await db.wallet_entries.insert_one(document(customer_id=cid,type='hold',amount_tokens=amount,reference_id=order_id,idempotency_key='reserve:'+order_id,created_by=user['id']),session=session)
         saved=await db.file_orders.update_one({'id':order_id,'status':'draft','record_version':current.get('record_version',1)},{'$set':{
-            'status':'submitted','updated_at':now(),'items':current_items,'fitment_by_service':current_fitments},'$inc':{'record_version':1},
+            'status':'submitted','submitted_at':submitted_at,'updated_at':submitted_at,'items':current_items,'fitment_by_service':current_fitments},'$inc':{'record_version':1},
             **order_status_history_push('draft','submitted',user)},session=session)
         if not saved.matched_count:fail(409,'VERSION_CONFLICT','The order changed during submission. Reload and retry.')
         await create_file_order_status_notice(current,'draft','submitted',current.get('record_version',1)+1,session=session)

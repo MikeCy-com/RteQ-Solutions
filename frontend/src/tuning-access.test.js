@@ -9,8 +9,9 @@ describe('tuning role view boundaries',()=>{
  });
 
  test('order queue filter includes all rows or only the selected state',()=>{
-  const rows=[{id:'a',status:'submitted'},{id:'b',status:'quality_review'},{id:'c',status:'fulfilled'}];
+  const rows=[{id:'a',status:'submitted',sla_overdue:true},{id:'b',status:'quality_review',sla_overdue:false},{id:'c',status:'fulfilled',sla_overdue:false}];
   expect(filterTuningOrders(rows,'all')).toEqual(rows);
   expect(filterTuningOrders(rows,'quality_review')).toEqual([rows[1]]);
+  expect(filterTuningOrders(rows,'overdue')).toEqual([rows[0]]);
  });
 });

@@ -54,7 +54,7 @@ This does not complete the tuning module. The order flow still shares the existi
 - Order status changes are kept in a bounded per-order timeline with prior/new state, actor, timestamp, reason and staff-only evidence references. Customers receive only customer-visible entries; staff-only reasons, evidence and actor details are redacted from customer detail responses.
 - Submission, assignment, processing, quality-review, revision, delivery and cancellation updates create idempotent in-app notices when the customer's in-app notification preference is enabled. Customer portal users can see and mark notices read with per-user state; email delivery remains unconfigured.
 
-This adds the dynamic form foundation required by the specification. It does not replace the remaining technical intake, guided revision handling, customer-update delivery or full service-eligibility workflows.
+This adds the dynamic form foundation required by the specification. Catalogue Managers can configure an optional turnaround target in calendar hours. Submission snapshots the configured target and due timestamp per service item; technician and manager queues show the earliest active deadline and an overdue filter. Targets are internal estimates, start only after a successful submission, and are unset by default. It does not replace the remaining technical intake, guided revision handling, customer-update delivery or full service-eligibility workflows.
 
 ## Order questions and customer replies
 

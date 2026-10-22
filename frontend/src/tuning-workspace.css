@@ -4,3 +4,4 @@
 .tuning-queue-filters button.selected{background:var(--ink);color:#fff;border-color:var(--ink)}
 .tuning-order-actions{display:flex;align-items:center;gap:12px;white-space:nowrap}
 @media(max-width:720px){.tuning-queue-toolbar{align-items:flex-start;flex-direction:column}.tuning-order-actions{flex-direction:column;align-items:flex-start}}
+.tuning-overdue{color:#a12b1d;font-weight:700}.tuning-overdue .badge{margin-left:6px}

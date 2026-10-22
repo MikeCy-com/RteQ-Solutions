@@ -1,6 +1,7 @@
 from fastapi import APIRouter,Depends
 from pydantic import Field,field_validator,model_validator
 from typing import Literal
+from datetime import datetime,timezone
 from core import db,Input,Result,document,now,fail,require,audit,event,transaction,scoped_rows,staff,customer_record,customer_scope
 from auth import current_user
 from finance_files import order_detail,order_status_history_push
@@ -68,10 +69,29 @@ def tuning_order_summary(row, assigned_names=None, support_only=False):
         'status':row.get('status'),'created_at':row.get('created_at'),'updated_at':row.get('updated_at'),
         'assigned_user_id':row.get('assigned_user_id'),'assigned_user_name':assigned_names.get(row.get('assigned_user_id')),
         'service_count':len(row.get('items',[]))}
+    result.update(tuning_sla_summary(row))
     if not support_only:
         result.update(customer_id=row.get('customer_id'),items=row.get('items',[]),vehicle=row.get('vehicle',''),
             ecu=row.get('ecu',''),token_total=row.get('token_total',0))
     return result
+
+def tuning_sla_summary(row,at=None):
+    """Report configured initial-work targets; an estimate is not a delivery guarantee."""
+    if row.get('status') in ('cancelled','fulfilled'):
+        return {'sla_due_at':None,'sla_overdue':False}
+    current=at or datetime.now(timezone.utc)
+    active=[]
+    for item in row.get('items',[]):
+        if item.get('state') in ('fulfilled','cancelled') or item.get('fulfilled_at'):continue
+        raw=item.get('sla_due_at')
+        if not raw:continue
+        try:
+            due=datetime.fromisoformat(str(raw).replace('Z','+00:00'))
+            if due.tzinfo is None:due=due.replace(tzinfo=timezone.utc)
+        except (TypeError,ValueError):continue
+        active.append(due)
+    if not active:return {'sla_due_at':None,'sla_overdue':False}
+    return {'sla_due_at':min(active).isoformat(),'sla_overdue':any(due<=current for due in active)}
 
 
 CLAIMABLE_ORDER_STATUSES=('submitted','working','revision_requested','partially_fulfilled')
@@ -83,7 +103,7 @@ def technician_tuning_order_query(user_id,include_unassigned=False):
         {'$or':[{'assigned_user_id':None},{'assigned_user_id':{'$exists':False}}]}]}]}
 
 def tuning_unassigned_summary(row):
-    return {'id':row['id'],'order_no':row.get('order_no'),'status':row.get('status'),
+    return {'id':row['id'],'order_no':row.get('order_no'),'status':row.get('status'),**tuning_sla_summary(row),
         'created_at':row.get('created_at'),'updated_at':row.get('updated_at'),
         'assigned_user_id':None,'assigned_user_name':'','service_count':len(row.get('items',[])),
         'queue_state':'unassigned','items':[{'id':item.get('id'),'service_id':item.get('service_id'),
