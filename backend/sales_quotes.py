@@ -14,8 +14,8 @@ from shop_pricing import resolve_price
 router = APIRouter(prefix='/sales')
 
 
-def quote_status(needs_approval):
-    return 'pending_approval' if needs_approval else 'draft'
+def quote_status(needs_approval, discount_minor=0):
+    return 'pending_approval' if needs_approval or discount_minor > 0 else 'draft'
 
 
 def decision_status(decision):
@@ -25,6 +25,12 @@ def decision_status(decision):
 def validate_decision(actor_id, creator_id):
     if actor_id == creator_id:
         fail(409, 'SELF_APPROVAL', 'A different authorized Sales Manager must decide this quote.')
+
+
+def quote_net_subtotal(subtotal_minor, discount_minor):
+    if discount_minor < 0 or discount_minor > subtotal_minor:
+        fail(422, 'INVALID_QUOTE_DISCOUNT', 'The discount cannot exceed the quote subtotal.')
+    return subtotal_minor - discount_minor
 
 
 class QuoteLine(Input):
@@ -46,6 +52,7 @@ class QuoteInput(Input):
     warranty_terms: str = Field(default='', max_length=2000)
     license_terms: str = Field(default='', max_length=2000)
     internal_notes: str = Field(default='', max_length=5000)
+    discount_minor: int = Field(default=0, ge=0, le=10000000000)
     lines: list[QuoteLine] = Field(min_length=1, max_length=50)
 
     @model_validator(mode='after')
@@ -144,6 +151,7 @@ async def prepare_quote(user, body):
     subtotal_minor = sum(line['subtotal_minor'] for line in lines)
     if subtotal_minor <= 0:
         fail(422, 'QUOTE_TOTAL_REQUIRED', 'The quote subtotal must be greater than zero.')
+    net_subtotal_minor = quote_net_subtotal(subtotal_minor, body.discount_minor)
     return {
         'opportunity_id': body.opportunity_id, 'customer_id': customer_id,
         'company_name': company_name, 'contact_name': contact_name,
@@ -153,9 +161,10 @@ async def prepare_quote(user, body):
         'payment_terms': body.payment_terms, 'delivery_terms': body.delivery_terms,
         'warranty_terms': body.warranty_terms, 'license_terms': body.license_terms,
         'internal_notes': body.internal_notes, 'lines': lines, 'currency': currency,
-        'subtotal_minor': subtotal_minor, 'discount_minor': 0,
+        'subtotal_minor': subtotal_minor, 'discount_minor': body.discount_minor,
+        'net_subtotal_minor': net_subtotal_minor,
         'tax_minor': None, 'amount_total_minor': None,
-        'tax_status': 'pending_review', 'status': quote_status(needs_approval),
+        'tax_status': 'pending_review', 'status': quote_status(needs_approval, body.discount_minor),
     }
 
 
@@ -217,7 +226,7 @@ async def create_quote(body: QuoteInput, user=Depends(current_user)):
     row['supersedes_quote_id'] = None
     await db.sales_quotes.insert_one(row.copy())
     await save_version(row, user['id'], 'created')
-    await audit(user, 'sales.quote_created', 'sales_quote', row['id'], after={'status': row['status'], 'subtotal_minor': row['subtotal_minor'], 'currency': row['currency'], 'version': 1})
+    await audit(user, 'sales.quote_created', 'sales_quote', row['id'], after={'status': row['status'], 'subtotal_minor': row['subtotal_minor'], 'discount_minor': row['discount_minor'], 'net_subtotal_minor': row['net_subtotal_minor'], 'currency': row['currency'], 'version': 1})
     return row
 
 
@@ -235,7 +244,7 @@ async def update_quote(quote_id: str, body: QuoteUpdate, user=Depends(current_us
     if not result.modified_count:
         fail(409, 'VERSION_CONFLICT', 'Quote changed or was decided. Reload before saving.')
     await save_version(row, user['id'], 'updated')
-    await audit(user, 'sales.quote_updated', 'sales_quote', quote_id, before={'status': old['status'], 'version': old['version']}, after={'status': row['status'], 'subtotal_minor': row['subtotal_minor'], 'currency': row['currency'], 'version': row['version']})
+    await audit(user, 'sales.quote_updated', 'sales_quote', quote_id, before={'status': old['status'], 'discount_minor': old.get('discount_minor', 0), 'version': old['version']}, after={'status': row['status'], 'subtotal_minor': row['subtotal_minor'], 'discount_minor': row['discount_minor'], 'net_subtotal_minor': row['net_subtotal_minor'], 'currency': row['currency'], 'version': row['version']})
     return row
 
 
@@ -257,7 +266,7 @@ async def decide_quote(quote_id: str, body: QuoteDecision, user=Depends(current_
         fail(409, 'VERSION_CONFLICT', 'Quote changed. Reload before deciding.')
     row = await db.sales_quotes.find_one({'id': quote_id}, {'_id': 0})
     await save_version(row, user['id'], body.decision)
-    await audit(user, 'sales.quote_decided', 'sales_quote', quote_id, before={'status': old['status']}, after={'status': status, 'reason': body.reason.strip()})
+    await audit(user, 'sales.quote_decided', 'sales_quote', quote_id, before={'status': old['status']}, after={'status': status, 'discount_minor': row.get('discount_minor', 0), 'net_subtotal_minor': row.get('net_subtotal_minor'), 'reason': body.reason.strip()})
     return row
 
 
@@ -287,6 +296,7 @@ async def create_quote_version(quote_id: str, user=Depends(current_user)):
         valid_until=old.get('valid_until') if not old.get('valid_until') or old['valid_until'] >= date.today().isoformat() else None, payment_terms=old.get('payment_terms', ''),
         delivery_terms=old.get('delivery_terms', ''), warranty_terms=old.get('warranty_terms', ''),
         license_terms=old.get('license_terms', ''), internal_notes=old.get('internal_notes', ''),
+        discount_minor=old.get('discount_minor', 0),
         lines=[QuoteLine(product_id=line['product_id'], variant_id=line.get('variant_id'), quantity=line['quantity'], unit_price_minor=line['unit_price_minor']) for line in old['lines']],
     )
     data = await prepare_quote(user, source)
@@ -297,5 +307,5 @@ async def create_quote_version(quote_id: str, user=Depends(current_user)):
         revision=1, created_by=user['id'], updated_by=user['id'], decided_by=None, decision_reason='')
     await db.sales_quotes.insert_one(row.copy())
     await save_version(row, user['id'], 'new_version')
-    await audit(user, 'sales.quote_version_created', 'sales_quote', row['id'], before={'quote_id': old['id'], 'version': old['version']}, after={'quote_id': row['id'], 'version': next_version, 'status': row['status']})
+    await audit(user, 'sales.quote_version_created', 'sales_quote', row['id'], before={'quote_id': old['id'], 'version': old['version']}, after={'quote_id': row['id'], 'version': next_version, 'status': row['status'], 'discount_minor': row['discount_minor'], 'net_subtotal_minor': row['net_subtotal_minor']})
     return row

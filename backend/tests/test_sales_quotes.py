@@ -10,7 +10,7 @@ import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from sales_quotes import QuoteDecision, QuoteInput, QuoteLine, QuoteUpdate, decision_status, quote_status, validate_decision
+from sales_quotes import QuoteDecision, QuoteInput, QuoteLine, QuoteUpdate, decision_status, quote_status, quote_net_subtotal, validate_decision
 
 
 def valid_quote(**overrides):
@@ -56,6 +56,21 @@ def test_quote_update_requires_revision_for_optimistic_locking():
 def test_only_changed_negotiated_prices_enter_approval():
     assert quote_status(False) == 'draft'
     assert quote_status(True) == 'pending_approval'
+
+
+def test_quote_discount_is_bounded_by_the_pre_tax_subtotal():
+    quote = QuoteInput(**valid_quote(discount_minor=250))
+    assert quote.discount_minor == 250
+    assert quote_net_subtotal(1000, quote.discount_minor) == 750
+    assert quote_net_subtotal(1000, 1000) == 0
+    with pytest.raises(HTTPException) as error:
+        quote_net_subtotal(1000, 1001)
+    assert error.value.status_code == 422
+
+
+def test_quote_with_any_discount_enters_independent_manager_approval():
+    assert quote_status(False, discount_minor=1) == 'pending_approval'
+    assert quote_status(False, discount_minor=0) == 'draft'
 
 
 @pytest.mark.parametrize(('decision', 'expected'), [('approve', 'approved'), ('reject', 'rejected')])
