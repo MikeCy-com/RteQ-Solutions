@@ -39,7 +39,7 @@ export default function Customer360(){
  {active==='licenses'&&<><div className="c360-subnav">{['updates','support-licenses','subscriptions'].map(k=><button key={k} className={licenseTab===k?'active':''} data-testid={`c360-license-tab-${k}`} onClick={()=>setLicenseTab(k)}>{L(k)}</button>)}</div><RecordsPanel cid={cid!} kind={licenseTab} version={version} canWrite={can('licenses.write')} onEdit={onEdit} refresh={refresh}/></>}
  {['support','remote','files','communications'].includes(active)&&<LinkedPanel key={active} cid={cid!} domain={active} version={version} options={options} refresh={refresh}/>}
  {active==='accounting'&&<FinancePanel cid={cid!} version={version} refresh={refresh}/>}
- {active==='documents'&&<DocumentsPanel cid={cid!} version={version} refresh={refresh} canWrite={can('customer.documents.write')}/>}
+ {active==='documents'&&<DocumentsPanel cid={cid!} version={version} refresh={refresh} canWrite={can('customer.documents.write')} vehicles={options.vehicles||[]}/>}
  {active==='consent'&&<ConsentPanel cid={cid!} version={version} options={options} refresh={refresh} canWrite={can('customer.consent.write')}/>}
  {active==='settings'&&<SettingsPanel cid={cid!} customer={c} options={options} refresh={refresh} version={version}/>}
  {active==='activity'&&<><h2>{L('activity')}</h2><ActivityList rows={activity}/>{activity.length>=100&&<Button variant="secondary" data-testid="c360-more-activity" onClick={()=>api(`/customers/${cid}/360/activity?skip=${activity.length}`).then(r=>setActivity([...activity,...r])).catch(setError)}>{L('load_more')}</Button>}</>}

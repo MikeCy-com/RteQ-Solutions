@@ -81,7 +81,7 @@ The catalogue currently contains starter make names only. Model, variant, contro
 
 ## Customer vehicle technical profiles
 
-Customer 360 vehicle records now have structured transmission, ECU/TCU identifiers, registration country, mileage and modifications alongside make/model/year/engine/fuel. VIN and plate handling follows the encrypted, masked, audited access path described in the Customer 360 notes. These fields improve saved vehicle intake; they do not supply verified shared vehicle-catalogue data or create photo/diagnostic-report associations. Full technical intake and retention/deletion policy remain pending.
+Customer 360 vehicle records now have structured transmission, ECU/TCU identifiers, registration country, mileage and modifications alongside make/model/year/engine/fuel. VIN and plate handling follows the encrypted, masked, audited access path described in the Customer 360 notes. Staff can associate customer-visible vehicle photos and diagnostic reports with a customer-owned vehicle. These documents remain in private storage, are scanned on upload, and cannot be downloaded before a clean scan result. The association does not supply verified shared vehicle-catalogue data. Full technical intake and retention/deletion policy remain pending.
 
 ## Later phases
 
