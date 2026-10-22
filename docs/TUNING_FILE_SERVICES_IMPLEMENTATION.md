@@ -63,7 +63,7 @@ This adds the dynamic form foundation required by the specification. It does not
 ## Later phases
 
 1. **Catalogue completion and customer vehicle matching:** add verified market-specific data, source attribution and customer-owned vehicle references without exposing VIN or plate data. Build a review queue for uncertain matches.
-2. **Order intake and customer experience:** connect new orders to confirmed vehicle/control-unit records, add technical intake, customer status/revision communications, immutable originals and a complete file-version history.
+2. **Order intake and customer experience:** the order form can now attach a customer's saved vehicle record and prefill its make/model/year/engine; manual vehicle details remain available. Verified catalogue variant/control-unit matching, technical intake, missing-information and revision conversations, immutable originals and a complete file-version history remain pending.
 3. **Pricing and promotions:** add central quote and price rules only after compatibility, service scope, tax treatment and legal classification are approved. Do not infer prices from the current token catalogue.
 4. **Monetary wallet and payments:** keep distinct from token balances and loyalty points. Deposits, withdrawals, refunds and stored value stay disabled until the required legal, tax, transaction and provider approvals are in place.
 5. **Loyalty, reporting and customer design studio:** add separate points ledger, consent-aware communications, staff/customer reporting and design tools after the order and service model is settled.

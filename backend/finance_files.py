@@ -239,7 +239,7 @@ async def update_service(service_id:str,body:Service,user=Depends(current_user))
 
 class FileOrder(Input):
     customer_id:str|None=None
-    vehicle_id:str|None=None
+    vehicle_id:str|None=Field(default=None,max_length=100)
     service_ids:list[str]=Field(min_length=1,max_length=20)
     vehicle:str=Field(min_length=2,max_length=200)
     ecu:str=Field(default='',max_length=120)
