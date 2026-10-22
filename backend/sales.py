@@ -367,6 +367,14 @@ def _sales_csv_cell(value):
     return "'"+text if text.startswith(('=','+','-','@')) else text
 
 
+def _sales_target_order_query(order_ids,start,end):
+    return {
+        'id':{'$in':order_ids},'verified_source':'provider_api',
+        'verified_at':{'$gte':start,'$lt':end},
+        'payment_status':{'$in':['paid','refunded','partially_refunded']},
+    }
+
+
 def validate_order_attribution(order, opportunity):
     if order.get('verified_source') != 'provider_api' or order.get('payment_status') not in {'paid', 'refunded', 'partially_refunded'}:
         fail(409, 'ORDER_NOT_PAID', 'Only provider-verified paid Shop orders can count toward Sales targets.')
@@ -702,8 +710,7 @@ async def attribute_shop_order(order_id: str, body: SalesOrderAttributionUpdate,
     return {key: saved[key] for key in ('id', 'order_id', 'opportunity_id', 'owner_user_id', 'payment_month', 'status', 'revision', 'created_at', 'updated_at') if key in saved}
 
 
-@router.get('/targets', response_model=Result)
-async def sales_targets(month: str = Query(pattern=r'^\d{4}-(0[1-9]|1[0-2])$'), owner_user_id: str = Query('', max_length=100), user=Depends(current_user)):
+async def _sales_target_owner(owner_user_id,user):
     await require(user, 'sales.targets.view')
     if 'sales_rep' in user.get('roles', []) and not is_manager(user):
         if owner_user_id and owner_user_id != user['id']:
@@ -715,6 +722,12 @@ async def sales_targets(month: str = Query(pattern=r'^\d{4}-(0[1-9]|1[0-2])$'), 
             await validate_owner(target_owner_id)
     else:
         fail(403, 'SALES_SCOPE_REQUIRED', 'Sales target progress is limited to Sales staff.')
+    return target_owner_id
+
+
+@router.get('/targets', response_model=Result)
+async def sales_targets(month: str = Query(pattern=r'^\d{4}-(0[1-9]|1[0-2])$'), owner_user_id: str = Query('', max_length=100), user=Depends(current_user)):
+    target_owner_id=await _sales_target_owner(owner_user_id,user)
     start, end = sales_month_bounds(month)
     target_query = {'period': month, 'owner_user_id': target_owner_id}
     target_rows = await db.sales_targets.find(
@@ -741,6 +754,37 @@ async def sales_targets(month: str = Query(pattern=r'^\d{4}-(0[1-9]|1[0-2])$'), 
     return {'period': month, 'targets': target_rows, 'actuals_by_currency': actuals,
         'owner_user_id': target_owner_id,
         'definitions': {'actual_collections': 'Paid orders net of current provider-confirmed refunds. Team progress includes all provider-verified online-shop orders. Salesperson progress includes only provider-verified online-shop orders explicitly attributed by a Sales Manager to a Won opportunity owned by that salesperson. Progress is grouped by payment verification month; current refunds reduce the original payment month. Amounts include tax and shipping. POS sales are not yet connected to this report.'}}
+
+
+@router.get('/targets/orders', response_model=Result)
+async def sales_target_orders(month: str = Query(pattern=r'^\d{4}-(0[1-9]|1[0-2])$'), owner_user_id: str = Query('', max_length=100), page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100), user=Depends(current_user)):
+    target_owner_id=await _sales_target_owner(owner_user_id,user)
+    start,end=sales_month_bounds(month)
+    attribution_query={'payment_month':month,'status':'active'}
+    if target_owner_id:attribution_query['owner_user_id']=target_owner_id
+    attribution_rows=await db.sales_order_attributions.find(attribution_query,{'_id':0,'order_id':1,'owner_user_id':1}).to_list(None)
+    order_ids=[row['order_id'] for row in attribution_rows]
+    query=_sales_target_order_query(order_ids,start,end)
+    total=await db.checkout_orders.count_documents(query) if order_ids else 0
+    projection={'_id':0,'id':1,'order_no':1,'verified_at':1,'created_at':1,'payment_status':1,'currency':1,
+        'subtotal_minor':1,'amount_total_minor':1,'total_minor':1,'refunded_minor':1}
+    rows=await db.checkout_orders.find(query,projection).sort([('verified_at',-1),('id',-1)]).skip((page-1)*page_size).limit(page_size).to_list(page_size) if order_ids else []
+    owner_by_order={row['order_id']:row.get('owner_user_id') for row in attribution_rows}
+    items=[]
+    for row in rows:
+        totals={};add_verified_shop_order(totals,row)
+        currency=str(row.get('currency') or '').strip().upper()
+        summary=totals.get(currency)
+        if not summary:continue
+        items.append({
+            'id':row['id'],'order_no':row.get('order_no'),'verified_at':row.get('verified_at'),
+            'created_at':row.get('created_at'),'payment_status':row.get('payment_status'),'currency':currency,
+            'gross_merchandise_minor':summary['gross_merchandise_minor'],
+            'provider_refunded_minor':summary['provider_refunded_minor'],
+            'net_collected_minor':summary['net_collected_minor'],
+            'owner_user_id':owner_by_order.get(row['id']),
+        })
+    return {'period':month,'owner_user_id':target_owner_id,'items':items,'total':total,'page':page,'page_size':page_size}
 
 
 @router.get('/targets.csv')

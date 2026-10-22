@@ -12,7 +12,7 @@ from pydantic import ValidationError
 from fastapi import HTTPException
 from core import PERMISSIONS
 
-from sales import OpportunityCreate, OpportunityUpdate, SalesOrderAttributionUpdate, SalesTargetUpdate, WebsiteLeadConversion, _sales_csv_cell, _sales_target_csv, opportunity_closed_at, opportunity_status, project, sales_month_bounds, summarize_closed_outcomes, summarize_pipeline, summarize_salesperson_shop_orders, summarize_verified_shop_orders, validate_active_stage, validate_order_attribution, validate_pipeline_stages, validate_stage_removal, validate_stage_transition, website_enquiry_opportunity_values
+from sales import OpportunityCreate, OpportunityUpdate, SalesOrderAttributionUpdate, SalesTargetUpdate, WebsiteLeadConversion, _sales_csv_cell, _sales_target_csv, _sales_target_order_query, opportunity_closed_at, opportunity_status, project, sales_month_bounds, summarize_closed_outcomes, summarize_pipeline, summarize_salesperson_shop_orders, summarize_verified_shop_orders, validate_active_stage, validate_order_attribution, validate_pipeline_stages, validate_stage_removal, validate_stage_transition, website_enquiry_opportunity_values
 
 
 def test_opportunity_create_defaults_and_values():
@@ -260,6 +260,14 @@ def test_salesperson_target_counts_only_explicit_active_attributions_and_net_ref
     assert result['EUR']['provider_refunded_minor'] == 400
     assert result['EUR']['verified_order_count'] == 1
     assert 'USD' not in result
+
+
+def test_sales_history_query_is_bound_to_attributed_verified_orders_and_payment_month():
+    query = _sales_target_order_query(['order-1', 'order-2'], '2026-10-01T00:00:00+00:00', '2026-11-01T00:00:00+00:00')
+    assert query['id'] == {'$in': ['order-1', 'order-2']}
+    assert query['verified_source'] == 'provider_api'
+    assert query['verified_at'] == {'$gte': '2026-10-01T00:00:00+00:00', '$lt': '2026-11-01T00:00:00+00:00'}
+    assert query['payment_status'] == {'$in': ['paid', 'refunded', 'partially_refunded']}
 
 
 def test_order_attribution_requires_provider_payment_same_customer_and_won_opportunity():
