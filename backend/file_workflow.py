@@ -18,6 +18,11 @@ def order_status_after_items(items):
     return 'working'
 
 
+def file_asset_matches_item(asset,item_id,item_count):
+    if asset.get('item_id')==item_id:return True
+    return asset.get('item_id') is None and item_count==1
+
+
 def tuning_order_summary(row, assigned_names=None, support_only=False):
     assigned_names=assigned_names or {}
     result={'id':row['id'],'order_no':row.get('order_no'),'customer_name':row.get('customer_name'),
@@ -179,6 +184,8 @@ async def fulfil(id:str,body:Fulfil,user=Depends(current_user)):
     if not asset:fail(409,'CLEAN_OUTPUT_REQUIRED','A clean output file linked to this order is required.')
     items=order.get('items',[]);item=next((i for i in items if i['id']==body.item_id),None)
     if not item:fail(404,'NOT_FOUND','Order item not found.')
+    if not file_asset_matches_item(asset,body.item_id,len(items)):
+        fail(409,'OUTPUT_ITEM_MISMATCH','The output file belongs to a different service item.')
     if item.get('state')=='quality_review' and item.get('review_asset_id')==body.asset_id:return {'ok':True,'already_submitted':True}
     if item.get('state') not in ('draft','working','revision_requested'):fail(409,'INVALID_STATE','This item is not ready for a quality review.')
     review={**item.get('quality_review',{}),'submitted_by':user['id'],'submitted_at':now(),'asset_id':body.asset_id,'technician_note':body.note,'decision':None}
@@ -235,8 +242,10 @@ async def quality_review(id:str,item_id:str,body:QualityDecision,user=Depends(cu
         if current_item.get('state')=='fulfilled':return {'ok':True,'already_approved':True}
         if current_item.get('state')!='quality_review' or current_item.get('review_asset_id')!=asset_id:
             fail(409,'VERSION_CONFLICT','The proposed work changed during review.')
-        clean=await db.file_assets.find_one({'id':asset_id,'order_id':id,'customer_id':current['customer_id'],'role':'output','status':'clean','is_deleted':False},{'_id':0,'id':1},session=session)
+        clean=await db.file_assets.find_one({'id':asset_id,'order_id':id,'customer_id':current['customer_id'],'role':'output','status':'clean','is_deleted':False},{'_id':0,'id':1,'item_id':1},session=session)
         if not clean:fail(409,'CLEAN_OUTPUT_REQUIRED','Output clearance changed. Review the file again.')
+        if not file_asset_matches_item(clean,item_id,len(current.get('items',[]))):
+            fail(409,'OUTPUT_ITEM_MISMATCH','The output file belongs to a different service item.')
         price=current_item['token_price'];cid=current['customer_id']
         wallet=await db.wallets.update_one({'customer_id':cid,'reserved':{'$gte':price}},{'$inc':{'reserved':-price,'record_version':1}},session=session)
         if not wallet.matched_count:fail(409,'RESERVATION_MISMATCH','The wallet reservation does not match this order.')

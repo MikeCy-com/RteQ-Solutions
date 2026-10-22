@@ -1,6 +1,8 @@
 import os,asyncio,requests,secrets,hashlib,subprocess,tempfile
 from pathlib import Path
 from fastapi import APIRouter,Depends,UploadFile,File,Form,Response
+from pymongo import ReturnDocument
+from pymongo.errors import DuplicateKeyError
 from auth import current_user
 from core import db,Result,document,fail,audit,require,staff,rate_limit
 from finance_files import order_detail
@@ -34,12 +36,39 @@ def scan(data):
             return 'clean' if result.returncode==0 else 'rejected' if result.returncode==1 else 'quarantined'
         except (OSError,subprocess.TimeoutExpired):return 'quarantined'
 
+
+async def next_asset_version(order_id,role,item_id=None):
+    sequence_key={'order_id':order_id,'role':role,'item_id':item_id}
+    version_query={'order_id':order_id,'role':role}
+    if item_id:
+        version_query['$or']=[{'item_id':item_id},{'item_id':{'$exists':False}}]
+    else:
+        version_query['item_id']=None
+    existing=await db.file_assets.count_documents(version_query)
+    seed=document(**sequence_key,last_version=existing)
+    try:
+        await db.file_asset_sequences.update_one(sequence_key,{'$setOnInsert':seed},upsert=True)
+    except DuplicateKeyError:
+        pass
+    sequence=await db.file_asset_sequences.find_one_and_update(sequence_key,{'$inc':{'last_version':1}},
+        projection={'_id':0,'last_version':1},return_document=ReturnDocument.AFTER)
+    return sequence['last_version']
+
 @router.post('/file-orders/{order_id}/upload',response_model=Result)
-async def upload(order_id:str,file:UploadFile=File(...),role:str=Form('input'),user=Depends(current_user)):
+async def upload(order_id:str,file:UploadFile=File(...),role:str=Form('input'),item_id:str|None=Form(None),user=Depends(current_user)):
     await rate_limit('upload:'+user['id'],10,300)
     order=await order_detail(order_id,user)
     if role not in ('input','output'):fail(422,'INVALID_FILE_ROLE','Invalid file role.')
     if role=='output' or staff(user):await require(user,'file.write')
+    item_id=item_id or None
+    item=next((row for row in order.get('items',[]) if row['id']==item_id),None) if item_id else None
+    if item_id and not item:fail(404,'NOT_FOUND','Order item not found.')
+    if role=='output':
+        await require(user,'tuning.files.work')
+        if not item_id:fail(422,'ORDER_ITEM_REQUIRED','Select the service item for this output file.')
+        if order.get('assigned_user_id')!=user['id']:fail(403,'ASSIGNMENT_REQUIRED','Only the assigned technician can upload an output file.')
+        if item.get('state') not in ('draft','working','revision_requested'):
+            fail(409,'INVALID_STATE','Output files can only be added while the service item is in progress or revision.')
     if order['status'] not in ('draft','submitted','working','partially_fulfilled','revision_requested'):fail(409,'INVALID_STATE','Files cannot be uploaded to this order.')
     filename=Path((file.filename or 'file').replace('\\','/')).name[:180]
     ext=Path(filename).suffix.lower()
@@ -54,8 +83,9 @@ async def upload(order_id:str,file:UploadFile=File(...),role:str=Form('input'),u
     try:stored=await asyncio.to_thread(put_object,path,data,'application/octet-stream')
     except requests.RequestException:fail(503,'STORAGE_UNAVAILABLE','Private storage is temporarily unavailable.')
     status=await asyncio.to_thread(scan,data)
-    row=document(customer_id=order['customer_id'],order_id=order_id,role=role,original_filename=filename,storage_path=stored['path'],
-        sha256=hashlib.sha256(data).hexdigest(),size=len(data),status=status,version_no=await db.file_assets.count_documents({'order_id':order_id,'role':role})+1,created_by=user['id'],is_deleted=False)
+    row=document(customer_id=order['customer_id'],order_id=order_id,item_id=item_id,role=role,original_filename=filename,storage_path=stored['path'],
+        sha256=hashlib.sha256(data).hexdigest(),size=len(data),status=status,
+        version_no=await next_asset_version(order_id,role,item_id),created_by=user['id'],is_deleted=False)
     await db.file_assets.insert_one(row.copy());await audit(user,'file.uploaded','file_asset',row['id'],after={'status':status,'size':len(data)})
     return {k:v for k,v in row.items() if k!='storage_path'}
 

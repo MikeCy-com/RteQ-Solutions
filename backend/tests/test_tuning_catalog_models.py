@@ -10,7 +10,7 @@ from pydantic import ValidationError
 
 from core import permissions
 from tuning_catalog import CompatibilityRule, ControlUnit, Make, Variant, _key, choose_rule, vehicle_matches_catalog
-from file_workflow import order_status_after_items, tuning_order_summary
+from file_workflow import file_asset_matches_item, order_status_after_items, tuning_order_summary
 from finance_files import FileOrder
 
 
@@ -73,6 +73,13 @@ def test_order_control_unit_requires_a_catalogue_variant():
         FileOrder(service_ids=['svc-1'], vehicle='Manual vehicle', control_unit_id='ecu-1')
     row = FileOrder(service_ids=['svc-1'], vehicle='Manual vehicle', catalog_variant_id='variant-1', control_unit_id='ecu-1')
     assert row.catalog_variant_id == 'variant-1'
+
+
+def test_output_asset_must_match_item_and_legacy_unlinked_files_are_single_item_only():
+    assert file_asset_matches_item({'item_id': 'item-1'}, 'item-1', 3)
+    assert not file_asset_matches_item({'item_id': 'item-2'}, 'item-1', 3)
+    assert file_asset_matches_item({}, 'item-1', 1)
+    assert not file_asset_matches_item({}, 'item-1', 2)
 
 
 def test_catalogue_key_uses_unambiguous_normalized_parts():

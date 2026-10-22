@@ -309,7 +309,7 @@ async def order_detail(order_id:str,user=Depends(current_user)):
     row=dict(rows[0])
     row['status_history']=visible_order_status_history(row.get('status_history'),include_internal=staff(user))
     if not staff(user):row.pop('cancel_reason',None)
-    assets=await db.file_assets.find({'order_id':order_id},{'_id':0,'storage_path':0}).to_list(100)
+    assets=await db.file_assets.find({'order_id':order_id},{'_id':0,'storage_path':0}).sort([('created_at',1),('id',1)]).to_list(1000)
     return {**row,'assets':assets}
 
 @router.post('/file-orders/{order_id}/submit',response_model=Result)
