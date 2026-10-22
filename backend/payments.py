@@ -14,6 +14,7 @@ from shop_pricing import resolve_price
 router=APIRouter();webhook_router=APIRouter()
 class CartItem(Input):
     product_id:str
+    variant_id:str|None=None
     quantity:int=Field(ge=1,le=20)
 class Cart(Input):
     items:list[CartItem]=Field(min_length=1,max_length=30)
@@ -29,16 +30,23 @@ def line_taxonomy_snapshot(product):
     }
 
 async def quote_items(items,customer_id=None,dealer_org_id=None):
-    if len({x.product_id for x in items})!=len(items):fail(422,'DUPLICATE_ITEM','Each product must appear only once.')
+    if len({(x.product_id,x.variant_id) for x in items})!=len(items):fail(422,'DUPLICATE_ITEM','Each product configuration must appear only once.')
     lines=[]
     for item in items:
         row=await db.products.find_one({'id':item.product_id,'publication':{'$type':'object'}},{'_id':0,'id':1,'publication':1,'brand_id':1,'category_ids':1})
         if not row:fail(409,'PRODUCT_UNAVAILABLE','A product is no longer published.')
         p=row['publication']
-        if p.get('purchase_mode')!='purchase' or p.get('price_minor',0)<=0:fail(409,'ENQUIRY_ONLY','This product requires an approved quote before purchase.')
-        pricing=await resolve_price({**p,'id':row['id'],'category_ids':row.get('category_ids',[])},None,item.quantity,customer_id,dealer_org_id)
+        variants=[v for v in p.get('variants',[]) if v.get('status','active')=='active']
+        variant=next((v for v in variants if v.get('id')==item.variant_id),None) if item.variant_id else None
+        if p.get('purchase_mode')!='purchase':fail(409,'ENQUIRY_ONLY','This product requires an approved quote before purchase.')
+        if variants and not item.variant_id:fail(422,'VARIANT_REQUIRED','Choose a product configuration before purchase.')
+        if item.variant_id and not variant:fail(409,'VARIANT_UNAVAILABLE','This product configuration is no longer available.')
+        if not variant and not variants and p.get('price_minor',0)<=0:fail(409,'ENQUIRY_ONLY','This product requires an approved quote before purchase.')
+        pricing=await resolve_price({**p,'id':row['id'],'category_ids':row.get('category_ids',[])},variant,item.quantity,customer_id,dealer_org_id)
+        if pricing['unit_price_minor']<=0:fail(409,'PRICE_UNAVAILABLE','This product configuration does not have an approved purchase price.')
         lines.append({'product_id':item.product_id,'title':p['title']['en'],'title_localized':p['title'],'quantity':item.quantity,
             'price_minor':pricing['unit_price_minor'],'currency':pricing['currency'],'price_rule_id':pricing['rule_id'],'price_source':pricing['price_source'],
+            **({'variant_id':variant['id'],'variant_sku':variant.get('sku'),'variant_name':variant.get('name',{}),'variant_attributes':variant.get('attributes',{})} if variant else {}),
             'image':p.get('image'),'sku':p.get('sku'),**line_taxonomy_snapshot({**p,'brand_id':row.get('brand_id',p.get('brand_id')),'category_ids':row.get('category_ids',p.get('category_ids',[]))})})
     return lines
 

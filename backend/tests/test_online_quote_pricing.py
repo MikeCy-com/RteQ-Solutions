@@ -121,6 +121,67 @@ class OnlineQuotePricingTests(unittest.TestCase):
         self.assertNotIn("price_rule_id", result["items"][0])
         self.assertNotIn("price_source", result["items"][0])
 
+    def test_variant_quote_requires_a_selection_and_snapshots_the_selected_configuration(self):
+        row = {
+            "id": "product-1",
+            "publication": {
+                "title": {"en": "Diagnostic tool", "el": "Διαγνωστικό εργαλείο"},
+                "purchase_mode": "purchase", "price_minor": 0, "currency": "EUR",
+                "variants": [
+                    {"id": "blue", "sku": "TOOL-BLUE", "name": {"en": "Blue", "el": "Μπλε"},
+                     "attributes": {"colour": "Blue"}, "price_minor": 12000, "status": "active"},
+                    {"id": "red", "sku": "TOOL-RED", "name": {"en": "Red", "el": "Κόκκινο"},
+                     "attributes": {"colour": "Red"}, "price_minor": 15000, "status": "active"},
+                    {"id": "old", "sku": "TOOL-OLD", "name": {"en": "Old"},
+                     "attributes": {}, "price_minor": 9000, "status": "archived"},
+                ],
+            },
+            "category_ids": ["category-1"],
+        }
+        products = Products(row)
+        resolved_variants = []
+
+        async def resolve(product, variant, quantity, customer_id, dealer_org_id):
+            resolved_variants.append((variant["id"], quantity))
+            return {
+                "unit_price_minor": variant["price_minor"], "currency": "EUR",
+                "rule_id": "variant-rule", "price_source": "retail",
+            }
+
+        with patch.object(payments, "db", SimpleNamespace(products=products)), patch.object(payments, "resolve_price", resolve):
+            with self.assertRaises(HTTPException) as missing:
+                run_immediate_coroutine(quote_items([CartItem(product_id="product-1", quantity=1)]))
+            self.assertEqual(missing.exception.status_code, 422)
+
+            with self.assertRaises(HTTPException) as archived:
+                run_immediate_coroutine(quote_items([
+                    CartItem(product_id="product-1", variant_id="old", quantity=1),
+                ]))
+            self.assertEqual(archived.exception.status_code, 409)
+
+            result = run_immediate_coroutine(quote(Cart(items=[
+                CartItem(product_id="product-1", variant_id="blue", quantity=2),
+                CartItem(product_id="product-1", variant_id="red", quantity=1),
+            ])))
+
+        self.assertEqual(result["subtotal_minor"], 39000)
+        self.assertEqual([item["variant_id"] for item in result["items"]], ["blue", "red"])
+        self.assertEqual([item["variant_sku"] for item in result["items"]], ["TOOL-BLUE", "TOOL-RED"])
+        self.assertEqual(result["items"][0]["variant_name"]["el"], "Μπλε")
+        self.assertEqual(result["items"][1]["variant_attributes"], {"colour": "Red"})
+        self.assertEqual(resolved_variants, [("blue", 2), ("red", 1)])
+        self.assertNotIn("price_rule_id", result["items"][0])
+
+    def test_duplicate_cart_line_is_rejected_for_the_same_variant_configuration(self):
+        with patch.object(payments, "db", SimpleNamespace(products=Products(None))):
+            with self.assertRaises(HTTPException) as caught:
+                run_immediate_coroutine(quote_items([
+                    CartItem(product_id="product-1", variant_id="blue", quantity=1),
+                    CartItem(product_id="product-1", variant_id="blue", quantity=2),
+                ]))
+
+        self.assertEqual(caught.exception.status_code, 422)
+
     def test_customer_order_view_hides_internal_price_rule_metadata(self):
         rows = [{"id": "order-1", "items": [{
             "price_minor": 9000, "price_rule_id": "internal-rule-9", "price_source": "promotion",
