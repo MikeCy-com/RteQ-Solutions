@@ -30,6 +30,7 @@ This document tracks the Sales increment against the user-provided Sales & Comme
 - Dashboard win rate is the count of currently won opportunities divided by currently won plus lost opportunities. It is an all-time status ratio, not revenue, a payment metric or a date-filtered result.
 - Sales Managers and administrators see all-time verified online-shop order collections by currency, with verified order count, gross merchandise, provider-confirmed refunds and net collected. Net collected includes tax and shipping; POS and salesperson attribution are explicitly excluded until those source links exist.
 - Sales Managers and administrators can set revised monthly team targets per currency. Target attainment compares each target with provider-verified online-shop orders for the payment verification month; current refunds reduce the original payment month. Amounts include tax and shipping, and exclude POS and salesperson attribution.
+- Public product cards and detail pages now provide copy-link, email, WhatsApp, Facebook, LinkedIn and native Web Share actions. Generated links carry channel-specific UTM campaign tags. These tags support compatible analytics, but this change does not add internal click/session/order attribution or direct social publishing APIs.
 
 ## Provider validation
 
@@ -44,7 +45,7 @@ This document tracks the Sales increment against the user-provided Sales & Comme
 - Quote sending, customer acceptance, e-signature, and idempotent quote-to-order conversion.
 - Broader follow-up reporting and representative-level target attainment after sales attribution is linked to actual order records.
 - Payment request/link records attached to quotes, orders, invoices, renewals, and deposits; provider integration and event/reconciliation workflows.
-- Partner, reseller, affiliate, commission, social attribution, inventory/warehouse, fulfilment, return, and expanded sales reports.
+- Partner, reseller, affiliate and commission workflows; internal click/session/order attribution and direct social publishing; inventory/warehouse, fulfilment, return, and expanded sales reports.
 - Provider sandbox verification, full role-scope tests, and end-to-end acceptance tests before declaring the module complete.
 
 ## Current safety limits
