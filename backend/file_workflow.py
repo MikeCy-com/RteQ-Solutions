@@ -7,7 +7,7 @@ from fastapi import APIRouter,Depends,Query
 from pydantic import Field,field_validator,model_validator
 from typing import Literal
 from datetime import datetime,timezone
-from core import db,Input,Result,document,now,fail,require,audit,event,transaction,scoped_rows,staff,customer_record,customer_scope
+from core import db,Input,Result,document,now,fail,require,audit,event,transaction,scoped_rows,staff,customer_record,customer_scope,permissions
 from auth import current_user
 from finance_files import order_detail,order_status_history_push
 from customer360_notifications import create_file_order_status_notice
@@ -158,6 +158,39 @@ def _after_tuning_queue_cursor(updated_at,row_id):
     return {'$or':[{'updated_at':{'$lt':updated_at}},{'updated_at':updated_at,'id':{'$lt':row_id}}]}
 
 
+def _file_history_cursor_key():
+    return hmac.new(os.environ['ENCRYPTION_KEY'].encode(),b'rteq-file-history-cursor-v1',hashlib.sha256).digest()
+
+
+def _file_history_cursor_context(order_id,user_id,limit):
+    raw=json.dumps([order_id,user_id,limit],separators=(',',':'),ensure_ascii=False)
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def _encode_file_history_cursor(row,context,user_id):
+    payload=json.dumps({'v':1,'user_id':user_id,'context':context,'created_at':row.get('created_at',''),'id':row['id']},separators=(',',':')).encode()
+    signature=hmac.new(_file_history_cursor_key(),payload,hashlib.sha256).hexdigest().encode()
+    return base64.urlsafe_b64encode(payload+b'.'+signature).decode().rstrip('=')
+
+
+def _decode_file_history_cursor(token,context,user_id):
+    try:
+        raw=base64.urlsafe_b64decode(token+'='*(-len(token)%4))
+        payload,signature=raw.rsplit(b'.',1)
+        data=json.loads(payload)
+        expected=hmac.new(_file_history_cursor_key(),payload,hashlib.sha256).hexdigest().encode()
+    except Exception:
+        fail(400,'INVALID_CURSOR','This file-order history cursor is invalid. Restart the history list.')
+    if (not hmac.compare_digest(signature,expected) or data.get('v')!=1 or data.get('user_id')!=user_id
+            or data.get('context')!=context or not isinstance(data.get('created_at'),str) or not isinstance(data.get('id'),str)):
+        fail(400,'INVALID_CURSOR','This file-order history cursor does not match the current order or access. Restart the history list.')
+    return data
+
+
+def _after_file_history_cursor(created_at,event_id):
+    return {'$or':[{'created_at':{'$lt':created_at}},{'created_at':created_at,'id':{'$lt':event_id}}]}
+
+
 @router.get('/tuning/orders',response_model=list[Result])
 async def tuning_orders(user=Depends(current_user)):
     if not staff(user):fail(403,'STAFF_REQUIRED','Tuning File Services orders are available to staff only.')
@@ -233,9 +266,31 @@ async def tuning_technicians(user=Depends(current_user)):
 
 @router.get('/file-orders/{id}/history',response_model=list[Result])
 async def file_history(id:str,user=Depends(current_user)):
+    if not staff(user):fail(403,'STAFF_ONLY','Audit history is available to authorized staff only.')
+    if 'audit.read' in permissions(user):await require(user,'audit.read')
+    else:await require(user,'tuning.audit.read')
     order=await order_detail(id,user)
     ids=[id]+[a['id'] for a in order.get('assets',[])]
     return await db.audit_events.find({'entity_id':{'$in':ids},'action':{'$regex':'^(file_order\\.|file\\.|wallet\\.)'}},{'_id':0,'id':1,'created_at':1,'actor_user_id':1,'actor_name':1,'action':1,'entity_type':1,'entity_id':1}).sort('created_at',-1).limit(300).to_list(300)
+
+
+@router.get('/file-orders/{id}/history/page',response_model=Result)
+async def file_history_page(id:str,limit:int=Query(50,ge=1,le=100),cursor:str|None=Query(None,max_length=1100),user=Depends(current_user)):
+    if not staff(user):fail(403,'STAFF_ONLY','Audit history is available to authorized staff only.')
+    if 'audit.read' in permissions(user):await require(user,'audit.read')
+    else:await require(user,'tuning.audit.read')
+    order=await order_detail(id,user)
+    entity_ids=[id]+[a['id'] for a in order.get('assets',[])]
+    context=_file_history_cursor_context(id,user['id'],limit)
+    after=_decode_file_history_cursor(cursor,context,user['id']) if cursor else None
+    query={'entity_id':{'$in':entity_ids},'action':{'$regex':'^(file_order\\.|file\\.|wallet\\.)'}}
+    if after:query={'$and':[query,_after_file_history_cursor(after['created_at'],after['id'])]}
+    projection={'_id':0,'id':1,'created_at':1,'actor_user_id':1,'actor_name':1,'action':1,'entity_type':1,'entity_id':1}
+    rows=await db.audit_events.find(query,projection).sort([('created_at',-1),('id',-1)]).limit(limit+1).to_list(limit+1)
+    has_more=len(rows)>limit
+    items=rows[:limit]
+    next_cursor=_encode_file_history_cursor(items[-1],context,user['id']) if has_more and items else None
+    return {'items':items,'next_cursor':next_cursor}
 
 
 class FileOrderMessage(Input):

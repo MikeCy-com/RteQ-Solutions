@@ -16,7 +16,7 @@ import tuning_catalog
 import file_workflow
 from core import permissions
 from tuning_catalog import CompatibilityRule, ControlUnit, Make, Variant, _key, choose_rule, vehicle_matches_catalog
-from file_workflow import CustomerRevisionRequest, QualityDecision, completed_customer_revision_requests, customer_revision_review_only, file_asset_matches_item, is_included_customer_revision, order_status_after_items, pending_refund_total, quality_approval_capture_plan, technician_tuning_order_query, tuning_order_summary, tuning_unassigned_summary, _tuning_queue_cursor_context, _encode_tuning_queue_cursor, _decode_tuning_queue_cursor, _after_tuning_queue_cursor
+from file_workflow import CustomerRevisionRequest, QualityDecision, completed_customer_revision_requests, customer_revision_review_only, file_asset_matches_item, is_included_customer_revision, order_status_after_items, pending_refund_total, quality_approval_capture_plan, technician_tuning_order_query, tuning_order_summary, tuning_unassigned_summary, file_history_page, _tuning_queue_cursor_context, _encode_tuning_queue_cursor, _decode_tuning_queue_cursor, _after_tuning_queue_cursor, _file_history_cursor_context, _encode_file_history_cursor, _decode_file_history_cursor, _after_file_history_cursor
 from finance_files import FileOrder, visible_file_order, visible_item_quality_reviews, _file_order_cursor_context, _encode_file_order_cursor, _decode_file_order_cursor, _after_file_order_cursor
 
 
@@ -381,6 +381,41 @@ def test_tuning_queue_keyset_filter_uses_updated_at_then_id():
             {'updated_at': '2026-10-21T10:30:00+00:00', 'id': {'$lt': 'file-order-2'}},
         ]
     }
+
+
+def test_file_order_history_cursor_is_bound_to_order_user_scope_and_page_size():
+    user_id='audit-user-1'
+    row={'id':'audit-event-1','created_at':'2026-10-21T10:30:00+00:00'}
+    context=_file_history_cursor_context('order-1',user_id,50)
+    token=_encode_file_history_cursor(row,context,user_id)
+    assert _decode_file_history_cursor(token,context,user_id)['id']==row['id']
+
+    changed_order=_file_history_cursor_context('order-2',user_id,50)
+    with pytest.raises(HTTPException) as order_error:
+        _decode_file_history_cursor(token,changed_order,user_id)
+    assert order_error.value.status_code==400
+
+    with pytest.raises(HTTPException) as user_error:
+        _decode_file_history_cursor(token,context,'audit-user-2')
+    assert user_error.value.status_code==400
+
+    changed_page_size=_file_history_cursor_context('order-1',user_id,100)
+    with pytest.raises(HTTPException) as page_size_error:
+        _decode_file_history_cursor(token,changed_page_size,user_id)
+    assert page_size_error.value.status_code==400
+
+
+def test_file_order_history_keyset_filter_uses_created_at_then_id():
+    assert _after_file_history_cursor('2026-10-21T10:30:00+00:00','audit-event-1')=={
+        '$or':[{'created_at':{'$lt':'2026-10-21T10:30:00+00:00'}},
+            {'created_at':'2026-10-21T10:30:00+00:00','id':{'$lt':'audit-event-1'}}]
+    }
+
+
+def test_file_order_audit_history_is_staff_only():
+    with pytest.raises(HTTPException) as access_error:
+        asyncio.run(file_history_page('order-1',50,None,{'id':'customer-1','roles':['customer']}))
+    assert access_error.value.status_code==403
 
 
 def test_tuning_orders_page_enforces_scoped_keyset_query_and_returns_cursor(monkeypatch):

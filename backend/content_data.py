@@ -36,7 +36,7 @@ LABELS = {
  'field_maximum':('Maximum value','Μέγιστη τιμή'), 'field_max_length':('Maximum text length','Μέγιστο μήκος κειμένου'),
  'field_show_when':('Show only when','Εμφάνιση μόνο όταν'), 'field_equals':('Equals','Ισούται με'),
  'file_order_answers':('Submitted information','Πληροφορίες που υποβλήθηκαν'),
- 'order_timeline':('Status history','Ιστορικό κατάστασης'), 'order_created':('Order created','Η παραγγελία δημιουργήθηκε'),
+ 'order_timeline':('Status history','Ιστορικό κατάστασης'), 'order_audit_history':('Audit activity','Ιστορικό ελέγχου'), 'order_created':('Order created','Η παραγγελία δημιουργήθηκε'),
  'discard_changes_confirm':('Discard your unsaved changes?','Να απορριφθούν οι μη αποθηκευμένες αλλαγές;'),
  'file_order_submit_confirm':('Submitting this order will reserve tokens from your wallet. Continue?','Η υποβολή της παραγγελίας δεσμεύει μάρκες από το πορτοφόλι σας. Συνέχεια;'),
  'always_show':('Always show','Πάντα εμφάνιση'), 'required':('Required','Υποχρεωτικό'),

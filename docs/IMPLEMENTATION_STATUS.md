@@ -67,6 +67,10 @@ Application-level append-only financial/audit commands do not make MongoDB admin
 
 Frontend CSP restricts sources and rejects objects/base/form exfiltration. Development retains `unsafe-eval` for the dev build; remove it with the production static-serving security-header configuration. Starter third-party analytics were removed from the HTML. The development tooling is not part of the production bundle.
 
+## File Services audit history
+
+- Per-order audit activity is restricted to staff with `file.read` and `audit.read` or `tuning.audit.read`. The order detail UI loads signed, order-bound keyset pages on demand; the legacy endpoint remains capped for compatibility.
+
 ## Explicitly NOT operational yet
 
 1. Card payments/checkout, legally finalized invoices/credit notes/expenses and full accounting reconciliation. Finance now has scoped ledgers, receivable and sales summaries, manual receipt review, and gated confirmation/allocation; statutory issue and expense posting remain blocked on approved tax/accounting rules.
