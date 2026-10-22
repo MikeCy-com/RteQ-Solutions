@@ -152,6 +152,47 @@ def validate_stage_removal(removed_keys, in_use_keys):
         fail(409, 'STAGE_IN_USE', 'Move opportunities out of a stage before removing it.')
 
 
+def add_verified_shop_order(totals, row):
+    if row.get('verified_source') != 'provider_api' or row.get('payment_status') not in ('paid', 'refunded', 'partially_refunded'):
+        return
+    currency = str(row.get('currency') or 'EUR').upper()
+    if not re.fullmatch(r'[A-Z]{3}', currency):
+        currency = 'EUR'
+    summary = totals.setdefault(currency, {
+        'verified_order_count': 0,
+        'gross_merchandise_minor': 0,
+        'provider_refunded_minor': 0,
+        'net_collected_minor': 0,
+    })
+    try:
+        gross_merchandise = max(0, int(row.get('subtotal_minor') or 0))
+    except (TypeError, ValueError):
+        gross_merchandise = 0
+    try:
+        refunded = max(0, int(row.get('refunded_minor') or 0))
+    except (TypeError, ValueError):
+        refunded = 0
+    amount_total = row.get('amount_total_minor')
+    if amount_total is None:
+        amount_total = row.get('total_minor', 0)
+    try:
+        amount_total = max(0, int(amount_total or 0))
+    except (TypeError, ValueError):
+        amount_total = 0
+    summary['verified_order_count'] += 1
+    summary['gross_merchandise_minor'] += gross_merchandise
+    summary['provider_refunded_minor'] += refunded
+    summary['net_collected_minor'] += max(0, amount_total - refunded)
+
+
+def summarize_verified_shop_orders(rows):
+    """Report verified online-shop collections without mixing currencies or channels."""
+    totals = {}
+    for row in rows:
+        add_verified_shop_order(totals, row)
+    return totals
+
+
 async def current_pipeline_config():
     row = await db.sales_stage_settings.find_one({'id': 'sales_pipeline'}, {'_id': 0})
     return row or {'id': 'sales_pipeline', 'revision': 1, 'stages': DEFAULT_STAGE_DEFINITIONS}
@@ -314,6 +355,21 @@ async def dashboard(user=Depends(current_user)):
     summary = summarize_pipeline(rows, config['stages'])
     shop_config = await db.shop_settings.find_one({'id': 'shop'}, {'_id': 0, 'currency': 1})
     summary['currency'] = (shop_config or {}).get('currency', 'EUR')
+    if 'sales.reports.view' in permissions(user):
+        order_cursor = db.checkout_orders.find(
+            {'verified_source': 'provider_api', 'payment_status': {'$in': ['paid', 'refunded', 'partially_refunded']}},
+            {'_id': 0, 'verified_source': 1, 'payment_status': 1, 'currency': 1, 'subtotal_minor': 1,
+             'amount_total_minor': 1, 'total_minor': 1, 'refunded_minor': 1},
+        )
+        collections = {}
+        async for order in order_cursor:
+            add_verified_shop_order(collections, order)
+        summary['verified_online_shop_collections_by_currency'] = collections
+    else:
+        summary['verified_online_shop_collections_by_currency'] = {}
+    summary['definitions']['verified_online_shop_collections'] = (
+        'All-time verified paid, refunded and partially refunded online-shop orders. Net collected includes tax and shipping, less provider-confirmed refunds. Excludes POS and has no salesperson attribution.'
+    )
     return summary
 
 

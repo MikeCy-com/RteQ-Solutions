@@ -10,8 +10,9 @@ import pytest
 from pydantic import ValidationError
 
 from fastapi import HTTPException
+from core import PERMISSIONS
 
-from sales import OpportunityCreate, OpportunityUpdate, opportunity_status, project, summarize_pipeline, validate_active_stage, validate_pipeline_stages, validate_stage_removal, validate_stage_transition
+from sales import OpportunityCreate, OpportunityUpdate, opportunity_status, project, summarize_pipeline, summarize_verified_shop_orders, validate_active_stage, validate_pipeline_stages, validate_stage_removal, validate_stage_transition
 
 
 def test_opportunity_create_defaults_and_values():
@@ -89,6 +90,30 @@ def test_pipeline_win_rate_is_none_until_an_opportunity_is_closed():
     ])
     assert summary['win_rate_percentage'] == 50.0
     assert summary['closed_opportunity_count'] == 2
+
+
+def test_actual_shop_collection_report_uses_only_verified_orders_and_keeps_currency_separate():
+    totals = summarize_verified_shop_orders([
+        {'verified_source': 'provider_api', 'payment_status': 'paid', 'currency': 'EUR', 'subtotal_minor': 1000, 'amount_total_minor': 1230},
+        {'verified_source': 'provider_api', 'payment_status': 'partially_refunded', 'currency': 'EUR', 'subtotal_minor': 500, 'amount_total_minor': 615, 'refunded_minor': 200},
+        {'verified_source': 'provider_api', 'payment_status': 'refunded', 'currency': 'USD', 'subtotal_minor': 800, 'amount_total_minor': 900, 'refunded_minor': 900},
+        {'verified_source': 'provider_api', 'payment_status': 'pending', 'currency': 'EUR', 'subtotal_minor': 99999, 'amount_total_minor': 99999},
+        {'payment_status': 'paid', 'currency': 'EUR', 'subtotal_minor': 99999, 'amount_total_minor': 99999},
+    ])
+
+    assert totals['EUR'] == {
+        'verified_order_count': 2,
+        'gross_merchandise_minor': 1500,
+        'provider_refunded_minor': 200,
+        'net_collected_minor': 1645,
+    }
+    assert totals['USD']['net_collected_minor'] == 0
+    assert totals['USD']['verified_order_count'] == 1
+
+
+def test_actual_sales_report_permission_is_not_granted_to_sales_representatives():
+    assert 'sales.reports.view' in PERMISSIONS['sales_manager']
+    assert 'sales.reports.view' not in PERMISSIONS['sales_rep']
 
 
 def test_weighted_forecast_uses_half_up_minor_unit_rounding_and_zero_probability():

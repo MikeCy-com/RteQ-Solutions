@@ -2,7 +2,7 @@
 from core import db, now, PERMISSIONS
 from sales import DEFAULT_STAGE_DEFINITIONS
 
-SALES_MANAGER = {'sales.view','sales.opportunities.view','sales.opportunities.create','sales.opportunities.edit',
+SALES_MANAGER = {'sales.view','sales.reports.view','sales.opportunities.view','sales.opportunities.create','sales.opportunities.edit',
     'sales.opportunities.assign','sales.opportunities.close','sales.activities.view','sales.activities.create',
     'sales.tasks.view','sales.tasks.create','sales.tasks.update',
     'sales.quotes.view','sales.quotes.create','sales.quotes.edit','sales.quotes.approve','sales.pipeline.manage'}

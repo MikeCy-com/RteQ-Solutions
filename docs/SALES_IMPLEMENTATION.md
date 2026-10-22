@@ -10,7 +10,7 @@ This document tracks the Sales increment against the user-provided Sales & Comme
 - `shop_pricing.py` resolves central retail/dealer/customer price rules. Current online checkout still prices from the published product snapshot.
 - `checkout_orders` is the current online order store; `invoices`, `payments`, `payment_allocations`, and `credit_notes` remain in Finance.
 - Licenses remain in the existing update-license, entitlement, and subscription collections.
-- Existing roles are extended with `sales_manager` and `sales_rep`; Super Admin controls role assignment. Sales representatives are scoped to opportunities assigned to them.
+- Existing roles are extended with `sales_manager` and `sales_rep`; Super Admin controls role assignment. Sales representatives are scoped to opportunities assigned to them. Organization-wide actual collection summaries require `sales.reports.view` and are not granted to sales representatives by default.
 
 ## Implemented in this increment
 
@@ -28,6 +28,7 @@ This document tracks the Sales increment against the user-provided Sales & Comme
 - Sales managers can configure the ordered pipeline, maintain English/Greek stage labels and add open stages. Won and Lost remain reserved outcomes; a stage with active opportunities cannot be removed. Changes use optimistic revisions and audit history.
 - Pipeline dashboard reports each stage's estimated values separately by currency and keeps an explicit weighted open-opportunity estimate, calculated by probability. Won and lost outcomes remain reported by currency but are excluded from the open forecast; these estimates are not actual revenue.
 - Dashboard win rate is the count of currently won opportunities divided by currently won plus lost opportunities. It is an all-time status ratio, not revenue, a payment metric or a date-filtered result.
+- Sales Managers and administrators see all-time verified online-shop order collections by currency, with verified order count, gross merchandise, provider-confirmed refunds and net collected. Net collected includes tax and shipping; POS and salesperson attribution are explicitly excluded until those source links exist.
 
 ## Provider validation
 
@@ -50,4 +51,5 @@ This document tracks the Sales increment against the user-provided Sales & Comme
 - This increment does not initiate payments, issue invoices, reserve inventory, or grant licenses.
 - Quote tax is explicitly `pending_review`; only a subtotal is calculated. The quote workspace is internal-only, with send, accept, payment-request and order-conversion actions disabled pending verified tax and provider setup.
 - Opportunity and weighted forecast values are estimates, not collected sales. The dashboard keeps each currency separate and does not add won or lost opportunity estimates to the open forecast.
+- Verified online-shop collections are actual cash-collection records for managers only. Net collected includes tax and shipping less provider-confirmed refunds; it is not tax-exclusive net sales, POS collections, or representative-attributed revenue.
 - Opportunity create currently accepts only the configured Shop currency. Existing records with other three-letter currencies remain separated in summaries and are never combined. Tax treatment and provider configuration must be approved before sending payable quotes or live payment requests.
