@@ -1,0 +1,179 @@
+import os
+import sys
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+os.environ.setdefault("MONGO_URL", "mongodb://127.0.0.1:27017")
+os.environ.setdefault("DB_NAME", "rteq_online_quote_unit_tests")
+os.environ.setdefault("APP_ORIGIN", "http://localhost")
+os.environ.setdefault("ENCRYPTION_KEY", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import payments
+import shop_pricing
+from fastapi import HTTPException
+from payments import Cart, CartItem, quote, quote_items
+
+
+def run_immediate_coroutine(coroutine):
+    """Run async quote logic against fakes that never perform I/O."""
+    try:
+        coroutine.send(None)
+    except StopIteration as result:
+        return result.value
+    raise AssertionError("Fake payment dependencies unexpectedly yielded")
+
+
+class Products:
+    def __init__(self, row):
+        self.row = row
+        self.queries = []
+
+    async def find_one(self, query, projection):
+        self.queries.append((query, projection))
+        return self.row
+
+
+class AsyncRows:
+    def __init__(self, rows):
+        self.rows = iter(rows)
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        try:
+            return next(self.rows)
+        except StopIteration:
+            raise StopAsyncIteration
+
+
+class OnlineQuotePricingTests(unittest.TestCase):
+    def test_quote_uses_shared_price_resolver_and_snapshots_applied_rule(self):
+        row = {
+            "id": "product-1",
+            "publication": {
+                "title": {"en": "Diagnostic tool", "el": "Διαγνωστικό εργαλείο"},
+                "purchase_mode": "purchase", "price_minor": 10000, "currency": "EUR",
+                "image": "/tool.png", "sku": "TOOL-1", "brand_id": "brand-1",
+            },
+            "category_ids": ["category-1"],
+        }
+        products = Products(row)
+        calls = []
+
+        async def resolve(product, variant, quantity, customer_id, dealer_org_id):
+            calls.append((product, variant, quantity, customer_id, dealer_org_id))
+            return {
+                "unit_price_minor": 8500, "currency": "EUR",
+                "rule_id": "dealer-rule-1", "price_source": "dealer",
+            }
+
+        with patch.object(payments, "db", SimpleNamespace(products=products)), patch.object(payments, "resolve_price", resolve):
+            lines = run_immediate_coroutine(
+                quote_items([CartItem(product_id="product-1", quantity=3)], "customer-1", "dealer-1")
+            )
+
+        self.assertEqual(lines[0]["price_minor"], 8500)
+        self.assertEqual(lines[0]["currency"], "EUR")
+        self.assertEqual(lines[0]["price_rule_id"], "dealer-rule-1")
+        self.assertEqual(lines[0]["price_source"], "dealer")
+        self.assertEqual(lines[0]["category_ids"], ["category-1"])
+        self.assertEqual(calls[0][1:], (None, 3, "customer-1", "dealer-1"))
+        self.assertIn("category_ids", products.queries[0][1])
+
+    def test_enquiry_products_are_not_eligible_for_an_online_purchase_quote(self):
+        products = Products({
+            "id": "product-1",
+            "publication": {
+                "title": {"en": "Enquiry product"}, "purchase_mode": "enquire", "price_minor": 10000,
+            },
+        })
+
+        with patch.object(payments, "db", SimpleNamespace(products=products)):
+            with self.assertRaises(HTTPException) as caught:
+                run_immediate_coroutine(quote_items([CartItem(product_id="product-1", quantity=1)]))
+
+        self.assertEqual(caught.exception.status_code, 409)
+
+    def test_public_quote_uses_resolved_price_without_exposing_rule_metadata(self):
+        products = Products({
+            "id": "product-1",
+            "publication": {
+                "title": {"en": "Diagnostic tool"}, "purchase_mode": "purchase",
+                "price_minor": 10000, "currency": "EUR",
+            },
+        })
+
+        async def resolve(product, variant, quantity, customer_id, dealer_org_id):
+            return {
+                "unit_price_minor": 9000, "currency": "EUR",
+                "rule_id": "internal-rule-9", "price_source": "promotion",
+            }
+
+        with patch.object(payments, "db", SimpleNamespace(products=products)), patch.object(payments, "resolve_price", resolve):
+            result = run_immediate_coroutine(quote(Cart(items=[CartItem(product_id="product-1", quantity=2)])))
+
+        self.assertEqual(result["subtotal_minor"], 18000)
+        self.assertEqual(result["currency"], "EUR")
+        self.assertNotIn("price_rule_id", result["items"][0])
+        self.assertNotIn("price_source", result["items"][0])
+
+    def test_customer_order_view_hides_internal_price_rule_metadata(self):
+        rows = [{"id": "order-1", "items": [{
+            "price_minor": 9000, "price_rule_id": "internal-rule-9", "price_source": "promotion",
+        }]}]
+
+        async def scoped_rows(user, collection, permission, extra=None, limit=200):
+            return rows
+
+        with patch.object(payments, "scoped_rows", scoped_rows):
+            result = run_immediate_coroutine(payments.orders(user={"id": "customer-user", "roles": ["customer"]}))
+
+        self.assertEqual(result[0]["items"][0]["price_minor"], 9000)
+        self.assertNotIn("price_rule_id", result[0]["items"][0])
+        self.assertNotIn("price_source", result[0]["items"][0])
+
+    def test_shared_resolver_applies_customer_precedence_over_dealer_and_promotion(self):
+        rules = [
+            {"id": "dealer-rule", "scope": "dealer", "target_id": "dealer-1", "unit_price_minor": 8000},
+            {"id": "promotion-rule", "scope": "promotion", "unit_price_minor": 7000},
+            {"id": "customer-rule", "scope": "customer", "target_id": "customer-1", "unit_price_minor": 8500},
+        ]
+        for rule in rules:
+            rule.update({
+                "status": "active", "approved_by": "manager-1", "starts_at": "2020-01-01T00:00:00+00:00",
+                "ends_at": "2030-01-01T00:00:00+00:00", "minimum_quantity": 1, "currency": "EUR",
+                "product_id": "product-1", "category_id": None,
+            })
+
+        class ShopSettings:
+            async def find_one(self, query, projection):
+                return {"currency": "EUR", "price_precedence": ["customer", "dealer", "tier", "quantity", "promotion", "retail"]}
+
+        class DealerTiers:
+            async def distinct(self, field, query):
+                return []
+
+        class PriceRules:
+            def find(self, query, projection):
+                return AsyncRows(rules)
+
+        with patch.object(shop_pricing, "db", SimpleNamespace(
+            shop_settings=ShopSettings(), dealer_price_tiers=DealerTiers(), price_rules=PriceRules(),
+        )):
+            result = run_immediate_coroutine(shop_pricing.resolve_price(
+                {"id": "product-1", "price_minor": 10000, "currency": "EUR", "category_ids": []},
+                None, 2, "customer-1", "dealer-1",
+            ))
+
+        self.assertEqual(result["unit_price_minor"], 8500)
+        self.assertEqual(result["subtotal_minor"], 17000)
+        self.assertEqual(result["rule_id"], "customer-rule")
+        self.assertEqual(result["price_source"], "customer")
+
+
+if __name__ == "__main__":
+    unittest.main()

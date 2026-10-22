@@ -7,8 +7,9 @@ from uuid import UUID
 import stripe
 from pymongo.errors import DuplicateKeyError
 from auth import current_user
-from core import db,Input,Result,document,now,fail,require,audit,customer_record,scoped_rows,ORIGIN,transaction,rate_limit
+from core import db,Input,Result,document,now,fail,require,audit,customer_record,scoped_rows,ORIGIN,transaction,rate_limit,permissions,staff
 from payment_gateway import gateway,GATEWAYS
+from shop_pricing import resolve_price
 
 router=APIRouter();webhook_router=APIRouter()
 class CartItem(Input):
@@ -27,21 +28,28 @@ def line_taxonomy_snapshot(product):
         'category_ids':list(dict.fromkeys(value for value in category_ids if isinstance(value,str) and value)),
     }
 
-async def quote_items(items):
+async def quote_items(items,customer_id=None,dealer_org_id=None):
     if len({x.product_id for x in items})!=len(items):fail(422,'DUPLICATE_ITEM','Each product must appear only once.')
     lines=[]
     for item in items:
-        row=await db.products.find_one({'id':item.product_id,'publication':{'$type':'object'}},{'_id':0,'id':1,'publication':1})
+        row=await db.products.find_one({'id':item.product_id,'publication':{'$type':'object'}},{'_id':0,'id':1,'publication':1,'brand_id':1,'category_ids':1})
         if not row:fail(409,'PRODUCT_UNAVAILABLE','A product is no longer published.')
         p=row['publication']
         if p.get('purchase_mode')!='purchase' or p.get('price_minor',0)<=0:fail(409,'ENQUIRY_ONLY','This product requires an approved quote before purchase.')
-        lines.append({'product_id':item.product_id,'title':p['title']['en'],'title_localized':p['title'],'quantity':item.quantity,'price_minor':p['price_minor'],'image':p.get('image'),'sku':p.get('sku'),**line_taxonomy_snapshot(p)})
+        pricing=await resolve_price({**p,'id':row['id'],'category_ids':row.get('category_ids',[])},None,item.quantity,customer_id,dealer_org_id)
+        lines.append({'product_id':item.product_id,'title':p['title']['en'],'title_localized':p['title'],'quantity':item.quantity,
+            'price_minor':pricing['unit_price_minor'],'currency':pricing['currency'],'price_rule_id':pricing['rule_id'],'price_source':pricing['price_source'],
+            'image':p.get('image'),'sku':p.get('sku'),**line_taxonomy_snapshot({**p,'brand_id':row.get('brand_id',p.get('brand_id')),'category_ids':row.get('category_ids',p.get('category_ids',[]))})})
     return lines
 
 @router.post('/shop/quote',response_model=Result)
 async def quote(body:Cart):
     lines=await quote_items(body.items)
-    return {'items':lines,'subtotal_minor':sum(i['price_minor']*i['quantity'] for i in lines),'currency':'EUR','tax_calculated_at_checkout':True}
+    # Pricing rule identifiers are retained only on the eventual order snapshot.
+    public_lines=[{key:value for key,value in line.items() if key not in ('price_rule_id','price_source')} for line in lines]
+    currency=lines[0]['currency'] if lines else 'EUR'
+    if any(line['currency']!=currency for line in lines):fail(409,'MIXED_CURRENCY_CART','A cart must use one currency.')
+    return {'items':public_lines,'subtotal_minor':sum(i['price_minor']*i['quantity'] for i in lines),'currency':currency,'tax_calculated_at_checkout':True}
 
 @router.post('/payments/checkout',response_model=Result)
 async def checkout(body:Cart,user=Depends(current_user),idempotency_key:str=Header(...,alias='Idempotency-Key')):
@@ -60,7 +68,7 @@ async def checkout(body:Cart,user=Depends(current_user),idempotency_key:str=Head
         fail(409,'CHECKOUT_PENDING','This checkout is being prepared. Retry shortly.')
     settings=await db.payment_settings.find_one({'id':'gateways'},{'_id':0})
     if not settings or not settings['enabled']:fail(503,'CHECKOUT_NOT_ENABLED','Online checkout awaits payment and tax setup. Please request a quote.')
-    provider=gateway(settings['active_provider']);lines=await quote_items(body.items)
+    provider=gateway(settings['active_provider'])
     is_live=provider.is_live()
     if is_live:
         approvals=await db.launch_approvals.distinct('gate',{'status':'approved','evidence_reference':{'$type':'string','$ne':''}})
@@ -74,10 +82,13 @@ async def checkout(body:Cart,user=Depends(current_user),idempotency_key:str=Head
         dealer=await db.organizations.find_one({'id':customer['owner_org_id'],'type':{'$in':['dealer','reseller']}},{'_id':0,'id':1})
         if not dealer:fail(409,'DEALER_NOT_FOUND','The customer dealer relationship must be reviewed before checkout.')
         dealer_org_id=dealer['id']
+    lines=await quote_items(body.items,cid,dealer_org_id)
+    currency=lines[0]['currency'].lower()
+    if any(line['currency'].lower()!=currency for line in lines):fail(409,'MIXED_CURRENCY_CART','A cart must use one currency.')
     campaign_session_id=None
     if body.campaign_session_id and body.campaign_consent is True and body.campaign_consent_version=='v2':
         campaign_session_id=str(body.campaign_session_id)
-    order=document(customer_id=cid,created_by=user['id'],dealer_org_id=dealer_org_id,items=lines,subtotal_minor=sum(i['price_minor']*i['quantity'] for i in lines),currency='eur',
+    order=document(customer_id=cid,created_by=user['id'],dealer_org_id=dealer_org_id,items=lines,subtotal_minor=sum(i['price_minor']*i['quantity'] for i in lines),currency=currency,
         provider=provider.id,status='initiated',payment_status='pending',idempotency_key=idempotency_key,request_hash=request_hash,tax_mode=settings['tax_mode'],livemode=is_live)
     # Persist identity and immutable quote BEFORE the external provider call; SDK retries use this ID.
     await db.checkout_orders.insert_one(order.copy())
@@ -301,7 +312,13 @@ async def retry_payment_event(event_id:str,user=Depends(current_user)):
     return updated
 
 @router.get('/shop/orders',response_model=list[Result])
-async def orders(user=Depends(current_user)):return await scoped_rows(user,'checkout_orders','finance.read')
+async def orders(user=Depends(current_user)):
+    rows=await scoped_rows(user,'checkout_orders','finance.read')
+    if not staff(user) or 'shop.pricing.view' not in permissions(user):
+        for order in rows:
+            for item in order.get('items',[]):
+                item.pop('price_rule_id',None);item.pop('price_source',None)
+    return rows
 
 @router.get('/admin/payment-providers',response_model=Result)
 async def providers(user=Depends(current_user)):

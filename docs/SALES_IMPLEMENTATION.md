@@ -7,7 +7,7 @@ This document tracks the Sales increment against the user-provided Sales & Comme
 - FastAPI services under `/api/v1`, React/TypeScript workspace, and MongoDB storage.
 - `customers`, `organizations`, CRM search, and Customer 360 are the customer/company authority.
 - `products` and `brands` are the catalog authority; Shop presentation is managed in the CMS presentation area.
-- `shop_pricing.py` resolves central retail/dealer/customer price rules. Current online checkout still prices from the published product snapshot.
+- `shop_pricing.py` is the central retail/dealer/customer price resolver used by POS, internal Sales quotes, public cart quotes and authenticated online checkout. Online order lines preserve the resolved price, currency, rule ID and price source; public quote responses omit internal rule metadata.
 - `checkout_orders` is the current online order store; `invoices`, `payments`, `payment_allocations`, and `credit_notes` remain in Finance.
 - Licenses remain in the existing update-license, entitlement, and subscription collections.
 - Existing roles are extended with `sales_manager` and `sales_rep`; Super Admin controls role assignment. Sales representatives are scoped to opportunities assigned to them and can view only their own target progress. Organization-wide actual collection summaries require `sales.reports.view` and are not granted to sales representatives by default.
@@ -16,6 +16,7 @@ This document tracks the Sales increment against the user-provided Sales & Comme
 
 - The dedicated Shop catalog management workspace supports filtering the shared product catalog by status/type, brand, category and sales channel. Pricing-authorized users can filter currency and price range; inventory-authorized users can filter by current tracked-stock status. Price and inventory filters are separately permission-checked on the API.
 - Product bundles reuse the catalog and can contain published non-bundle products or selected active variants with quantities. The product page displays the saved component snapshot and links to each included item; dynamic collections and CSV import/export recognize the bundle type. Publishing is rejected when components are missing or invalid. Bundles stay enquiry-only pending grouped pricing, stock reservation and fulfilment.
+- Public cart quotes and authenticated checkout now use the shared approved price resolver, including the customer's verified dealer context and active quantity/promotion rules. The immutable order-line snapshot records the applied rule ID and source; public quote and customer order responses omit those internal fields. Payment, tax and live-transaction gates are unchanged.
 - Dedicated Sales workspace and navigation entry for direct-sales opportunities.
 - Sales Managers can review public website contact enquiries in the Sales workspace and convert an enquiry into one website-sourced opportunity with the original message in its activity history. The manager assigns its owner and can edit the lead title, organization, priority and next step; conversion keeps the contact details, begins with a zero estimate, marks the enquiry read and is idempotent. It does not create a customer, quote, order or payment.
 - Opportunity create, edit, search, stage filtering, owner assignment, pipeline totals, and notes.
