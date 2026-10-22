@@ -20,12 +20,14 @@ import tuning_catalog
 async def lifespan(app):
     await initialize()
     payment_worker=asyncio.create_task(payments.payment_event_worker())
+    report_export_worker=asyncio.create_task(admin.report_export_worker())
     try:
         yield
     finally:
-        payment_worker.cancel()
-        try:await payment_worker
-        except asyncio.CancelledError:pass
+        for worker in (payment_worker,report_export_worker):worker.cancel()
+        for worker in (payment_worker,report_export_worker):
+            try:await worker
+            except asyncio.CancelledError:pass
         client.close()
 
 app=FastAPI(title='RTEQ OS API',version='0.1.0',lifespan=lifespan,docs_url=None,redoc_url=None)

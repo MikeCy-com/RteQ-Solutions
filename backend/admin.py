@@ -1,9 +1,10 @@
-import os,io,csv
+import os,io,csv,asyncio,logging,re
 from datetime import date,datetime,timezone,timedelta
-from fastapi import APIRouter,Depends,Query,Response
+from fastapi import APIRouter,Depends,HTTPException,Query,Response
 from pydantic import Field
 from typing import Literal
-from core import db,client,Input,Result,document,now,fail,audit,require,customer_scope,permissions,staff,customer_record
+from pymongo import ReturnDocument
+from core import db,client,Input,Result,document,now,fail,audit,require,customer_scope,permissions,staff,customer_record,rate_limit
 from auth import current_user,safe_user
 from operations import dashboard_appointments,unread_conversation_summary,_day_window,_user_zone
 
@@ -267,6 +268,136 @@ def _report_customer_record_query(scope,created_filter,customer_id=None):
     if customer_id:parts.append({'id':customer_id})
     return {'$and':parts}
 
+class ReportExportRequest(Input):
+    from_date:date|None=None
+    to_date:date|None=None
+    customer_id:str|None=Field(default=None,max_length=100)
+
+REPORT_EXPORT_TTL=timedelta(hours=24)
+REPORT_EXPORT_MAX_ROWS=10000
+REPORT_EXPORT_MAX_BYTES=8*1024*1024
+REPORT_EXPORT_MAX_ATTEMPTS=3
+
+def _csv_safe_value(value):
+    text=str(value or '')
+    return "'"+text if text.startswith(('=','+','-','@')) else text
+
+def _render_customer_csv(rows):
+    output=io.StringIO();writer=csv.writer(output)
+    writer.writerow(['Business','Email','Country','Status','Created at'])
+    for row in rows:
+        writer.writerow([_csv_safe_value(row.get(key,'')) for key in ('business_name','email','country_code','status','created_at')])
+    return '\ufeff'+output.getvalue()
+
+def _report_export_view(row):
+    view={key:row.get(key) for key in ('id','status','filters','row_count','error_code','created_at','completed_at','expires_at') if key in row}
+    if isinstance(view.get('filters'),dict):view['filters']={key:value for key,value in view['filters'].items() if key!='customer_id'}
+    if 'expires_at' in view:view['expires_at']=_report_export_expiry(view['expires_at'])
+    return view
+
+def _report_export_expiry(value):
+    if not isinstance(value,datetime):return None
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+
+def _report_export_scope_matches(exported_ids,current_ids):
+    return set(exported_ids).issubset(set(current_ids))
+
+async def _authorized_report_export_query(user,filters):
+    await require(user,'report.read')
+    scope=await customer_scope(user,'report.read')
+    customer_id=filters.get('customer_id')
+    if customer_id and not await db.customers.find_one({'$and':[scope,{'id':customer_id}]},{'_id':0,'id':1}):
+        fail(404,'NOT_FOUND','Customer not found.')
+    created_filter=_report_created_at_filter(
+        date.fromisoformat(filters['from']) if filters.get('from') else None,
+        date.fromisoformat(filters['to']) if filters.get('to') else None,
+    )
+    return scope,created_filter,_report_customer_record_query(scope,created_filter,customer_id)
+
+async def _report_export_scope_current(user,row):
+    try:
+        scope,_,_=await _authorized_report_export_query(user,row.get('filters') or {})
+    except HTTPException as exc:
+        if exc.status_code in (403,404):return False
+        raise
+    customer_ids=sorted(set(row.get('customer_ids') or []))
+    if not customer_ids:return True
+    accessible=await db.customers.distinct('id',{'$and':[scope,{'id':{'$in':customer_ids}}]})
+    return _report_export_scope_matches(customer_ids,accessible)
+
+async def _block_export_after_scope_change(user,row):
+    if row.get('status')!='ready' or await _report_export_scope_current(user,row):return row
+    await db.report_exports.update_one({'id':row['id'],'user_id':user['id'],'status':'ready'},
+        {'$set':{'status':'failed','error_code':'EXPORT_SCOPE_CHANGED','updated_at':now()},'$unset':{'csv_content':'','customer_ids':''}})
+    await audit(user,'report.export_blocked','report_export',row['id'],after={'reason':'scope_changed','customer_count':len(row.get('customer_ids') or [])})
+    return {**row,'status':'failed','error_code':'EXPORT_SCOPE_CHANGED'}
+
+async def _process_report_export(job):
+    user=await db.users.find_one({'id':job['user_id'],'status':'active'},{'_id':0})
+    if not user or 'report.read' not in permissions(user):
+        fail(403,'EXPORT_ACCESS_REVOKED','Report access was revoked before this export could be prepared.')
+    scope,created_filter,query=await _authorized_report_export_query(user,job['filters'])
+    rows=await db.customers.find(query,{'_id':0,'id':1,'business_name':1,'email':1,'country_code':1,'status':1,'created_at':1}).sort([('created_at',1),('id',1)]).limit(REPORT_EXPORT_MAX_ROWS+1).to_list(REPORT_EXPORT_MAX_ROWS+1)
+    if len(rows)>REPORT_EXPORT_MAX_ROWS:
+        fail(413,'EXPORT_TOO_LARGE','Narrow the date range; a single export can contain at most 10,000 customers.')
+    csv_content=_render_customer_csv(rows)
+    if len(csv_content.encode('utf-8'))>REPORT_EXPORT_MAX_BYTES:
+        fail(413,'EXPORT_TOO_LARGE','Narrow the date range; this export exceeds the 8 MB limit.')
+    return user,csv_content,len(rows),sorted({row['id'] for row in rows})
+
+async def report_export_worker():
+    """Claim durable export jobs across replicas and retain results for 24 hours."""
+    while True:
+        try:
+            stamp=datetime.now(timezone.utc)
+            stale_before=stamp-timedelta(minutes=5)
+            await db.report_exports.update_many(
+                {'status':'processing','attempt_count':{'$gte':REPORT_EXPORT_MAX_ATTEMPTS},'processing_started_at':{'$lte':stale_before}},
+                {'$set':{'status':'failed','error_code':'EXPORT_PROCESSING_FAILED','completed_at':now()},'$unset':{'processing_started_at':''}},
+            )
+            job=await db.report_exports.find_one_and_update(
+                {'expires_at':{'$gt':stamp},'attempt_count':{'$lt':REPORT_EXPORT_MAX_ATTEMPTS},'$or':[
+                    {'status':'queued','$or':[{'next_attempt_at':{'$lte':stamp}},{'next_attempt_at':{'$exists':False}}]},
+                    {'status':'processing','processing_started_at':{'$lte':stale_before}},
+                ]},
+                {'$set':{'status':'processing','processing_started_at':stamp,'updated_at':now()},'$inc':{'attempt_count':1}},
+                sort=[('created_at',1)],return_document=ReturnDocument.AFTER,projection={'_id':0},
+            )
+            if not job:
+                await asyncio.sleep(1)
+                continue
+            try:
+                user,csv_content,row_count,customer_ids=await _process_report_export(job)
+                completed=await db.report_exports.update_one(
+                    {'id':job['id'],'status':'processing','processing_started_at':job['processing_started_at']},
+                    {'$set':{'status':'ready','csv_content':csv_content,'customer_ids':customer_ids,'row_count':row_count,'completed_at':now(),'updated_at':now()},'$unset':{'processing_started_at':'','next_attempt_at':'','error_code':''}},
+                )
+                if completed.matched_count:
+                    await audit(user,'report.export_ready','report_export',job['id'],after={'row_count':row_count,'filters':job['filters'],'expires_at':job['expires_at'].isoformat()})
+            except HTTPException as exc:
+                detail=exc.detail if isinstance(exc.detail,dict) else {}
+                await db.report_exports.update_one(
+                    {'id':job['id'],'status':'processing','processing_started_at':job['processing_started_at']},
+                    {'$set':{'status':'failed','error_code':detail.get('code','EXPORT_FAILED'),'completed_at':now(),'updated_at':now()},'$unset':{'processing_started_at':'','next_attempt_at':''}},
+                )
+            except asyncio.CancelledError:
+                await db.report_exports.update_one({'id':job['id'],'status':'processing','processing_started_at':job['processing_started_at']},{'$set':{'status':'queued','updated_at':now()},'$unset':{'processing_started_at':''}})
+                raise
+            except Exception as exc:
+                attempts=job.get('attempt_count',1)
+                failed=attempts>=REPORT_EXPORT_MAX_ATTEMPTS
+                retry_at=(datetime.now(timezone.utc)+timedelta(seconds=2**attempts)) if not failed else None
+                update={'status':'failed' if failed else 'queued','updated_at':now()}
+                if failed:update.update(error_code='EXPORT_PROCESSING_FAILED',completed_at=now())
+                else:update['next_attempt_at']=retry_at
+                await db.report_exports.update_one({'id':job['id'],'status':'processing','processing_started_at':job['processing_started_at']},{'$set':update,'$unset':{'processing_started_at':''}})
+                logging.warning('report_export_failed job_id=%s error_type=%s',job['id'],type(exc).__name__)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logging.warning('report_export_worker_failed error_type=%s',type(exc).__name__)
+            await asyncio.sleep(2)
+
 @router.get('/reports',response_model=Result)
 async def reports(from_date:date|None=Query(default=None,alias='from'),to_date:date|None=Query(default=None,alias='to'),customer_id:str|None=Query(default=None,max_length=100),user=Depends(current_user)):
     created_filter=_report_created_at_filter(from_date,to_date)
@@ -280,6 +411,60 @@ async def reports(from_date:date|None=Query(default=None,alias='from'),to_date:d
     result['generated_at']=now()
     return result
 
+@router.get('/reports/customer-options',response_model=Result)
+async def report_customer_options(q:str=Query('',max_length=120),limit:int=Query(20,ge=1,le=100),user=Depends(current_user)):
+    await require(user,'report.read');scope=await customer_scope(user,'report.read')
+    parts=[scope,{'onboarding_state':{'$ne':'pending'}}]
+    if q.strip():
+        pattern=re.escape(q.strip())
+        parts.append({'$or':[{'business_name':{'$regex':pattern,'$options':'i'}},{'email':{'$regex':pattern,'$options':'i'}}]})
+    rows=await db.customers.find({'$and':parts},{'_id':0,'id':1,'business_name':1}).sort([('business_name',1),('id',1)]).limit(limit+1).to_list(limit+1)
+    return {'items':[{'id':row['id'],'name':row.get('business_name','')} for row in rows[:limit]],'has_more':len(rows)>limit}
+
+@router.post('/reports/exports',response_model=Result)
+async def create_report_export(body:ReportExportRequest,user=Depends(current_user)):
+    await require(user,'report.read')
+    await rate_limit('report-export:'+user['id'],5,60)
+    filters={'from':body.from_date.isoformat() if body.from_date else None,'to':body.to_date.isoformat() if body.to_date else None,'customer_id':body.customer_id}
+    await _authorized_report_export_query(user,filters)
+    active=await db.report_exports.count_documents({'user_id':user['id'],'status':{'$in':['queued','processing']},'expires_at':{'$gt':datetime.now(timezone.utc)}})
+    if active>=3:fail(429,'EXPORT_QUEUE_FULL','Wait for a report export to finish before starting another.')
+    row=document(user_id=user['id'],status='queued',filters=filters,attempt_count=0,row_count=None,csv_content=None,
+        error_code=None,expires_at=datetime.now(timezone.utc)+REPORT_EXPORT_TTL)
+    await db.report_exports.insert_one(row.copy())
+    await audit(user,'report.export_queued','report_export',row['id'],after={'filters':filters,'expires_at':row['expires_at'].isoformat()})
+    return _report_export_view(row)
+
+@router.get('/reports/exports',response_model=list[Result])
+async def list_report_exports(limit:int=Query(10,ge=1,le=50),user=Depends(current_user)):
+    await require(user,'report.read')
+    rows=await db.report_exports.find({'user_id':user['id'],'expires_at':{'$gt':datetime.now(timezone.utc)}},
+        {'_id':0,'id':1,'status':1,'filters':1,'customer_ids':1,'row_count':1,'error_code':1,'created_at':1,'completed_at':1,'expires_at':1})\
+        .sort([('created_at',-1),('id',-1)]).limit(limit).to_list(limit)
+    return [_report_export_view(await _block_export_after_scope_change(user,row)) for row in rows]
+
+@router.get('/reports/exports/{export_id}',response_model=Result)
+async def report_export_status(export_id:str,user=Depends(current_user)):
+    await require(user,'report.read')
+    row=await db.report_exports.find_one({'id':export_id,'user_id':user['id']},{'_id':0,'id':1,'status':1,'filters':1,'customer_ids':1,'row_count':1,'error_code':1,'created_at':1,'completed_at':1,'expires_at':1})
+    if not row or not _report_export_expiry(row.get('expires_at')) or _report_export_expiry(row['expires_at'])<=datetime.now(timezone.utc):
+        fail(404,'NOT_FOUND','Report export not found.')
+    return _report_export_view(await _block_export_after_scope_change(user,row))
+
+@router.get('/reports/exports/{export_id}/download')
+async def download_report_export(export_id:str,user=Depends(current_user)):
+    await require(user,'report.read')
+    await rate_limit('report-export-download:'+user['id'],10,60)
+    row=await db.report_exports.find_one({'id':export_id,'user_id':user['id']},{'_id':0,'id':1,'status':1,'filters':1,'csv_content':1,'customer_ids':1,'expires_at':1})
+    expiry=_report_export_expiry(row.get('expires_at')) if row else None
+    if not row or not expiry or expiry<=datetime.now(timezone.utc):fail(404,'NOT_FOUND','Report export not found.')
+    if row.get('status')!='ready' or not isinstance(row.get('csv_content'),str):fail(409,'EXPORT_NOT_READY','This report export is not ready to download.')
+    checked=await _block_export_after_scope_change(user,row)
+    if checked.get('status')!='ready':
+        fail(403,'EXPORT_SCOPE_CHANGED','Your report access changed after this export was prepared. Create a new export.')
+    await audit(user,'report.export_downloaded','report_export',export_id,after={'filters':row.get('filters')})
+    return Response(row['csv_content'],media_type='text/csv; charset=utf-8',headers={'Content-Disposition':'attachment; filename=rteq-customers-export.csv','Cache-Control':'no-store'})
+
 @router.get('/reports/customers.csv')
 async def export_customers(from_date:date|None=Query(default=None,alias='from'),to_date:date|None=Query(default=None,alias='to'),customer_id:str|None=Query(default=None,max_length=100),user=Depends(current_user)):
     created_filter=_report_created_at_filter(from_date,to_date)
@@ -288,12 +473,9 @@ async def export_customers(from_date:date|None=Query(default=None,alias='from'),
         fail(404,'NOT_FOUND','Customer not found.')
     query=_report_customer_record_query(scope,created_filter,customer_id)
     rows=await db.customers.find(query,{'_id':0,'business_name':1,'email':1,'country_code':1,'status':1,'created_at':1}).sort([('created_at',1),('id',1)]).to_list(10000)
-    output=io.StringIO();w=csv.writer(output);w.writerow(['Business','Email','Country','Status','Created at'])
-    for row in rows:
-        values=[str(row.get(k,'')) for k in ('business_name','email','country_code','status','created_at')]
-        w.writerow(["'"+v if v.startswith(('=','+','-','@')) else v for v in values])
+    csv_content=_render_customer_csv(rows)
     await audit(user,'report.exported','customers',after={'count':len(rows),'from':from_date.isoformat() if from_date else None,'to':to_date.isoformat() if to_date else None,'customer_id':customer_id})
-    return Response('\ufeff'+output.getvalue(),media_type='text/csv',headers={'Content-Disposition':'attachment; filename=rteq-customers.csv','Cache-Control':'no-store'})
+    return Response(csv_content,media_type='text/csv',headers={'Content-Disposition':'attachment; filename=rteq-customers.csv','Cache-Control':'no-store'})
 
 class Draft(Input):
     title:str=Field(min_length=3,max_length=200)

@@ -1,6 +1,7 @@
 """Core API integration tests for RTEQ OS first internal implementation."""
 
 import os
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -485,10 +486,11 @@ def test_marketing_knowledge_reports_and_capabilities(state, owner_session, cust
     assert customer_knowledge.status_code == 200
     assert any(k["id"] == state["qa_knowledge_id"] and k["status"] == "published" for k in customer_knowledge.json())
 
+    formula_business = f"=QA Formula Biz {uuid.uuid4().hex[:6]}"
     formula_customer = owner_session.post(
         f"{API}/customers",
         json={
-            "business_name": "=QA Formula Biz",
+            "business_name": formula_business,
             "name": "QA Formula Name",
             "email": f"qa.formula.{uuid.uuid4().hex[:8]}@example.com",
             "phone": "",
@@ -507,7 +509,7 @@ def test_marketing_knowledge_reports_and_capabilities(state, owner_session, cust
 
     csv_export = owner_session.get(f"{API}/reports/customers.csv", timeout=30)
     assert csv_export.status_code == 200
-    assert "'=QA Formula Biz" in csv_export.text
+    assert "'" + formula_business in csv_export.text
 
     reports = owner_session.get(f"{API}/reports", timeout=30)
     assert reports.status_code == 200
@@ -520,10 +522,48 @@ def test_marketing_knowledge_reports_and_capabilities(state, owner_session, cust
     assert filtered_reports.json()["customers"] == 1
     assert filtered_reports.json()["filters"] == {"from": created_date, "to": created_date, "customer_id": formula_customer.json()["id"]}
 
+    customer_options = owner_session.get(f"{API}/reports/customer-options", params={"q": formula_business[1:]}, timeout=30)
+    assert customer_options.status_code == 200
+    assert customer_options.json()["items"] == [{"id": formula_customer.json()["id"], "name": formula_business}]
+    assert "email" not in customer_options.json()["items"][0]
+
     filtered_csv = owner_session.get(f"{API}/reports/customers.csv", params=report_params, timeout=30)
     assert filtered_csv.status_code == 200
-    assert "'=QA Formula Biz" in filtered_csv.text
+    assert "'" + formula_business in filtered_csv.text
     assert state["customer_a"]["email"] not in filtered_csv.text
+
+    queued_export = owner_session.post(
+        f"{API}/reports/exports",
+        json={"from_date": created_date, "to_date": created_date, "customer_id": formula_customer.json()["id"]},
+        headers=_mut_headers(state["owner_csrf"]), timeout=30,
+    )
+    assert queued_export.status_code == 200
+    export_job = queued_export.json()
+    state["qa_report_export_id"] = export_job["id"]
+    assert export_job["status"] in {"queued", "processing", "ready"}
+    assert "csv_content" not in export_job
+    assert "customer_id" not in export_job["filters"]
+    assert export_job["expires_at"]
+    export_list = owner_session.get(f"{API}/reports/exports", timeout=30)
+    assert export_list.status_code == 200
+    assert any(row["id"] == export_job["id"] for row in export_list.json())
+    assert all("csv_content" not in row and "customer_ids" not in row for row in export_list.json())
+
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline and export_job["status"] in {"queued", "processing"}:
+        time.sleep(0.25)
+        status_response = owner_session.get(f"{API}/reports/exports/{export_job['id']}", timeout=30)
+        assert status_response.status_code == 200
+        export_job = status_response.json()
+    assert export_job["status"] == "ready"
+    assert export_job["row_count"] == 1
+    assert "csv_content" not in export_job and "customer_ids" not in export_job
+
+    async_csv = owner_session.get(f"{API}/reports/exports/{export_job['id']}/download", timeout=30)
+    assert async_csv.status_code == 200
+    assert "'" + formula_business in async_csv.text
+    assert async_csv.headers.get("Cache-Control") == "no-store"
+    assert customer_a_session.get(f"{API}/reports/exports/{export_job['id']}", timeout=30).status_code == 403
 
     invalid_range = owner_session.get(f"{API}/reports", params={"from": "2026-10-31", "to": "2026-10-01"}, timeout=30)
     assert invalid_range.status_code == 422
@@ -565,6 +605,8 @@ def test_cleanup_created_data_and_owner(state):
     mongo = MongoClient(MONGO_URL)
     db = mongo[DB_NAME]
 
+    if state.get("qa_report_export_id"):
+        db.report_exports.delete_many({"id": state["qa_report_export_id"]})
     if state.get("qa_order_id"):
         db.file_assets.delete_many({"order_id": state["qa_order_id"]})
         db.file_orders.delete_many({"id": state["qa_order_id"]})
