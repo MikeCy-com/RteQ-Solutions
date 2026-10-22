@@ -13,7 +13,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 import accounting
-from accounting import AccountingCreditNoteDraft, AccountingCreditNoteDraftUpdate, AccountingCreditNoteDraftVoid, AccountingInvoiceDraft, AccountingInvoiceDraftUpdate, AccountingInvoiceDraftVoid, ExpenseDraft, ExpenseDraftUpdate, ExpenseDraftVoid, PaymentDecision, RECORDS, _cursor_context, _decode_cursor, _encode_cursor, _date, _expense_revision_filter, _expense_payload, _invoice_lines, _invoice_revision_filter, _invoice_payment_balance, _credit_note_revision_filter, _credit_note_payload, _validate_credit_note_amount
+from accounting import AccountingCreditNoteDraft, AccountingCreditNoteDraftUpdate, AccountingCreditNoteDraftVoid, AccountingInvoiceDraft, AccountingInvoiceDraftUpdate, AccountingInvoiceDraftVoid, ExpenseDraft, ExpenseDraftUpdate, ExpenseDraftVoid, PaymentAllocationRequest, PaymentDecision, RECORDS, _cursor_context, _decode_cursor, _encode_cursor, _date, _expense_revision_filter, _expense_payload, _invoice_lines, _invoice_revision_filter, _invoice_payment_balance, _payment_unallocated_balance, _credit_note_revision_filter, _credit_note_payload, _validate_credit_note_amount
 
 
 def test_finance_read_models_use_explicit_record_allowlists():
@@ -148,6 +148,15 @@ def test_invoice_payment_balance_preserves_legacy_paid_amounts_and_issued_credit
     assert (outstanding, paid) == (4_500, 4_500)
     assert _invoice_payment_balance(10_000, 5_000, 4_500, 1_000) == (4_000, 5_000)
     assert _invoice_payment_balance(10_000, 0, 0, 10_000) == (0, 0)
+
+
+def test_payment_allocations_support_partial_split_values_and_bound_evidence():
+    request = PaymentAllocationRequest(invoice_id='invoice-1', amount_minor=2500, reference='Statement line 2026-10-22')
+    assert request.amount_minor == 2500
+    assert _payment_unallocated_balance(10_000, 3_000, 2_000) == (7_000, 3_000)
+    assert _payment_unallocated_balance(10_000, 2_000, 3_000) == (7_000, 3_000)
+    with pytest.raises(ValidationError):
+        PaymentAllocationRequest(invoice_id='invoice-1', amount_minor=0, reference='receipt')
 
 
 def test_credit_note_draft_only_references_issued_invoice_and_respects_remaining_value(monkeypatch):

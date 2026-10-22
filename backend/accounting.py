@@ -23,7 +23,7 @@ router = APIRouter()
 
 RECORDS = {
     'invoices': ('invoices', ('id', 'invoice_no', 'customer_id', 'customer_name', 'currency', 'subtotal_minor', 'amount_total_minor', 'total_minor', 'paid_minor', 'status', 'due_date', 'lines', 'notes', 'tax_status', 'revision', 'voided_at', 'voided_by', 'void_reason', 'created_at', 'issued_at')),
-    'payments': ('payments', ('id', 'customer_id', 'customer_name', 'amount_minor', 'currency', 'status', 'payment_date', 'method', 'reference', 'invoice_id', 'created_at', 'verified_at', 'verified_by', 'reviewed_by', 'verification_reference', 'verification_reason', 'rejected_at')),
+    'payments': ('payments', ('id', 'customer_id', 'customer_name', 'amount_minor', 'allocated_minor', 'currency', 'status', 'payment_date', 'method', 'reference', 'invoice_id', 'created_at', 'verified_at', 'verified_by', 'reviewed_by', 'verification_reference', 'verification_reason', 'rejected_at')),
     'allocations': ('payment_allocations', ('id', 'customer_id', 'customer_name', 'amount_minor', 'currency', 'status', 'reference', 'invoice_id', 'payment_id', 'created_at')),
     'credit_notes': ('credit_notes', ('id', 'credit_note_no', 'invoice_id', 'invoice_no', 'customer_id', 'customer_name', 'amount_minor', 'subtotal_minor', 'amount_total_minor', 'currency', 'status', 'reason', 'tax_status', 'revision', 'voided_at', 'void_reason', 'created_at', 'issued_at')),
     'expenses': ('expenses', ('id', 'expense_no', 'customer_id', 'vendor_name', 'category', 'description', 'amount_minor', 'currency', 'status', 'reference', 'expense_date', 'notes', 'tax_status', 'amount_basis', 'revision', 'voided_at', 'voided_by', 'void_reason', 'created_at')),
@@ -141,10 +141,21 @@ class PaymentDecision(Input):
     reason: str = Field(min_length=5, max_length=500)
 
 
+class PaymentAllocationRequest(Input):
+    invoice_id: str = Field(min_length=1, max_length=100)
+    amount_minor: int = Field(gt=0, le=10000000000)
+    reference: str = Field(min_length=5, max_length=500)
+
+
 def _invoice_payment_balance(total_minor, allocation_paid_minor, invoice_paid_minor, credited_minor):
     paid_minor = max(allocation_paid_minor or 0, invoice_paid_minor or 0)
     credited_minor = credited_minor or 0
     return max(0, total_minor - paid_minor - credited_minor), paid_minor
+
+
+def _payment_unallocated_balance(total_minor, allocation_total_minor, cached_allocated_minor):
+    allocated_minor = max(allocation_total_minor or 0, cached_allocated_minor or 0)
+    return max(0, total_minor - allocated_minor), allocated_minor
 
 
 async def _editable_expense(user, expense_id):
@@ -484,7 +495,7 @@ async def decide_manual_payment(payment_id: str, body: PaymentDecision, user=Dep
         invoice = None
         if current.get('invoice_id'):
             invoice = await db.invoices.find_one({'id': current['invoice_id'], 'customer_id': current['customer_id']}, {'_id': 0}, session=session)
-            if not invoice or invoice.get('status') not in ('issued', 'partially_paid', 'overdue', 'paid'):
+            if not invoice or invoice.get('status') not in ('issued', 'partially_paid', 'overdue'):
                 fail(409, 'INVOICE_NOT_PAYABLE', 'The linked invoice is not an issued invoice that can receive payment.')
             if current.get('currency', 'EUR') != invoice.get('currency', 'EUR'):
                 fail(409, 'CURRENCY_MISMATCH', 'The payment currency does not match the linked invoice.')
@@ -507,10 +518,13 @@ async def decide_manual_payment(payment_id: str, body: PaymentDecision, user=Dep
             paid_after = paid + current['amount_minor']
             remaining_after_credits = max(0, total - credited)
             invoice_status = 'paid' if paid_after >= remaining_after_credits else 'partially_paid'
-            update = await db.invoices.update_one(
-                {'id': invoice['id'], 'revision': invoice.get('revision', 1), 'status': invoice['status']},
-                {'$set': {'paid_minor': paid_after, 'status': invoice_status, 'updated_at': now(), 'updated_by': user['id']},
-                 '$inc': {'revision': 1}}, session=session)
+            invoice_revision = invoice.get('revision') or 1
+            invoice_filter = _invoice_revision_filter(invoice['id'], invoice_revision)
+            invoice_filter['status'] = invoice['status']
+            update = await db.invoices.update_one(invoice_filter, {'$set': {
+                'paid_minor': paid_after, 'status': invoice_status, 'updated_at': now(),
+                'updated_by': user['id'], 'revision': invoice_revision + 1,
+            }}, session=session)
             if not update.modified_count:
                 fail(409, 'INVOICE_CHANGED', 'The invoice changed during payment review. Reload and retry.')
             allocation = document(customer_id=current['customer_id'], customer_name=current.get('customer_name', ''),
@@ -520,11 +534,13 @@ async def decide_manual_payment(payment_id: str, body: PaymentDecision, user=Dep
             await db.payment_allocations.insert_one(allocation.copy(), session=session)
         changes = {
             'status': 'confirmed', 'verification_reference': evidence, 'verified_by': user['id'], 'verified_at': now(),
+            'allocated_minor': allocation['amount_minor'] if allocation else current.get('allocated_minor', 0),
             'updated_at': now(),
         }
         if allocation:
             changes['allocation_id'] = allocation['id']
-        result = await db.payments.update_one({'id': payment_id, 'status': 'pending_verification'}, {'$set': changes}, session=session)
+        result = await db.payments.update_one({'id': payment_id, 'status': 'pending_verification'},
+            {'$set': changes, '$inc': {'record_version': 1}}, session=session)
         if not result.modified_count:
             fail(409, 'PAYMENT_NOT_PENDING', 'This payment is no longer awaiting verification.')
         await audit(user, 'finance.payment_verified', 'payment', payment_id,
@@ -533,6 +549,120 @@ async def decide_manual_payment(payment_id: str, body: PaymentDecision, user=Dep
         return {'id': payment_id, 'status': 'confirmed', 'allocation_id': allocation['id'] if allocation else None}
 
     return await transaction(commit)
+
+
+@router.post('/finance/accounting/payments/{payment_id}/allocations', response_model=Result)
+async def allocate_verified_payment(payment_id: str, body: PaymentAllocationRequest, user=Depends(current_user),
+                                    key: str | None = Header(default=None, alias='Idempotency-Key')):
+    await require(user, 'finance.approve')
+    if not user.get('_session', {}).get('mfa_verified'):
+        fail(403, 'MFA_REQUIRED', 'MFA is required to allocate a payment.')
+    if not key or not 8 <= len(key) <= 120:
+        fail(422, 'IDEMPOTENCY_REQUIRED', 'A valid request identifier is required.')
+    customer_ids = await _customer_ids(user)
+    customer_id_scope = set(customer_ids)
+    request_key = digest(user['id'] + ':payment-allocation:' + key)
+    request_hash = hashlib.sha256(json.dumps(body.model_dump(), sort_keys=True).encode()).hexdigest()
+
+    def public_result(row, already=False):
+        return {'id': row['id'], 'payment_id': row['payment_id'], 'invoice_id': row['invoice_id'],
+            'amount_minor': row['amount_minor'], 'currency': row['currency'], 'status': row['status'],
+            'already_allocated': already}
+
+    existing = await db.payment_allocations.find_one({'request_key': request_key}, {'_id': 0})
+    if existing:
+        if existing.get('customer_id') not in customer_id_scope:
+            fail(404, 'ALLOCATION_NOT_FOUND', 'Payment allocation not found.')
+        if existing.get('request_hash') != request_hash:
+            fail(409, 'REQUEST_CONFLICT', 'This request identifier was used for different allocation details.')
+        return public_result(existing, True)
+
+    async def commit(session):
+        prior = await db.payment_allocations.find_one({'request_key': request_key}, {'_id': 0}, session=session)
+        if prior:
+            if prior.get('customer_id') not in customer_id_scope:
+                fail(404, 'ALLOCATION_NOT_FOUND', 'Payment allocation not found.')
+            if prior.get('request_hash') != request_hash:
+                fail(409, 'REQUEST_CONFLICT', 'This request identifier was used for different allocation details.')
+            return public_result(prior, True)
+        payment = await db.payments.find_one({'id': payment_id, 'customer_id': {'$in': customer_ids}}, {'_id': 0}, session=session)
+        if not payment:
+            fail(404, 'PAYMENT_NOT_FOUND', 'Payment record not found.')
+        if payment.get('created_by') == user['id']:
+            fail(403, 'SELF_APPROVAL', 'A different Finance approver must allocate this payment.')
+        if payment.get('status') not in ('confirmed', 'posted'):
+            fail(409, 'PAYMENT_NOT_VERIFIED', 'Only a confirmed payment can be allocated.')
+        payment_total = payment.get('amount_minor')
+        if not isinstance(payment_total, int) or payment_total <= 0:
+            fail(409, 'PAYMENT_TOTAL_UNAVAILABLE', 'The payment amount must be verified before allocating it.')
+        invoice = await db.invoices.find_one({'id': body.invoice_id, 'customer_id': payment['customer_id']}, {'_id': 0}, session=session)
+        if not invoice or invoice.get('status') not in ('issued', 'partially_paid', 'overdue'):
+            fail(409, 'INVOICE_NOT_PAYABLE', 'Select an issued invoice belonging to this customer.')
+        if payment.get('currency', 'EUR') != invoice.get('currency', 'EUR'):
+            fail(409, 'CURRENCY_MISMATCH', 'The payment currency must match the invoice.')
+        total_allocations = await db.payment_allocations.aggregate([
+            {'$match': {'payment_id': payment_id, 'customer_id': payment['customer_id'], 'status': {'$in': ['confirmed', 'posted']}}},
+            {'$group': {'_id': None, 'total': {'$sum': '$amount_minor'}}},
+        ], session=session).to_list(1)
+        allocated_total = total_allocations[0]['total'] if total_allocations else 0
+        payment_remaining, allocated_before = _payment_unallocated_balance(
+            payment_total, allocated_total, payment.get('allocated_minor', 0))
+        if body.amount_minor > payment_remaining:
+            fail(409, 'ALLOCATION_EXCEEDS_PAYMENT', 'The allocation exceeds the unallocated payment balance.')
+        invoice_total = invoice.get('amount_total_minor') or invoice.get('total_minor')
+        if not isinstance(invoice_total, int) or invoice_total <= 0:
+            fail(409, 'INVOICE_TOTAL_UNAVAILABLE', 'The invoice total must be verified before allocating this payment.')
+        invoice_allocations = await db.payment_allocations.aggregate([
+            {'$match': {'invoice_id': invoice['id'], 'customer_id': invoice['customer_id'], 'status': {'$in': ['confirmed', 'posted']}}},
+            {'$group': {'_id': None, 'total': {'$sum': '$amount_minor'}}},
+        ], session=session).to_list(1)
+        credits = await db.credit_notes.aggregate([
+            {'$match': {'invoice_id': invoice['id'], 'customer_id': invoice['customer_id'], 'status': 'issued'}},
+            {'$group': {'_id': None, 'total': {'$sum': '$amount_total_minor'}}},
+        ], session=session).to_list(1)
+        credited = credits[0]['total'] if credits else 0
+        invoice_remaining, invoice_paid = _invoice_payment_balance(invoice_total,
+            invoice_allocations[0]['total'] if invoice_allocations else 0, invoice.get('paid_minor', 0), credited)
+        if body.amount_minor > invoice_remaining:
+            fail(409, 'ALLOCATION_EXCEEDS_INVOICE', 'The allocation exceeds the invoice balance.')
+
+        invoice_revision = invoice.get('revision') or 1
+        invoice_filter = _invoice_revision_filter(invoice['id'], invoice_revision)
+        invoice_filter['status'] = invoice['status']
+        paid_after = invoice_paid + body.amount_minor
+        invoice_status = 'paid' if paid_after >= max(0, invoice_total - credited) else 'partially_paid'
+        changed_invoice = await db.invoices.update_one(invoice_filter, {'$set': {
+            'paid_minor': paid_after, 'status': invoice_status, 'updated_at': now(),
+            'updated_by': user['id'], 'revision': invoice_revision + 1,
+        }}, session=session)
+        if not changed_invoice.modified_count:
+            fail(409, 'INVOICE_CHANGED', 'The invoice changed during allocation. Reload and retry.')
+
+        allocation = document(customer_id=payment['customer_id'], customer_name=payment.get('customer_name', ''),
+            payment_id=payment_id, invoice_id=invoice['id'], amount_minor=body.amount_minor,
+            currency=payment.get('currency', 'EUR'), status='confirmed', reference=body.reference,
+            source='finance_allocation', request_key=request_key, request_hash=request_hash, created_by=user['id'])
+        await db.payment_allocations.insert_one(allocation.copy(), session=session)
+        payment_version = payment.get('record_version')
+        payment_filter = {'id': payment_id, 'customer_id': payment['customer_id'], 'status': payment['status']}
+        payment_filter['record_version'] = payment_version if payment_version is not None else {'$exists': False}
+        changed_payment = await db.payments.update_one(payment_filter, {'$set': {
+            'allocated_minor': allocated_before + body.amount_minor, 'updated_at': now(),
+        }, '$inc': {'record_version': 1}}, session=session)
+        if not changed_payment.modified_count:
+            fail(409, 'PAYMENT_CHANGED', 'The payment changed during allocation. Reload and retry.')
+        await audit(user, 'finance.payment_allocated', 'payment_allocation', allocation['id'],
+            after={'payment_id': payment_id, 'invoice_id': invoice['id'], 'amount_minor': body.amount_minor,
+                'reference': body.reference}, session=session)
+        return public_result(allocation)
+
+    try:
+        return await transaction(commit)
+    except DuplicateKeyError:
+        existing = await db.payment_allocations.find_one({'request_key': request_key}, {'_id': 0})
+        if not existing or existing.get('customer_id') not in customer_id_scope or existing.get('request_hash') != request_hash:
+            fail(409, 'REQUEST_CONFLICT', 'This request identifier could not be applied to the allocation.')
+        return public_result(existing, True)
 
 
 @router.put('/finance/accounting/expenses/{expense_id}/draft', response_model=Result)
@@ -677,6 +807,15 @@ async def accounting_records(
     rows = await db[collection].find(query, projection).sort([('created_at', -1), ('id', -1)]).limit(limit + 1).to_list(limit + 1)
     has_more = len(rows) > limit
     rows = rows[:limit]
+    if kind == 'payments' and rows:
+        payment_ids = [row['id'] for row in rows]
+        allocation_totals = await db.payment_allocations.aggregate([
+            {'$match': {'customer_id': {'$in': customer_ids}, 'payment_id': {'$in': payment_ids}, 'status': {'$in': ['confirmed', 'posted']}}},
+            {'$group': {'_id': '$payment_id', 'total': {'$sum': '$amount_minor'}}},
+        ]).to_list(len(payment_ids))
+        allocated_by_payment = {row['_id']: row['total'] for row in allocation_totals}
+        for row in rows:
+            row['allocated_minor'] = max(row.get('allocated_minor', 0) or 0, allocated_by_payment.get(row['id'], 0))
     next_cursor = _encode_cursor(rows[-1], context, user['id']) if has_more and rows else None
     await audit(user, 'finance.accounting_list_viewed', collection, after={'kind': kind, 'count': len(rows), 'filtered': bool(status or q or start or end)})
     return {'items': rows, 'next_cursor': next_cursor}

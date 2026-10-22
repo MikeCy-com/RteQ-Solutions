@@ -35,6 +35,9 @@ async def initialize():
         await db[name].create_index([('customer_id',1),('created_at',-1)])
     for name in ('payments','payment_allocations','credit_notes','expenses','funding_requests','refund_requests'):
         await db[name].create_index([('customer_id',1),('created_at',-1),('id',-1)])
+    await db.payment_allocations.create_index('request_key',unique=True,sparse=True)
+    await db.payment_allocations.create_index([('customer_id',1),('payment_id',1),('status',1)])
+    await db.payment_allocations.create_index([('customer_id',1),('invoice_id',1),('status',1)])
     await db.communications.create_index([('conversation_id',1),('created_at',-1)])
     await db.conversation_reads.create_index([('conversation_id',1),('user_id',1)],unique=True)
     await db.appointments.create_index([('customer_id',1),('starts_at',1),('status',1)])
