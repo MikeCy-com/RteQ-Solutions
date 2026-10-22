@@ -1,6 +1,6 @@
 # RTEQ POS Windows shell
 
-This Electron application opens the central RTEQ OS POS route in a dedicated Windows x64 window. Catalog, users, sale drafts and shift records remain server-side. USB keyboard-wedge scanners can type into the search control. This increment does not print receipts or finalize sales. Exact printer, scanner, cash-drawer and card-terminal support is not certified without device testing.
+This Electron application opens the central RTEQ OS POS route in a dedicated Windows x64 window. Catalog, users, sale drafts and shift records remain server-side. USB keyboard-wedge scanners can type into the search control. Terminal setup lists installed Windows printers and can send an explicit setup-only test slip to a selected printer through the Windows print dialog. The slip is not a tax receipt. Sale receipts and sale finalization are not implemented, and exact printer, scanner, cash-drawer and card-terminal support is not certified without device testing.
 
 ## Local setup
 

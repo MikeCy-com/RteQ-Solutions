@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { secureServerOrigin: serverOriginFor, verifiedUpdateUrl: updateUrlFor } = require('./origin-policy.cjs');
+const { isTrustedPosUrl, listSystemPrinters, resolvePrinterTest } = require('./printer-policy.cjs');
 
 app.setAppUserModelId('com.rteqsolutions.pos');
 
@@ -40,7 +41,42 @@ function isLocalOfflinePage(target) {
   return target === offlineUrl || target.startsWith(`${offlineUrl}?`);
 }
 
+function isTrustedPosPage(event) {
+  if (!validateIpcSender(event) || !serverOrigin) return false;
+  return isTrustedPosUrl(event.sender.getURL(), serverOrigin);
+}
+
 ipcMain.handle('pos:version', (event) => validateIpcSender(event) ? app.getVersion() : '');
+ipcMain.handle('pos:printers', async (event) => {
+  if (!isTrustedPosPage(event)) return [];
+  try {
+    return listSystemPrinters(await event.sender.getPrintersAsync());
+  } catch {
+    return [];
+  }
+});
+ipcMain.handle('pos:print-test', async (event, request) => {
+  if (!isTrustedPosPage(event)) return { success: false, reason: 'POS page required.' };
+  let selection;
+  try {
+    selection = resolvePrinterTest(await event.sender.getPrintersAsync(), request);
+  } catch {
+    return { success: false, reason: 'Installed printers are unavailable.' };
+  }
+  if (!selection) return { success: false, reason: 'Select an installed Windows printer and supported paper width.' };
+  return new Promise((resolve) => {
+    try {
+      event.sender.print({
+        silent: false,
+        deviceName: selection.printerName,
+        usePrinterDefaultPageSize: true,
+        margins: { marginType: 'none' },
+      }, (success, failureReason) => resolve({ success: Boolean(success), reason: success ? '' : failureReason || 'Print job failed.' }));
+    } catch {
+      resolve({ success: false, reason: 'Print job failed.' });
+    }
+  });
+});
 ipcMain.handle('pos:retry', async (event) => {
   if (!validateIpcSender(event) || !serverOrigin) return false;
   await loadPos();
