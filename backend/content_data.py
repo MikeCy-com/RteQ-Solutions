@@ -35,6 +35,7 @@ LABELS = {
  'field_options':('Dropdown options · one per line','Επιλογές · μία ανά γραμμή'), 'field_minimum':('Minimum value','Ελάχιστη τιμή'),
  'field_maximum':('Maximum value','Μέγιστη τιμή'), 'field_max_length':('Maximum text length','Μέγιστο μήκος κειμένου'),
  'field_show_when':('Show only when','Εμφάνιση μόνο όταν'), 'field_equals':('Equals','Ισούται με'),
+ 'file_order_answers':('Submitted information','Πληροφορίες που υποβλήθηκαν'),
  'always_show':('Always show','Πάντα εμφάνιση'), 'required':('Required','Υποχρεωτικό'),
  'required_fields':('Customer information fields','Πεδία στοιχείων πελάτη'),
  'conditional_fields_hint':('Fields can depend on an earlier answer. Hidden fields are not required or saved.','Τα πεδία μπορούν να εξαρτώνται από προηγούμενη απάντηση. Τα κρυφά πεδία δεν απαιτούνται ούτε αποθηκεύονται.'),
