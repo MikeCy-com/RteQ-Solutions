@@ -13,7 +13,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 import accounting
-from accounting import AccountingCreditNoteDraft, AccountingCreditNoteDraftUpdate, AccountingCreditNoteDraftVoid, AccountingInvoiceDraft, AccountingInvoiceDraftUpdate, AccountingInvoiceDraftVoid, ExpenseDraft, ExpenseDraftUpdate, ExpenseDraftVoid, ExpenseSubmission, ExpenseDecision, PaymentAllocationRequest, PaymentDecision, RECORDS, _cursor_context, _decode_cursor, _encode_cursor, _date, _expense_revision_filter, _expense_payload, _invoice_lines, _invoice_revision_filter, _invoice_payment_balance, _payment_unallocated_balance, _credit_note_revision_filter, _credit_note_payload, _validate_credit_note_amount
+from accounting import AccountingCreditNoteDraft, AccountingCreditNoteDraftUpdate, AccountingCreditNoteDraftVoid, AccountingInvoiceDraft, AccountingInvoiceDraftUpdate, AccountingInvoiceDraftVoid, ExpenseDraft, ExpenseDraftUpdate, ExpenseDraftVoid, ExpenseSubmission, ExpenseDecision, PaymentAllocationRequest, PaymentDecision, RECORDS, _cursor_context, _decode_cursor, _encode_cursor, _date, _expense_revision_filter, _expense_payload, _invoice_lines, _invoice_revision_filter, _invoice_payment_balance, _payment_unallocated_balance, _credit_note_revision_filter, _credit_note_payload, _validate_credit_note_amount, _format_invoice_number
 
 
 def test_finance_read_models_use_explicit_record_allowlists():
@@ -85,6 +85,13 @@ def test_expense_revision_filter_supports_legacy_drafts_at_revision_one():
     assert query['$or'] == [{'revision': 1}, {'revision': {'$exists': False}}]
     assert _expense_revision_filter('expense-1', 3)['$or'] == [{'revision': 3}]
     assert _expense_revision_filter('expense-1', 3, 'rejected')['status'] == 'rejected'
+
+
+def test_invoice_number_series_starts_at_the_requested_number_and_increments_without_reusing_drafts():
+    assert _format_invoice_number('INV', 2026, 1) == 'INV-2026-000001'
+    assert _format_invoice_number('INV', 2026, 2) == 'INV-2026-000002'
+    with pytest.raises(ValueError):
+        _format_invoice_number('INV', 2026, 0)
 
 
 def test_expense_summary_only_aggregates_internal_approved_expenses(monkeypatch):

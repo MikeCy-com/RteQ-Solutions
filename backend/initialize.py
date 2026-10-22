@@ -2,7 +2,7 @@ from core import db,document,PERMISSIONS
 from content_data import initial_config
 
 # V3 entity names retained, translated to MongoDB collections; no client database access.
-DOMAIN_COLLECTIONS='organizations users roles permissions user_roles role_permissions user_permission_overrides customers customer_contacts customer_consents customer_status_history customer_relationship_history customer_notes customer_documents vehicles vehicle_makes vehicle_models vehicle_variants vehicle_control_units file_service_compatibility vehicle_catalog_history products brands customer_tools devices tool_devices entitlements entitlement_events tickets ticket_messages ticket_attachments remote_sessions remote_session_events service_categories file_services service_fields file_orders file_order_items file_assets wallets wallet_entries invoices invoice_lines payments payment_allocations credit_notes expenses refund_requests conversations communications conversation_reads appointments notifications notification_deliveries cms_pages blog_posts blog_categories seo_metadata redirects campaigns campaign_recipients marketing_consents audit_events trusted_devices security_events sessions auth_challenges outbox_events funding_requests knowledge_articles contact_enquiries sales_opportunities sales_activities sales_tasks sales_quotes sales_quote_versions pos_terminals pos_shifts pos_cash_movements pos_carts pos_transactions pos_receipts inventory_accounts inventory_movements'.split()
+DOMAIN_COLLECTIONS='organizations users roles permissions user_roles role_permissions user_permission_overrides customers customer_contacts customer_consents customer_status_history customer_relationship_history customer_notes customer_documents vehicles vehicle_makes vehicle_models vehicle_variants vehicle_control_units file_service_compatibility vehicle_catalog_history products brands customer_tools devices tool_devices entitlements entitlement_events tickets ticket_messages ticket_attachments remote_sessions remote_session_events service_categories file_services service_fields file_orders file_order_items file_assets wallets wallet_entries invoices invoice_lines invoice_sequences payments payment_allocations credit_notes expenses refund_requests conversations communications conversation_reads appointments notifications notification_deliveries cms_pages blog_posts blog_categories seo_metadata redirects campaigns campaign_recipients marketing_consents audit_events trusted_devices security_events sessions auth_challenges outbox_events funding_requests knowledge_articles contact_enquiries sales_opportunities sales_activities sales_tasks sales_quotes sales_quote_versions pos_terminals pos_shifts pos_cash_movements pos_carts pos_transactions pos_receipts inventory_accounts inventory_movements'.split()
 
 async def initialize():
     existing=await db.list_collection_names()
@@ -52,6 +52,10 @@ async def initialize():
     for field in ('serial_number','device_identifier','teamviewer_id'):
         await db.devices.create_index(field)
     await db.invoices.create_index('invoice_no',partialFilterExpression={'invoice_no':{'$type':'string'}})
+    await db.invoice_sequences.create_index('series_id',unique=True)
+    await db.invoice_sequences.update_one({'series_id':'INV-2026'},{'$setOnInsert':document(
+        id='invoice-sequence-INV-2026',series_id='INV-2026',prefix='INV',year=2026,next_sequence=1,number_width=6,
+        status='awaiting_approved_vat_rules')},upsert=True)
     await db.expenses.create_index('request_key',unique=True,sparse=True)
     await db.expenses.create_index([('owner_org_id',1),('created_at',-1),('id',-1)])
     await db.credit_notes.create_index('request_key',unique=True,sparse=True)
@@ -238,6 +242,8 @@ async def initialize():
         'labels.en.review_expense':'Review expense','labels.el.review_expense':'Έλεγχος εξόδου',
         'labels.en.expense_approval_notice':'Approval records Finance review only. It does not verify VAT or post the expense.','labels.el.expense_approval_notice':'Η έγκριση καταγράφει μόνο τον έλεγχο του οικονομικού τμήματος. Δεν επαληθεύει ΦΠΑ ούτε καταχωρίζει το έξοδο.',
         'labels.en.expenses_approved_unposted':'Finance-reviewed expenses (not posted)','labels.el.expenses_approved_unposted':'Έξοδα που ελέγχθηκαν από τα οικονομικά (χωρίς καταχώριση)',
+        'labels.en.next_invoice_number':'Next invoice number','labels.el.next_invoice_number':'Επόμενος αριθμός τιμολογίου',
+        'labels.en.invoice_numbering_gate':'The new series starts here. No legal number is assigned until the approved Cyprus VAT rules and invoice fields are configured.','labels.el.invoice_numbering_gate':'Η νέα σειρά ξεκινά εδώ. Δεν εκδίδεται νόμιμος αριθμός πριν οριστούν οι εγκεκριμένοι κανόνες ΦΠΑ Κύπρου και τα πεδία τιμολογίου.',
         'labels.en.status.pending_approval':'Pending review','labels.el.status.pending_approval':'Σε αναμονή ελέγχου',
         'labels.en.status.approved':'Approved','labels.el.status.approved':'Εγκρίθηκε',
         'labels.en.status.rejected':'Rejected','labels.el.status.rejected':'Απορρίφθηκε',

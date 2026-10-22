@@ -167,6 +167,23 @@ def _payment_unallocated_balance(total_minor, allocation_total_minor, cached_all
     return max(0, total_minor - allocated_minor), allocated_minor
 
 
+def _format_invoice_number(prefix, year, sequence, width=6):
+    if not isinstance(sequence, int) or sequence < 1 or not isinstance(year, int) or year < 2000:
+        raise ValueError('Invoice series values must use a positive sequence and a valid year.')
+    return f'{prefix}-{year}-{sequence:0{width}d}'
+
+
+async def _invoice_numbering_state():
+    row = await db.invoice_sequences.find_one({'series_id': 'INV-2026'}, {'_id': 0})
+    sequence = row.get('next_sequence', 1) if row else 1
+    prefix = row.get('prefix', 'INV') if row else 'INV'
+    year = row.get('year', 2026) if row else 2026
+    width = row.get('number_width', 6) if row else 6
+    return {'series_id': 'INV-2026', 'next_invoice_number': _format_invoice_number(prefix, year, sequence, width),
+        'issue_enabled': False, 'status': 'awaiting_approved_vat_rules',
+        'blockers': ['accountant_approved_cyprus_vat', 'approved_invoice_fields_and_terms', 'transactional_invoice_issuance']}
+
+
 async def _editable_expense(user, expense_id):
     await require(user, 'finance.write')
     row = await db.expenses.find_one({'id': expense_id, 'owner_org_id': 'rteq'}, {'_id': 0})
@@ -777,7 +794,7 @@ async def accounting_summary(user=Depends(current_user)):
     customer_ids = await _customer_ids(user)
     if not customer_ids:
         can_read_expenses = bool(set(user.get('roles', [])) & {'super_admin', 'finance', 'finance_manager'})
-        return {'currency_totals': [], 'expense_totals': await _approved_expense_totals(user), 'exceptions': {'overdue_invoices': 0, 'failed_payments': 0, 'payments_to_verify': 0, 'credit_notes_to_review': 0, 'funding_to_review': 0, 'refunds_to_review': 0,
+        return {'currency_totals': [], 'expense_totals': await _approved_expense_totals(user), 'invoice_numbering': await _invoice_numbering_state(), 'exceptions': {'overdue_invoices': 0, 'failed_payments': 0, 'payments_to_verify': 0, 'credit_notes_to_review': 0, 'funding_to_review': 0, 'refunds_to_review': 0,
             'expense_drafts_to_review': await db.expenses.count_documents({'owner_org_id': 'rteq', 'status': 'pending_approval'}) if can_read_expenses else 0,
             'expense_drafts': await db.expenses.count_documents({'owner_org_id': 'rteq', 'status': 'draft'}) if can_read_expenses else 0}}
     today = now()[:10]
@@ -824,7 +841,7 @@ async def accounting_summary(user=Depends(current_user)):
         'expense_drafts_to_review': await db.expenses.count_documents({'owner_org_id': 'rteq', 'status': 'pending_approval'}) if set(user.get('roles', [])) & {'super_admin', 'finance', 'finance_manager'} else 0,
         'expense_drafts': await db.expenses.count_documents({'owner_org_id': 'rteq', 'status': 'draft'}) if set(user.get('roles', [])) & {'super_admin', 'finance', 'finance_manager'} else 0,
     }
-    return {'currency_totals': totals, 'expense_totals': await _approved_expense_totals(user), 'exceptions': exceptions, 'posting_enabled': False,
+    return {'currency_totals': totals, 'expense_totals': await _approved_expense_totals(user), 'invoice_numbering': await _invoice_numbering_state(), 'exceptions': exceptions, 'posting_enabled': False,
         'gate': 'Invoice issue, tax calculation and financial posting still require approved policy and transaction-capable infrastructure.'}
 
 
