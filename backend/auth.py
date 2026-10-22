@@ -11,6 +11,7 @@ from pymongo.errors import DuplicateKeyError
 from fastapi import APIRouter, Depends, Request, Response, HTTPException
 from pydantic import EmailStr, Field
 from core import db, Input, Result, document, digest, now, fail, audit, permissions, rate_limit, require, transaction, ORIGIN, ALLOWED_ORIGINS
+from mfa_recovery import generate_recovery_codes, recovery_code_hash
 
 router = APIRouter(prefix='/auth')
 hasher = PasswordHasher()
@@ -92,6 +93,8 @@ async def issue_session(user, response, mfa=False, trusted_device_id=None):
             await audit(user,'auth.trusted_device_rejected','trusted_device',trusted_device_id)
             fresh=await db.users.find_one({'id':user['id'],'status':'active'},{'_id':0})
             if not fresh:fail(401,'SESSION_REVOKED','Account security changed. Start a new sign-in.')
+            response.headers['Cache-Control']='no-store'
+            response.headers['Pragma']='no-cache'
             return await challenge_for(fresh)
     response.set_cookie(COOKIE, token, httponly=True, secure=True, samesite='lax', max_age=hours*3600, path='/')
     await audit(user, 'auth.login_success')
@@ -113,7 +116,7 @@ class Setup(Input):
 
 class MFA(Input):
     challenge: str
-    code: str = Field(pattern=r'^\d{6}$')
+    code: str = Field(min_length=1, max_length=64)
     remember_device_days: Literal[30,60,90] | None = None
 
 def password_policy(password):
@@ -127,7 +130,8 @@ async def challenge_for(user, enroll=False):
     await db.auth_challenges.insert_one(document(token_hash=digest(key), user_id=user['id'], attempts=0, used=False,
         expires_at=(datetime.now(timezone.utc)+timedelta(minutes=5)).isoformat(),security_version=user.get('security_version',0)))
     result = {'mfa_required': True, 'challenge': key, 'enrollment': enroll,
-        'remember_device_allowed': trusted_device_allowed(user)}
+        'remember_device_allowed': trusted_device_allowed(user),
+        'recovery_available': bool(user.get('recovery_code_hashes'))}
     if enroll:
         secret = crypto.decrypt(user['mfa_secret'].encode()).decode()
         result['provisioning_uri'] = pyotp.TOTP(secret).provisioning_uri(user['email'], issuer_name='RTEQ OS')
@@ -139,7 +143,7 @@ async def setup_status():
     return {'setup_required': not bool(await db.users.find_one({'bootstrap_owner': True}, {'_id': 0, 'id': 1}))}
 
 @router.post('/setup', response_model=Result)
-async def setup(body: Setup, request: Request):
+async def setup(body: Setup, request: Request, response: Response):
     await rate_limit('setup:'+request.client.host, 5, 300)
     if not hmac.compare_digest(body.token, os.environ['BOOTSTRAP_TOKEN']):
         fail(403, 'INVALID_SETUP', 'The owner setup link is invalid.')
@@ -152,6 +156,8 @@ async def setup(body: Setup, request: Request):
         mfa_secret=crypto.encrypt(pyotp.random_base32().encode()).decode())
     await db.users.insert_one(user.copy())
     await audit(user, 'auth.owner_setup_started')
+    response.headers['Cache-Control']='no-store'
+    response.headers['Pragma']='no-cache'
     return await challenge_for(user, True)
 
 @router.post('/register', response_model=Result)
@@ -198,11 +204,16 @@ async def login(body: Credentials, request: Request, response: Response):
         return await issue_session(user,response,True,trusted_device_id=trusted['id'])
     if request.cookies.get(TRUSTED_DEVICE_COOKIE):clear_trusted_device_cookie(response)
     if any(r not in ('customer','dealer') for r in user['roles']) or user.get('mfa_enabled'):
-        return await challenge_for(user, not user.get('mfa_enabled'))
+        challenge=await challenge_for(user, not user.get('mfa_enabled'))
+        response.headers['Cache-Control']='no-store'
+        response.headers['Pragma']='no-cache'
+        return challenge
     return await issue_session(user, response)
 
 @router.post('/mfa', response_model=Result)
 async def verify_mfa(body: MFA, request: Request, response: Response):
+    response.headers['Cache-Control']='no-store'
+    response.headers['Pragma']='no-cache'
     await rate_limit('mfa:'+request.client.host, 20, 300)
     challenge = await db.auth_challenges.find_one_and_update({'token_hash': digest(body.challenge), 'used': False,
         'expires_at': {'$gt': now()}, 'attempts': {'$lt': 5}}, {'$inc': {'attempts': 1}}, projection={'_id': 0})
@@ -211,26 +222,66 @@ async def verify_mfa(body: MFA, request: Request, response: Response):
     user = await db.users.find_one({'id': challenge['user_id'], 'status': {'$in': ['active','pending_mfa']}}, {'_id': 0})
     if user and challenge.get('security_version',0)!=user.get('security_version',0):
         fail(401,'SESSION_REVOKED','Account security changed. Start a new sign-in.')
-    if user and body.remember_device_days is not None and not trusted_device_allowed(user):
-        fail(403,'TRUSTED_DEVICE_FORBIDDEN','Your role policy does not allow remembering this device.')
-    if not user or not user.get('mfa_secret') or not pyotp.TOTP(crypto.decrypt(user['mfa_secret'].encode()).decode()).verify(body.code, valid_window=1):
+    valid_totp=False
+    try:
+        valid_totp=bool(user and user.get('mfa_secret') and pyotp.TOTP(crypto.decrypt(user['mfa_secret'].encode()).decode()).verify(body.code, valid_window=1))
+    except Exception:
+        valid_totp=False
+    recovery_hash=recovery_code_hash(user['id'],body.code) if user else None
+    valid_recovery=bool(recovery_hash and recovery_hash in user.get('recovery_code_hashes',[]))
+    factor='authenticator' if valid_totp else ('recovery' if valid_recovery else '')
+    if not user or not factor:
         await audit(user, 'auth.mfa_failed')
         fail(401, 'INVALID_CODE', 'Verification code is incorrect.')
+    if body.remember_device_days is not None and factor=='recovery':
+        fail(403,'RECOVERY_DEVICE_FORBIDDEN','A recovery code cannot be used to remember this browser.')
+    if body.remember_device_days is not None and not trusted_device_allowed(user):
+        fail(403,'TRUSTED_DEVICE_FORBIDDEN','Your role policy does not allow remembering this device.')
     consumed = await db.auth_challenges.update_one({'id': challenge['id'], 'used': False}, {'$set': {'used': True}})
     if not consumed.modified_count:
         fail(401, 'CHALLENGE_USED', 'This verification has already been used.')
-    replay_key = digest(user['id']+body.code)
-    try:
-        await db.mfa_replays.update_one({'key': replay_key, 'until': {'$lte': now()}},
-            {'$set': {'until': (datetime.now(timezone.utc)+timedelta(seconds=90)).isoformat()}}, upsert=True)
-    except DuplicateKeyError:
-        fail(401, 'CODE_USED', 'Wait for the next authenticator code and sign in again.')
+    if factor=='recovery':
+        version=user.get('security_version',0)
+        code_filter={'id':user['id'],'recovery_code_hashes':recovery_hash}
+        code_filter.update({'$or':[{'security_version':0},{'security_version':{'$exists':False}}]} if version==0 else {'security_version':version})
+        used=await db.users.update_one(code_filter,{'$pull':{'recovery_code_hashes':recovery_hash},'$set':{'recovery_code_last_used_at':now()},'$inc':{'record_version':1}})
+        if not used.modified_count:
+            await audit(user,'auth.mfa_failed',after={'factor':'recovery'})
+            fail(401,'INVALID_CODE','This recovery code has already been used. Use another code or sign in again.')
+        await audit(user,'auth.mfa_recovery_used','user',user['id'],after={'factor':'recovery'})
+    else:
+        replay_key = digest(user['id']+body.code)
+        try:
+            await db.mfa_replays.update_one({'key': replay_key, 'until': {'$lte': now()}},
+                {'$set': {'until': (datetime.now(timezone.utc)+timedelta(seconds=90)).isoformat()}}, upsert=True)
+        except DuplicateKeyError:
+            fail(401, 'CODE_USED', 'Wait for the next authenticator code and sign in again.')
     version=user.get('security_version',0)
     condition={'id':user['id'],'status':{'$in':['active','pending_mfa']}}
-    condition.update({'$or':[{'security_version':0},{'security_version':{'$exists':False}}]} if version==0 else {'security_version':version})
-    updated=await db.users.update_one(condition, {'$set': {'mfa_enabled': True, 'status': 'active'}})
-    if not updated.matched_count:fail(401,'SESSION_REVOKED','Account security changed. Start a new sign-in.')
-    user.update(mfa_enabled=True, status='active')
+    version_match={'$or':[{'security_version':0},{'security_version':{'$exists':False}}]} if version==0 else {'security_version':version}
+    condition['$and']=[version_match]
+    recovery_codes=[]
+    update={'$set':{'mfa_enabled':True,'status':'active'},'$inc':{'record_version':1}}
+    if not user.get('mfa_enabled') and not user.get('recovery_code_hashes') and factor=='authenticator':
+        recovery_codes=generate_recovery_codes()
+        update['$set']['recovery_code_hashes']=[recovery_code_hash(user['id'],code) for code in recovery_codes]
+        update['$set']['recovery_codes_generated_at']=now()
+        # Only the first successful enrollment creates a set. Concurrent enrollments
+        # may still sign in, but cannot invalidate a set already shown to the user.
+        condition['$and'].extend([{'mfa_enabled':{'$ne':True}}, {'$or':[{'recovery_code_hashes':{'$exists':False}},{'recovery_code_hashes':[]},{'recovery_code_hashes':None}]}])
+    updated=await db.users.update_one(condition,update)
+    if not updated.matched_count and recovery_codes:
+        recovery_codes=[]
+        existing_filter={'id':user['id'],'status':'active'}
+        existing_filter.update({'$or':[{'security_version':0},{'security_version':{'$exists':False}}]} if version==0 else {'security_version':version})
+        user=await db.users.find_one(existing_filter,{'_id':0})
+        if not user or not user.get('mfa_enabled'):fail(401,'SESSION_REVOKED','Account security changed. Start a new sign-in.')
+    elif not updated.matched_count:
+        fail(401,'SESSION_REVOKED','Account security changed. Start a new sign-in.')
+    else:
+        user.update(mfa_enabled=True, status='active')
+        if recovery_codes:
+            user['recovery_code_hashes']=[recovery_code_hash(user['id'],code) for code in recovery_codes]
     trusted_device_id=None
     if body.remember_device_days is not None:
         token=secrets.token_urlsafe(48)
@@ -246,6 +297,7 @@ async def verify_mfa(body: MFA, request: Request, response: Response):
             after={'duration_days':body.remember_device_days,'expires_at':expires})
     result=await issue_session(user,response,True,trusted_device_id=trusted_device_id)
     result['trusted_device_saved']=bool(trusted_device_id)
+    if recovery_codes:result['recovery_codes']=recovery_codes
     return result
 
 @router.get('/me', response_model=Result)

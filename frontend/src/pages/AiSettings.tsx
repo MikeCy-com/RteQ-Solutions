@@ -79,7 +79,7 @@ export default function AiSettings(){
    <InlineError error={failure} id="ai-settings-proof-error"/>
    <form onSubmit={confirm}>
     <Field label={t('current_password')}><input data-testid="ai-settings-current-password" type="password" autoComplete="current-password" required value={proof.current_password} onChange={e=>setProof({...proof,current_password:e.target.value})}/></Field>
-    <Field label={t('current_authenticator_code')}><input data-testid="ai-settings-current-code" required inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" value={proof.current_code} onChange={e=>setProof({...proof,current_code:e.target.value.replace(/\D/g,'').slice(0,6)})}/></Field>
+    <Field label={t('security_code_or_recovery')}><input data-testid="ai-settings-current-code" required autoComplete="one-time-code" maxLength={64} value={proof.current_code} onChange={e=>setProof({...proof,current_code:e.target.value.slice(0,64)})}/></Field>
     <div className="form-actions"><Button variant="secondary" type="button" data-testid="ai-settings-proof-cancel" disabled={busy} onClick={close}>{t('cancel')}</Button><Button data-testid="ai-settings-proof-confirm" disabled={busy}>{t('save')}<Check size={15}/></Button></div>
    </form>
   </Modal>
