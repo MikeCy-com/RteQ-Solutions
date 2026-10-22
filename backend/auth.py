@@ -259,7 +259,9 @@ async def notification_email_context(job):
     customer=await db.customers.find_one({'$and':[scope,{'id':job['customer_id'],'status':'active',
         'portal_enabled':{'$ne':False},'notification_email':{'$ne':False}}]},{'_id':0,'id':1})
     if not customer:return None
-    if not notification_email_eligible(user,job['customer_id'],[customer['id']]):return None
+    opted_out_contact=await db.customer_contacts.find_one({'customer_id':job['customer_id'],'portal_user_id':user['id'],
+        'transactional_email':False},{'_id':0,'id':1})
+    if not notification_email_eligible(user,job['customer_id'],[customer['id']],contact_email_allowed=not bool(opted_out_contact)):return None
     notice=await db.notifications.find_one({'id':job['notification_id'],'customer_id':job['customer_id'],'channel':{'$in':['in_app','email']}},
         {'_id':0,'id':1,'read_by':1})
     if not notice or user['id'] in notice.get('read_by',[]):return None

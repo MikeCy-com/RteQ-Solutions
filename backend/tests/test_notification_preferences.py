@@ -34,6 +34,7 @@ class NotificationPreferenceTests(unittest.TestCase):
         self.assertFalse(notification_email_eligible({**user, "roles": ["customer", "finance"]}, "cust-1", ["cust-1"]))
         self.assertFalse(notification_email_eligible(user, "cust-2", ["cust-1"]))
         self.assertFalse(notification_email_eligible(user, "cust-1", []))
+        self.assertFalse(notification_email_eligible(user, "cust-1", ["cust-1"], contact_email_allowed=False))
         self.assertFalse(notification_email_eligible({**user, "notification_preferences": {"email": False}}, "cust-1", ["cust-1"]))
 
 

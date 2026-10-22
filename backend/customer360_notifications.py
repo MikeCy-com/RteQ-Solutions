@@ -27,7 +27,8 @@ def file_order_status_notice_document(order,previous_status,next_status,version,
 
 async def queue_customer_notice_email(notice,customer,session=None):
     if not smtp_configured() or not customer.get('notification_email',True) or customer.get('portal_enabled') is False:return
-    contact_ids=await db.customer_contacts.distinct('portal_user_id',{'customer_id':customer['id'],'portal_enabled':True},session=session)
+    contact_ids=await db.customer_contacts.distinct('portal_user_id',{'customer_id':customer['id'],'portal_enabled':True,
+        'transactional_email':{'$ne':False}},session=session)
     query={'status':'active','email_verified':True,'$or':[{'customer_ids':customer['id']},{'id':{'$in':contact_ids}}]}
     users=await db.users.find(query,{'_id':0,'id':1,'roles':1,'email':1,'notification_preferences':1},session=session).limit(500).to_list(500)
     for recipient in users:
