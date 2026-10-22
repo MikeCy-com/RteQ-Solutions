@@ -171,6 +171,66 @@ def normalized_contact_email(value):
     return value
 
 
+def summarize_pipeline(rows):
+    """Summarize opportunity estimates without combining unlike currencies."""
+    stages = {
+        stage: {'count': 0, 'estimated_values_by_currency': {}}
+        for stage in STAGES
+    }
+    open_weighted_estimate_by_currency = {}
+    open_opportunity_count = 0
+    closed_outcomes = {
+        stage: {'count': 0, 'estimated_values_by_currency': {}}
+        for stage in ('won', 'lost')
+    }
+
+    for row in rows:
+        stage = row.get('stage')
+        if stage not in stages:
+            continue
+        currency = str(row.get('currency') or 'EUR').upper()
+        if not re.fullmatch(r'[A-Z]{3}', currency):
+            currency = 'EUR'
+        try:
+            amount = max(0, int(row.get('estimated_value_minor') or 0))
+        except (TypeError, ValueError):
+            amount = 0
+
+        stage_summary = stages[stage]
+        stage_summary['count'] += 1
+        by_currency = stage_summary['estimated_values_by_currency']
+        by_currency[currency] = by_currency.get(currency, 0) + amount
+
+        if stage in closed_outcomes:
+            outcome = closed_outcomes[stage]
+            outcome['count'] += 1
+            outcome_values = outcome['estimated_values_by_currency']
+            outcome_values[currency] = outcome_values.get(currency, 0) + amount
+            continue
+
+        open_opportunity_count += 1
+        try:
+            probability = min(100, max(0, int(row.get('probability') or 0)))
+        except (TypeError, ValueError):
+            probability = 0
+        weighted_amount = (amount * probability + 50) // 100
+        open_weighted_estimate_by_currency[currency] = (
+            open_weighted_estimate_by_currency.get(currency, 0) + weighted_amount
+        )
+
+    return {
+        'stages': stages,
+        'open_opportunity_count': open_opportunity_count,
+        'open_weighted_estimate_by_currency': open_weighted_estimate_by_currency,
+        'closed_outcomes': closed_outcomes,
+        'definitions': {
+            'stage_estimates': 'Unweighted estimated opportunity value by stage and currency.',
+            'open_weighted_estimate': 'Estimated value multiplied by probability for open opportunities only; excludes won and lost opportunities and is not actual revenue.',
+            'closed_outcomes': 'Won and lost opportunity estimates are reported separately and are excluded from the open weighted estimate.',
+        },
+    }
+
+
 @router.get('/dashboard', response_model=Result)
 async def dashboard(user=Depends(current_user)):
     await require(user, 'sales.view')
@@ -181,14 +241,11 @@ async def dashboard(user=Depends(current_user)):
         scope = {'owner_user_id': user['id']}
     else:
         fail(403, 'SALES_SCOPE_REQUIRED', 'Sales pipeline totals are limited to Sales staff.')
-    result = {stage: {'count': 0, 'estimated_value_minor': 0, 'currency': 'EUR'} for stage in STAGES}
-    async for row in db.sales_opportunities.find(scope, {'_id': 0, 'stage': 1, 'estimated_value_minor': 1, 'currency': 1}):
-        value = result.get(row.get('stage'))
-        if value:
-            value['count'] += 1
-            value['estimated_value_minor'] += row.get('estimated_value_minor', 0)
-            value['currency'] = row.get('currency', 'EUR')
-    return {'stages': result, 'definitions': {'pipeline_value': 'Unweighted estimated opportunity value. Won and lost records remain visible in their own stages.'}}
+    rows = await db.sales_opportunities.find(
+        scope,
+        {'_id': 0, 'stage': 1, 'estimated_value_minor': 1, 'currency': 1, 'probability': 1},
+    ).to_list(None)
+    return summarize_pipeline(rows)
 
 
 @router.get('/owners', response_model=list[Result])

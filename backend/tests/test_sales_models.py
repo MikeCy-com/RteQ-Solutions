@@ -11,7 +11,7 @@ from pydantic import ValidationError
 
 from fastapi import HTTPException
 
-from sales import OpportunityCreate, OpportunityUpdate, opportunity_status, project, validate_stage_transition
+from sales import OpportunityCreate, OpportunityUpdate, opportunity_status, project, summarize_pipeline, validate_stage_transition
 
 
 def test_opportunity_create_defaults_and_values():
@@ -59,3 +59,28 @@ def test_only_manager_can_reopen_closed_opportunity():
 
 def test_projection_never_returns_mongo_internal_id():
     assert project({'id': 'opp-1', '_id': 'private', 'title': 'Opportunity'}) == {'id': 'opp-1', 'title': 'Opportunity'}
+
+
+def test_pipeline_dashboard_keeps_currencies_separate_and_excludes_closed_outcomes_from_forecast():
+    summary = summarize_pipeline([
+        {'stage': 'qualified', 'estimated_value_minor': 10000, 'currency': 'EUR', 'probability': 50},
+        {'stage': 'negotiation', 'estimated_value_minor': 10000, 'currency': 'USD', 'probability': 25},
+        {'stage': 'won', 'estimated_value_minor': 70000, 'currency': 'EUR', 'probability': 100},
+        {'stage': 'lost', 'estimated_value_minor': 30000, 'currency': 'GBP', 'probability': 100},
+    ])
+
+    assert summary['stages']['qualified']['estimated_values_by_currency'] == {'EUR': 10000}
+    assert summary['stages']['won']['estimated_values_by_currency'] == {'EUR': 70000}
+    assert summary['open_opportunity_count'] == 2
+    assert summary['open_weighted_estimate_by_currency'] == {'EUR': 5000, 'USD': 2500}
+    assert summary['closed_outcomes']['won']['count'] == 1
+    assert summary['closed_outcomes']['lost']['estimated_values_by_currency'] == {'GBP': 30000}
+
+
+def test_weighted_forecast_uses_half_up_minor_unit_rounding_and_zero_probability():
+    summary = summarize_pipeline([
+        {'stage': 'new', 'estimated_value_minor': 1, 'currency': 'eur', 'probability': 50},
+        {'stage': 'contacted', 'estimated_value_minor': 1, 'currency': 'EUR', 'probability': 0},
+    ])
+
+    assert summary['open_weighted_estimate_by_currency'] == {'EUR': 1}
