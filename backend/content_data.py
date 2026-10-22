@@ -28,7 +28,7 @@ LABELS = {
  'title':('Title','Τίτλος'), 'subtitle':('Subtitle','Υπότιτλος'), 'slug':('Page address','Διεύθυνση σελίδας'), 'body':('Content','Περιεχόμενο'),
  'image':('Image URL','URL εικόνας'), 'amount':('Amount','Ποσό'), 'date':('Date','Ημερομηνία'), 'reference':('Reference','Αναφορά'),
  'actions':('Actions','Ενέργειες'), 'all':('All','Όλα'), 'new_customer':('New customer','Νέος πελάτης'), 'new_ticket':('New request','Νέο αίτημα'),
- 'new_order':('New file order','Νέα παραγγελία αρχείου'), 'new_service':('New service','Νέα υπηρεσία'), 'new_page':('New page','Νέα σελίδα'),
+ 'new_order':('New file order','Νέα παραγγελία αρχείου'), 'new_service':('Add catalogue service','Προσθήκη υπηρεσίας στον κατάλογο'), 'new_page':('New page','Νέα σελίδα'),
  'new_article':('New article','Νέο άρθρο'), 'new_vehicle':('Add vehicle','Προσθήκη οχήματος'), 'new_product':('Add product','Προσθήκη προϊόντος'),
  'field':('Field','Πεδίο'), 'field_key':('Field key','Κλειδί πεδίου'), 'field_type':('Input type','Τύπος πεδίου'),
  'field_label_en':('English label','Αγγλική ετικέτα'), 'field_label_el':('Greek label','Ελληνική ετικέτα'),
@@ -228,3 +228,4 @@ def initial_config():
         {'id':'remote-support','icon':'headset','title':{'en':'Remote Technical Support','el':'Απομακρυσμένη υποστήριξη'},'description':{'en':'Pass-Thru assistance and remote troubleshooting, connected to the right technical expertise.','el':'Υποστήριξη Pass-Thru και απομακρυσμένη διάγνωση, με την κατάλληλη τεχνική εξειδίκευση.'}},
         {'id':'diagnostics','icon':'wrench','title':{'en':'Tools & Software','el':'Εργαλεία & λογισμικό'},'description':{'en':'Professional diagnostic tools and software from TOPDON, AutoTuner, FLEX and more.','el':'Επαγγελματικά διαγνωστικά εργαλεία και λογισμικό από TOPDON, AutoTuner, FLEX και άλλα.'}}]
     }
+
