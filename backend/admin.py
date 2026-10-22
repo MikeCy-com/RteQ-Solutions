@@ -1,6 +1,6 @@
 import os,io,csv
-from datetime import datetime,timezone,timedelta
-from fastapi import APIRouter,Depends,Response
+from datetime import date,datetime,timezone,timedelta
+from fastapi import APIRouter,Depends,Query,Response
 from pydantic import Field
 from typing import Literal
 from core import db,client,Input,Result,document,now,fail,audit,require,customer_scope,permissions,staff,customer_record
@@ -240,25 +240,59 @@ async def mark_enquiry_read(enquiry_id:str,user=Depends(current_user)):
     if result.modified_count:await audit(user,'message.website_enquiry_read','website_enquiry',enquiry_id)
     return await db.contact_enquiries.find_one({'id':enquiry_id},{'_id':0})
 
+def _report_created_at_filter(from_date=None,to_date=None):
+    if from_date and to_date and from_date>to_date:
+        fail(422,'INVALID_REPORT_DATE_RANGE','The start date must be on or before the end date.')
+    bounds={}
+    if from_date:
+        bounds['$gte']=datetime.combine(from_date,datetime.min.time(),tzinfo=timezone.utc).isoformat()
+    if to_date:
+        if to_date==date.max:
+            fail(422,'INVALID_REPORT_DATE_RANGE','The end date must be before year 9999.')
+        bounds['$lt']=datetime.combine(to_date+timedelta(days=1),datetime.min.time(),tzinfo=timezone.utc).isoformat()
+    return {'created_at':bounds} if bounds else {}
+
+def _report_customer_query(customer_ids,created_filter,customer_id=None):
+    if customer_id:
+        if customer_id not in customer_ids:
+            fail(404,'NOT_FOUND','Customer not found.')
+        query={'customer_id':customer_id}
+    else:
+        query={'customer_id':{'$in':customer_ids}}
+    query.update(created_filter)
+    return query
+
+def _report_customer_record_query(scope,created_filter,customer_id=None):
+    parts=[scope,created_filter]
+    if customer_id:parts.append({'id':customer_id})
+    return {'$and':parts}
+
 @router.get('/reports',response_model=Result)
-async def reports(user=Depends(current_user)):
+async def reports(from_date:date|None=Query(default=None,alias='from'),to_date:date|None=Query(default=None,alias='to'),customer_id:str|None=Query(default=None,max_length=100),user=Depends(current_user)):
+    created_filter=_report_created_at_filter(from_date,to_date)
     await require(user,'report.read');scope=await customer_scope(user,'report.read');ids=await db.customers.distinct('id',scope)
+    query=_report_customer_query(ids,created_filter,customer_id)
     result={}
     for name in ('tickets','file_orders','invoices'):
-        result[name]=await db[name].aggregate([{'$match':{'customer_id':{'$in':ids}}},{'$group':{'_id':'$status','count':{'$sum':1}}},{'$project':{'_id':0,'status':'$_id','count':1}}]).to_list(30)
-    result['customers']=len(ids)
+        result[name]=await db[name].aggregate([{'$match':query},{'$group':{'_id':'$status','count':{'$sum':1}}},{'$project':{'_id':0,'status':'$_id','count':1}}]).to_list(30)
+    result['customers']=await db.customers.count_documents(_report_customer_record_query(scope,created_filter,customer_id))
+    result['filters']={'from':from_date.isoformat() if from_date else None,'to':to_date.isoformat() if to_date else None,'customer_id':customer_id}
     result['generated_at']=now()
     return result
 
 @router.get('/reports/customers.csv')
-async def export_customers(user=Depends(current_user)):
+async def export_customers(from_date:date|None=Query(default=None,alias='from'),to_date:date|None=Query(default=None,alias='to'),customer_id:str|None=Query(default=None,max_length=100),user=Depends(current_user)):
+    created_filter=_report_created_at_filter(from_date,to_date)
     await require(user,'report.read');scope=await customer_scope(user,'report.read')
-    rows=await db.customers.find(scope,{'_id':0,'business_name':1,'email':1,'country_code':1,'status':1}).to_list(10000)
-    output=io.StringIO();w=csv.writer(output);w.writerow(['Business','Email','Country','Status'])
+    if customer_id and not await db.customers.find_one({'$and':[scope,{'id':customer_id}]},{'_id':0,'id':1}):
+        fail(404,'NOT_FOUND','Customer not found.')
+    query=_report_customer_record_query(scope,created_filter,customer_id)
+    rows=await db.customers.find(query,{'_id':0,'business_name':1,'email':1,'country_code':1,'status':1,'created_at':1}).sort([('created_at',1),('id',1)]).to_list(10000)
+    output=io.StringIO();w=csv.writer(output);w.writerow(['Business','Email','Country','Status','Created at'])
     for row in rows:
-        values=[str(row.get(k,'')) for k in ('business_name','email','country_code','status')]
+        values=[str(row.get(k,'')) for k in ('business_name','email','country_code','status','created_at')]
         w.writerow(["'"+v if v.startswith(('=','+','-','@')) else v for v in values])
-    await audit(user,'report.exported','customers',after={'count':len(rows)})
+    await audit(user,'report.exported','customers',after={'count':len(rows),'from':from_date.isoformat() if from_date else None,'to':to_date.isoformat() if to_date else None,'customer_id':customer_id})
     return Response('\ufeff'+output.getvalue(),media_type='text/csv',headers={'Content-Disposition':'attachment; filename=rteq-customers.csv','Cache-Control':'no-store'})
 
 class Draft(Input):

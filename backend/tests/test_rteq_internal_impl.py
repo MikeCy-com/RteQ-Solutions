@@ -513,6 +513,21 @@ def test_marketing_knowledge_reports_and_capabilities(state, owner_session, cust
     assert reports.status_code == 200
     assert "customers" in reports.json()
 
+    created_date = formula_customer.json()["created_at"][:10]
+    report_params = {"from": created_date, "to": created_date, "customer_id": formula_customer.json()["id"]}
+    filtered_reports = owner_session.get(f"{API}/reports", params=report_params, timeout=30)
+    assert filtered_reports.status_code == 200
+    assert filtered_reports.json()["customers"] == 1
+    assert filtered_reports.json()["filters"] == {"from": created_date, "to": created_date, "customer_id": formula_customer.json()["id"]}
+
+    filtered_csv = owner_session.get(f"{API}/reports/customers.csv", params=report_params, timeout=30)
+    assert filtered_csv.status_code == 200
+    assert "'=QA Formula Biz" in filtered_csv.text
+    assert state["customer_a"]["email"] not in filtered_csv.text
+
+    invalid_range = owner_session.get(f"{API}/reports", params={"from": "2026-10-31", "to": "2026-10-01"}, timeout=30)
+    assert invalid_range.status_code == 422
+
     caps = owner_session.get(f"{API}/capabilities", timeout=30)
     assert caps.status_code == 200
     data = caps.json()
