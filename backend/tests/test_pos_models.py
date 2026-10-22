@@ -10,7 +10,8 @@ import pytest
 from pydantic import ValidationError
 
 from core import permissions
-from pos import TerminalCreate, TerminalStatus, ShiftOpen, ShiftClose, CashMovement, CartLine, CartUpdate, expected_cash, normalize_query, checkout_blockers, cash_movement_idempotency_key, terminal_status_blocker
+from pos import TerminalCreate, TerminalStatus, ShiftOpen, ShiftClose, CashMovement, CartLine, CartUpdate, expected_cash, normalize_query, normalize_scan_identifier, resolve_scan_match, checkout_blockers, cash_movement_idempotency_key, terminal_status_blocker
+from shop_catalog import Product, normalize_barcode
 
 
 def test_terminal_is_cyprus_only_and_defaults_to_nicosia_time():
@@ -82,6 +83,42 @@ def test_cart_update_requires_a_positive_quantity_and_optimistic_revision():
 
 def test_catalog_search_input_is_escaped_before_becoming_a_regex():
     assert normalize_query(' a.*[b] ') == r'a\.\*\[b\]'
+
+
+def test_catalog_accepts_multiple_product_and_variant_codes_without_breaking_primary_alias():
+    product = Product(title={'en': 'Widget'}, slug='widget', sku='WIDGET-1', barcode='123',
+                      barcodes=['123', '456'], manufacturer_part_number='MPN-1', variants=[
+                          {'sku': 'WIDGET-1-BLUE', 'price_minor': 100, 'barcode': '789',
+                           'barcodes': ['789', '790'], 'manufacturer_part_number': 'MPN-BLUE'},
+                      ])
+    assert product.barcode == '123'
+    assert product.barcodes == ['123', '456']
+    assert product.variants[0].barcodes == ['789', '790']
+    assert product.variants[0].manufacturer_part_number == 'MPN-BLUE'
+    assert normalize_barcode('  AbC-12 ') == 'abc-12'
+
+
+def test_exact_product_or_variant_identifier_resolves_to_one_scan_target():
+    products = [{
+        'id': 'product-1', 'sku': 'ROOT-1', 'barcode': '111', 'barcodes': ['112'],
+        'manufacturer_part_number': 'BASE-MPN', 'variants': [
+            {'id': 'variant-1', 'status': 'active', 'sku': 'VAR-1', 'barcode': '222',
+             'barcodes': ['223'], 'manufacturer_part_number': 'VAR-MPN'},
+            {'id': 'variant-old', 'status': 'archived', 'sku': 'OLD-1', 'barcode': '333'},
+        ],
+    }]
+    assert resolve_scan_match(products, '223') == ({'product_id': 'product-1', 'variant_id': 'variant-1'}, False)
+    assert resolve_scan_match(products, 'var-mpn') == ({'product_id': 'product-1', 'variant_id': 'variant-1'}, False)
+    assert resolve_scan_match(products, '111') == ({'product_id': 'product-1', 'variant_id': None}, False)
+    assert resolve_scan_match(products, '333') == (None, False)
+
+
+def test_exact_scan_reports_ambiguous_codes_without_selecting_a_product():
+    products = [
+        {'id': 'product-1', 'sku': 'ROOT-1', 'barcode': 'shared', 'variants': []},
+        {'id': 'product-2', 'sku': 'ROOT-2', 'barcode': 'SHARED', 'variants': []},
+    ]
+    assert resolve_scan_match(products, ' shared ') == (None, True)
 
 
 def test_cash_movement_retry_keys_are_hashed_and_user_scoped():

@@ -30,6 +30,29 @@ async def initialize_shop():
         await db.products.update_one({'id':product['id'],'commerce_schema_version':{'$ne':1}},{'$set':{k:product.get(k,v) for k,v in defaults.items()}})
     await db.products.create_index('sku_keys',unique=True,sparse=True)
     await db.products.create_index('slug',unique=True,sparse=True)
+    # Keep all pre-existing barcode assignments searchable without letting old duplicate
+    # catalog data prevent startup. Only globally unambiguous values enter the unique index;
+    # POS still reports duplicates from the legacy source fields until staff resolve them.
+    barcode_owners={}
+    products=await db.products.find({},{'_id':0,'id':1,'barcode':1,'barcodes':1,'variants':1,'barcode_keys':1}).to_list(1000000)
+    product_codes={}
+    for product in products:
+        codes=[]
+        for raw in [product.get('barcode',''),*product.get('barcodes',[])]:
+            code=str(raw or '').strip().casefold()
+            if code and code not in codes:codes.append(code)
+        for variant in product.get('variants',[]):
+            if variant.get('status','active')=='archived':continue
+            for raw in [variant.get('barcode',''),*variant.get('barcodes',[])]:
+                code=str(raw or '').strip().casefold()
+                if code and code not in codes:codes.append(code)
+        product_codes[product['id']]=codes
+        for code in codes:barcode_owners.setdefault(code,set()).add(product['id'])
+    for product in products:
+        keys=sorted(code for code in product_codes[product['id']] if len(barcode_owners[code])==1)
+        if product.get('barcode_keys',[])!=keys:
+            await db.products.update_one({'id':product['id']},{'$set':{'barcode_keys':keys}})
+    await db.products.create_index('barcode_keys',unique=True,sparse=True)
     # The existing editorial migration owns the partial publication.slug index; retain its exact definition.
     await db.shop_settings.update_one({'id':'shop'},{'$setOnInsert':document(id='shop',revision=1,guest_checkout=False,currency='EUR',storefront_enabled=True,price_precedence=['customer','dealer','tier','quantity','promotion','retail'],checkout_enabled=False) },upsert=True)
     await db.shop_presentations.update_one({'id':'catalogue'},{'$setOnInsert':document(id='catalogue',revision=1,workflow='draft',draft={'title':{'en':'Shop','el':'Κατάστημα'},'intro':{'en':'','el':''},'featured_product_ids':[],'collection_ids':[],'columns':3,'spacing':'comfortable','show_brand_directory':True},publication=None)},upsert=True)

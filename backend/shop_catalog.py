@@ -1,8 +1,10 @@
 """Single authoritative catalogue in existing products/brands; no CMS commerce writer."""
 import csv,io,json,re,copy
+from collections import Counter
 from typing import Literal
 from fastapi import APIRouter,Depends,Query,Response,UploadFile,File
 from pydantic import Field,model_validator
+from pymongo.errors import DuplicateKeyError
 from core import db,Input,Result,document,now,uid,fail,audit,event,permissions,require
 from auth import current_user
 from editorial import safe_url
@@ -14,6 +16,9 @@ TYPES=['physical','software','digital','update_license','support_license','subsc
 class Variant(Input):
     id:str|None=None
     sku:str=Field(min_length=2,max_length=80)
+    barcode:str=Field(default='',max_length=100)
+    barcodes:list[str]=Field(default_factory=list,max_length=20)
+    manufacturer_part_number:str=Field(default='',max_length=100)
     name:dict=Field(default_factory=dict)
     attributes:dict[str,str]=Field(default_factory=dict)
     price_minor:int=Field(ge=0,le=100000000)
@@ -27,6 +32,8 @@ class Product(Input):
     slug:str=Field(pattern=r'^[a-z0-9][a-z0-9-]{0,99}$')
     sku:str=Field(min_length=2,max_length=80)
     barcode:str=Field(default='',max_length=100)
+    barcodes:list[str]=Field(default_factory=list,max_length=20)
+    manufacturer_part_number:str=Field(default='',max_length=100)
     product_type:Literal['physical','software','digital','update_license','support_license','subscription','accessory','service','unclassified']='physical'
     brand_id:str|None=None
     category_ids:list[str]=Field(default_factory=list,max_length=20)
@@ -67,6 +74,40 @@ class Product(Input):
             raise ValueError('Physical stock and shipping fields are not valid for this product type.')
         return self
 
+def normalize_barcode(value):
+    return str(value or '').strip().casefold()
+
+def duplicate_key_failure(error):
+    details=getattr(error,'details',{}) or {}
+    pattern=details.get('keyPattern',{})
+    message=str(error)
+    if 'barcode_keys' in pattern or 'barcode_keys' in message:
+        fail(409,'DUPLICATE_BARCODE','Another product or variant already uses this barcode.')
+    if 'slug' in pattern or 'slug' in message:
+        fail(409,'DUPLICATE_SLUG','Another product already uses this URL slug.')
+    fail(409,'DUPLICATE_SKU','A product or variant already uses this SKU.')
+
+def _record_barcodes(product):
+    values=[]
+    for raw in [product.get('barcode',''),*product.get('barcodes',[])]:
+        value=normalize_barcode(raw)
+        if value and value not in values:values.append(value)
+    for variant in product.get('variants',[]):
+        if variant.get('status','active')=='archived':continue
+        for raw in [variant.get('barcode',''),*variant.get('barcodes',[])]:
+            value=normalize_barcode(raw)
+            if value and value not in values:values.append(value)
+    return values
+
+def _record_barcode_assignments(product):
+    values=[]
+    for owner in [product,*[v for v in product.get('variants',[]) if v.get('status','active')!='archived']]:
+        seen=set()
+        for raw in [owner.get('barcode',''),*owner.get('barcodes',[])]:
+            value=normalize_barcode(raw)
+            if value and value not in seen:values.append(value);seen.add(value)
+    return values
+
 def localized_validate(data,publish=False):
     if not any(data.get('title',{}).get(lang,'').strip() for lang in ('en','el')):fail(422,'TITLE_REQUIRED','Enter a product name.')
     for key in ('title','description','body','alt','seo_title','seo_description','warranty_terms','package_contents'):
@@ -103,6 +144,14 @@ async def prepare(data,user,old=None):
     if old and old.get('product_type') not in (None,'unclassified',data['product_type']):
         if await db.checkout_orders.find_one({'items.product_id':old['id']},{'_id':0,'id':1}):fail(409,'HISTORICAL_PRODUCT_TYPE','Create a new product rather than changing the type of an already ordered item.')
     existing={v['id']:v for v in (old or {}).get('variants',[]) if v.get('id')};variants=[];sku_keys=[]
+    def clean_codes(record):
+        codes=[];seen=set()
+        for raw in [record.get('barcode',''),*record.get('barcodes',[])]:
+            value=str(raw or '').strip();key=normalize_barcode(value)
+            if key and key not in seen:codes.append(value);seen.add(key)
+        record['barcodes']=codes;record['barcode']=codes[0] if codes else ''
+    clean_codes(data)
+    data['manufacturer_part_number']=str(data.get('manufacturer_part_number','') or '').strip()
     def sku(value):
         value=value.strip().upper()
         if not re.fullmatch(r'[A-Z0-9][A-Z0-9._-]{1,79}',value):fail(422,'INVALID_SKU','Use a 2–80 character SKU with letters, digits, dots, hyphens or underscores.')
@@ -111,6 +160,7 @@ async def prepare(data,user,old=None):
     for v in data['variants']:
         if v.get('id') and v['id'] not in existing:fail(422,'VARIANT_NOT_FOUND','Variant does not belong to this product.')
         v['id']=v.get('id') or uid();v['sku']=sku(v['sku']);sku_keys.append(v['sku'])
+        clean_codes(v);v['manufacturer_part_number']=str(v.get('manufacturer_part_number','') or '').strip()
         oldv=existing.get(v['id'],{})
         if 'shop.cost.view' not in permissions(user):
             if v.get('cost_price_minor') is not None:await action(user,'shop.cost.view')
@@ -127,6 +177,30 @@ async def prepare(data,user,old=None):
     duplicate=await db.products.find_one({'sku_keys':{'$in':sku_keys},'id':{'$ne':(old or {}).get('id')}},{'_id':0,'id':1})
     if duplicate:fail(409,'DUPLICATE_SKU','A product or variant already uses one of these SKUs.')
     data.update(variants=variants,sku_keys=sku_keys)
+    proposed_codes=_record_barcodes(data)
+    old_counts=Counter(_record_barcode_assignments(old or {}))
+    assigned=[]
+    for owner in [data,*[v for v in variants if v.get('status','active')!='archived']]:
+        owner_codes=[]
+        for raw in [owner.get('barcode',''),*owner.get('barcodes',[])]:
+            key=normalize_barcode(raw)
+            if key and key not in owner_codes:owner_codes.append(key)
+        assigned.extend(owner_codes)
+    proposed_counts=Counter(assigned)
+    if any(count>old_counts.get(code,0) for code,count in proposed_counts.items() if count>1):
+        fail(422,'DUPLICATE_BARCODE','A barcode cannot be assigned to more than one product or variant.')
+    barcode_keys=[]
+    legacy_conflicts=set()
+    for code in proposed_codes:
+        pattern={'$regex':'^'+re.escape(code)+'$','$options':'i'}
+        clauses=[{'barcode':pattern},{'barcodes':pattern},{'barcode_keys':code},
+                 {'variants':{'$elemMatch':{'status':{'$ne':'archived'},'$or':[{'barcode':pattern},{'barcodes':pattern}]}}}]
+        collision=await db.products.find_one({'id':{'$ne':(old or {}).get('id')},'$or':clauses},{'_id':0,'id':1})
+        if collision:
+            if code not in old_counts:fail(409,'DUPLICATE_BARCODE','Another product or variant already uses this barcode.')
+            legacy_conflicts.add(code)
+        else:barcode_keys.append(code)
+    data['barcode_keys']=[code for code in barcode_keys if code not in legacy_conflicts]
     if data['brand_id']:
         b=await db.brands.find_one({'id':data['brand_id']},{'_id':0,'slug':1,'title':1})
         data['brand']=b.get('slug') or b.get('title',{}).get('en','')
@@ -139,7 +213,11 @@ async def prepare(data,user,old=None):
 async def products(q:str='',status:str='',product_type:str='',brand_id:str='',category_id:str='',page:int=Query(1,ge=1),page_size:int=Query(25,ge=1,le=100),sort:Literal['updated','name','sku']='updated',user=Depends(current_user)):
     await action(user,'shop.products.view');query={}
     if q:
-        term={'$regex':re.escape(q[:100]),'$options':'i'};query['$or']=[{'title.en':term},{'title.el':term},{'sku':term},{'variants.sku':term}]
+        term={'$regex':re.escape(q[:100]),'$options':'i'};query['$or']=[
+            {'title.en':term},{'title.el':term},{'sku':term},{'variants.sku':term},
+            {'barcode':term},{'barcodes':term},{'variants.barcode':term},{'variants.barcodes':term},
+            {'manufacturer_part_number':term},{'variants.manufacturer_part_number':term},
+        ]
     if status:query['status']=status
     if product_type:query['product_type']=product_type
     if brand_id:query['brand_id']=brand_id
@@ -164,7 +242,9 @@ async def product(id:str,user=Depends(current_user)):
 async def create_product(body:Product,user=Depends(current_user)):
     await action(user,'shop.products.create');data=await prepare(body.model_dump(exclude={'revision'}),user)
     row=document(**data,status='draft',workflow='draft',publication=None,revision=1,created_by=user['id'],commerce_schema_version=1)
-    await db.products.insert_one(row.copy());await audit(user,'shop.product_created','product',row['id'])
+    try:await db.products.insert_one(row.copy())
+    except DuplicateKeyError as exc:duplicate_key_failure(exc)
+    await audit(user,'shop.product_created','product',row['id'])
     await event('catalogue.draft_created',None,row['id']);return product_projection(row,user)
 
 @router.put('/products/{id}',response_model=Result)
@@ -183,7 +263,8 @@ async def update_product(id:str,body:Product,user=Depends(current_user)):
     product_filter={'id':id,'revision':body.revision}
     if old.get('inventory_revision') is None:product_filter['$or']=[{'inventory_revision':{'$exists':False}},{'inventory_revision':0}]
     else:product_filter['inventory_revision']=old['inventory_revision']
-    result=await db.products.update_one(product_filter,{'$set':{**data,'status':'draft','workflow':'draft','updated_at':now(),'updated_by':user['id']},'$inc':{'revision':1}})
+    try:result=await db.products.update_one(product_filter,{'$set':{**data,'status':'draft','workflow':'draft','updated_at':now(),'updated_by':user['id']},'$inc':{'revision':1}})
+    except DuplicateKeyError as exc:duplicate_key_failure(exc)
     if not result.modified_count:fail(409,'VERSION_CONFLICT','Product changed. Reload before saving.')
     await db.product_revisions.insert_one(document(product_id=id,snapshot=old,actor_id=user['id']))
     await audit(user,'shop.product_updated','product',id,after={'changed_fields':[k for k in data if data[k]!=old.get(k)]})
@@ -206,7 +287,7 @@ async def product_action(id:str,body:ProductAction,user=Depends(current_user)):
         if old.get('product_type')=='unclassified':fail(422,'PRODUCT_TYPE_REQUIRED','Classify this legacy product before publication.')
         if old.get('purchase_mode')=='purchase' and old.get('price_minor',0)<=0 and not old.get('variants'):fail(422,'PRICE_REQUIRED','Set an approved sale price or use enquiry-only availability.')
         if old.get('product_type') in ('update_license','support_license','subscription') and not old.get('license_definition_ids'):fail(422,'LICENSE_DEFINITION_REQUIRED','Select what this license/subscription product grants before publication.')
-        published={k:v for k,v in old.items() if k not in ('_id','publication','sku_keys','cost_price_minor','internal_supplier_notes','created_by','updated_by','inventory_revision')}
+        published={k:v for k,v in old.items() if k not in ('_id','publication','sku_keys','barcode_keys','cost_price_minor','internal_supplier_notes','created_by','updated_by','inventory_revision')}
         published['variants']=[{k:v for k,v in item.items() if k!='cost_price_minor'} for item in old.get('variants',[])]
         published.update(kind='products',published_at=now())
         values.update(status='published',workflow='published',publication=published,reviewed_by=user['id'],published_at=now())

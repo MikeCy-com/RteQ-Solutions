@@ -77,6 +77,37 @@ def normalize_query(value):
     return re.escape(value.strip())[:100]
 
 
+def normalize_scan_identifier(value):
+    return str(value or '').strip().casefold()
+
+
+def resolve_scan_match(products, query):
+    """Return a unique base/variant target, or mark the exact identifier ambiguous."""
+    needle = normalize_scan_identifier(query)
+    candidates = set()
+
+    def matches(record):
+        values = [record.get('sku', ''), record.get('barcode', ''), record.get('manufacturer_part_number', '')]
+        values.extend(record.get('barcodes', []) or [])
+        return needle and needle in {normalize_scan_identifier(value) for value in values if value}
+
+    for product in products:
+        product_id = product.get('id') or product.get('product_id')
+        if not product_id:
+            continue
+        if matches(product):
+            candidates.add((product_id, None))
+        for variant in product.get('variants', []):
+            if variant.get('status', 'active') != 'active':
+                continue
+            if matches(variant):
+                candidates.add((product_id, variant.get('id')))
+    if len(candidates) == 1:
+        product_id, variant_id = next(iter(candidates))
+        return {'product_id': product_id, 'variant_id': variant_id}, False
+    return None, len(candidates) > 1
+
+
 def cash_movement_idempotency_key(user_id, request_key):
     return hashlib.sha256(f'pos.cash:{user_id}:{request_key}'.encode()).hexdigest()
 
@@ -220,14 +251,45 @@ async def catalog_search(q: str = Query(..., min_length=1, max_length=100), limi
     await authorize(user, 'pos.sell')
     raw = q.strip()
     escaped = normalize_query(raw)
-    exact = {'$or': [{'barcode': raw}, {'sku': raw}, {'sku_keys': raw}, {'variants.sku': raw}]}
+    exact_value = {'$regex': '^' + re.escape(raw) + '$', '$options': 'i'}
+    code = normalize_scan_identifier(raw)
+    exact_fields = [
+        {'barcode_keys': code}, {'barcode': exact_value}, {'barcodes': exact_value}, {'sku': exact_value},
+        {'manufacturer_part_number': exact_value},
+        {'variants': {'$elemMatch': {'status': {'$ne': 'archived'}, '$or': [
+            {'sku': exact_value}, {'barcode': exact_value}, {'barcodes': exact_value},
+            {'manufacturer_part_number': exact_value},
+        ]}}},
+    ]
+    exact = {'$or': exact_fields}
+    prefix = {'$regex': f'^{escaped}', '$options': 'i'}
     pattern = {'$or': [
         {'title.en': {'$regex': escaped, '$options': 'i'}}, {'title.el': {'$regex': escaped, '$options': 'i'}},
         {'publication.title.en': {'$regex': escaped, '$options': 'i'}}, {'publication.title.el': {'$regex': escaped, '$options': 'i'}},
-        {'sku': {'$regex': f'^{escaped}', '$options': 'i'}}, {'variants.sku': {'$regex': f'^{escaped}', '$options': 'i'}},
+        {'sku': prefix}, {'manufacturer_part_number': prefix}, {'barcode': prefix}, {'barcodes': prefix},
+        {'variants': {'$elemMatch': {'status': {'$ne': 'archived'}, '$or': [
+            {'sku': prefix}, {'manufacturer_part_number': prefix}, {'barcode': prefix}, {'barcodes': prefix},
+        ]}}},
     ]}
-    query = {'status': 'published', 'purchase_mode': 'purchase', '$or': [*exact['$or'], *pattern['$or']]}
-    rows = await db.products.find(query, {'_id': 0, 'id': 1, 'title': 1, 'publication.title': 1, 'sku': 1, 'sku_keys': 1, 'barcode': 1, 'variants': 1, 'price_minor': 1, 'currency': 1, 'tax_category_id': 1, 'price_includes_tax': 1, 'stock_tracking': 1, 'low_stock_threshold': 1, 'product_type': 1}).limit(limit).to_list(limit)
+    category_rows = await db.product_categories.find({'status': {'$ne': 'archived'}, '$or': [
+        {'slug': {'$regex': escaped, '$options': 'i'}}, {'title.en': {'$regex': escaped, '$options': 'i'}},
+        {'title.el': {'$regex': escaped, '$options': 'i'}},
+    ]}, {'_id': 0, 'id': 1}).limit(100).to_list(100)
+    category_ids = [row['id'] for row in category_rows]
+    clauses = [*exact['$or'], *pattern['$or']]
+    if category_ids:
+        clauses.append({'category_ids': {'$in': category_ids}})
+    base_query = {'status': 'published', 'purchase_mode': 'purchase'}
+    query = {**base_query, '$or': clauses}
+    projection = {'_id': 0, 'id': 1, 'title': 1, 'publication.title': 1, 'sku': 1, 'barcode': 1, 'barcodes': 1,
+                 'manufacturer_part_number': 1, 'category_ids': 1, 'variants': 1, 'price_minor': 1, 'currency': 1,
+                 'tax_category_id': 1, 'price_includes_tax': 1, 'stock_tracking': 1, 'low_stock_threshold': 1, 'product_type': 1}
+    exact_rows = await db.products.find({**base_query, '$or': exact_fields}, projection).limit(1001).to_list(1001)
+    scan_match, scan_ambiguous = resolve_scan_match(exact_rows, raw)
+    if len(exact_rows) > 1000:
+        scan_match, scan_ambiguous = None, True
+    broad_rows = await db.products.find(query, projection).limit(limit).to_list(limit)
+    rows = list({row['id']: row for row in [*exact_rows[:limit], *broad_rows]}.values())[:limit]
     stock_keys = set()
     for product in rows:
         if product.get('stock_tracking'):
@@ -252,15 +314,18 @@ async def catalog_search(q: str = Query(..., min_length=1, max_length=100), limi
         variants = [v for v in product.get('variants', []) if v.get('status', 'active') == 'active']
         items.append({
             'product_id': product['id'], 'name': product_name, 'sku': product.get('sku', ''),
-            'barcode': product.get('barcode', ''), 'price_minor': product.get('price_minor', 0),
+            'barcode': product.get('barcode', ''), 'barcodes': product.get('barcodes', []),
+            'manufacturer_part_number': product.get('manufacturer_part_number', ''), 'price_minor': product.get('price_minor', 0),
             'currency': product.get('currency', 'EUR'), 'tax_category_id': product.get('tax_category_id'),
             'price_includes_tax': product.get('price_includes_tax', False), 'stock_tracking': product.get('stock_tracking', False),
             'availability': availability(product['id'], None, product.get('stock_tracking', False), product.get('low_stock_threshold', 0)),
-            'variants': [{'id': v['id'], 'name': v.get('name', {}), 'sku': v.get('sku', ''), 'price_minor': v.get('price_minor', 0),
+            'variants': [{'id': v['id'], 'name': v.get('name', {}), 'sku': v.get('sku', ''),
+                          'barcode': v.get('barcode', ''), 'barcodes': v.get('barcodes', []),
+                          'manufacturer_part_number': v.get('manufacturer_part_number', ''), 'price_minor': v.get('price_minor', 0),
                           'availability': availability(product['id'], v['id'], v.get('stock_tracking', False), v.get('low_stock_threshold', 0))} for v in variants],
             'tax_status': 'pending_review', 'sale_finalization_enabled': False,
         })
-    return {'items': items, 'query': raw, 'sale_finalization_enabled': False}
+    return {'items': items, 'query': raw, 'scan_match': scan_match, 'scan_ambiguous': scan_ambiguous, 'sale_finalization_enabled': False}
 
 
 @router.get('/shifts', response_model=list[Result])
