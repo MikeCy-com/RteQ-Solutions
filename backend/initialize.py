@@ -132,6 +132,7 @@ async def initialize():
     await db.checkout_orders.create_index([('assigned_user_id',1),('created_at',-1),('id',-1)])
     await db.checkout_orders.create_index([('customer_id',1),('verified_source',1),('payment_status',1),('verified_at',-1)])
     await db.checkout_orders.create_index([('verified_source',1),('verified_at',1),('payment_status',1)])
+    await db.checkout_orders.create_index([('verified_source',1),('payment_status',1),('created_at',1)])
     await db.sales_order_attributions.create_index('order_id',unique=True)
     await db.sales_order_attributions.create_index([('owner_user_id',1),('status',1),('payment_month',1)])
     await db.checkout_orders.create_index([('items.product_id',1),('created_at',-1),('id',-1)])

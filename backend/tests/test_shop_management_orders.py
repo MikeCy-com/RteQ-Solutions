@@ -1,9 +1,10 @@
 from datetime import date
+from zoneinfo import ZoneInfo
 
 import pytest
 from pydantic import ValidationError
 
-from shop_management import OrderInternalNote, _add_dealer_revenue, _net_collected_minor, _order_query, _report_window
+from shop_management import OrderInternalNote, _add_dealer_revenue, _best_sellers_pipeline, _net_collected_minor, _order_query, _report_window
 
 
 def test_shop_order_filters_keep_the_server_scope_and_use_escaped_search():
@@ -18,10 +19,39 @@ def test_shop_order_filters_keep_the_server_scope_and_use_escaped_search():
     assert {'assigned_user_id': 'staff-1'} in query['$and']
 
 
+def test_shop_orders_can_filter_to_provider_verified_records_for_report_drilldown():
+    query = _order_query({}, payment_status='paid', product_id='product-1', provider_verified=True)
+    assert {'payment_status': 'paid'} in query['$and']
+    assert {'items.product_id': 'product-1'} in query['$and']
+    assert {'verified_source': 'provider_api'} in query['$and']
+
+
 def test_shop_order_date_filters_are_utc_and_end_date_is_inclusive():
     query = _order_query({}, start_date=date(2026, 1, 2), end_date=date(2026, 1, 3))
     assert query['$and'][1]['created_at']['$gte'] == '2026-01-02T00:00:00+00:00'
     assert query['$and'][2]['created_at']['$lt'] == '2026-01-04T00:00:00+00:00'
+
+
+def test_shop_order_date_filters_can_match_dashboard_local_calendar_window():
+    query = _order_query({}, start_date=date(2026, 7, 1), end_date=date(2026, 7, 1), zone=ZoneInfo('Europe/Nicosia'))
+    assert query['$and'][1]['created_at']['$gte'] == '2026-06-30T21:00:00+00:00'
+    assert query['$and'][2]['created_at']['$lt'] == '2026-07-01T21:00:00+00:00'
+
+
+def test_best_sellers_use_verified_paid_order_line_snapshots_and_separate_currencies():
+    pipeline = _best_sellers_pipeline({'dealer_org_id': 'dealer-1'}, '2026-07-01T00:00:00+00:00', '2026-08-01T00:00:00+00:00')
+    query = pipeline[0]['$match']['$and']
+    assert query[0] == {'dealer_org_id': 'dealer-1'}
+    assert {'verified_source': 'provider_api'} in query
+    assert {'payment_status': 'paid'} in query
+    group = pipeline[3]['$group']
+    assert group['_id']['product_id'] == '$items.product_id'
+    assert group['_id']['currency'] == {'$toUpper': {'$ifNull': ['$currency', 'EUR']}}
+    assert group['units_sold']['$sum'] == {'$ifNull': ['$items.quantity', 0]}
+    assert pipeline[4]['$sort']['units_sold'] == -1
+    assert pipeline[5]['$limit'] == 10
+    without_prices = _best_sellers_pipeline({}, 'start', 'end', include_amounts=False)
+    assert 'gross_merchandise_minor' not in without_prices[3]['$group']
 
 
 def test_internal_order_notes_require_revision_and_trim_whitespace():
