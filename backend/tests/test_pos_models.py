@@ -73,6 +73,11 @@ def test_cart_update_requires_a_positive_quantity_and_optimistic_revision():
         CartUpdate(revision=1, lines=[{'product_id': 'p-1', 'quantity': 0}])
     request = CartUpdate(revision=3, lines=[CartLine(product_id='p-1', quantity=2)])
     assert request.lines[0].quantity == 2
+    assert CartUpdate(revision=4, lines=[]).lines == []
+    with pytest.raises(ValidationError):
+        CartUpdate(revision=5, lines=[
+            CartLine(product_id='p-1', quantity=1), CartLine(product_id='p-1', quantity=2),
+        ])
 
 
 def test_catalog_search_input_is_escaped_before_becoming_a_regex():

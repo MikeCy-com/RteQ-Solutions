@@ -4,7 +4,7 @@ import hashlib
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, Query
-from pydantic import Field
+from pydantic import Field, model_validator
 from pymongo.errors import DuplicateKeyError
 
 from auth import current_user
@@ -54,7 +54,14 @@ class CartLine(Input):
 
 class CartUpdate(Input):
     revision: int = Field(ge=1)
-    lines: list[CartLine] = Field(min_length=1, max_length=100)
+    lines: list[CartLine] = Field(max_length=100)
+
+    @model_validator(mode='after')
+    def unique_product_variants(self):
+        keys=[(line.product_id,line.variant_id) for line in self.lines]
+        if len(keys)!=len(set(keys)):
+            raise ValueError('Each product and variant must appear at most once in a sale draft.')
+        return self
 
 
 class Heartbeat(Input):
@@ -419,7 +426,7 @@ async def prepare_cart_lines(body, user):
             'stock_tracking': (variant or {}).get('stock_tracking', product.get('stock_tracking', False)),
         })
     currencies = {line['currency'].upper() for line in lines}
-    if currencies != {'EUR'}:
+    if currencies and currencies != {'EUR'}:
         fail(422, 'POS_UNSUPPORTED_CURRENCY', 'Cyprus POS drafts must use the configured EUR retail currency.')
     return lines
 
