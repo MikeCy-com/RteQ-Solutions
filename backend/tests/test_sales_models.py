@@ -111,6 +111,23 @@ def test_actual_shop_collection_report_uses_only_verified_orders_and_keeps_curre
     assert totals['USD']['verified_order_count'] == 1
 
 
+def test_actual_shop_collection_report_does_not_treat_unknown_currency_as_eur():
+    totals = summarize_verified_shop_orders([
+        {'verified_source': 'provider_api', 'payment_status': 'paid', 'currency': '???', 'amount_total_minor': 5000},
+        {'verified_source': 'provider_api', 'payment_status': 'paid', 'amount_total_minor': 5000},
+        {'verified_source': 'provider_api', 'payment_status': 'paid', 'currency': ' eur ', 'amount_total_minor': 1200},
+    ])
+
+    assert totals == {
+        'EUR': {
+            'verified_order_count': 1,
+            'gross_merchandise_minor': 0,
+            'provider_refunded_minor': 0,
+            'net_collected_minor': 1200,
+        },
+    }
+
+
 def test_actual_sales_report_permission_is_not_granted_to_sales_representatives():
     assert 'sales.reports.view' in PERMISSIONS['sales_manager']
     assert {'sales.view', 'sales.targets.view', 'sales.targets.manage', 'sales.opportunities.assign'} <= PERMISSIONS['super_admin']

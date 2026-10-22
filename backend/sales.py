@@ -186,9 +186,12 @@ def validate_stage_removal(removed_keys, in_use_keys):
 def add_verified_shop_order(totals, row):
     if row.get('verified_source') != 'provider_api' or row.get('payment_status') not in ('paid', 'refunded', 'partially_refunded'):
         return
-    currency = str(row.get('currency') or 'EUR').upper()
+    currency = row.get('currency')
+    if not isinstance(currency, str):
+        return
+    currency = currency.strip().upper()
     if not re.fullmatch(r'[A-Z]{3}', currency):
-        currency = 'EUR'
+        return
     summary = totals.setdefault(currency, {
         'verified_order_count': 0,
         'gross_merchandise_minor': 0,
