@@ -12,7 +12,7 @@ from pydantic import ValidationError
 from fastapi import HTTPException
 from core import PERMISSIONS
 
-from sales import OpportunityCreate, OpportunityUpdate, SalesOrderAttributionUpdate, SalesTargetUpdate, WebsiteLeadConversion, opportunity_status, project, sales_month_bounds, summarize_pipeline, summarize_salesperson_shop_orders, summarize_verified_shop_orders, validate_active_stage, validate_order_attribution, validate_pipeline_stages, validate_stage_removal, validate_stage_transition, website_enquiry_opportunity_values
+from sales import OpportunityCreate, OpportunityUpdate, SalesOrderAttributionUpdate, SalesTargetUpdate, WebsiteLeadConversion, opportunity_closed_at, opportunity_status, project, sales_month_bounds, summarize_closed_outcomes, summarize_pipeline, summarize_salesperson_shop_orders, summarize_verified_shop_orders, validate_active_stage, validate_order_attribution, validate_pipeline_stages, validate_stage_removal, validate_stage_transition, website_enquiry_opportunity_values
 
 
 def test_opportunity_create_defaults_and_values():
@@ -129,6 +129,32 @@ def test_pipeline_win_rate_is_none_until_an_opportunity_is_closed():
     ])
     assert summary['win_rate_percentage'] == 50.0
     assert summary['closed_opportunity_count'] == 2
+
+
+def test_closed_outcome_report_filters_by_close_month_and_keeps_currencies_separate():
+    report = summarize_closed_outcomes([
+        {'id': 'won-1', 'stage': 'won', 'status': 'won', 'closed_at': '2026-10-05T12:00:00+00:00', 'currency': 'EUR', 'estimated_value_minor': 15000},
+        {'id': 'lost-1', 'stage': 'lost', 'status': 'lost', 'closed_at': '2026-10-20T09:00:00+00:00', 'currency': 'USD', 'estimated_value_minor': 25000},
+        {'id': 'won-2', 'stage': 'won', 'status': 'won', 'closed_at': '2026-11-01T00:00:00+00:00', 'currency': 'EUR', 'estimated_value_minor': 10000},
+        {'id': 'undated', 'stage': 'lost', 'status': 'lost', 'currency': 'EUR', 'estimated_value_minor': 5000},
+        {'id': 'open', 'stage': 'new', 'status': 'open', 'currency': 'EUR', 'estimated_value_minor': 5000},
+    ], '2026-10')
+
+    assert report['outcomes']['won'] == {'count': 1, 'estimated_values_by_currency': {'EUR': 15000}}
+    assert report['outcomes']['lost'] == {'count': 1, 'estimated_values_by_currency': {'USD': 25000}}
+    assert report['win_rate_percentage'] == 50.0
+    assert report['missing_close_date_count'] == 1
+
+
+def test_legacy_close_date_uses_latest_matching_terminal_stage_activity():
+    row = {'stage': 'won', 'status': 'won'}
+    events = [
+        {'summary': 'Stage changed from negotiation to won.', 'created_at': '2025-12-01T10:00:00+00:00'},
+        {'summary': 'Stage changed from won to qualified.', 'created_at': '2026-01-01T10:00:00+00:00'},
+        {'stage_outcome': 'lost', 'created_at': '2026-02-01T10:00:00+00:00'},
+        {'stage_outcome': 'won', 'created_at': '2026-03-01T10:00:00+00:00'},
+    ]
+    assert opportunity_closed_at(row, events) == '2026-03-01T10:00:00+00:00'
 
 
 def test_actual_shop_collection_report_uses_only_verified_orders_and_keeps_currency_separate():

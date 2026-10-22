@@ -29,6 +29,8 @@ async def initialize_sales():
     await db.sales_targets.create_index([('period', 1), ('owner_user_id', 1), ('currency', 1)], unique=True)
     await db.sales_opportunities.create_index([('owner_user_id', 1), ('stage', 1), ('updated_at', -1)])
     await db.sales_opportunities.create_index([('customer_id', 1), ('updated_at', -1)], sparse=True)
+    await db.sales_opportunities.create_index([('owner_user_id', 1), ('status', 1), ('closed_at', -1), ('id', 1)])
+    await db.sales_opportunities.create_index([('status', 1), ('closed_at', -1), ('id', 1)])
     await db.sales_opportunities.create_index('source_enquiry_id',unique=True,partialFilterExpression={'source_enquiry_id':{'$type':'string'}})
     await db.sales_activities.create_index([('opportunity_id', 1), ('created_at', -1)])
     await db.sales_activities.create_index('source_enquiry_id',unique=True,partialFilterExpression={'source_enquiry_id':{'$type':'string'}})

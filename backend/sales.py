@@ -178,6 +178,83 @@ def sales_month_bounds(month):
     return start.isoformat(), next_month.isoformat()
 
 
+def normalized_timestamp(value):
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace('Z', '+00:00'))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        return None
+    return parsed.astimezone(timezone.utc).isoformat()
+
+
+def opportunity_closed_at(opportunity, activity_rows):
+    """Resolve a current Won/Lost date from its stored field or stage history."""
+    stage = opportunity.get('stage')
+    if stage not in ('won', 'lost') or opportunity.get('status') != stage:
+        return None
+    current = normalized_timestamp(opportunity.get('closed_at'))
+    if current:
+        return current
+    timestamps = []
+    for activity in activity_rows:
+        outcome = activity.get('stage_outcome')
+        if outcome not in ('won', 'lost'):
+            match = re.search(r' to (won|lost)\.$', activity.get('summary', ''))
+            outcome = match.group(1) if match else None
+        timestamp = normalized_timestamp(activity.get('created_at'))
+        if outcome == stage and timestamp:
+            timestamps.append(timestamp)
+    return max(timestamps) if timestamps else None
+
+
+def summarize_closed_outcomes(rows, month):
+    """Summarize current terminal opportunity outcomes by closure month and currency."""
+    start, end = sales_month_bounds(month)
+    outcomes = {stage: {'count': 0, 'estimated_values_by_currency': {}} for stage in ('won', 'lost')}
+    missing_close_date = 0
+    for row in rows:
+        stage = row.get('stage')
+        if stage not in outcomes or row.get('status') != stage:
+            continue
+        closed_at = normalized_timestamp(row.get('closed_at'))
+        if not closed_at:
+            missing_close_date += 1
+            continue
+        if not start <= closed_at < end:
+            continue
+        currency = str(row.get('currency') or '').strip().upper()
+        if not re.fullmatch(r'[A-Z]{3}', currency):
+            continue
+        try:
+            amount = max(0, int(row.get('estimated_value_minor') or 0))
+        except (TypeError, ValueError):
+            amount = 0
+        summary = outcomes[stage]
+        summary['count'] += 1
+        values = summary['estimated_values_by_currency']
+        values[currency] = values.get(currency, 0) + amount
+    won = outcomes['won']['count']
+    closed = won + outcomes['lost']['count']
+    rate = None if not closed else ((won * 1000 + closed // 2) // closed) / 10
+    return {
+        'period': month,
+        'outcomes': outcomes,
+        'won_opportunity_count': won,
+        'lost_opportunity_count': outcomes['lost']['count'],
+        'closed_opportunity_count': closed,
+        'win_rate_percentage': rate,
+        'missing_close_date_count': missing_close_date,
+        'definitions': {
+            'win_rate': 'Won opportunities divided by Won and Lost opportunities whose current terminal close date falls in the selected month.',
+            'estimated_values': 'Pipeline estimates at report time, grouped by currency; these are not orders, collected cash or actual revenue.',
+            'missing_close_date_count': 'Current Won/Lost opportunities without a reliable stored or activity-history close timestamp; excluded from the month report.',
+        },
+    }
+
+
 def validate_pipeline_stages(stages):
     keys = [stage['key'] for stage in stages]
     if len(keys) != len(set(keys)):
@@ -351,7 +428,7 @@ def website_enquiry_opportunity_values(enquiry,body,owner,currency,initial_stage
         'expected_close_at':None,'next_action_at':None,'priority':body.priority,
         'next_action':body.next_action or 'Reply to website enquiry','competitors':'',
         'owner_user_id':owner['id'],'owner_name':owner.get('name',''),'stage':initial_stage['key'],
-        'status':'open','lost_reason':'','revision':1}
+        'status':'open','lost_reason':'','closed_at':None,'revision':1}
 
 
 def summarize_pipeline(rows, stage_definitions=None):
@@ -461,6 +538,37 @@ async def dashboard(user=Depends(current_user)):
         'All-time verified paid, refunded and partially refunded online-shop orders. Net collected includes tax and shipping, less provider-confirmed refunds. Excludes POS and has no salesperson attribution.'
     )
     return summary
+
+
+@router.get('/reports/closed-outcomes', response_model=Result)
+async def closed_outcomes_report(month: str = Query(pattern=r'^\d{4}-(0[1-9]|1[0-2])$'), owner_user_id: str = Query('', max_length=100), user=Depends(current_user)):
+    await require(user, 'sales.opportunities.view')
+    scope = await scoped_query(user)
+    if owner_user_id:
+        if not is_manager(user) and owner_user_id != user['id']:
+            fail(403, 'SALES_SCOPE_REQUIRED', 'Sales representatives can only view their own close history.')
+        if is_manager(user):
+            await validate_owner(owner_user_id)
+        scope['owner_user_id'] = owner_user_id
+    rows = await db.sales_opportunities.find(
+        {**scope, 'stage': {'$in': ['won', 'lost']}, 'status': {'$in': ['won', 'lost']}},
+        {'_id': 0, 'id': 1, 'stage': 1, 'status': 1, 'currency': 1, 'estimated_value_minor': 1, 'closed_at': 1},
+    ).to_list(None)
+    missing_ids = [row['id'] for row in rows if not normalized_timestamp(row.get('closed_at'))]
+    activity_map = {}
+    if missing_ids:
+        activity_rows = await db.sales_activities.find(
+            {'opportunity_id': {'$in': missing_ids}, 'kind': 'updated', '$or': [
+                {'stage_outcome': {'$in': ['won', 'lost']}},
+                {'summary': {'$regex': r'^Stage changed from .+ to (won|lost)\.$'}},
+            ]},
+            {'_id': 0, 'opportunity_id': 1, 'stage_outcome': 1, 'summary': 1, 'created_at': 1},
+        ).sort('created_at', -1).to_list(None)
+        for activity in activity_rows:
+            activity_map.setdefault(activity['opportunity_id'], []).append(activity)
+    for row in rows:
+        row['closed_at'] = opportunity_closed_at(row, activity_map.get(row['id'], []))
+    return summarize_closed_outcomes(rows, month)
 
 
 @router.get('/opportunities/{opportunity_id}/orders', response_model=list[Result])
@@ -799,7 +907,7 @@ async def create_opportunity(body: OpportunityCreate, user=Depends(current_user)
         expected_close_at=body.expected_close_at.isoformat() if body.expected_close_at else None,
         next_action_at=body.next_action_at.isoformat() if body.next_action_at else None,
         currency=currency, owner_user_id=owner_id, owner_name=owner.get('name',''), stage=initial_stage['key'], status='open', lost_reason='', revision=1,
-        created_by=user['id'], updated_by=user['id'])
+        created_by=user['id'], updated_by=user['id'], closed_at=None)
     await db.sales_opportunities.insert_one(row.copy())
     await db.sales_activities.insert_one(document(opportunity_id=row['id'],kind='created',actor_id=user['id'],summary='Opportunity created.'))
     await audit(user, 'sales.opportunity_created', 'sales_opportunity', row['id'], after={'stage': initial_stage['key'], 'owner_user_id': owner_id, 'source': body.source})
@@ -845,10 +953,13 @@ async def update_opportunity(opportunity_id: str, body: OpportunityUpdate, user=
     for key in ('expected_close_at', 'next_action_at'):
         if key in data:
             data[key] = data[key].isoformat() if data[key] else None
-    if next_stage != old['stage']:
+    stage_changed = next_stage != old['stage']
+    if stage_changed:
         data['status'] = opportunity_status(next_stage)
     data['updated_at'] = now()
     data['updated_by'] = user['id']
+    if stage_changed:
+        data['closed_at'] = data['updated_at'] if next_stage in ('won', 'lost') else None
     result = await db.sales_opportunities.update_one({'id': opportunity_id, 'revision': body.revision, 'owner_user_id': old['owner_user_id']}, {'$set': data, '$inc': {'revision': 1}})
     if not result.modified_count:
         fail(409, 'VERSION_CONFLICT', 'Opportunity changed. Reload before saving.')
@@ -859,7 +970,7 @@ async def update_opportunity(opportunity_id: str, body: OpportunityUpdate, user=
         summary = f"Stage changed from {old['stage']} to {next_stage}."
     elif new['owner_user_id'] != old['owner_user_id']:
         summary = 'Opportunity owner changed.'
-    await db.sales_activities.insert_one(document(opportunity_id=opportunity_id,kind='updated',actor_id=user['id'],actor_name=user.get('name',''),summary=summary,changed_fields=changed_fields))
+    await db.sales_activities.insert_one(document(opportunity_id=opportunity_id,kind='updated',actor_id=user['id'],actor_name=user.get('name',''),summary=summary,changed_fields=changed_fields,stage_outcome=next_stage if stage_changed and next_stage in ('won','lost') else None))
     await audit(user, 'sales.opportunity_updated', 'sales_opportunity', opportunity_id, before={'stage': old['stage'], 'owner_user_id': old['owner_user_id']}, after={'stage': new['stage'], 'owner_user_id': new['owner_user_id'], 'changed_fields': sorted(k for k in data if k not in ('updated_at', 'updated_by'))})
     return project(new)
 
