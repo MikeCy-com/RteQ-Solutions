@@ -10,7 +10,7 @@ This document tracks the Sales increment against the user-provided Sales & Comme
 - `shop_pricing.py` resolves central retail/dealer/customer price rules. Current online checkout still prices from the published product snapshot.
 - `checkout_orders` is the current online order store; `invoices`, `payments`, `payment_allocations`, and `credit_notes` remain in Finance.
 - Licenses remain in the existing update-license, entitlement, and subscription collections.
-- Existing roles are extended with `sales_manager` and `sales_rep`; Super Admin controls role assignment. Sales representatives are scoped to opportunities assigned to them. Organization-wide actual collection summaries require `sales.reports.view` and are not granted to sales representatives by default.
+- Existing roles are extended with `sales_manager` and `sales_rep`; Super Admin controls role assignment. Sales representatives are scoped to opportunities assigned to them and can view only their own target progress. Organization-wide actual collection summaries require `sales.reports.view` and are not granted to sales representatives by default.
 
 ## Implemented in this increment
 
@@ -29,7 +29,8 @@ This document tracks the Sales increment against the user-provided Sales & Comme
 - Pipeline dashboard reports each stage's estimated values separately by currency and keeps an explicit weighted open-opportunity estimate, calculated by probability. Won and lost outcomes remain reported by currency but are excluded from the open forecast; these estimates are not actual revenue.
 - Dashboard win rate is the count of currently won opportunities divided by currently won plus lost opportunities. It is an all-time status ratio, not revenue, a payment metric or a date-filtered result.
 - Sales Managers and administrators see all-time verified online-shop order collections by currency, with verified order count, gross merchandise, provider-confirmed refunds and net collected. Net collected includes tax and shipping; POS and salesperson attribution are explicitly excluded until those source links exist.
-- Sales Managers and administrators can set revised monthly team targets per currency. Target attainment compares each target with provider-verified online-shop orders for the payment verification month; current refunds reduce the original payment month. Amounts include tax and shipping, and exclude POS and salesperson attribution.
+- Sales Managers can explicitly attribute a provider-verified paid Shop order to a Won opportunity for the same customer. The opportunity owner is snapshotted as the credited salesperson; one order has at most one active attribution. Managers can reassign or remove attribution with optimistic revision checks and audit history.
+- Sales Managers can set revised monthly team or individual salesperson targets per currency. Team attainment uses all provider-verified online-Shop orders. Individual attainment uses only orders explicitly attributed to a Won opportunity owned by that salesperson. Both use payment verification month, include tax and shipping, and subtract current provider-confirmed refunds from the original payment month. Sales representatives can view only their own individual progress; POS sales are not connected.
 - Public product cards and detail pages now provide copy-link, email, WhatsApp, Facebook, LinkedIn and native Web Share actions. Generated links carry channel-specific UTM campaign tags. These tags support compatible analytics, but this change does not add internal click/session/order attribution or direct social publishing APIs.
 
 ## Provider validation
@@ -43,7 +44,7 @@ This document tracks the Sales increment against the user-provided Sales & Comme
 ## Remaining Sales work
 
 - Quote sending, customer acceptance, e-signature, and idempotent quote-to-order conversion.
-- Broader follow-up reporting and representative-level target attainment after sales attribution is linked to actual order records.
+- Broader follow-up reporting and POS-to-Sales order attribution.
 - Payment request/link records attached to quotes, orders, invoices, renewals, and deposits; provider integration and event/reconciliation workflows.
 - Partner, reseller, affiliate and commission workflows; internal click/session/order attribution and direct social publishing; inventory/warehouse, fulfilment, return, and expanded sales reports.
 - Provider sandbox verification, full role-scope tests, and end-to-end acceptance tests before declaring the module complete.
@@ -54,5 +55,5 @@ This document tracks the Sales increment against the user-provided Sales & Comme
 - Quote tax is explicitly `pending_review`; only a subtotal is calculated. The quote workspace is internal-only, with send, accept, payment-request and order-conversion actions disabled pending verified tax and provider setup.
 - Opportunity and weighted forecast values are estimates, not collected sales. The dashboard keeps each currency separate and does not add won or lost opportunity estimates to the open forecast.
 - Verified online-shop collections are actual cash-collection records for managers only. Net collected includes tax and shipping less provider-confirmed refunds; it is not tax-exclusive net sales, POS collections, or representative-attributed revenue.
-- Target progress is team-level and online-shop-only. Refunds known now adjust the original payment month because provider refund settlement dates are not tracked in this report. It is not a per-representative target or tax-exclusive sales measure.
+- Salesperson target progress is online-Shop-only and counts manager-attributed orders on Won opportunities. Team targets retain all verified online-Shop orders. Current refunds adjust the original payment month because refund settlement dates are not tracked in this report. Amounts include tax and shipping and are not tax-exclusive revenue or commission calculations.
 - Opportunity create currently accepts only the configured Shop currency. Existing records with other three-letter currencies remain separated in summaries and are never combined. Tax treatment and provider configuration must be approved before sending payable quotes or live payment requests.

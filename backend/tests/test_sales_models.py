@@ -12,7 +12,7 @@ from pydantic import ValidationError
 from fastapi import HTTPException
 from core import PERMISSIONS
 
-from sales import OpportunityCreate, OpportunityUpdate, SalesTargetUpdate, opportunity_status, project, sales_month_bounds, summarize_pipeline, summarize_verified_shop_orders, validate_active_stage, validate_pipeline_stages, validate_stage_removal, validate_stage_transition
+from sales import OpportunityCreate, OpportunityUpdate, SalesOrderAttributionUpdate, SalesTargetUpdate, opportunity_status, project, sales_month_bounds, summarize_pipeline, summarize_salesperson_shop_orders, summarize_verified_shop_orders, validate_active_stage, validate_order_attribution, validate_pipeline_stages, validate_stage_removal, validate_stage_transition
 
 
 def test_opportunity_create_defaults_and_values():
@@ -113,9 +113,12 @@ def test_actual_shop_collection_report_uses_only_verified_orders_and_keeps_curre
 
 def test_actual_sales_report_permission_is_not_granted_to_sales_representatives():
     assert 'sales.reports.view' in PERMISSIONS['sales_manager']
+    assert {'sales.view', 'sales.targets.view', 'sales.targets.manage', 'sales.opportunities.assign'} <= PERMISSIONS['super_admin']
+    assert {'sales.view', 'sales.targets.view', 'sales.targets.manage'} <= PERMISSIONS['admin']
     assert 'sales.reports.view' not in PERMISSIONS['sales_rep']
     assert 'sales.targets.view' in PERMISSIONS['sales_manager']
     assert 'sales.targets.manage' in PERMISSIONS['sales_manager']
+    assert 'sales.targets.view' in PERMISSIONS['sales_rep']
     assert 'sales.targets.manage' not in PERMISSIONS['sales_rep']
 
 
@@ -126,6 +129,50 @@ def test_sales_target_month_boundaries_and_positive_amount_validation():
     with pytest.raises(ValidationError):
         SalesTargetUpdate(target_minor=0, revision=0)
     assert SalesTargetUpdate(target_minor=10000, revision=0).target_minor == 10000
+
+
+def test_sales_target_can_be_scoped_to_a_salesperson():
+    target = SalesTargetUpdate(target_minor=10000, revision=2, owner_user_id='rep-1')
+    assert target.owner_user_id == 'rep-1'
+
+
+def test_order_attribution_requires_an_explicit_opportunity_value():
+    with pytest.raises(ValidationError):
+        SalesOrderAttributionUpdate(revision=0)
+    assert SalesOrderAttributionUpdate(revision=2, opportunity_id=None).opportunity_id is None
+
+
+def test_salesperson_target_counts_only_explicit_active_attributions_and_net_refunds():
+    orders = [
+        {'id': 'order-1', 'verified_source': 'provider_api', 'payment_status': 'partially_refunded', 'currency': 'EUR', 'amount_total_minor': 1500, 'subtotal_minor': 1200, 'refunded_minor': 400},
+        {'id': 'order-2', 'verified_source': 'provider_api', 'payment_status': 'paid', 'currency': 'EUR', 'amount_total_minor': 900, 'subtotal_minor': 800},
+        {'id': 'order-3', 'verified_source': 'provider_api', 'payment_status': 'paid', 'currency': 'USD', 'amount_total_minor': 1000, 'subtotal_minor': 900},
+        {'id': 'order-4', 'verified_source': 'provider_api', 'payment_status': 'pending', 'currency': 'EUR', 'amount_total_minor': 5000},
+    ]
+    attributions = [
+        {'order_id': 'order-1', 'owner_user_id': 'rep-1', 'status': 'active'},
+        {'order_id': 'order-2', 'owner_user_id': 'rep-2', 'status': 'active'},
+        {'order_id': 'order-3', 'owner_user_id': 'rep-1', 'status': 'removed'},
+        {'order_id': 'order-4', 'owner_user_id': 'rep-1', 'status': 'active'},
+    ]
+    result = summarize_salesperson_shop_orders(orders, attributions, 'rep-1')
+    assert result['EUR']['net_collected_minor'] == 1100
+    assert result['EUR']['provider_refunded_minor'] == 400
+    assert result['EUR']['verified_order_count'] == 1
+    assert 'USD' not in result
+
+
+def test_order_attribution_requires_provider_payment_same_customer_and_won_opportunity():
+    order = {'verified_source': 'provider_api', 'payment_status': 'paid', 'customer_id': 'customer-1', 'verified_at': '2026-10-21T12:00:00+00:00'}
+    opportunity = {'customer_id': 'customer-1', 'stage': 'won', 'status': 'won', 'owner_user_id': 'rep-1'}
+    assert validate_order_attribution(order, opportunity) == {'owner_user_id': 'rep-1', 'payment_month': '2026-10'}
+    for invalid_order, invalid_opportunity in [
+        ({**order, 'verified_source': 'redirect'}, opportunity),
+        ({**order, 'customer_id': 'customer-2'}, opportunity),
+        (order, {**opportunity, 'stage': 'negotiation'}),
+    ]:
+        with pytest.raises(HTTPException):
+            validate_order_attribution(invalid_order, invalid_opportunity)
 
 
 def test_weighted_forecast_uses_half_up_minor_unit_rounding_and_zero_probability():

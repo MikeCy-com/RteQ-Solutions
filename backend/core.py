@@ -83,11 +83,12 @@ PERMISSIONS = {
  'auditor': {'report.read','audit.read','tuning.reports.read','tuning.audit.read'},
  'marketing': {'cms.write','marketing.write','knowledge.write'},
  'sales_manager': {'customer.read','sales.view','sales.reports.view','sales.targets.view','sales.targets.manage','sales.opportunities.view','sales.opportunities.create','sales.opportunities.edit','sales.opportunities.assign','sales.opportunities.close','sales.activities.view','sales.activities.create','sales.tasks.view','sales.tasks.create','sales.tasks.update','sales.quotes.view','sales.quotes.create','sales.quotes.edit','sales.quotes.approve','sales.pipeline.manage','pos.read','pos.sell','pos.manage','pos.report.read'},
- 'sales_rep': {'customer.read','sales.view','sales.opportunities.view','sales.opportunities.create','sales.opportunities.edit','sales.opportunities.close','sales.activities.view','sales.activities.create','sales.tasks.view','sales.tasks.create','sales.tasks.update','sales.quotes.view','sales.quotes.create','sales.quotes.edit','pos.read','pos.sell'},
+ 'sales_rep': {'customer.read','sales.view','sales.targets.view','sales.opportunities.view','sales.opportunities.create','sales.opportunities.edit','sales.opportunities.close','sales.activities.view','sales.activities.create','sales.tasks.view','sales.tasks.create','sales.tasks.update','sales.quotes.view','sales.quotes.create','sales.quotes.edit','pos.read','pos.sell'},
  'customer': {'self.read','self.write'}, 'dealer': {'self.read','self.write','dealer.read'}
 }
 for _role in ('super_admin','admin'):
     PERMISSIONS[_role].update({'cms.publish','remote.manage','remote.start'})
+    PERMISSIONS[_role].update({'sales.view','sales.reports.view','sales.targets.view','sales.targets.manage','sales.opportunities.view','sales.opportunities.create','sales.opportunities.edit','sales.opportunities.assign','sales.opportunities.close','sales.activities.view','sales.activities.create','sales.tasks.view','sales.tasks.create','sales.tasks.update','sales.quotes.view','sales.quotes.create','sales.quotes.edit','sales.quotes.approve','sales.pipeline.manage'})
     PERMISSIONS[_role].update({'tuning.orders.read','tuning.orders.manage','tuning.orders.assign','tuning.quality.review','tuning.files.work','tuning.pricing.manage','tuning.technicians.manage','tuning.reports.read','tuning.design.manage','tuning.promotions.manage','tuning.audit.read'})
 PERMISSIONS['technician'].update({'remote.manage','remote.start'})
 PERMISSIONS['technician'].update({'tuning.orders.read','tuning.orders.claim','tuning.files.work'})

@@ -131,6 +131,18 @@ class PipelineStagesUpdate(Input):
 class SalesTargetUpdate(Input):
     target_minor: int = Field(ge=1, le=1000000000000)
     revision: int = Field(ge=0)
+    owner_user_id: str | None = Field(default=None, max_length=100)
+
+
+class SalesOrderAttributionUpdate(Input):
+    opportunity_id: str | None = Field(default=None, max_length=100)
+    revision: int = Field(ge=0)
+
+    @model_validator(mode='after')
+    def require_explicit_opportunity_choice(self):
+        if 'opportunity_id' not in self.model_fields_set:
+            raise ValueError('opportunity_id must be explicitly supplied; null removes the attribution.')
+        return self
 
 
 def sales_month_bounds(month):
@@ -210,6 +222,31 @@ def summarize_verified_shop_orders(rows):
     for row in rows:
         add_verified_shop_order(totals, row)
     return totals
+
+
+def summarize_salesperson_shop_orders(order_rows, attribution_rows, owner_user_id):
+    """Count only one explicitly active, manager-attributed order per seller."""
+    attributed_order_ids = {
+        row.get('order_id') for row in attribution_rows
+        if row.get('status') == 'active' and row.get('owner_user_id') == owner_user_id
+    }
+    return summarize_verified_shop_orders(row for row in order_rows if row.get('id') in attributed_order_ids)
+
+
+def validate_order_attribution(order, opportunity):
+    if order.get('verified_source') != 'provider_api' or order.get('payment_status') not in {'paid', 'refunded', 'partially_refunded'}:
+        fail(409, 'ORDER_NOT_PAID', 'Only provider-verified paid Shop orders can count toward Sales targets.')
+    if not order.get('customer_id') or order.get('customer_id') != opportunity.get('customer_id'):
+        fail(409, 'CUSTOMER_MISMATCH', 'The Shop order and opportunity must belong to the same customer.')
+    if opportunity.get('stage') != 'won' or opportunity.get('status') != 'won':
+        fail(409, 'OPPORTUNITY_NOT_WON', 'Attribute paid orders only to a Won opportunity.')
+    owner_user_id = opportunity.get('owner_user_id')
+    if not isinstance(owner_user_id, str) or not owner_user_id:
+        fail(409, 'OPPORTUNITY_OWNER_REQUIRED', 'The Won opportunity must have a Sales owner.')
+    verified_at = order.get('verified_at')
+    if not isinstance(verified_at, str) or not re.match(r'^\d{4}-(0[1-9]|1[0-2])-\d{2}', verified_at):
+        fail(409, 'ORDER_VERIFICATION_DATE_REQUIRED', 'The provider-verified payment date is unavailable.')
+    return {'owner_user_id': owner_user_id, 'payment_month': verified_at[:7]}
 
 
 async def current_pipeline_config():
@@ -392,24 +429,142 @@ async def dashboard(user=Depends(current_user)):
     return summary
 
 
+@router.get('/opportunities/{opportunity_id}/orders', response_model=list[Result])
+async def opportunity_orders(opportunity_id: str, user=Depends(current_user)):
+    await require(user, 'sales.targets.manage')
+    opportunity = await scoped_record(user, opportunity_id)
+    if opportunity.get('stage') != 'won' or not opportunity.get('customer_id'):
+        return []
+    orders = await db.checkout_orders.find({
+        'customer_id': opportunity['customer_id'], 'verified_source': 'provider_api',
+        'payment_status': {'$in': ['paid', 'refunded', 'partially_refunded']},
+    }, {'_id': 0, 'id': 1, 'order_no': 1, 'verified_at': 1, 'created_at': 1, 'payment_status': 1,
+        'currency': 1, 'amount_total_minor': 1, 'total_minor': 1, 'refunded_minor': 1}).sort('verified_at', -1).limit(100).to_list(100)
+    if not orders:
+        return []
+    attribution_rows = await db.sales_order_attributions.find(
+        {'order_id': {'$in': [row['id'] for row in orders]}},
+        {'_id': 0, 'order_id': 1, 'opportunity_id': 1, 'owner_user_id': 1, 'status': 1, 'revision': 1},
+    ).to_list(len(orders))
+    by_order = {row['order_id']: row for row in attribution_rows}
+    result = []
+    for order in orders:
+        attribution = by_order.get(order['id'], {})
+        amount_total = order.get('amount_total_minor', order.get('total_minor', 0)) or 0
+        refunded = order.get('refunded_minor', 0) or 0
+        active = attribution.get('status') == 'active'
+        result.append({
+            **order,
+            'amount_total_minor': amount_total,
+            'refunded_minor': refunded,
+            'net_collected_minor': max(0, amount_total - refunded),
+            'attribution_opportunity_id': attribution.get('opportunity_id') if active else None,
+            'attribution_owner_user_id': attribution.get('owner_user_id') if active else None,
+            'attribution_revision': attribution.get('revision', 0),
+        })
+    return result
+
+
+@router.put('/orders/{order_id}/attribution', response_model=Result)
+async def attribute_shop_order(order_id: str, body: SalesOrderAttributionUpdate, user=Depends(current_user)):
+    await require(user, 'sales.targets.manage')
+    order = await db.checkout_orders.find_one({
+        'id': order_id, 'verified_source': 'provider_api',
+        'payment_status': {'$in': ['paid', 'refunded', 'partially_refunded']},
+    }, {'_id': 0, 'id': 1, 'customer_id': 1, 'verified_source': 1, 'verified_at': 1, 'payment_status': 1})
+    if not order:
+        fail(404, 'NOT_FOUND', 'Provider-verified paid Shop order not found.')
+    old = await db.sales_order_attributions.find_one({'order_id': order_id}, {'_id': 0})
+    current_revision = old.get('revision', 0) if old else 0
+    if body.revision != current_revision:
+        fail(409, 'VERSION_CONFLICT', 'Order attribution changed. Reload before saving.')
+    opportunity = None
+    attribution_fields = None
+    if body.opportunity_id is not None:
+        opportunity = await scoped_record(user, body.opportunity_id)
+        attribution_fields = validate_order_attribution(order, opportunity)
+        if old and old.get('status') == 'active' and old.get('opportunity_id') == opportunity['id'] and old.get('owner_user_id') == attribution_fields['owner_user_id']:
+            return {key: old.get(key) for key in ('id', 'order_id', 'opportunity_id', 'owner_user_id', 'payment_month', 'status', 'revision', 'updated_at') if key in old}
+    elif not old or old.get('status') != 'active':
+        fail(409, 'ATTRIBUTION_NOT_ACTIVE', 'This order does not have an active Sales attribution to remove.')
+
+    if not old:
+        row = document(
+            id=order_id, order_id=order_id, opportunity_id=opportunity['id'],
+            owner_user_id=attribution_fields['owner_user_id'], payment_month=attribution_fields['payment_month'],
+            status='active', revision=1, created_by=user['id'], updated_by=user['id'],
+        )
+        try:
+            await db.sales_order_attributions.insert_one(row.copy())
+        except DuplicateKeyError:
+            fail(409, 'VERSION_CONFLICT', 'Order attribution changed. Reload before saving.')
+        before = None
+    elif opportunity is None:
+        result = await db.sales_order_attributions.update_one(
+            {'order_id': order_id, 'revision': body.revision, 'status': 'active'},
+            {'$set': {'status': 'removed', 'updated_at': now(), 'updated_by': user['id'], 'removed_at': now(), 'removed_by': user['id']}, '$inc': {'revision': 1}},
+        )
+        if not result.modified_count:
+            fail(409, 'VERSION_CONFLICT', 'Order attribution changed. Reload before saving.')
+        before = {'opportunity_id': old['opportunity_id'], 'owner_user_id': old['owner_user_id'], 'status': old['status']}
+    else:
+        result = await db.sales_order_attributions.update_one(
+            {'order_id': order_id, 'revision': body.revision},
+            {'$set': {
+                'opportunity_id': opportunity['id'], 'owner_user_id': attribution_fields['owner_user_id'],
+                'payment_month': attribution_fields['payment_month'], 'status': 'active',
+                'updated_at': now(), 'updated_by': user['id'], 'removed_at': None, 'removed_by': None,
+            }, '$inc': {'revision': 1}},
+        )
+        if not result.modified_count:
+            fail(409, 'VERSION_CONFLICT', 'Order attribution changed. Reload before saving.')
+        before = {'opportunity_id': old.get('opportunity_id'), 'owner_user_id': old.get('owner_user_id'), 'status': old.get('status')}
+
+    saved = await db.sales_order_attributions.find_one({'order_id': order_id}, {'_id': 0}) if old else row
+    await audit(user, 'sales.order_attributed' if opportunity else 'sales.order_attribution_removed', 'checkout_order', order_id,
+        before=before, after={'opportunity_id': saved.get('opportunity_id'), 'owner_user_id': saved.get('owner_user_id'), 'status': saved.get('status'), 'revision': saved.get('revision')})
+    return {key: saved[key] for key in ('id', 'order_id', 'opportunity_id', 'owner_user_id', 'payment_month', 'status', 'revision', 'created_at', 'updated_at') if key in saved}
+
+
 @router.get('/targets', response_model=Result)
-async def sales_targets(month: str = Query(pattern=r'^\d{4}-(0[1-9]|1[0-2])$'), user=Depends(current_user)):
+async def sales_targets(month: str = Query(pattern=r'^\d{4}-(0[1-9]|1[0-2])$'), owner_user_id: str = Query('', max_length=100), user=Depends(current_user)):
     await require(user, 'sales.targets.view')
+    if 'sales_rep' in user.get('roles', []) and not is_manager(user):
+        if owner_user_id and owner_user_id != user['id']:
+            fail(403, 'SALES_SCOPE_REQUIRED', 'Sales representatives can only view their own target progress.')
+        target_owner_id = user['id']
+    elif is_manager(user):
+        target_owner_id = owner_user_id or None
+        if target_owner_id:
+            await validate_owner(target_owner_id)
+    else:
+        fail(403, 'SALES_SCOPE_REQUIRED', 'Sales target progress is limited to Sales staff.')
     start, end = sales_month_bounds(month)
+    target_query = {'period': month, 'owner_user_id': target_owner_id}
     target_rows = await db.sales_targets.find(
-        {'period': month}, {'_id': 0, 'id': 1, 'period': 1, 'currency': 1, 'target_minor': 1, 'revision': 1},
+        target_query, {'_id': 0, 'id': 1, 'period': 1, 'currency': 1, 'target_minor': 1, 'revision': 1, 'owner_user_id': 1},
     ).sort('currency', 1).to_list(100)
     actuals = {}
-    cursor = db.checkout_orders.find(
-        {'verified_source': 'provider_api', 'verified_at': {'$gte': start, '$lt': end},
-         'payment_status': {'$in': ['paid', 'refunded', 'partially_refunded']}},
-        {'_id': 0, 'verified_source': 1, 'payment_status': 1, 'currency': 1, 'subtotal_minor': 1,
-         'amount_total_minor': 1, 'total_minor': 1, 'refunded_minor': 1},
-    )
-    async for order in cursor:
-        add_verified_shop_order(actuals, order)
+    order_query = {
+        'verified_source': 'provider_api', 'verified_at': {'$gte': start, '$lt': end},
+        'payment_status': {'$in': ['paid', 'refunded', 'partially_refunded']},
+    }
+    projection = {'_id': 0, 'id': 1, 'verified_source': 1, 'verified_at': 1, 'payment_status': 1, 'currency': 1,
+        'subtotal_minor': 1, 'amount_total_minor': 1, 'total_minor': 1, 'refunded_minor': 1}
+    if target_owner_id:
+        attribution_rows = await db.sales_order_attributions.find(
+            {'owner_user_id': target_owner_id, 'payment_month': month, 'status': 'active'},
+            {'_id': 0, 'order_id': 1, 'owner_user_id': 1, 'status': 1},
+        ).to_list(None)
+        order_ids = [row['order_id'] for row in attribution_rows]
+        order_rows = await db.checkout_orders.find({**order_query, 'id': {'$in': order_ids}}, projection).to_list(None) if order_ids else []
+        actuals = summarize_salesperson_shop_orders(order_rows, attribution_rows, target_owner_id)
+    else:
+        async for order in db.checkout_orders.find(order_query, projection):
+            add_verified_shop_order(actuals, order)
     return {'period': month, 'targets': target_rows, 'actuals_by_currency': actuals,
-        'definitions': {'actual_collections': 'Provider-verified online-shop orders grouped by payment verification month. Current provider-confirmed refunds are applied to the original payment month; refund settlement dates are not tracked here. Amounts include tax and shipping. POS and salesperson attribution are excluded.'}}
+        'owner_user_id': target_owner_id,
+        'definitions': {'actual_collections': 'Paid orders net of current provider-confirmed refunds. Team progress includes all provider-verified online-shop orders. Salesperson progress includes only provider-verified online-shop orders explicitly attributed by a Sales Manager to a Won opportunity owned by that salesperson. Progress is grouped by payment verification month; current refunds reduce the original payment month. Amounts include tax and shipping. POS sales are not yet connected to this report.'}}
 
 
 @router.put('/targets/{month}/{currency}', response_model=Result)
@@ -419,13 +574,18 @@ async def set_sales_target(month: str, currency: str, body: SalesTargetUpdate, u
     currency = currency.upper()
     if not re.fullmatch(r'[A-Z]{3}', currency):
         fail(422, 'INVALID_CURRENCY', 'Select a three-letter currency code.')
-    target_id = f'{month}:{currency}'
+    target_owner_id = body.owner_user_id
+    if target_owner_id:
+        await validate_owner(target_owner_id)
+    target_id = f'{month}:{currency}:{target_owner_id}' if target_owner_id else f'{month}:{currency}'
     existing = await db.sales_targets.find_one({'id': target_id}, {'_id': 0})
     if not existing:
         if body.revision != 0:
             fail(409, 'VERSION_CONFLICT', 'This target changed. Reload before saving.')
         row = document(id=target_id, period=month, currency=currency, target_minor=body.target_minor,
-            revision=1, scope='team_online_shop', created_by=user['id'], updated_by=user['id'])
+            owner_user_id=target_owner_id, revision=1,
+            scope='sales_rep_order_attribution' if target_owner_id else 'team_online_shop',
+            created_by=user['id'], updated_by=user['id'])
         try:
             await db.sales_targets.insert_one(row)
         except DuplicateKeyError:
@@ -444,8 +604,8 @@ async def set_sales_target(month: str, currency: str, body: SalesTargetUpdate, u
         before = {'target_minor': existing['target_minor'], 'revision': existing['revision']}
         result = await db.sales_targets.find_one({'id': target_id}, {'_id': 0})
     await audit(user, 'sales.target_saved', 'sales_target', target_id, before=before,
-        after={'period': month, 'currency': currency, 'target_minor': body.target_minor, 'revision': result['revision']})
-    return {key: result[key] for key in ('id', 'period', 'currency', 'target_minor', 'revision', 'created_at', 'updated_at') if key in result}
+        after={'period': month, 'currency': currency, 'owner_user_id': target_owner_id, 'target_minor': body.target_minor, 'revision': result['revision']})
+    return {key: result[key] for key in ('id', 'period', 'currency', 'owner_user_id', 'target_minor', 'revision', 'created_at', 'updated_at') if key in result}
 
 
 @router.get('/stages', response_model=Result)

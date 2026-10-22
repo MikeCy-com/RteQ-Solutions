@@ -2,7 +2,7 @@ from core import db,document,PERMISSIONS
 from content_data import initial_config
 
 # V3 entity names retained, translated to MongoDB collections; no client database access.
-DOMAIN_COLLECTIONS='organizations users roles permissions user_roles role_permissions user_permission_overrides customers customer_contacts customer_consents customer_status_history customer_relationship_history customer_notes customer_documents vehicles vehicle_makes vehicle_models vehicle_variants vehicle_control_units file_service_compatibility vehicle_catalog_history products brands customer_tools devices tool_devices entitlements entitlement_events tickets ticket_messages ticket_attachments remote_sessions remote_session_events service_categories file_services service_fields file_orders file_order_items file_assets wallets wallet_entries invoices invoice_lines invoice_sequences payments payment_allocations credit_notes expenses refund_requests conversations communications conversation_reads appointments notifications notification_deliveries cms_pages blog_posts blog_categories seo_metadata redirects campaigns campaign_recipients marketing_consents audit_events trusted_devices security_events sessions auth_challenges outbox_events funding_requests knowledge_articles contact_enquiries sales_opportunities sales_activities sales_tasks sales_quotes sales_quote_versions sales_stage_settings sales_targets pos_terminals pos_shifts pos_cash_movements pos_carts pos_transactions pos_receipts inventory_accounts inventory_movements'.split()
+DOMAIN_COLLECTIONS='organizations users roles permissions user_roles role_permissions user_permission_overrides customers customer_contacts customer_consents customer_status_history customer_relationship_history customer_notes customer_documents vehicles vehicle_makes vehicle_models vehicle_variants vehicle_control_units file_service_compatibility vehicle_catalog_history products brands customer_tools devices tool_devices entitlements entitlement_events tickets ticket_messages ticket_attachments remote_sessions remote_session_events service_categories file_services service_fields file_orders file_order_items file_assets wallets wallet_entries invoices invoice_lines invoice_sequences payments payment_allocations credit_notes expenses refund_requests conversations communications conversation_reads appointments notifications notification_deliveries cms_pages blog_posts blog_categories seo_metadata redirects campaigns campaign_recipients marketing_consents audit_events trusted_devices security_events sessions auth_challenges outbox_events funding_requests knowledge_articles contact_enquiries sales_opportunities sales_activities sales_tasks sales_quotes sales_quote_versions sales_stage_settings sales_targets sales_order_attributions pos_terminals pos_shifts pos_cash_movements pos_carts pos_transactions pos_receipts inventory_accounts inventory_movements'.split()
 
 async def initialize():
     existing=await db.list_collection_names()
@@ -94,6 +94,11 @@ async def initialize():
             'stock_key':{'bsonType':'string'},'product_id':{'bsonType':'string'},'quantity_delta':{'bsonType':['int','long']},
             'quantity_before':{'bsonType':['int','long'],'minimum':0},'quantity_after':{'bsonType':['int','long'],'minimum':0},
             'reason':{'bsonType':'string','minLength':5,'maxLength':500},'actor_user_id':{'bsonType':'string'}}},
+        'sales_order_attributions': {'required':['id','order_id','opportunity_id','owner_user_id','payment_month','status','revision','created_at','updated_at'], 'properties':{
+            'id':{'bsonType':'string'},'order_id':{'bsonType':'string'},'opportunity_id':{'bsonType':'string'},
+            'owner_user_id':{'bsonType':'string'},'payment_month':{'bsonType':'string','pattern':'^\\d{4}-(0[1-9]|1[0-2])$'},
+            'status':{'enum':['active','removed']},'revision':{'bsonType':['int','long'],'minimum':1},
+            'created_at':{'bsonType':'string'},'updated_at':{'bsonType':'string'}}},
     }
     for name, schema in validators.items():
         await db.command({'collMod':name,'validator':{'$jsonSchema':{'bsonType':'object',**schema}},'validationLevel':'strict','validationAction':'error'})
@@ -123,6 +128,11 @@ async def initialize():
     await db.checkout_orders.create_index([('fulfilment_status',1),('created_at',-1),('id',-1)])
     await db.checkout_orders.create_index([('dealer_org_id',1),('created_at',-1),('id',-1)])
     await db.checkout_orders.create_index([('assigned_user_id',1),('created_at',-1),('id',-1)])
+    await db.checkout_orders.create_index([('customer_id',1),('verified_source',1),('payment_status',1),('verified_at',-1)])
+    await db.checkout_orders.create_index([('verified_source',1),('verified_at',1),('payment_status',1)])
+    await db.sales_targets.create_index([('period',1),('owner_user_id',1),('currency',1)])
+    await db.sales_order_attributions.create_index('order_id',unique=True)
+    await db.sales_order_attributions.create_index([('owner_user_id',1),('status',1),('payment_month',1)])
     await db.checkout_orders.create_index([('items.product_id',1),('created_at',-1),('id',-1)])
     await db.pos_terminals.create_index([('location_name_key',1),('name_key',1)],unique=True,partialFilterExpression={'status':'active'})
     await db.pos_shifts.create_index([('terminal_id',1)],unique=True,partialFilterExpression={'status':'open'})
