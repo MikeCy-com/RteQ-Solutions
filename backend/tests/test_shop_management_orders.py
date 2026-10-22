@@ -3,7 +3,7 @@ from datetime import date
 import pytest
 from pydantic import ValidationError
 
-from shop_management import OrderInternalNote, _order_query
+from shop_management import OrderInternalNote, _add_dealer_revenue, _net_collected_minor, _order_query, _report_window
 
 
 def test_shop_order_filters_keep_the_server_scope_and_use_escaped_search():
@@ -29,3 +29,25 @@ def test_internal_order_notes_require_revision_and_trim_whitespace():
     assert payload.note == 'Return call requested'
     with pytest.raises(ValidationError):
         OrderInternalNote(note='Missing revision')
+
+
+def test_net_collected_uses_verified_total_less_provider_refunds():
+    assert _net_collected_minor({'amount_total_minor': 1200, 'total_minor': 1000, 'refunded_minor': 200}) == 1000
+    assert _net_collected_minor({'total_minor': 900}) == 900
+    assert _net_collected_minor({}) == 0
+
+
+def test_shop_dashboard_period_uses_the_users_local_calendar_days():
+    assert _report_window(date(2026, 7, 1), date(2026, 7, 1), {'timezone': 'Europe/Nicosia'}) == (
+        '2026-06-30T21:00:00+00:00', '2026-07-01T21:00:00+00:00')
+
+
+def test_dealer_channel_sales_sum_only_each_dealers_currency_and_net_collections():
+    totals = {}
+    _add_dealer_revenue(totals, {'dealer_org_id': 'dealer-1', 'amount_total_minor': 1200, 'refunded_minor': 200}, 'EUR')
+    _add_dealer_revenue(totals, {'dealer_org_id': 'dealer-1', 'amount_total_minor': 500}, 'EUR')
+    _add_dealer_revenue(totals, {'dealer_org_id': 'dealer-2', 'amount_total_minor': 700}, 'USD')
+    _add_dealer_revenue(totals, {'amount_total_minor': 900}, 'EUR')
+    assert totals[('dealer-1', 'EUR')]['orders'] == 2
+    assert totals[('dealer-1', 'EUR')]['net_collected_minor'] == 1500
+    assert totals[('dealer-2', 'USD')]['net_collected_minor'] == 700

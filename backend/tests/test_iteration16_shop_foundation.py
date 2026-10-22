@@ -250,6 +250,8 @@ def test_shop_dashboard_and_foundation_routes(superadmin_session):
         "guest_checkout": False,
     }
     assert "products" in data and "orders" in data
+    assert "finance" in data and isinstance(data.get("dealer_revenue"), list)
+    assert "not a dealer payout" in data["definitions"]["dealer_revenue"]
 
     orders = session.get(f"{API}/shop/management/orders", timeout=30)
     assert orders.status_code == 200, orders.text

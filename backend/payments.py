@@ -51,7 +51,16 @@ async def checkout(body:Cart,user=Depends(current_user),idempotency_key:str=Head
     if is_live:
         approvals=await db.launch_approvals.distinct('gate',{'status':'approved','evidence_reference':{'$type':'string','$ne':''}})
         if not {'tax_policy','lawful_catalog','payments'}.issubset(set(approvals)):fail(503,'LIVE_PAYMENTS_GATED','Live payments await the required approvals.')
-    order=document(customer_id=cid,created_by=user['id'],items=lines,subtotal_minor=sum(i['price_minor']*i['quantity'] for i in lines),currency='eur',
+    dealer_org_id=None
+    if 'dealer' in user.get('roles',[]):
+        dealer_org_id=user.get('organization_id')
+        if not dealer_org_id or not await db.organizations.find_one({'id':dealer_org_id,'type':{'$in':['dealer','reseller']}},{'_id':0,'id':1}):
+            fail(403,'DEALER_NOT_CONFIGURED','The dealer organization must be verified before checkout.')
+    elif customer.get('owner_org_id') not in (None,'rteq'):
+        dealer=await db.organizations.find_one({'id':customer['owner_org_id'],'type':{'$in':['dealer','reseller']}},{'_id':0,'id':1})
+        if not dealer:fail(409,'DEALER_NOT_FOUND','The customer dealer relationship must be reviewed before checkout.')
+        dealer_org_id=dealer['id']
+    order=document(customer_id=cid,created_by=user['id'],dealer_org_id=dealer_org_id,items=lines,subtotal_minor=sum(i['price_minor']*i['quantity'] for i in lines),currency='eur',
         provider=provider.id,status='initiated',payment_status='pending',idempotency_key=idempotency_key,request_hash=request_hash,tax_mode=settings['tax_mode'],livemode=is_live)
     # Persist identity and immutable quote BEFORE the external provider call; SDK retries use this ID.
     await db.checkout_orders.insert_one(order.copy())

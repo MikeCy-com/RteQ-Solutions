@@ -1,6 +1,7 @@
 import re
 from datetime import date,datetime,time,timezone,timedelta
 from typing import Literal
+from zoneinfo import ZoneInfo,ZoneInfoNotFoundError
 from fastapi import APIRouter,Depends,Query
 from pydantic import Field,model_validator
 from core import db,Input,Result,now,fail,audit,permissions
@@ -9,26 +10,59 @@ from shop_policy import action,order_scope,order_record,order_projection,PROFILE
 
 router=APIRouter(prefix='/shop/management')
 
+
+def _net_collected_minor(order):
+    total=order.get('amount_total_minor')
+    if total is None:total=order.get('total_minor',0)
+    return (total or 0)-(order.get('refunded_minor',0) or 0)
+
+
+def _report_zone(user):
+    try:return ZoneInfo(user.get('timezone') or 'Europe/Nicosia')
+    except (ZoneInfoNotFoundError,TypeError):return ZoneInfo('Europe/Nicosia')
+
+
+def _report_window(start,end,user):
+    zone=_report_zone(user)
+    first=datetime.combine(start,time.min,tzinfo=zone).astimezone(timezone.utc)
+    after=datetime.combine(end+timedelta(days=1),time.min,tzinfo=zone).astimezone(timezone.utc)
+    return first.isoformat(),after.isoformat()
+
+
+def _add_dealer_revenue(totals,order,currency):
+    dealer_id=order.get('dealer_org_id')
+    if not dealer_id:return
+    dealer=totals.setdefault((dealer_id,currency),{'dealer_org_id':dealer_id,'currency':currency,'orders':0,'net_collected_minor':0})
+    dealer['orders']+=1;dealer['net_collected_minor']+=_net_collected_minor(order)
+
+
 @router.get('/dashboard',response_model=Result)
 async def dashboard(start:date|None=None,end:date|None=None,user=Depends(current_user)):
-    await action(user,'shop.view');end=end or datetime.now(timezone.utc).date();start=start or end-timedelta(days=29)
+    await action(user,'shop.view');zone=_report_zone(user);end=end or datetime.now(zone).date();start=start or end-timedelta(days=29)
     if start>end:fail(422,'INVALID_PERIOD','Start date must not follow the end date.')
-    data={'period':{'start':start.isoformat(),'end':end.isoformat()},'products':{},'orders':{},'finance':None}
+    data={'period':{'start':start.isoformat(),'end':end.isoformat()},'products':{},'orders':{},'finance':None,'dealer_revenue':[]}
     if 'shop.products.view' in permissions(user):
         for status in ('published','draft','archived','discontinued'):data['products'][status]=await db.products.count_documents({'status':status})
         data['products']['unclassified']=await db.products.count_documents({'product_type':'unclassified'})
     if 'shop.orders.view' in permissions(user):
-        scope=await order_scope(user);period={'created_at':{'$gte':datetime.combine(start,time.min,timezone.utc).isoformat(),'$lt':datetime.combine(end+timedelta(days=1),time.min,timezone.utc).isoformat()}}
+        scope=await order_scope(user);start_at,end_at=_report_window(start,end,user);period={'created_at':{'$gte':start_at,'$lt':end_at}}
         query={'$and':[scope,period]};data['orders']['total']=await db.checkout_orders.count_documents(query)
         for status in ('pending','paid','failed','expired','refunded','partially_refunded'):data['orders'][status]=await db.checkout_orders.count_documents({'$and':[query,{'payment_status':status}]})
         if 'shop.pricing.view' in permissions(user):
-            totals={}
+            totals={};dealer_totals={}
             async for row in db.checkout_orders.find({'$and':[query,{'payment_status':{'$in':['paid','refunded','partially_refunded']}}]},{'_id':0}):
                 currency=row.get('currency','EUR').upper();v=totals.setdefault(currency,{'gross_merchandise_minor':0,'discount_minor':0,'tax_minor':0,'refunded_minor':0,'net_collected_minor':0})
+                net_collected=_net_collected_minor(row)
                 v['gross_merchandise_minor']+=row.get('subtotal_minor',0);v['discount_minor']+=row.get('discount_minor',0);v['tax_minor']+=row.get('tax_minor',0);v['refunded_minor']+=row.get('refunded_minor',0)
-                v['net_collected_minor']+=row.get('amount_total_minor',row.get('total_minor',0))-row.get('refunded_minor',0)
+                v['net_collected_minor']+=net_collected
+                _add_dealer_revenue(dealer_totals,row,currency)
             data['finance']=totals
-    data['definitions']={'gross_merchandise':'Sum of immutable merchandise subtotals on verified-paid/refunded orders created in the selected period.','net_collected':'Verified collected total including tax and shipping, less provider-confirmed refunds. Not a tax-exclusive net-sales figure.','currency':'Currencies are never added together.'}
+            dealer_ids=list({dealer_id for dealer_id,_currency in dealer_totals})
+            organizations=await db.organizations.find({'id':{'$in':dealer_ids}},{'_id':0,'id':1,'name':1}).to_list(len(dealer_ids)) if dealer_ids else []
+            organization_names={organization['id']:organization.get('name') or organization['id'] for organization in organizations}
+            data['dealer_revenue']=[{**dealer,'dealer_name':organization_names.get(dealer['dealer_org_id'],dealer['dealer_org_id'])}
+                for dealer in sorted(dealer_totals.values(),key=lambda item:(organization_names.get(item['dealer_org_id'],item['dealer_org_id']).casefold(),item['currency']))]
+    data['definitions']={'gross_merchandise':'Sum of immutable merchandise subtotals on verified-paid/refunded orders created in the selected period.','net_collected':'Verified collected total including tax and shipping, less provider-confirmed refunds. Not a tax-exclusive net-sales figure.','dealer_revenue':'Net collected on verified-paid/refunded dealer-channel orders. Includes tax and shipping and is not a dealer payout, commission, or revenue-share calculation.','currency':'Currencies are never added together.'}
     data['gates']={'checkout':False,'financial_posting':False,'paid_fulfilment':False,'guest_checkout':False}
     return data
 
