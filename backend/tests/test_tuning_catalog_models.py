@@ -13,9 +13,10 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 import tuning_catalog
+import file_workflow
 from core import permissions
 from tuning_catalog import CompatibilityRule, ControlUnit, Make, Variant, _key, choose_rule, vehicle_matches_catalog
-from file_workflow import CustomerRevisionRequest, QualityDecision, completed_customer_revision_requests, customer_revision_review_only, file_asset_matches_item, is_included_customer_revision, order_status_after_items, pending_refund_total, quality_approval_capture_plan, technician_tuning_order_query, tuning_order_summary, tuning_unassigned_summary
+from file_workflow import CustomerRevisionRequest, QualityDecision, completed_customer_revision_requests, customer_revision_review_only, file_asset_matches_item, is_included_customer_revision, order_status_after_items, pending_refund_total, quality_approval_capture_plan, technician_tuning_order_query, tuning_order_summary, tuning_unassigned_summary, _tuning_queue_cursor_context, _encode_tuning_queue_cursor, _decode_tuning_queue_cursor, _after_tuning_queue_cursor
 from finance_files import FileOrder, visible_file_order, visible_item_quality_reviews, _file_order_cursor_context, _encode_file_order_cursor, _decode_file_order_cursor, _after_file_order_cursor
 
 
@@ -354,3 +355,89 @@ def test_file_order_keyset_filter_uses_created_at_then_id():
             {'created_at': '2026-10-21T09:30:00+00:00', 'id': {'$lt': 'file-order-1'}},
         ]
     }
+
+
+def test_tuning_queue_cursor_is_bound_to_user_scope_and_claim_access():
+    user_id = 'technician-1'
+    row = {'id': 'file-order-2', 'updated_at': '2026-10-21T10:30:00+00:00'}
+    context = _tuning_queue_cursor_context(user_id, ['customer-2', 'customer-1'], False, False, False, 50)
+    token = _encode_tuning_queue_cursor(row, context, user_id)
+    assert _decode_tuning_queue_cursor(token, context, user_id)['id'] == row['id']
+
+    changed_access = _tuning_queue_cursor_context(user_id, ['customer-2', 'customer-1'], True, True, False, 50)
+    with pytest.raises(HTTPException) as access_error:
+        _decode_tuning_queue_cursor(token, changed_access, user_id)
+    assert access_error.value.status_code == 400
+
+    with pytest.raises(HTTPException) as user_error:
+        _decode_tuning_queue_cursor(token, context, 'technician-2')
+    assert user_error.value.status_code == 400
+
+
+def test_tuning_queue_keyset_filter_uses_updated_at_then_id():
+    assert _after_tuning_queue_cursor('2026-10-21T10:30:00+00:00', 'file-order-2') == {
+        '$or': [
+            {'updated_at': {'$lt': '2026-10-21T10:30:00+00:00'}},
+            {'updated_at': '2026-10-21T10:30:00+00:00', 'id': {'$lt': 'file-order-2'}},
+        ]
+    }
+
+
+def test_tuning_orders_page_enforces_scoped_keyset_query_and_returns_cursor(monkeypatch):
+    rows = [
+        {'id': 'order-3', 'customer_id': 'customer-1', 'customer_name': 'Customer', 'status': 'submitted', 'updated_at': '2026-10-21T12:00:00+00:00', 'items': []},
+        {'id': 'order-2', 'customer_id': 'customer-1', 'customer_name': 'Customer', 'status': 'working', 'updated_at': '2026-10-21T11:00:00+00:00', 'items': []},
+        {'id': 'order-1', 'customer_id': 'customer-1', 'customer_name': 'Customer', 'status': 'working', 'updated_at': '2026-10-21T10:00:00+00:00', 'items': []},
+    ]
+
+    class Cursor:
+        def sort(self, fields):
+            self.sort_fields = fields
+            return self
+
+        def limit(self, value):
+            self.limit_value = value
+            return self
+
+        async def to_list(self, limit):
+            return rows[:limit]
+
+    class FileOrders:
+        def __init__(self):
+            self.queries = []
+            self.cursor = None
+
+        def find(self, query, projection):
+            self.queries.append(query)
+            self.cursor = Cursor()
+            return self.cursor
+
+    class Customers:
+        async def distinct(self, field, scope):
+            assert field == 'id'
+            assert scope == {'owner_org_id': 'rteq'}
+            return ['customer-1']
+
+    file_orders = FileOrders()
+    async def customer_scope(user, permission):
+        assert permission == 'tuning.orders.read'
+        return {'owner_org_id': 'rteq'}
+
+    async def require(user, permission):
+        assert permission == 'tuning.orders.read'
+
+    monkeypatch.setattr(file_workflow, 'staff', lambda user: True)
+    monkeypatch.setattr(file_workflow, 'require', require)
+    monkeypatch.setattr(file_workflow, 'customer_scope', customer_scope)
+    monkeypatch.setattr(file_workflow, 'db', SimpleNamespace(customers=Customers(), file_orders=file_orders))
+    user = {'id': 'manager-1', 'roles': ['tuning_manager'], 'name': 'Manager'}
+
+    page = asyncio.run(file_workflow.tuning_orders_page(limit=2, cursor=None, user=user))
+
+    assert [row['id'] for row in page['items']] == ['order-3', 'order-2']
+    assert page['next_cursor']
+    assert file_orders.queries[0] == {'customer_id': {'$in': ['customer-1']}}
+    assert file_orders.cursor.sort_fields == [('updated_at', -1), ('id', -1)]
+    assert file_orders.cursor.limit_value == 3
+    decoded = _decode_tuning_queue_cursor(page['next_cursor'], _tuning_queue_cursor_context('manager-1', ['customer-1'], False, False, False, 2), 'manager-1')
+    assert decoded['id'] == 'order-2'

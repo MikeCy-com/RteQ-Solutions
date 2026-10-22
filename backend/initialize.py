@@ -40,6 +40,8 @@ async def initialize():
     for name in ('tickets','file_orders','vehicles','entitlements','communications','invoices','file_assets','wallet_entries','conversations'):
         await db[name].create_index([('customer_id',1),('created_at',-1)])
     await db.file_orders.create_index([('customer_id',1),('created_at',-1),('id',-1)])
+    await db.file_orders.create_index([('customer_id',1),('updated_at',-1),('id',-1)])
+    await db.file_orders.create_index([('assigned_user_id',1),('updated_at',-1),('id',-1)])
     for name in ('payments','payment_allocations','credit_notes','expenses','funding_requests','refund_requests'):
         await db[name].create_index([('customer_id',1),('created_at',-1),('id',-1)])
     await db.payment_allocations.create_index('request_key',unique=True,sparse=True)

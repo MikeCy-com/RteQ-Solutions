@@ -1,4 +1,9 @@
-from fastapi import APIRouter,Depends
+import base64
+import hashlib
+import hmac
+import json
+import os
+from fastapi import APIRouter,Depends,Query
 from pydantic import Field,field_validator,model_validator
 from typing import Literal
 from datetime import datetime,timezone
@@ -120,6 +125,39 @@ def customer_revision_review_only(row):
     return requests_pending and not work_pending
 
 
+def _tuning_queue_cursor_key():
+    return hmac.new(os.environ['ENCRYPTION_KEY'].encode(),b'rteq-tuning-queue-cursor-v1',hashlib.sha256).digest()
+
+
+def _tuning_queue_cursor_context(user_id,customer_ids,technician_queue,include_unassigned,support_only,limit):
+    raw=json.dumps([user_id,sorted(customer_ids),technician_queue,include_unassigned,support_only,limit],separators=(',',':'),ensure_ascii=False)
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def _encode_tuning_queue_cursor(row,context,user_id):
+    payload=json.dumps({'v':1,'user_id':user_id,'context':context,'updated_at':row.get('updated_at',''),'id':row['id']},separators=(',',':')).encode()
+    signature=hmac.new(_tuning_queue_cursor_key(),payload,hashlib.sha256).hexdigest().encode()
+    return base64.urlsafe_b64encode(payload+b'.'+signature).decode().rstrip('=')
+
+
+def _decode_tuning_queue_cursor(token,context,user_id):
+    try:
+        raw=base64.urlsafe_b64decode(token+'='*(-len(token)%4))
+        payload,signature=raw.rsplit(b'.',1)
+        data=json.loads(payload)
+        expected=hmac.new(_tuning_queue_cursor_key(),payload,hashlib.sha256).hexdigest().encode()
+    except Exception:
+        fail(400,'INVALID_CURSOR','This tuning queue cursor is invalid. Restart the list.')
+    if (not hmac.compare_digest(signature,expected) or data.get('v')!=1 or data.get('user_id')!=user_id
+            or data.get('context')!=context or not isinstance(data.get('updated_at'),str) or not isinstance(data.get('id'),str)):
+        fail(400,'INVALID_CURSOR','This tuning queue cursor does not match the current access scope. Restart the list.')
+    return data
+
+
+def _after_tuning_queue_cursor(updated_at,row_id):
+    return {'$or':[{'updated_at':{'$lt':updated_at}},{'updated_at':updated_at,'id':{'$lt':row_id}}]}
+
+
 @router.get('/tuning/orders',response_model=list[Result])
 async def tuning_orders(user=Depends(current_user)):
     if not staff(user):fail(403,'STAFF_REQUIRED','Tuning File Services orders are available to staff only.')
@@ -146,6 +184,45 @@ async def tuning_orders(user=Depends(current_user)):
     names={row['id']:row['name'] for row in users}
     support_only='customer_support' in roles and not roles & {'super_admin','admin','tuning_manager'}
     return [tuning_order_summary(row,names,support_only) for row in rows]
+
+
+@router.get('/tuning/orders/page',response_model=Result)
+async def tuning_orders_page(limit:int=Query(50,ge=1,le=100),cursor:str|None=Query(None,max_length=1100),user=Depends(current_user)):
+    if not staff(user):fail(403,'STAFF_REQUIRED','Tuning File Services orders are available to staff only.')
+    await require(user,'tuning.orders.read')
+    roles=set(user.get('roles',[]))
+    technician_queue='technician' in roles and not roles & {'super_admin','admin','tuning_manager','customer_support'}
+    support_only='customer_support' in roles and not roles & {'super_admin','admin','tuning_manager'}
+    if technician_queue:
+        claim_permissions={'tuning.orders.claim','tuning.files.work','file.read'}
+        include_unassigned=claim_permissions.issubset(set(user.get('permissions',[])))
+        customer_ids=[]
+        query=technician_tuning_order_query(user['id'],include_unassigned)
+    else:
+        include_unassigned=False
+        scope=await customer_scope(user,'tuning.orders.read')
+        customer_ids=await db.customers.distinct('id',scope)
+        query={'customer_id':{'$in':customer_ids}}
+    context=_tuning_queue_cursor_context(user['id'],customer_ids,technician_queue,include_unassigned,support_only,limit)
+    after=_decode_tuning_queue_cursor(cursor,context,user['id']) if cursor else None
+    if after:query={'$and':[query,_after_tuning_queue_cursor(after['updated_at'],after['id'])]}
+    rows=await db.file_orders.find(query,{'_id':0}).sort([('updated_at',-1),('id',-1)]).limit(limit+1).to_list(limit+1)
+    has_more=len(rows)>limit
+    rows=rows[:limit]
+    next_cursor=_encode_tuning_queue_cursor(rows[-1],context,user['id']) if has_more and rows else None
+    if technician_queue:
+        names={user['id']:user.get('name','')}
+        summaries=[]
+        for row in rows:
+            if row.get('assigned_user_id')==user['id']:
+                summaries.append(tuning_order_summary(row,names))
+            elif not row.get('assigned_user_id') and not customer_revision_review_only(row):
+                summaries.append(tuning_unassigned_summary(row))
+        return {'items':summaries,'next_cursor':next_cursor}
+    assigned_ids=list({row.get('assigned_user_id') for row in rows if row.get('assigned_user_id')})
+    users=await db.users.find({'id':{'$in':assigned_ids}},{'_id':0,'id':1,'name':1}).to_list(len(assigned_ids)) if assigned_ids else []
+    names={row['id']:row['name'] for row in users}
+    return {'items':[tuning_order_summary(row,names,support_only) for row in rows],'next_cursor':next_cursor}
 
 
 @router.get('/tuning/technicians',response_model=list[Result])
