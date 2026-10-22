@@ -9,7 +9,7 @@ from pymongo.errors import DuplicateKeyError
 from PIL import Image,UnidentifiedImageError
 import pyotp
 from core import db,Input,Result,now,digest,fail,audit,rate_limit,document
-from auth import current_user,safe_user,hasher,crypto,issue_session
+from auth import current_user,safe_user,hasher,crypto,issue_session,TRUSTED_DEVICE_COOKIE
 from vies import COUNTRIES
 
 router=APIRouter(prefix='/auth/profile')
@@ -84,6 +84,30 @@ async def get_profile(user=Depends(current_user)):
     return {'details':fields,'user':safe_user(user),'mfa_required':needs_mfa(user),'can_disable_mfa':all(r in ('customer','dealer') for r in user['roles']),
         'marketing_customer_id':customer['id'] if customer else None,'marketing_consent':bool(customer and customer.get('marketing_consent')),
         'email_verified':bool(user.get('email_verified')),'email_verification_available':False,'authenticator_change_pending':bool(user.get('pending_mfa') and user['pending_mfa'].get('expires_at','')>now())}
+
+@router.get('/trusted-devices',response_model=list[Result])
+async def trusted_devices(user=Depends(current_user)):
+    rows=await db.trusted_devices.find({'user_id':user['id'],'revoked':False,
+        'expires_at':{'$gt':now()},'security_version':user.get('security_version',0)},
+        {'_id':0,'id':1,'created_at':1,'last_used_at':1,'expires_at':1,'created_from_user_agent':1}).sort('last_used_at',-1).limit(100).to_list(100)
+    current_id=user['_session'].get('trusted_device_id')
+    return [{**row,'current':row['id']==current_id} for row in rows]
+
+@router.delete('/trusted-devices/{device_id}',response_model=Result)
+async def revoke_trusted_device(device_id:str,response:Response,user=Depends(current_user)):
+    device=await db.trusted_devices.find_one({'id':device_id,'user_id':user['id'],'revoked':False,
+        'security_version':user.get('security_version',0)},{'_id':0,'id':1})
+    if not device:fail(404,'TRUSTED_DEVICE_NOT_FOUND','Trusted device not found.')
+    result=await db.trusted_devices.update_one({'id':device_id,'user_id':user['id'],'revoked':False},
+        {'$set':{'revoked':True,'revoked_at':now(),'revoked_by':user['id']}})
+    if not result.modified_count:fail(409,'TRUSTED_DEVICE_CHANGED','Trusted device changed. Refresh before retrying.')
+    current=user['_session'].get('trusted_device_id')==device_id
+    await db.sessions.update_many({'user_id':user['id'],'trusted_device_id':device_id,'revoked':False,
+        'id':{'$ne':user['_session']['id']}},{'$set':{'revoked':True}})
+    if current:response.delete_cookie(TRUSTED_DEVICE_COOKIE,path='/',secure=True,httponly=True,samesite='lax')
+    await audit(user,'auth.trusted_device_revoked','trusted_device',device_id,
+        after={'current_session_preserved':current,'other_device_sessions_revoked':True})
+    return {'ok':True,'current_session_preserved':current}
 
 @router.get('/options',response_model=Result)
 async def profile_options(user=Depends(current_user)):

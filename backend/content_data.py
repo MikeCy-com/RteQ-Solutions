@@ -39,6 +39,8 @@ LABELS = {
  'no_account':('New to RTEQ?','Νέος στο RTEQ;'), 'mfa_title':('Secure your account','Ασφαλίστε τον λογαριασμό σας'),
  'mfa_instructions':('Add RTEQ OS to your authenticator app, then enter the six-digit code.','Προσθέστε το RTEQ OS στην εφαρμογή ελέγχου ταυτότητας και εισαγάγετε τον εξαψήφιο κωδικό.'),
  'mfa_code':('Authentication code','Κωδικός επαλήθευσης'), 'mfa_verify':('Verify & sign in','Επαλήθευση & σύνδεση'),
+ 'remember_device':('Remember this browser','Να απομνημονευτεί αυτό το πρόγραμμα περιήγησης'), 'do_not_remember':('Do not remember','Να μη γίνει απομνημόνευση'),
+ 'days':('days','ημέρες'),
  'owner_setup':('Set up your workspace','Ρύθμιση χώρου εργασίας'), 'setup_hint':('Create your owner password and enable two-factor authentication.','Δημιουργήστε κωδικό ιδιοκτήτη και ενεργοποιήστε τον έλεγχο δύο παραγόντων.'),
  'workspace':('Workspace','Χώρος εργασίας'), 'website':('Website','Ιστοσελίδα'), 'operations_subtitle':('A clear view of what needs your attention.','Όλα όσα χρειάζονται την προσοχή σας.'),
  'support_today':('Today’s support requests','Αιτήματα υποστήριξης σήμερα'), 'new':('New','Νέα'), 'unassigned':('Unassigned','Μη ανατεθειμένα'), 'waiting':('Waiting','Σε αναμονή'), 'escalated':('Escalated','Κλιμακωμένα'),

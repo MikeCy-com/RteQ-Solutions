@@ -3,6 +3,7 @@
 import os
 import time
 import uuid
+from hashlib import sha256
 from typing import Any
 
 import pyotp
@@ -208,12 +209,118 @@ def qa_state():
 
     # targeted cleanup only for exact IDs created in this run
     db.sessions.delete_many({"user_id": {"$in": user_ids}})
+    db.trusted_devices.delete_many({"user_id": {"$in": user_ids}})
     db.auth_challenges.delete_many({"user_id": {"$in": user_ids}})
     db.vies_checks.delete_many({"actor_id": {"$in": user_ids}})
     db.customers.delete_many({"id": {"$in": state["created_customer_ids"] + customer_ids}})
     db.wallets.delete_many({"customer_id": {"$in": state["created_customer_ids"] + customer_ids}})
     db.users.delete_many({"id": {"$in": user_ids}})
     mongo.close()
+
+
+def test_trusted_device_opt_in_revoke_and_staff_policy(qa_state):
+    """Opt-in portal trust skips the next OTP, is hashed/revocable, and never applies to staff."""
+    user = qa_state["users"]["customer_mfa"]
+    session = requests.Session()
+    session.headers.update({"Content-Type": "application/json", "User-Agent": "RTEQ trusted-device QA"})
+    login = session.post(
+        f"{API}/auth/login",
+        json={"email": user["email"], "password": qa_state["passwords"]["customer_mfa"]},
+        timeout=30,
+    )
+    assert login.status_code == 200, login.text
+    challenge = login.json()
+    assert challenge.get("mfa_required") is True
+    assert challenge.get("remember_device_allowed") is True
+
+    verified = session.post(
+        f"{API}/auth/mfa",
+        json={
+            "challenge": challenge["challenge"],
+            "code": _totp_code(qa_state["secrets"]["customer_mfa"], qa_state["used_codes"]["customer_mfa"]),
+            "remember_device_days": 30,
+        },
+        timeout=30,
+    )
+    assert verified.status_code == 200, verified.text
+    assert verified.json().get("trusted_device_saved") is True
+    csrf = verified.json()["csrf"]
+    raw_token = session.cookies.get("__Host-rteq-device")
+    assert raw_token
+    cookie_header = verified.headers.get("Set-Cookie", "")
+    assert "__Host-rteq-device=" in cookie_header and "Secure" in cookie_header and "HttpOnly" in cookie_header
+
+    db = qa_state["db"]
+    token_hash = sha256(raw_token.encode()).hexdigest()
+    device = db.trusted_devices.find_one({"user_id": user["id"], "token_hash": token_hash})
+    assert device and device["token_hash"] != raw_token
+    assert device["created_by"] == "user_opt_in"
+    assert device["security_version"] == 0
+
+    listed = session.get(f"{API}/auth/profile/trusted-devices", timeout=30)
+    assert listed.status_code == 200, listed.text
+    listed_rows = listed.json()
+    assert any(row["id"] == device["id"] and row["current"] for row in listed_rows)
+    assert all("token_hash" not in row for row in listed_rows)
+
+    trusted_session = requests.Session()
+    trusted_session.headers.update({"Content-Type": "application/json"})
+    trusted_session.cookies.set("__Host-rteq-device", raw_token)
+    trusted_login = trusted_session.post(
+        f"{API}/auth/login",
+        json={"email": user["email"], "password": qa_state["passwords"]["customer_mfa"]},
+        timeout=30,
+    )
+    assert trusted_login.status_code == 200, trusted_login.text
+    assert not trusted_login.json().get("mfa_required")
+    latest_trusted_session = db.sessions.find_one(
+        {"user_id": user["id"], "trusted_device_id": device["id"], "revoked": False},
+        sort=[("created_at", -1)],
+    )
+    assert latest_trusted_session and latest_trusted_session["mfa_verified"] is True
+
+    revoked = session.delete(
+        f"{API}/auth/profile/trusted-devices/{device['id']}",
+        headers=_headers(csrf),
+        timeout=30,
+    )
+    assert revoked.status_code == 200, revoked.text
+    assert revoked.json()["current_session_preserved"] is True
+    assert db.trusted_devices.find_one({"id": device["id"]})["revoked"] is True
+    assert session.get(f"{API}/auth/me", timeout=30).status_code == 200
+    assert trusted_session.get(f"{API}/auth/me", timeout=30).status_code == 401
+
+    stale_session = requests.Session()
+    stale_session.cookies.set("__Host-rteq-device", raw_token)
+    stale_login = stale_session.post(
+        f"{API}/auth/login",
+        json={"email": user["email"], "password": qa_state["passwords"]["customer_mfa"]},
+        timeout=30,
+    )
+    assert stale_login.status_code == 200, stale_login.text
+    assert stale_login.json().get("mfa_required") is True
+
+    staff = qa_state["users"]["super_admin"]
+    staff_session = requests.Session()
+    staff_login = staff_session.post(
+        f"{API}/auth/login",
+        json={"email": staff["email"], "password": qa_state["passwords"]["super_admin"]},
+        timeout=30,
+    )
+    assert staff_login.status_code == 200 and staff_login.json().get("mfa_required")
+    assert staff_login.json().get("remember_device_allowed") is False
+    staff_opt_in = staff_session.post(
+        f"{API}/auth/mfa",
+        json={
+            "challenge": staff_login.json()["challenge"],
+            "code": _totp_code(qa_state["secrets"]["super_admin"], qa_state["used_codes"]["super_admin"]),
+            "remember_device_days": 30,
+        },
+        timeout=30,
+    )
+    assert staff_opt_in.status_code == 403
+    assert staff_opt_in.json()["error"]["code"] == "TRUSTED_DEVICE_FORBIDDEN"
+    assert db.trusted_devices.count_documents({"user_id": staff["id"]}) == 0
 
 
 @pytest.fixture

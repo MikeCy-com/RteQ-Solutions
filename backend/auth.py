@@ -2,6 +2,7 @@ import os
 import secrets
 import hmac
 from datetime import datetime, timezone, timedelta
+from typing import Literal
 import pyotp
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError, VerificationError
@@ -16,6 +17,28 @@ hasher = PasswordHasher()
 dummy_hash = hasher.hash(secrets.token_urlsafe(32))
 crypto = Fernet(os.environ['ENCRYPTION_KEY'].encode())
 COOKIE = '__Host-rteq-session'
+TRUSTED_DEVICE_COOKIE = '__Host-rteq-device'
+
+def trusted_device_allowed(user):
+    roles=set(user.get('roles',[]))
+    configured={role.strip() for role in os.environ.get('TRUSTED_DEVICE_ROLES','customer,dealer').split(',') if role.strip()}
+    # Staff always complete TOTP at sign-in. The environment policy can opt portal roles in or out.
+    return bool(roles) and roles.issubset({'customer','dealer'}) and roles.issubset(configured)
+
+def clear_trusted_device_cookie(response):
+    response.delete_cookie(TRUSTED_DEVICE_COOKIE,path='/',secure=True,httponly=True,samesite='lax')
+
+async def trusted_device_for_login(request,user):
+    if not user.get('mfa_enabled') or not trusted_device_allowed(user):return None
+    token=request.cookies.get(TRUSTED_DEVICE_COOKIE)
+    if not token:return None
+    row=await db.trusted_devices.find_one({
+        'user_id':user['id'],'token_hash':digest(token),'revoked':False,
+        'expires_at':{'$gt':now()},'security_version':user.get('security_version',0),
+    },{'_id':0,'id':1,'user_id':1,'token_hash':1,'expires_at':1})
+    if row:
+        await db.trusted_devices.update_one({'id':row['id'],'revoked':False},{'$set':{'last_used_at':now()}})
+    return row
 
 def safe_user(user):
     public={k:user.get(k) for k in ('id','name','email','phone','job_title','bio','country_code','city','address','postal_code','timezone','roles','status','language','customer_ids','organization_id','mfa_enabled')}
@@ -52,11 +75,24 @@ async def current_user(request: Request):
     user['_session'] = session
     return user
 
-async def issue_session(user, response, mfa=False):
+async def issue_session(user, response, mfa=False, trusted_device_id=None):
     token, csrf = secrets.token_urlsafe(40), secrets.token_urlsafe(24)
     hours = 4 if any(r not in ('customer','dealer') for r in user['roles']) else 12
-    await db.sessions.insert_one(document(user_id=user['id'], token_hash=digest(token), csrf=csrf,
-        expires_at=(datetime.now(timezone.utc)+timedelta(hours=hours)).isoformat(), revoked=False, mfa_verified=mfa,security_version=user.get('security_version',0)))
+    session=document(user_id=user['id'], token_hash=digest(token), csrf=csrf,
+        expires_at=(datetime.now(timezone.utc)+timedelta(hours=hours)).isoformat(), revoked=False, mfa_verified=mfa,
+        security_version=user.get('security_version',0),trusted_device_id=trusted_device_id)
+    await db.sessions.insert_one(session.copy())
+    if trusted_device_id:
+        still_trusted=await db.trusted_devices.find_one({'id':trusted_device_id,'user_id':user['id'],
+            'revoked':False,'expires_at':{'$gt':now()},'security_version':user.get('security_version',0)},
+            {'_id':0,'id':1})
+        if not still_trusted:
+            await db.sessions.update_one({'id':session['id']},{'$set':{'revoked':True}})
+            clear_trusted_device_cookie(response)
+            await audit(user,'auth.trusted_device_rejected','trusted_device',trusted_device_id)
+            fresh=await db.users.find_one({'id':user['id'],'status':'active'},{'_id':0})
+            if not fresh:fail(401,'SESSION_REVOKED','Account security changed. Start a new sign-in.')
+            return await challenge_for(fresh)
     response.set_cookie(COOKIE, token, httponly=True, secure=True, samesite='lax', max_age=hours*3600, path='/')
     await audit(user, 'auth.login_success')
     return {'user': safe_user(user), 'csrf': csrf}
@@ -78,6 +114,7 @@ class Setup(Input):
 class MFA(Input):
     challenge: str
     code: str = Field(pattern=r'^\d{6}$')
+    remember_device_days: Literal[30,60,90] | None = None
 
 def password_policy(password):
     if len(password) < 12 or password.lower() in {'password12345','password123456','rteqsolutions'}:
@@ -89,7 +126,8 @@ async def challenge_for(user, enroll=False):
     key = secrets.token_urlsafe(32)
     await db.auth_challenges.insert_one(document(token_hash=digest(key), user_id=user['id'], attempts=0, used=False,
         expires_at=(datetime.now(timezone.utc)+timedelta(minutes=5)).isoformat(),security_version=user.get('security_version',0)))
-    result = {'mfa_required': True, 'challenge': key, 'enrollment': enroll}
+    result = {'mfa_required': True, 'challenge': key, 'enrollment': enroll,
+        'remember_device_allowed': trusted_device_allowed(user)}
     if enroll:
         secret = crypto.decrypt(user['mfa_secret'].encode()).decode()
         result['provisioning_uri'] = pyotp.TOTP(secret).provisioning_uri(user['email'], issuer_name='RTEQ OS')
@@ -154,6 +192,11 @@ async def login(body: Credentials, request: Request, response: Response):
     if not valid or user['status'] not in ('active','pending_mfa'):
         await audit(None, 'auth.login_failed')
         fail(401, 'INVALID_CREDENTIALS', 'Email or password is incorrect.')
+    trusted=await trusted_device_for_login(request,user)
+    if trusted:
+        await audit(user,'auth.trusted_device_used','trusted_device',trusted['id'])
+        return await issue_session(user,response,True,trusted_device_id=trusted['id'])
+    if request.cookies.get(TRUSTED_DEVICE_COOKIE):clear_trusted_device_cookie(response)
     if any(r not in ('customer','dealer') for r in user['roles']) or user.get('mfa_enabled'):
         return await challenge_for(user, not user.get('mfa_enabled'))
     return await issue_session(user, response)
@@ -168,6 +211,8 @@ async def verify_mfa(body: MFA, request: Request, response: Response):
     user = await db.users.find_one({'id': challenge['user_id'], 'status': {'$in': ['active','pending_mfa']}}, {'_id': 0})
     if user and challenge.get('security_version',0)!=user.get('security_version',0):
         fail(401,'SESSION_REVOKED','Account security changed. Start a new sign-in.')
+    if user and body.remember_device_days is not None and not trusted_device_allowed(user):
+        fail(403,'TRUSTED_DEVICE_FORBIDDEN','Your role policy does not allow remembering this device.')
     if not user or not user.get('mfa_secret') or not pyotp.TOTP(crypto.decrypt(user['mfa_secret'].encode()).decode()).verify(body.code, valid_window=1):
         await audit(user, 'auth.mfa_failed')
         fail(401, 'INVALID_CODE', 'Verification code is incorrect.')
@@ -186,7 +231,22 @@ async def verify_mfa(body: MFA, request: Request, response: Response):
     updated=await db.users.update_one(condition, {'$set': {'mfa_enabled': True, 'status': 'active'}})
     if not updated.matched_count:fail(401,'SESSION_REVOKED','Account security changed. Start a new sign-in.')
     user.update(mfa_enabled=True, status='active')
-    return await issue_session(user, response, True)
+    trusted_device_id=None
+    if body.remember_device_days is not None:
+        token=secrets.token_urlsafe(48)
+        expires=(datetime.now(timezone.utc)+timedelta(days=body.remember_device_days)).isoformat()
+        device=document(user_id=user['id'],token_hash=digest(token),security_version=version,
+            created_by='user_opt_in',created_from_user_agent=request.headers.get('user-agent','')[:240],
+            created_at=now(),last_used_at=now(),expires_at=expires,revoked=False)
+        await db.trusted_devices.insert_one(device.copy())
+        trusted_device_id=device['id']
+        response.set_cookie(TRUSTED_DEVICE_COOKIE,token,httponly=True,secure=True,samesite='lax',
+            max_age=body.remember_device_days*24*60*60,path='/')
+        await audit(user,'auth.trusted_device_added','trusted_device',trusted_device_id,
+            after={'duration_days':body.remember_device_days,'expires_at':expires})
+    result=await issue_session(user,response,True,trusted_device_id=trusted_device_id)
+    result['trusted_device_saved']=bool(trusted_device_id)
+    return result
 
 @router.get('/me', response_model=Result)
 async def me(user=Depends(current_user)):

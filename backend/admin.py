@@ -183,7 +183,7 @@ async def user_status(user_id:str,body:AccessChange,user=Depends(current_user)):
     target=await db.users.find_one({'id':user_id},{'_id':0})
     if not target:fail(404,'NOT_FOUND','User not found.')
     if target.get('bootstrap_owner'):fail(403,'OWNER_PROTECTED','The owner account is protected.')
-    await db.users.update_one({'id':user_id},{'$set':{'status':body.status}})
+    await db.users.update_one({'id':user_id},{'$set':{'status':body.status},'$inc':{'security_version':1}})
     await db.sessions.update_many({'user_id':user_id},{'$set':{'revoked':True}})
     await audit(user,'admin.user_status_changed','user',user_id,after={'status':body.status})
     return {'ok':True}
@@ -200,7 +200,7 @@ async def user_roles(user_id:str,body:RoleChange,user=Depends(current_user)):
     if 'super_admin' in target.get('roles',[]) and 'super_admin' not in roles and await db.users.count_documents({'roles':'super_admin','status':'active'})<=1:
         fail(409,'LAST_SUPER_ADMIN','At least one active Super Admin must remain.')
     if set(roles)==set(target.get('roles',[])):return {'ok':True,'roles':target['roles']}
-    await db.users.update_one({'id':user_id},{'$set':{'roles':roles,'updated_at':now()}})
+    await db.users.update_one({'id':user_id},{'$set':{'roles':roles,'updated_at':now()},'$inc':{'security_version':1}})
     await db.sessions.update_many({'user_id':user_id},{'$set':{'revoked':True}})
     await audit(user,'admin.user_roles_changed','user',user_id,before={'roles':target['roles']},after={'roles':roles})
     return {'ok':True,'roles':roles}
@@ -220,7 +220,7 @@ async def user_permission(user_id:str,body:PermissionChange,user=Depends(current
     updated=sorted(grants)
     if updated==sorted(target.get('grants',[])):
         return {'ok':True,'granted':body.permission in grants}
-    await db.users.update_one({'id':user_id},{'$set':{'grants':updated,'updated_at':now()}})
+    await db.users.update_one({'id':user_id},{'$set':{'grants':updated,'updated_at':now()},'$inc':{'security_version':1}})
     await db.sessions.update_many({'user_id':user_id},{'$set':{'revoked':True}})
     await audit(user,'admin.user_permission_changed','user',user_id,before={'permission_granted':body.permission in target.get('grants',[])},after={'permission_granted':body.permission in grants})
     return {'ok':True,'granted':body.permission in grants}
