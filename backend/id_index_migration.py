@@ -19,6 +19,15 @@ def _is_full_unique_id_index(index):
     )
 
 
+def _available_index_name(indexes, base):
+    candidate = base
+    suffix = 1
+    while candidate in indexes:
+        candidate = f"{base}_{suffix}"
+        suffix += 1
+    return candidate
+
+
 async def ensure_unique_sparse_id_index(collection):
     """Ensure unique ids, tolerating an already stricter unique id index.
 
@@ -38,11 +47,6 @@ async def ensure_unique_sparse_id_index(collection):
     if any(_is_full_unique_id_index(index) for _, index in matching):
         return
 
-    if not matching and "id_1" in indexes:
-        raise RuntimeError(
-            "Cannot create the document id index: an unrelated index already uses the name id_1"
-        )
-
     if matching:
         duplicates = await collection.aggregate([
             {"$match": {"id": {"$exists": True}}},
@@ -57,4 +61,9 @@ async def ensure_unique_sparse_id_index(collection):
         for name, _ in matching:
             await collection.drop_index(name)
 
-    await collection.create_index("id", unique=True, sparse=True)
+    indexes = await collection.index_information()
+    options = {"unique": True, "sparse": True}
+    if "id_1" in indexes and _key_pattern(indexes["id_1"]) != ID_INDEX_KEYS:
+        options["name"] = _available_index_name(indexes, "rteq_id_unique_sparse")
+    await collection.create_index("id", **options)
+

@@ -78,6 +78,18 @@ class IdIndexMigrationTests(unittest.TestCase):
         self.assertEqual(collection.create_calls, [("id", {"unique": True, "sparse": True})])
         self.assertEqual(len(collection.aggregate_calls), 1)
 
+    def test_unrelated_index_named_id_1_does_not_block_document_id_index(self):
+        collection = FakeCollection({
+            "id_1": {"key": [("created_at", -1)]},
+        })
+
+        run_immediate_coroutine(ensure_unique_sparse_id_index(collection))
+
+        self.assertEqual(collection.drop_calls, [])
+        self.assertEqual(collection.create_calls, [(
+            "id", {"unique": True, "sparse": True, "name": "rteq_id_unique_sparse"}
+        )])
+
     def test_duplicate_ids_stop_migration_before_dropping_index(self):
         collection = FakeCollection(
             {"id_1": {"key": [("id", 1)]}},
@@ -100,3 +112,4 @@ class IdIndexMigrationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
