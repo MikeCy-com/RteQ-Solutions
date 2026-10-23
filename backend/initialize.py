@@ -123,7 +123,8 @@ async def initialize():
             'customer_id':{'bsonType':'string'},'type':{'enum':['earn','redeem','expiry','reversal','adjustment_credit','adjustment_debit']},
             'points_delta':{'bsonType':['int','long']},'idempotency_key':{'bsonType':'string'}}},
         'loyalty_programs': {'required':['id','earning','record_version'], 'properties':{
-            'id':{'enum':['default']},'earning':{'bsonType':'object'},'record_version':{'bsonType':['int','long'],'minimum':1}}},
+            'id':{'enum':['default']},'earning':{'bsonType':'object'},'tier_policy':{'bsonType':'object'},
+            'record_version':{'bsonType':['int','long'],'minimum':1}}},
         'loyalty_rewards': {'required':['id','name_en','reward_type','points_cost','status','record_version'], 'properties':{
             'name_en':{'bsonType':'string','minLength':2,'maxLength':100},
             'reward_type':{'enum':['fixed_reward','points_discount']},

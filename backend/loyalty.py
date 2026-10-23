@@ -18,6 +18,7 @@ POSTING_GATES = [
     'paid_order_and_refund_source_not_connected',
     'automatic_earning_posting_not_implemented',
     'reward_redemption_not_implemented',
+    'tier_evaluation_not_implemented',
 ]
 
 
@@ -80,9 +81,64 @@ class EarningPolicy(Input):
         return self
 
 
+class LoyaltyTier(Input):
+    name_en: str = Field(min_length=2, max_length=60)
+    name_el: str = Field(default='', max_length=60)
+    qualification_spend_minor: int | None = Field(default=None, ge=0, le=100000000000)
+    points_multiplier_bps: int | None = Field(default=None, ge=1, le=1000000)
+    benefits_en: str = Field(default='', max_length=1000)
+    benefits_el: str = Field(default='', max_length=1000)
+
+    @field_validator('name_en', 'name_el', 'benefits_en', 'benefits_el')
+    @classmethod
+    def trim_tier_text(cls, value):
+        return value.strip()
+
+    @model_validator(mode='after')
+    def tier_name_required(self):
+        if not self.name_en:
+            raise ValueError('Enter a tier name.')
+        return self
+
+
+class LoyaltyTierPolicy(Input):
+    qualification_currency: str | None = Field(default=None, min_length=3, max_length=3)
+    evaluation_period: Literal['lifetime', 'rolling_12_months', 'calendar_year'] | None = None
+    renewal_method: Literal['requalify_at_period_end', 'grace_period'] | None = None
+    renewal_grace_period_days: int | None = Field(default=None, ge=1, le=365)
+    tiers: list[LoyaltyTier] = Field(default_factory=list, max_length=12)
+
+    @field_validator('qualification_currency')
+    @classmethod
+    def normalize_currency(cls, value):
+        value = value.upper() if value else value
+        if value and not re.fullmatch(r'[A-Z]{3}', value):
+            raise ValueError('Currency must be a three-letter ISO code.')
+        return value
+
+    @model_validator(mode='after')
+    def validate_tier_policy(self):
+        if self.renewal_method == 'grace_period' and self.renewal_grace_period_days is None:
+            raise ValueError('Enter the tier renewal grace period.')
+        if self.renewal_method != 'grace_period' and self.renewal_grace_period_days is not None:
+            raise ValueError('A grace period requires the grace-period renewal method.')
+        if self.tiers and self.evaluation_period is None:
+            raise ValueError('Select an evaluation period for the loyalty tiers.')
+        if any(tier.qualification_spend_minor is not None for tier in self.tiers) and self.qualification_currency is None:
+            raise ValueError('Set the qualification currency when spend thresholds are used.')
+        names = [tier.name_en.casefold() for tier in self.tiers]
+        if len(set(names)) != len(names):
+            raise ValueError('Tier names must be unique.')
+        thresholds = [tier.qualification_spend_minor for tier in self.tiers if tier.qualification_spend_minor is not None]
+        if len(set(thresholds)) != len(thresholds):
+            raise ValueError('Tier spend thresholds must be unique.')
+        return self
+
+
 class LoyaltyProgramUpdate(Input):
     expected_record_version: int = Field(ge=0)
     earning: EarningPolicy
+    tier_policy: LoyaltyTierPolicy = Field(default_factory=LoyaltyTierPolicy)
 
 
 class LoyaltyReward(Input):
@@ -216,7 +272,8 @@ def _customer_entry_view(entry, include_internal=False):
 def _default_program():
     return {'id': PROGRAM_ID, 'record_version': 0,
         'earning': EarningPolicy().model_dump(),
-        'earning_effective': False, 'redemption_effective': False,
+        'tier_policy': LoyaltyTierPolicy().model_dump(),
+        'earning_effective': False, 'redemption_effective': False, 'tier_evaluation_effective': False,
         'posting_gates': POSTING_GATES}
 
 
@@ -230,8 +287,9 @@ async def _promotion_manager(user, write=False):
 async def loyalty_program(user=Depends(current_user)):
     await _promotion_manager(user)
     row = await db.loyalty_programs.find_one({'id': PROGRAM_ID}, {'_id': 0})
-    return {**(_default_program() if row is None else row),
-        'earning_effective': False, 'redemption_effective': False,
+    return {**_default_program(), **(row or {}),
+        'tier_policy': (row or {}).get('tier_policy', LoyaltyTierPolicy().model_dump()),
+        'earning_effective': False, 'redemption_effective': False, 'tier_evaluation_effective': False,
         'posting_gates': POSTING_GATES}
 
 
@@ -242,7 +300,8 @@ async def update_loyalty_program(body: LoyaltyProgramUpdate, user=Depends(curren
     if body.expected_record_version == 0:
         if existing:
             fail(409, 'VERSION_CONFLICT', 'The loyalty program changed. Refresh before saving it.')
-        row = document(id=PROGRAM_ID, earning=body.earning.model_dump(), updated_by=user['id'])
+        row = document(id=PROGRAM_ID, earning=body.earning.model_dump(),
+            tier_policy=body.tier_policy.model_dump(), updated_by=user['id'])
         try:
             await db.loyalty_programs.insert_one(row.copy())
         except DuplicateKeyError:
@@ -253,15 +312,17 @@ async def update_loyalty_program(body: LoyaltyProgramUpdate, user=Depends(curren
             fail(409, 'VERSION_CONFLICT', 'The loyalty program changed. Refresh before saving it.')
         saved = await db.loyalty_programs.update_one(
             {'id': PROGRAM_ID, 'record_version': body.expected_record_version},
-            {'$set': {'earning': body.earning.model_dump(), 'updated_by': user['id'], 'updated_at': now()},
+            {'$set': {'earning': body.earning.model_dump(), 'tier_policy': body.tier_policy.model_dump(),
+                'updated_by': user['id'], 'updated_at': now()},
              '$inc': {'record_version': 1}})
         if not saved.modified_count:
             fail(409, 'VERSION_CONFLICT', 'The loyalty program changed. Refresh before saving it.')
-        before = {'earning': existing.get('earning')}
+        before = {'earning': existing.get('earning'), 'tier_policy': existing.get('tier_policy')}
     after = await db.loyalty_programs.find_one({'id': PROGRAM_ID}, {'_id': 0})
     await audit(user, 'loyalty.program_updated', 'loyalty_program', PROGRAM_ID,
-        before=before, after={'earning': after['earning'], 'record_version': after['record_version']})
-    return {**after, 'earning_effective': False, 'redemption_effective': False,
+        before=before, after={'earning': after['earning'], 'tier_policy': after['tier_policy'],
+            'record_version': after['record_version']})
+    return {**after, 'earning_effective': False, 'redemption_effective': False, 'tier_evaluation_effective': False,
         'posting_gates': POSTING_GATES}
 
 
@@ -323,6 +384,7 @@ async def points_summary(customer_id: str, user=Depends(current_user)):
         'program_state': 'configured_but_posting_gated' if program else 'rules_not_configured',
         'earning_enabled': False,
         'redemption_enabled': False,
+        'tier_evaluation_effective': False,
         'posting_gates': POSTING_GATES,
         'currency_conversion': None,
         'entries': [_customer_entry_view(row, include_internal=internal) for row in rows],

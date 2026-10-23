@@ -8,7 +8,7 @@ os.environ.setdefault('ENCRYPTION_KEY', 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 import pytest
 from pydantic import ValidationError
 
-from loyalty import (EarningPolicy, LoyaltyReward, PointsAdjustment, _customer_entry_view,
+from loyalty import (EarningPolicy, LoyaltyReward, LoyaltyTierPolicy, PointsAdjustment, _customer_entry_view,
     adjustment_request_hash, loyalty_balance_from_entries)
 
 
@@ -89,3 +89,25 @@ def test_reward_catalog_only_allows_draft_or_archived_rewards():
         LoyaltyReward(name_en='Ready reward', reward_type='fixed_reward', points_cost=100, status='active')
     with pytest.raises(ValidationError):
         LoyaltyReward(name_en='Incomplete discount', reward_type='points_discount', points_cost=100)
+
+
+def test_tier_policy_requires_explicit_evaluation_and_consistent_renewal_rules():
+    assert LoyaltyTierPolicy().tiers == []
+    policy = LoyaltyTierPolicy(qualification_currency='eur', evaluation_period='rolling_12_months',
+        renewal_method='grace_period', renewal_grace_period_days=30, tiers=[
+            {'name_en':'Bronze','qualification_spend_minor':10000,'points_multiplier_bps':10000},
+            {'name_en':'Gold','qualification_spend_minor':50000,'points_multiplier_bps':12500},
+        ])
+    assert policy.qualification_currency == 'EUR'
+    assert policy.tiers[1].points_multiplier_bps == 12500
+
+    with pytest.raises(ValidationError):
+        LoyaltyTierPolicy(tiers=[{'name_en':'Bronze'}])
+    with pytest.raises(ValidationError):
+        LoyaltyTierPolicy(evaluation_period='calendar_year', renewal_method='grace_period',
+            tiers=[{'name_en':'Bronze'}])
+    with pytest.raises(ValidationError):
+        LoyaltyTierPolicy(qualification_currency='EUR', evaluation_period='lifetime', tiers=[
+            {'name_en':'Bronze','qualification_spend_minor':100},
+            {'name_en':'Silver','qualification_spend_minor':100},
+        ])

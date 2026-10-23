@@ -66,3 +66,18 @@ test('creates a reward as a draft with no inferred monetary value',async()=>{
  }));
  await act(async()=>root.unmount());
 });
+
+test('saves customer tier qualification settings without enabling tier evaluation',async()=>{
+ const{container,root}=await render();
+ await act(async()=>container.querySelector('[data-testid="loyalty-tier-add"]').click());
+ await act(async()=>{
+  setValue(container,'[data-testid="loyalty-tier-name-en-0"]','Bronze');
+  setValue(container,'[data-testid="loyalty-tier-period"]','lifetime');
+ });
+ await act(async()=>{container.querySelector('.loyalty-rule-form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));await Promise.resolve();await Promise.resolve();});
+ expect(api).toHaveBeenCalledWith('/loyalty/program','PUT',expect.objectContaining({
+  expected_record_version:4,
+  tier_policy:expect.objectContaining({evaluation_period:'lifetime',tiers:[expect.objectContaining({name_en:'Bronze',qualification_spend_minor:null,points_multiplier_bps:null})]}),
+ }));
+ await act(async()=>root.unmount());
+});
