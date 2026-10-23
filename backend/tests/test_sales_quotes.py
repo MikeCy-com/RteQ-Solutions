@@ -238,14 +238,12 @@ def test_order_snapshot_requires_customer_acceptance_and_tax_acknowledgment(over
     assert error.value.status_code == 409
 
 
-def test_sales_order_scope_is_manager_wide_and_representative_owned(monkeypatch):
+def test_sales_order_scope_is_manager_wide_and_representative_owned():
     assert asyncio.run(sales_order_scope({'id': 'manager-1', 'roles': ['sales_manager']})) == {}
     assert asyncio.run(sales_order_scope({'id': 'rep-1', 'roles': ['sales_rep']})) == {'owner_user_id': 'rep-1'}
-    async def no_op(*args, **kwargs):
-        return None
-    monkeypatch.setattr(sales_quote_service, 'audit', no_op)
     with pytest.raises(HTTPException) as error:
-        asyncio.run(sales_order_scope({'id': 'marketing-1', 'roles': ['marketing']}))
+        asyncio.run(sales_order_scope({'id': 'marketing-1', 'roles': ['marketing'],
+                                       'grants': ['sales.quotes.view']}))
     assert error.value.status_code == 403
 
 
