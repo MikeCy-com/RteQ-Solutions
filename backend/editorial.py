@@ -12,13 +12,23 @@ from cms import validate_text_tree, validate_localized
 router=APIRouter()
 COLLECTIONS={'pages':'cms_pages','products':'products','articles':'articles','training':'training','brands':'brands','categories':'content_categories','blog_posts':'blog_posts','blog_categories':'blog_categories'}
 PREFIX={'pages':'/pages/','products':'/products/','articles':'/knowledge/','training':'/training/','brands':'/brands/','categories':'/knowledge/category/','blog_posts':'/blog/','blog_categories':'/blog/category/'}
-EDITABLE=('title','slug','description','body','image','alt','seo_title','seo_description','noindex','category','category_id','source_url','price_minor','sku','brand','purchase_mode','order','tags')
+EDITABLE=('title','slug','description','body','sections','image','alt','seo_title','seo_description','noindex','category','category_id','source_url','price_minor','sku','brand','purchase_mode','order','tags')
+PAGE_SECTION_KINDS={'text','image','feature_grid','call_to_action','faq'}
+PAGE_SECTION_KEYS={'id','kind','title','body','image','alt','button','link','features','items'}
+PAGE_SECTION_FIELDS={
+    'text':{'id','kind','title','body'},
+    'image':{'id','kind','title','body','image','alt'},
+    'feature_grid':{'id','kind','title','features'},
+    'call_to_action':{'id','kind','title','body','button','link'},
+    'faq':{'id','kind','title','items'},
+}
 
 class Entry(Input):
     title:dict=Field(default_factory=dict)
     slug:str=Field(pattern=r'^[a-z0-9][a-z0-9-]{0,99}$')
     description:dict=Field(default_factory=dict)
     body:dict=Field(default_factory=dict)
+    sections:list[dict]=Field(default_factory=list,max_length=20)
     image:str=''
     alt:dict=Field(default_factory=dict)
     seo_title:dict=Field(default_factory=dict)
@@ -56,6 +66,86 @@ def validate_entry(data,publishing=False):
         if any(not (data.get('description',{}).get(l) or data.get('body',{}).get(l)) for l in ('en','el')):fail(422,'TRANSLATIONS_REQUIRED','English and Greek content is required.')
         if data.get('image') and any(not data.get('alt',{}).get(l) for l in ('en','el')):fail(422,'ALT_REQUIRED','English and Greek image descriptions are required.')
         if data.get('kind')=='products' and data.get('purchase_mode')=='purchase' and data.get('price_minor',0)<=0:fail(422,'PRICE_REQUIRED','A positive approved price is required for purchasing.')
+    if data.get('kind')=='pages':
+        validate_page_sections(data.get('sections',[]),publishing)
+    elif data.get('sections'):
+        fail(422,'PAGE_SECTIONS_UNSUPPORTED','Structured page sections are available only for website pages.')
+
+
+def _require_section_translation(section,key,publishing=False):
+    value=section.get(key,{})
+    if not isinstance(value,dict) or set(value)-{'en','el'} or any(not isinstance(v,str) for v in value.values()):
+        fail(422,'INVALID_TRANSLATION','Use English and Greek text for each page section.')
+    if publishing and any(not value.get(lang,'').strip() for lang in ('en','el')):
+        fail(422,'PAGE_SECTION_TRANSLATIONS_REQUIRED','Complete each required English and Greek page section field before publication.')
+    return value
+
+
+def validate_page_sections(sections,publishing=False):
+    if not isinstance(sections,list) or len(sections)>20:
+        fail(422,'INVALID_PAGE_SECTIONS','A page can contain at most 20 structured sections.')
+    seen=set()
+    for section in sections:
+        if not isinstance(section,dict) or set(section)-PAGE_SECTION_KEYS:
+            fail(422,'INVALID_PAGE_SECTION','Each page section must use a supported block layout.')
+        validate_text_tree(section)
+        section_id=section.get('id')
+        kind=section.get('kind')
+        if not isinstance(section_id,str) or not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_-]{0,99}',section_id) or section_id in seen:
+            fail(422,'INVALID_PAGE_SECTION','Give each page section a unique identifier.')
+        if not isinstance(kind,str) or kind not in PAGE_SECTION_KINDS:
+            fail(422,'INVALID_PAGE_SECTION','Choose a supported page section layout.')
+        if set(section)-PAGE_SECTION_FIELDS[kind]:
+            fail(422,'INVALID_PAGE_SECTION','This field is not supported by the selected page section layout.')
+        seen.add(section_id)
+        _require_section_translation(section,'title',publishing)
+        _require_section_translation(section,'body',False)
+        if publishing and not any(section['title'].get(lang,'').strip() for lang in ('en','el')):
+            fail(422,'PAGE_SECTION_TRANSLATIONS_REQUIRED','Add a section title in English or Greek before publication.')
+        if publishing and kind in ('text','image','call_to_action') and not all(section.get('body',{}).get(lang,'').strip() for lang in ('en','el')):
+            fail(422,'PAGE_SECTION_TRANSLATIONS_REQUIRED','Complete section text in English and Greek before publication.')
+        image=section.get('image','')
+        if not isinstance(image,str):
+            fail(422,'INVALID_PAGE_SECTION','Section images must be URLs.')
+        safe_url(image)
+        if image or kind=='image':
+            alt=_require_section_translation(section,'alt',publishing)
+            if publishing and (not image or any(not alt.get(lang,'').strip() for lang in ('en','el'))):
+                fail(422,'ALT_REQUIRED','Published page images require an image and English and Greek alt text.')
+        else:
+            _require_section_translation(section,'alt',False)
+        button=_require_section_translation(section,'button',False)
+        link=section.get('link','')
+        if not isinstance(link,str):
+            fail(422,'INVALID_PAGE_SECTION','Section links must be text URLs.')
+        if link:safe_url(link)
+        if kind=='call_to_action' and publishing:
+            if any(not button.get(lang,'').strip() for lang in ('en','el')) or not link:
+                fail(422,'PAGE_SECTION_TRANSLATIONS_REQUIRED','A published call to action needs bilingual button text and a destination.')
+        features=section.get('features',[])
+        if kind=='feature_grid':
+            if not isinstance(features,list) or not 1<=len(features)<=8:
+                fail(422,'INVALID_PAGE_SECTION','A feature grid must contain between one and eight cards.')
+            for feature in features:
+                if not isinstance(feature,dict) or set(feature)-{'title','description'}:
+                    fail(422,'INVALID_PAGE_SECTION','Feature cards must contain a title and description.')
+                validate_text_tree(feature)
+                _require_section_translation(feature,'title',publishing)
+                _require_section_translation(feature,'description',publishing)
+        elif features:
+            fail(422,'INVALID_PAGE_SECTION','Feature cards can only be used in a feature grid.')
+        items=section.get('items',[])
+        if kind=='faq':
+            if not isinstance(items,list) or not 1<=len(items)<=12:
+                fail(422,'INVALID_PAGE_SECTION','An FAQ section must contain between one and twelve questions.')
+            for item in items:
+                if not isinstance(item,dict) or set(item)-{'question','answer'}:
+                    fail(422,'INVALID_PAGE_SECTION','FAQ items must contain a question and answer.')
+                validate_text_tree(item)
+                _require_section_translation(item,'question',publishing)
+                _require_section_translation(item,'answer',publishing)
+        elif items:
+            fail(422,'INVALID_PAGE_SECTION','FAQ items can only be used in an FAQ section.')
 
 async def validate_blog_category(data,publishing=False):
     category_id=data.get('category_id')
