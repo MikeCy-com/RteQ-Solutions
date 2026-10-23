@@ -79,7 +79,7 @@ This is the customer communication foundation for missing-information and revisi
 
 ## Fitment selection and submission gate
 
-- Customer and staff order forms use cascading active make/model/variant/control-unit selectors. Selected service fitment is evaluated by the server and snapshotted on each draft item; customer-saved vehicles may be linked only when their make/model/year/engine data matches the selected catalogue variant.
+- Customer and staff order forms select vehicle type first, filter active makes by that type, then use cascading model/variant/control-unit selectors. Selected service fitment is evaluated by the server and snapshotted on each draft item; customer-saved vehicles may be linked only when their make/model/year/engine data matches the selected catalogue variant.
 - Drafts may be saved with manual or unreviewed fitment so staff can resolve missing catalogue coverage. Submission rechecks every service against the current compatibility rules and lawful-catalogue approval inside the wallet transaction. Missing, mismatched, unsupported, restricted or unapproved fitment returns `FITMENT_REVIEW_REQUIRED` before a token hold is created.
 - Customer and technical order details show the fitment state. A confirmed catalogue fitment does not unlock final monetary pricing or statutory payment actions.
 

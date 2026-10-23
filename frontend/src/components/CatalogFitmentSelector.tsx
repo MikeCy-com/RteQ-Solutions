@@ -4,13 +4,14 @@ import {api} from '../api';
 import {useApp} from '../context';
 import {Field,Badge,Notice} from './Elements';
 
-type Props={enabled:boolean;services:any[];language:string;onChange:(fitment:any)=>void};
+type Props={enabled:boolean;services:any[];language:string;vehicleType?:string;onChange:(fitment:any)=>void};
 const states:Record<string,[string,string]>={
  confirmed:['Fitment verified','Η συμβατότητα επαληθεύτηκε'],needs_review:['Review required','Απαιτείται έλεγχος'],
  unsupported:['Not supported','Δεν υποστηρίζεται'],restricted:['Restricted','Περιορισμένο'],
 };
 
-export default function CatalogFitmentSelector({enabled,services,language,onChange}:Props){
+export default function CatalogFitmentSelector({enabled,services,language,vehicleType:vehicleTypeValue='',onChange}:Props){
+ const vehicleType=vehicleTypeValue||'';
  const{local,error}=useApp();
  const[makes,setMakes]=useState<any[]>([]),[models,setModels]=useState<any[]>([]),[variants,setVariants]=useState<any[]>([]),[units,setUnits]=useState<any[]>([]),[compatibility,setCompatibility]=useState<Record<string,any>>({});
  const[makeId,setMakeId]=useState(''),[modelId,setModelId]=useState(''),[variantId,setVariantId]=useState(''),[unitIds,setUnitIds]=useState<string[]>([]);
@@ -18,9 +19,9 @@ export default function CatalogFitmentSelector({enabled,services,language,onChan
  const unitKey=[...unitIds].sort().join(',');
 
  useResourceEffect(()=>{
-  if(!enabled){setMakes([]);setModels([]);setVariants([]);setUnits([]);setCompatibility({});setMakeId('');setModelId('');setVariantId('');setUnitIds([]);return;}
-  let active=true;api('/tuning-catalog/public/vehicle-makes').then(rows=>{if(active)setMakes(rows);}).catch(error);return()=>{active=false;};
- },[enabled]);
+  if(!enabled||!vehicleType){setMakes([]);setModels([]);setVariants([]);setUnits([]);setCompatibility({});setMakeId('');setModelId('');setVariantId('');setUnitIds([]);return;}
+  let active=true;api(`/tuning-catalog/public/vehicle-makes?vehicle_type=${encodeURIComponent(vehicleType)}`).then(rows=>{if(active)setMakes(rows);}).catch(error);return()=>{active=false;};
+ },[enabled,vehicleType]);
  useResourceEffect(()=>{
   if(!enabled||!makeId){setModels([]);return;}
   let active=true;api(`/tuning-catalog/public/vehicle-models?make_id=${encodeURIComponent(makeId)}`).then(rows=>{if(active)setModels(rows);}).catch(error);return()=>{active=false;};
@@ -58,7 +59,7 @@ export default function CatalogFitmentSelector({enabled,services,language,onChan
  const localized=(state:string)=>states[state]?.[language==='el'?1:0]||state;
  const setFitment=(nextVariantId:string,nextUnitIds:string[])=>{
   const nextVariant=variants.find(row=>row.id===nextVariantId);
-  onChange({catalog_variant_id:nextVariant?.id||null,control_unit_id:nextUnitIds[0]||null,control_unit_ids:nextUnitIds,
+  onChange({vehicle_type:vehicleType||null,catalog_variant_id:nextVariant?.id||null,control_unit_id:nextUnitIds[0]||null,control_unit_ids:nextUnitIds,
    vehicleLabel:nextVariant?[make?.name,model?.name,nextVariant.name].filter(Boolean).join(' '):'',
    ecuLabel:nextVariant?.engine_code||'',clearVehicle:!nextVariant});
  };
@@ -68,15 +69,16 @@ export default function CatalogFitmentSelector({enabled,services,language,onChan
  };
  return <section className="catalog-fitment-selector" data-testid="catalog-fitment-selector">
   <h3>{language==='el'?'Επαληθευμένη εφαρμογή οχήματος':'Verified vehicle fitment'}</h3>
-  <div className="form-grid">
-   <Field label={language==='el'?'Μάρκα':'Make'}><select data-testid="fitment-make" value={makeId} onChange={e=>{const id=e.target.value;setMakeId(id);setModelId('');setVariantId('');setUnitIds([]);setFitment('',[]);}}><option value="">—</option>{makes.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</select></Field>
+  {!vehicleType&&<Notice>{language==='el'?'Επιλέξτε τύπο οχήματος για να φορτωθούν οι αντίστοιχες μάρκες.':'Choose a vehicle type to load catalogue makes for that vehicle class.'}</Notice>}  <div className="form-grid">
+   <Field label={language==='el'?'Τύπος οχήματος':'Vehicle type'}><select data-testid="fitment-vehicle-type" value={vehicleType} onChange={e=>{const type=e.target.value;setMakeId('');setModelId('');setVariantId('');setUnitIds([]);onChange({vehicle_type:type||null,catalog_variant_id:null,control_unit_id:null,control_unit_ids:[],clearVehicle:true});}}><option value="">—</option>{[['car','Car','Αυτοκίνητο'],['van','Van','Βαν'],['truck','Truck','Φορτηγό'],['bus','Bus','Λεωφορείο'],['motorcycle','Motorcycle','Μοτοσικλέτα'],['agricultural','Agricultural','Γεωργικό'],['marine','Marine','Θαλάσσιο'],['other','Other','Άλλο']].map(([id,en,el])=><option key={id} value={id}>{language==='el'?el:en}</option>)}</select></Field>
+   <Field label={language==='el'?'Μάρκα':'Make'}><select data-testid="fitment-make" disabled={!vehicleType} value={makeId} onChange={e=>{const id=e.target.value;setMakeId(id);setModelId('');setVariantId('');setUnitIds([]);setFitment('',[]);}}><option value="">—</option>{makes.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</select></Field>
    <Field label={language==='el'?'Μοντέλο':'Model'}><select data-testid="fitment-model" value={modelId} disabled={!makeId} onChange={e=>{setModelId(e.target.value);setVariantId('');setUnitIds([]);setFitment('',[]);}}><option value="">—</option>{models.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</select></Field>
-   <Field label={language==='el'?'Έκδοση οχήματος':'Vehicle variant'}><select data-testid="fitment-variant" value={variantId} disabled={!modelId} onChange={e=>{const id=e.target.value;setVariantId(id);setUnitIds([]);const next=variants.find(row=>row.id===id);onChange({catalog_variant_id:id||null,control_unit_id:null,control_unit_ids:[],vehicleLabel:next?[make?.name,model?.name,next.name].filter(Boolean).join(' '):'',ecuLabel:next?.engine_code||'',clearVehicle:!next});}}><option value="">—</option>{variants.map(row=><option key={row.id} value={row.id}>{[row.generation,row.name,row.model_year_start&&`${row.model_year_start}–${row.model_year_end||'current'}`,row.engine_code].filter(Boolean).join(' · ')}</option>)}</select></Field>
+   <Field label={language==='el'?'Έκδοση οχήματος':'Vehicle variant'}><select data-testid="fitment-variant" value={variantId} disabled={!modelId} onChange={e=>{const id=e.target.value;setVariantId(id);setUnitIds([]);const next=variants.find(row=>row.id===id);onChange({vehicle_type:vehicleType||null,catalog_variant_id:id||null,control_unit_id:null,control_unit_ids:[],vehicleLabel:next?[make?.name,model?.name,next.name].filter(Boolean).join(' '):'',ecuLabel:next?.engine_code||'',clearVehicle:!next});}}><option value="">—</option>{variants.map(row=><option key={row.id} value={row.id}>{[row.generation,row.name,row.model_year_start&&`${row.model_year_start}–${row.model_year_end||'current'}`,row.engine_code].filter(Boolean).join(' · ')}</option>)}</select></Field>
   </div>
   <Field label={language==='el'?'Μονάδες ECU / TCU (επιλέξτε όλες)':'ECU / TCU control units (select all that apply)'}>
    <div className="fitment-control-units" data-testid="fitment-control-units">
     {units.map(row=><label key={row.id}><input type="checkbox" data-testid={`fitment-control-unit-${row.id}`} disabled={!variantId} checked={unitIds.includes(row.id)} onChange={e=>updateControlUnits(row.id,e.target.checked)}/><span><strong>{`${row.unit_type.toUpperCase()} · ${row.manufacturer} ${row.model||''}`.trim()}</strong><small>{language==='el'?'Επαλήθευση: ':'Verification: '}{row.verification_state}{row.hardware_ids?.length?` · HW ${row.hardware_ids.join(', ')}`:''}{row.software_ids?.length?` · SW ${row.software_ids.join(', ')}`:''}</small>{row.verification_state==='confirmed'&&<small>{row.read_methods?.length?(language==='el'?'Ανάγνωση: ':'Read: ')+row.read_methods.join(', '):''}{row.read_methods?.length&&row.write_methods?.length?' · ':''}{row.write_methods?.length?(language==='el'?'Εγγραφή: ':'Write: ')+row.write_methods.join(', '):''}</small>}{row.verification_state==='confirmed'&&(row.verified_on||row.source_reference)&&<small>{language==='el'?'Επαληθεύτηκε: ':'Verified: '}{row.verified_on||'—'}{row.source_reference?' · '+row.source_reference:''}</small>}</span></label>)}
-    {!units.length&&<small className="fitment-catalog-empty">{language==='el'?'Δεν υπάρχουν καταχωρημένες μονάδες ECU/TCU για αυτή την έκδοση.':'No ECU/TCU records are available for this variant.'}</small>}
+    {variantId&&!units.length&&<small className="fitment-catalog-empty">{language==='el'?'Δεν υπάρχουν καταχωρημένες μονάδες ECU/TCU για αυτή την έκδοση.':'No ECU/TCU records are available for this variant.'}</small>}
    </div>
   </Field>
   {makeId&&!models.length&&<small className="fitment-catalog-empty">{language==='el'?'Δεν υπάρχουν καταχωρημένα μοντέλα για αυτή τη μάρκα.':'No catalogue models are available for this make.'}</small>}
