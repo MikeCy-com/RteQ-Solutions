@@ -290,6 +290,7 @@ class FakeCollection:
 def test_customer_quote_acceptance_and_retry_are_idempotent(monkeypatch):
     token = 'customer-response-token-' + 'a' * 40
     quote = accepted_quote(
+        status='approved',
         customer_response_status='pending', customer_acknowledged_tax_pending=False,
         delivery_status='sent', customer_response_token_hash=email_action_token_digest(token),
         customer_response_token_expires_at=(datetime.now(timezone.utc) + timedelta(days=1)).isoformat(),
