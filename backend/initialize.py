@@ -31,6 +31,7 @@ async def initialize():
     await db.vehicle_models.create_index('dedupe_key',unique=True,sparse=True)
     await db.vehicle_models.create_index([('make_id',1),('status',1),('name',1)])
     await db.vehicle_variants.create_index('dedupe_key',unique=True,sparse=True)
+    await db.vehicle_variants.create_index('provider_id_keys',unique=True,sparse=True,name='uniq_vehicle_variant_provider_id_key')
     await db.vehicle_variants.create_index([('model_id',1),('status',1),('name',1)])
     await db.vehicle_control_units.create_index('dedupe_key',unique=True,sparse=True)
     await db.vehicle_control_units.create_index([('variant_id',1),('status',1),('unit_type',1)])
