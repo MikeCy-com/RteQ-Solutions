@@ -167,6 +167,11 @@ def test_public_quote_view_excludes_staff_and_database_fields():
         'discount_minor': 0, 'net_subtotal_minor': 2000,
         'lines': [{'product_id': 'private-product-id', 'title': 'Workshop tool', 'sku': 'SECRET-SKU',
                    'quantity': 2, 'unit_price_minor': 1000, 'subtotal_minor': 2000}],
+        'alternatives': [{'id': 'opaque-option-id', 'title': 'Premium package',
+            'lines': [{'product_id': 'private-alternative-product', 'title': 'Premium tool',
+                      'sku': 'PRIVATE', 'quantity': 1, 'unit_price_minor': 3000,
+                      'subtotal_minor': 3000}], 'subtotal_minor': 3000,
+            'discount_minor': 0, 'net_subtotal_minor': 3000}],
     })
     assert result['company_name'] == 'Example Ltd'
     assert result['lines'][0] == {
@@ -175,6 +180,8 @@ def test_public_quote_view_excludes_staff_and_database_fields():
     }
     assert not {'id', 'customer_id', 'contact_email', 'internal_notes', 'created_by'} & result.keys()
     assert not {'product_id', 'sku'} & result['lines'][0].keys()
+    assert result['alternatives'][0]['id'] == 'opaque-option-id'
+    assert 'product_id' not in result['alternatives'][0]['lines'][0]
     assert result['tax_status'] == 'pending_review'
 
 
@@ -185,6 +192,7 @@ def test_public_quote_acceptance_requires_tax_review_acknowledgment():
     declined = QuotePublicDecision(token='x' * 40, decision='decline')
     assert accepted.acknowledges_tax_pending is True
     assert declined.decision == 'decline'
+    assert accepted.selected_option_id is None
 
 
 def accepted_quote(**overrides):
@@ -226,6 +234,28 @@ def test_accepted_quote_creates_only_a_pending_tax_order_snapshot():
     assert order['lines'][0]['product_id'] == 'product-1'
     assert 'internal_notes' not in order
     assert 'alternatives' not in order
+
+
+def test_accepted_alternative_creates_order_snapshot_for_selected_package():
+    quote = accepted_quote(
+        customer_selected_option_id='option-premium',
+        customer_selected_option_title='Premium package',
+        alternatives=[{'id': 'option-premium', 'title': 'Premium package',
+            'lines': [{'product_id': 'premium-product', 'title': 'Premium tool',
+                'sku': 'PREMIUM', 'quantity': 1, 'unit_price_minor': 45000,
+                'subtotal_minor': 45000, 'price_source': 'catalog'}],
+            'subtotal_minor': 45000, 'discount_minor': 5000,
+            'net_subtotal_minor': 40000}],
+    )
+
+    order = build_sales_order_document(quote)
+
+    assert order['source_quote_option_id'] == 'option-premium'
+    assert order['source_quote_option_title'] == 'Premium package'
+    assert order['lines'][0]['product_id'] == 'premium-product'
+    assert order['subtotal_minor'] == 45000
+    assert order['discount_minor'] == 5000
+    assert order['net_subtotal_minor'] == 40000
 
 
 @pytest.mark.parametrize('overrides', [
@@ -332,3 +362,53 @@ def test_customer_quote_acceptance_and_retry_are_idempotent(monkeypatch):
     with pytest.raises(HTTPException) as error:
         asyncio.run(sales_quote_service.public_quote_respond(conflicting_response, request))
     assert error.value.status_code == 409
+
+
+def test_customer_must_select_a_valid_package_and_replay_same_choice(monkeypatch):
+    token = 'customer-response-token-' + 'b' * 40
+    quote = accepted_quote(
+        status='approved', customer_response_status='pending',
+        customer_acknowledged_tax_pending=False, delivery_status='sent',
+        customer_response_token_hash=email_action_token_digest(token),
+        customer_response_token_expires_at=(datetime.now(timezone.utc) + timedelta(days=1)).isoformat(),
+        alternatives=[{'id': 'option-basic', 'title': 'Basic package',
+            'lines': [{'product_id': 'basic-product', 'title': 'Basic tool',
+                'quantity': 1, 'unit_price_minor': 10000, 'subtotal_minor': 10000}],
+            'subtotal_minor': 10000, 'discount_minor': 0, 'net_subtotal_minor': 10000}],
+    )
+    quotes = FakeCollection([quote])
+    orders = FakeCollection()
+    monkeypatch.setattr(sales_quote_service, 'db', SimpleNamespace(sales_quotes=quotes, sales_orders=orders))
+    async def no_op(*args, **kwargs):
+        return None
+    monkeypatch.setattr(sales_quote_service, 'rate_limit', no_op)
+    monkeypatch.setattr(sales_quote_service, 'audit', no_op)
+    request = SimpleNamespace(client=SimpleNamespace(host='203.0.113.10'))
+
+    with pytest.raises(HTTPException) as missing:
+        asyncio.run(sales_quote_service.public_quote_respond(
+            QuotePublicDecision(token=token, decision='accept', acknowledges_tax_pending=True), request))
+    assert missing.value.status_code == 422
+    with pytest.raises(HTTPException) as invalid:
+        asyncio.run(sales_quote_service.public_quote_respond(
+            QuotePublicDecision(token=token, decision='accept', selected_option_id='unknown',
+                acknowledges_tax_pending=True), request))
+    assert invalid.value.status_code == 422
+    assert next(iter(quotes.rows.values()))['customer_response_status'] == 'pending'
+
+    body = QuotePublicDecision(token=token, decision='accept', selected_option_id='option-basic',
+        acknowledges_tax_pending=True)
+    first = asyncio.run(sales_quote_service.public_quote_respond(body, request))
+    replay = asyncio.run(sales_quote_service.public_quote_respond(body, request))
+    assert first['order_created'] is True
+    assert replay['order_created'] is True
+    order = next(iter(orders.rows.values()))
+    assert order['source_quote_option_id'] == 'option-basic'
+    assert order['lines'][0]['product_id'] == 'basic-product'
+    assert order['net_subtotal_minor'] == 10000
+
+    changed_choice = QuotePublicDecision(token=token, decision='accept', selected_option_id='main',
+        acknowledges_tax_pending=True)
+    with pytest.raises(HTTPException) as conflict:
+        asyncio.run(sales_quote_service.public_quote_respond(changed_choice, request))
+    assert conflict.value.status_code == 409

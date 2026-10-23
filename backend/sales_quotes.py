@@ -9,7 +9,7 @@ from pydantic import Field, model_validator
 from pymongo.errors import DuplicateKeyError
 
 from auth import current_user, queue_sales_quote_email
-from core import db, Input, Result, document, now, fail, require, audit, rate_limit
+from core import db, Input, Result, document, uid, now, fail, require, audit, rate_limit
 from email_delivery import smtp_configured
 from email_tokens import email_action_token_digest, new_email_action_token
 from sales import is_manager, scoped_record, scoped_query, validate_customer, normalized_contact_email
@@ -105,6 +105,7 @@ class QuotePublicToken(Input):
 
 class QuotePublicDecision(QuotePublicToken):
     decision: Literal['accept', 'decline']
+    selected_option_id: str | None = Field(default=None, min_length=1, max_length=100)
     acknowledges_tax_pending: bool = False
     message: str = Field(default='', max_length=1000)
 
@@ -155,14 +156,40 @@ def public_quote_view(quote):
         'warranty_terms': quote.get('warranty_terms', ''),
         'license_terms': quote.get('license_terms', ''),
         'alternatives': [{
+            'id': option.get('id') or f'alternative-{index + 1}',
             'title': option.get('title', ''),
             'lines': [public_line(line) for line in option.get('lines', [])],
             'subtotal_minor': option.get('subtotal_minor', 0),
             'discount_minor': option.get('discount_minor', 0),
             'net_subtotal_minor': option.get('net_subtotal_minor', 0),
             'tax_status': 'pending_review',
-        } for option in quote.get('alternatives', [])],
+        } for index, option in enumerate(quote.get('alternatives', []))],
     }
+
+
+def quote_package(quote, option_id):
+    """Resolve a customer-selected package from the immutable quote snapshot."""
+    if option_id == 'main':
+        return {
+            'id': 'main', 'title': quote.get('title', ''),
+            'lines': quote.get('lines', []),
+            'subtotal_minor': quote.get('subtotal_minor', 0),
+            'discount_minor': quote.get('discount_minor', 0),
+            'net_subtotal_minor': quote.get('net_subtotal_minor', 0),
+        }
+    for index, option in enumerate(quote.get('alternatives', [])):
+        stable_id = option.get('id') or f'alternative-{index + 1}'
+        if stable_id == option_id:
+            return {**option, 'id': stable_id}
+    fail(422, 'QUOTE_OPTION_INVALID', 'Select a package offered in this quote.')
+
+
+def customer_quote_package(quote, option_id):
+    if not option_id:
+        if quote.get('alternatives'):
+            fail(422, 'QUOTE_OPTION_REQUIRED', 'Choose one of the packages offered in this quote.')
+        option_id = 'main'
+    return quote_package(quote, option_id)
 
 
 def build_sales_order_document(quote):
@@ -173,9 +200,11 @@ def build_sales_order_document(quote):
     """
     if quote.get('customer_response_status') != 'accepted' or not quote.get('customer_acknowledged_tax_pending'):
         fail(409, 'QUOTE_ACCEPTANCE_REQUIRED', 'An accepted quote with tax-review acknowledgement is required.')
+    package = customer_quote_package(quote, quote.get('customer_selected_option_id', 'main'))
     return document(
         source_type='sales_quote', source_quote_id=quote['id'],
         source_quote_version=quote.get('version', 1),
+        source_quote_option_id=package['id'], source_quote_option_title=package.get('title', ''),
         customer_id=quote.get('customer_id'), opportunity_id=quote.get('opportunity_id'),
         owner_user_id=quote.get('owner_user_id'), created_by=quote.get('created_by'),
         contact_name=quote.get('contact_name', ''), contact_email=quote.get('contact_email', ''),
@@ -186,10 +215,10 @@ def build_sales_order_document(quote):
         lines=[{key: line.get(key) for key in (
             'product_id', 'variant_id', 'title', 'sku', 'quantity', 'unit_price_minor',
             'subtotal_minor', 'price_source', 'price_rule_id',
-        ) if key in line} for line in quote.get('lines', [])],
-        subtotal_minor=quote.get('subtotal_minor', 0),
-        discount_minor=quote.get('discount_minor', 0),
-        net_subtotal_minor=quote.get('net_subtotal_minor', 0),
+        ) if key in line} for line in package.get('lines', [])],
+        subtotal_minor=package.get('subtotal_minor', 0),
+        discount_minor=package.get('discount_minor', 0),
+        net_subtotal_minor=package.get('net_subtotal_minor', 0),
         tax_minor=None, amount_total_minor=None,
         commercial_terms={key: quote.get(key, '') for key in (
             'payment_terms', 'delivery_terms', 'warranty_terms', 'license_terms',
@@ -381,6 +410,7 @@ async def prepare_quote(user, body):
             fail(422, 'QUOTE_TOTAL_REQUIRED', 'Each alternative option must have a positive subtotal.')
         option_net = quote_net_subtotal(option_subtotal, option.discount_minor)
         alternatives.append({
+            'id': uid(),
             'title': option_title, 'lines': option_lines, 'subtotal_minor': option_subtotal,
             'discount_minor': option.discount_minor, 'net_subtotal_minor': option_net,
             'tax_minor': None, 'amount_total_minor': None, 'tax_status': 'pending_review',
@@ -627,23 +657,32 @@ async def public_quote_respond(body: QuotePublicDecision, request: Request):
             fail(400, 'QUOTE_LINK_INVALID', 'This quote link is invalid or expired. Contact RTEQ for an updated quote.')
         if current.get('customer_response_status') != status:
             fail(409, 'QUOTE_ALREADY_ANSWERED', 'This quote link has already recorded a different response.')
+        if status == 'accepted':
+            selected_package = customer_quote_package(current, body.selected_option_id)
+            if current.get('customer_selected_option_id', 'main') != selected_package['id']:
+                fail(409, 'QUOTE_ALREADY_ANSWERED', 'This quote link has already accepted a different package.')
         conversion = await public_order_conversion_result(current) if status == 'accepted' else {
             'order_created': False, 'order_conversion_status': 'not_applicable', 'order_status': None,
         }
         return {'recorded': True, 'response': status, **conversion,
             'payment_requested': False, 'invoice_issued': False,
             'tax_status': 'pending_review', 'fulfillment_started': False}
+    package = customer_quote_package(current, body.selected_option_id) if status == 'accepted' else None
     responded_at = now()
-    result = await db.sales_quotes.update_one({
-        'id': current['id'], 'customer_response_token_hash': token_hash,
-        'customer_response_status': 'pending', 'customer_response_token_expires_at': {'$gt': now()},
-        'delivery_status': {'$in': ['queued', 'retry', 'sent']}, 'status': 'approved',
-    }, {'$set': {'customer_response_status': status, 'customer_responded_at': responded_at,
+    update_values = {'customer_response_status': status, 'customer_responded_at': responded_at,
         'customer_response_message': body.message.strip(),
         'customer_acknowledged_tax_pending': body.acknowledges_tax_pending,
         'customer_response_token_used_hash': token_hash,
         'order_conversion_status': 'pending' if status == 'accepted' else 'not_applicable',
-        'updated_at': responded_at}, '$unset': {'customer_response_token_hash': '',
+        'updated_at': responded_at}
+    if package:
+        update_values.update({'customer_selected_option_id': package['id'],
+                              'customer_selected_option_title': package.get('title', '')})
+    result = await db.sales_quotes.update_one({
+        'id': current['id'], 'customer_response_token_hash': token_hash,
+        'customer_response_status': 'pending', 'customer_response_token_expires_at': {'$gt': now()},
+        'delivery_status': {'$in': ['queued', 'retry', 'sent']}, 'status': 'approved',
+    }, {'$set': update_values, '$unset': {'customer_response_token_hash': '',
             'customer_response_token_expires_at': ''}})
     if not result.modified_count:
         current = await db.sales_quotes.find_one({
@@ -654,12 +693,20 @@ async def public_quote_respond(body: QuotePublicDecision, request: Request):
             fail(400, 'QUOTE_LINK_INVALID', 'This quote link is invalid or expired. Contact RTEQ for an updated quote.')
         if current.get('customer_response_status') != status:
             fail(409, 'QUOTE_ALREADY_ANSWERED', 'This quote link has already recorded a different response.')
+        if status == 'accepted':
+            selected_package = customer_quote_package(current, body.selected_option_id)
+            if current.get('customer_selected_option_id', 'main') != selected_package['id']:
+                fail(409, 'QUOTE_ALREADY_ANSWERED', 'This quote link has already accepted a different package.')
     await audit(None, 'sales.quote_customer_response', 'sales_quote', current['id'],
         before={'customer_response_status': 'pending'},
-        after={'customer_response_status': status, 'version': current['version']})
+        after={'customer_response_status': status, 'version': current['version'],
+            **({'selected_option_id': package['id'], 'selected_option_title': package.get('title', '')}
+                if package else {})})
     if status == 'accepted':
         current.update({'customer_response_status': status,
             'customer_acknowledged_tax_pending': body.acknowledges_tax_pending,
+            'customer_selected_option_id': package['id'],
+            'customer_selected_option_title': package.get('title', ''),
             'customer_responded_at': responded_at})
         conversion = await public_order_conversion_result(current)
     else:

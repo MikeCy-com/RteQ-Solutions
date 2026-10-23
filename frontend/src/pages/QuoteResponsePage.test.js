@@ -54,10 +54,53 @@ test('customer must acknowledge pending tax before accepting and submits the one
   expect(publicApi).toHaveBeenNthCalledWith(2, '/sales/quotes/public/respond', 'POST', {
     token: 'one-time-secret-token-12345678901234567890',
     decision: 'accept',
+    selected_option_id: 'main',
     acknowledges_tax_pending: true,
     message: '',
   });
   expect(window.location.hash).toBe('');
+  await act(async () => { root.unmount(); });
+  container.remove();
+});
+
+test('customer must choose an offered alternative and the selected package is sent with acceptance', async () => {
+  const premiumQuote = {
+    ...quote,
+    alternatives: [{
+      id: 'option-premium',
+      title: 'Premium option',
+      lines: [{title: 'Premium tool', quantity: 1, unit_price_minor: 45000, subtotal_minor: 45000}],
+      subtotal_minor: 45000,
+      discount_minor: 0,
+      net_subtotal_minor: 45000,
+    }],
+  };
+  publicApi.mockReset();
+  publicApi.mockResolvedValueOnce(premiumQuote).mockResolvedValueOnce({recorded: true, response: 'accepted', order_created: true});
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const flush = () => new Promise(resolve => setTimeout(resolve, 0));
+  await act(async () => { root.render(<QuoteResponsePage/>); await flush(); });
+
+  const accept = container.querySelector('[data-testid="quote-response-accept"]');
+  const acknowledgement = container.querySelector('[data-testid="quote-response-tax-ack"]');
+  expect(container.textContent).toContain('Choose one package');
+  expect(accept.disabled).toBe(true);
+  await act(async () => { acknowledgement.click(); });
+  expect(accept.disabled).toBe(true);
+  await act(async () => { container.querySelector('[data-testid="quote-response-package-option-premium"]').click(); });
+  expect(accept.disabled).toBe(false);
+  await act(async () => { accept.click(); await flush(); });
+
+  expect(publicApi).toHaveBeenNthCalledWith(2, '/sales/quotes/public/respond', 'POST', {
+    token: 'one-time-secret-token-12345678901234567890',
+    decision: 'accept',
+    selected_option_id: 'option-premium',
+    acknowledges_tax_pending: true,
+    message: '',
+  });
+  expect(container.textContent).toContain('Accepted package: Premium option');
   await act(async () => { root.unmount(); });
   container.remove();
 });

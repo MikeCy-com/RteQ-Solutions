@@ -24,7 +24,7 @@ jest.mock('../components/Elements',()=>{
 globalThis.IS_REACT_ACT_ENVIRONMENT=true;
 
 const order={
- id:'sales-order-1',source_quote_id:'quote-1',source_quote_version:2,
+ id:'sales-order-1',source_quote_id:'quote-1',source_quote_version:2,source_quote_option_title:'Premium package',
  customer_id:'customer-1',title:'Workshop proposal',company_name:'Example Ltd',
  status:'pending_tax_review',tax_status:'pending_review',payment_status:'not_requested',
  fulfillment_status:'blocked_pending_tax_review',currency:'EUR',subtotal_minor:24000,
@@ -51,6 +51,7 @@ test('Sales can review accepted direct orders while payment and fulfillment rema
  await act(async()=>{container.querySelector('[data-testid="sales-order-open-sales-order-1"]').click();await flush();});
  expect(document.body.querySelector('[data-testid="sales-order-detail"]')).not.toBeNull();
  expect(document.body.textContent).toContain('Workshop tool');
+ expect(document.body.textContent).toContain('Selected package: Premium package');
  expect(document.body.textContent).toContain('blocked_pending_tax_review');
  expect(document.body.textContent).toContain('Due after tax review');
  expect(document.body.textContent).toContain('This view is read-only while tax treatment is pending');
