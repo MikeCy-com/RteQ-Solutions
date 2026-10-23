@@ -8,11 +8,12 @@ import re
 from datetime import date,datetime,timedelta,timezone
 from typing import Literal
 from fastapi import APIRouter,Depends,Header,Query
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 from core import db,Input,Result,document,now,uid,fail,audit,event,require,customer_record,customer_scope,scoped_rows,staff,transaction
 from auth import current_user
 from customer360_notifications import create_file_order_status_notice
 from tuning_catalog import resolve_compatibility_batch, variant_matches_customer_vehicle
+from tuning_skills import normalize_technician_skills
 
 router=APIRouter()
 
@@ -112,6 +113,12 @@ class Service(Input):
     requires_file:bool=True
     fields:list[dict]=Field(default_factory=list,max_length=30)
     turnaround_target_hours:int|None=Field(default=None,ge=1,le=8760)
+    technician_skills:list[str]=Field(default_factory=list,max_length=30)
+
+    @field_validator('technician_skills')
+    @classmethod
+    def normalize_skills(cls,value):
+        return normalize_technician_skills(value)
 
 def service_deadline(submitted_at,target_hours):
     if target_hours is None:return None
@@ -286,6 +293,9 @@ def visible_file_order(row,user):
     include_internal=bool(quality_permissions & set(user.get('permissions',[])))
     view['status_history']=visible_order_status_history(view.get('status_history'),include_internal=include_internal)
     view['items']=visible_item_quality_reviews(view.get('items'),include_internal=include_internal)
+    view.pop('technician_skills',None)
+    view.pop('technician_skills_configured',None)
+    for item in view.get('items',[]):item.pop('technician_skills',None)
     if not staff(user):view.pop('cancel_reason',None)
     return view
 
@@ -293,7 +303,10 @@ def visible_file_order(row,user):
 async def services(user=Depends(current_user)):
     from core import permissions
     query={} if 'catalog.write' in permissions(user) else {'status':'active'}
-    return await db.file_services.find(query,{'_id':0}).to_list(200)
+    rows=await db.file_services.find(query,{'_id':0}).to_list(200)
+    if 'catalog.write' not in permissions(user):
+        for row in rows:row.pop('technician_skills',None)
+    return rows
 
 @router.post('/file-services',response_model=Result)
 async def create_service(body:Service,user=Depends(current_user)):
@@ -389,10 +402,14 @@ async def order_create(body:FileOrder,user=Depends(current_user)):
     answers=validate_file_answers(services,body.answers)
     items=[{'id':document()['id'],'service_id':s['id'],'name':s['name'],'token_price':s['token_price'],'schema_version':s['record_version'],
         'turnaround_target_hours':s.get('turnaround_target_hours'),
+        'technician_skills':normalize_technician_skills(s.get('technician_skills',[])),
         'fields':s['fields'],'requires_file':s['requires_file'],'state':'draft','fitment':fitment_by_service[s['id']]} for s in services]
+    required_technician_skills=sorted({skill for item in items for skill in item['technician_skills']})
+    technician_skills_configured=all(bool(item['technician_skills']) for item in items)
     created_at=now()
     row=document(customer_id=cid,customer_name=c['business_name'],vehicle=body.vehicle,ecu=body.ecu,notes=body.notes,answers=answers,
         items=items,token_total=sum(s['token_price'] for s in services),status='draft',assigned_user_id=None,created_by=user['id'],
+        technician_skills=required_technician_skills,technician_skills_configured=technician_skills_configured,
         created_at=created_at,updated_at=created_at,
         status_history=[{'id':uid(),'from_status':None,'to_status':'draft','actor_user_id':user['id'],'actor_name':user.get('name',''),
             'occurred_at':created_at,'reason':'','customer_message':'','customer_visible':True}])
