@@ -182,7 +182,7 @@ LABELS = {
  'status.active':('Active','Ενεργό'), 'status.inactive':('Inactive','Ανενεργό'), 'status.suspended':('Suspended','Σε αναστολή'),
  'status.open':('Open','Ανοιχτό'), 'status.resolved':('Resolved','Επιλύθηκε'), 'status.closed':('Closed','Κλειστό'),
  'status.pending':('Pending','Σε αναμονή'), 'status.draft':('Draft','Προσχέδιο'), 'status.published':('Published','Δημοσιευμένο'),
- 'status.working':('In progress','Σε εξέλιξη'), 'status.partially_fulfilled':('Partially fulfilled','Μερικώς ολοκληρωμένη'), 'status.waiting':('Waiting for customer','Αναμονή πελάτη'), 'status.approved':('Approved','Εγκρίθηκε'),
+ 'status.working':('In progress','Σε εξέλιξη'), 'status.on_hold':('On hold','Σε παύση'), 'status.escalated':('Escalated','Κλιμακώθηκε'), 'status.partially_fulfilled':('Partially fulfilled','Μερικώς ολοκληρωμένη'), 'status.waiting':('Waiting for customer','Αναμονή πελάτη'), 'status.approved':('Approved','Εγκρίθηκε'),
  'status.quality_review':('Quality review','Ποιοτικός έλεγχος'), 'status.revision_requested':('Revision requested','Ζητήθηκε αναθεώρηση'),
  'status.fulfilled':('Completed','Ολοκληρώθηκε'), 'status.cancelled':('Cancelled','Ακυρώθηκε'),
  'status.rejected':('Rejected','Απορρίφθηκε'), 'status.quarantined':('Quarantined','Σε καραντίνα'), 'status.submitted':('Submitted','Υποβλήθηκε'),
