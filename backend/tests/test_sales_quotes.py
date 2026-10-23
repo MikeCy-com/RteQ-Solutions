@@ -19,7 +19,7 @@ from sales_quotes import (
     QuoteAlternative, QuoteDecision, QuoteInput, QuoteLine, QuotePublicDecision, QuoteUpdate,
     build_sales_order_document, decision_status, sales_order_scope,
     public_quote_view, quote_needs_approval, quote_status,
-    quote_net_subtotal, quote_token_expiry, validate_decision,
+    quote_net_subtotal, quote_response_filter, quote_token_expiry, validate_decision,
     validate_quote_product_channel,
 )
 from email_tokens import email_action_token_digest
@@ -155,6 +155,15 @@ def test_only_reviewed_pricing_can_be_sent_to_a_customer():
 
 def test_quote_response_token_expires_at_end_of_validity_date():
     assert quote_token_expiry('2026-10-23') == '2026-10-24T00:00:00+00:00'
+
+
+@pytest.mark.parametrize('response_status', ['pending', 'accepted', 'declined'])
+def test_quote_response_filter_accepts_only_customer_response_states(response_status):
+    assert quote_response_filter(response_status) == {'customer_response_status': response_status}
+    assert quote_response_filter('') == {}
+    with pytest.raises(HTTPException) as error:
+        quote_response_filter('queued')
+    assert error.value.status_code == 422
 
 
 def test_public_quote_view_excludes_staff_and_database_fields():

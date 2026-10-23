@@ -27,6 +27,14 @@ def decision_status(decision):
     return {'approve': 'approved', 'reject': 'rejected'}[decision]
 
 
+def quote_response_filter(response_status):
+    if not response_status:
+        return {}
+    if response_status not in {'pending', 'accepted', 'declined'}:
+        fail(422, 'INVALID_QUOTE_RESPONSE_STATUS', 'Select a valid customer response status.')
+    return {'customer_response_status': response_status}
+
+
 def validate_decision(actor_id, creator_id):
     if actor_id == creator_id:
         fail(409, 'SELF_APPROVAL', 'A different authorized Sales Manager must decide this quote.')
@@ -469,13 +477,14 @@ async def save_version(row, actor_id, event_type):
 
 
 @router.get('/quotes', response_model=Result)
-async def quotes(q: str = Query('', max_length=100), status: str = '', page: int = Query(1, ge=1), page_size: int = Query(25, ge=1, le=100), user=Depends(current_user)):
+async def quotes(q: str = Query('', max_length=100), status: str = '', response_status: str = '', page: int = Query(1, ge=1), page_size: int = Query(25, ge=1, le=100), user=Depends(current_user)):
     scope = await quote_scope(user)
     query = dict(scope)
     if status:
         if status not in {'draft', 'pending_approval', 'approved', 'rejected'}:
             fail(422, 'INVALID_QUOTE_STATUS', 'Select a valid quote status.')
         query['status'] = status
+    query.update(quote_response_filter(response_status))
     if q.strip():
         pattern = re.escape(q.strip())
         query['$or'] = [{'title': {'$regex': pattern, '$options': 'i'}}, {'company_name': {'$regex': pattern, '$options': 'i'}}, {'contact_name': {'$regex': pattern, '$options': 'i'}}]
