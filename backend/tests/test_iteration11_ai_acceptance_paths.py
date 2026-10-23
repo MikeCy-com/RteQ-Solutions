@@ -1296,6 +1296,50 @@ async def test_ask_sse_positive_negative_and_escalation_flow(seeded_state, monke
         assert msg and msg["status"] == "complete"
         assert await db.tickets.count_documents({"ai_run_id": run["id"]}) == 0
 
+        correction_url = f"/api/v1/ai/conversations/{conv['id']}/messages/{msg['id']}/correction"
+        correction = {
+            "title": "QA correction to support guide",
+            "category": "support",
+            "content": "The verified QA reference for the restored support guide is PX-QA-RESTORED-17.",
+            "tags": ["qa-correction"],
+            "language": "en",
+            "visibility": "customer_specific",
+            "customer_id": cust_a["id"],
+            "reason": "Customer supplied a corrected reference for this answer.",
+        }
+        broadened = await cust_client.post(
+            correction_url,
+            json={**correction, "visibility": "customer", "customer_id": None},
+            headers=_mut(csrf),
+        )
+        assert broadened.status_code == 403
+        suggestion = await cust_client.post(correction_url, json=correction, headers=_mut(csrf))
+        assert suggestion.status_code == 200
+        draft = await db.knowledge_articles.find_one({"id": suggestion.json()["id"]}, {"_id": 0})
+        assert draft["status"] == "draft"
+        assert draft["visibility"] == "customer_specific" and draft["customer_id"] == cust_a["id"]
+        assert draft["ai_approval"] is None and draft["approved_snapshot"] is None and not draft["website_visible"]
+        assert draft["correction_origin"]["submitted_by"] == cust_a["user_id"]
+
+        pending_search = await cust_client.get(
+            "/api/v1/ai/knowledge/search/approved",
+            params={"q": "PX-QA-RESTORED-17", "customer_id": cust_a["id"]},
+        )
+        assert pending_search.status_code == 200
+        assert all(item["article_id"] != draft["id"] for item in pending_search.json())
+        review = await admin_client.post(
+            f"/api/v1/ai/knowledge/{draft['id']}/approval",
+            json={"revision": draft["revision"], "reviewed_and_redacted": True, "reason": "QA correction reviewed", "action": "approve"},
+            headers=headers,
+        )
+        assert review.status_code == 200
+        learned = await cust_client.get(
+            "/api/v1/ai/knowledge/search/approved",
+            params={"q": "PX-QA-RESTORED-17", "customer_id": cust_a["id"]},
+        )
+        assert learned.status_code == 200
+        assert any(item["article_id"] == draft["id"] and "PX-QA-RESTORED-17" in item["text"] for item in learned.json())
+
         dup = await cust_client.post(
             f"/api/v1/ai/conversations/{conv['id']}/ask",
             json={"question": "repeat", "request_id": "it11-ask-0001", "language": "en"},
