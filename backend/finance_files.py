@@ -304,6 +304,44 @@ def visible_file_order(row,user):
     if not staff(user):view.pop('cancel_reason',None)
     return view
 
+
+FILE_ASSET_CATEGORIES_BY_ROLE={
+    'input':{'original','supporting_attachment','diagnostic_report'},
+    'output':{'working_version','return_file'},
+}
+
+def normalize_file_asset_category(role,category=None):
+    allowed=FILE_ASSET_CATEGORIES_BY_ROLE.get(role)
+    if not allowed:raise ValueError('Unsupported file asset role.')
+    if category in (None,''):return 'original' if role=='input' else 'return_file'
+    if category not in allowed:raise ValueError('Unsupported file asset category for this role.')
+    return category
+
+def file_asset_category(asset):
+    role=asset.get('role');category=asset.get('category')
+    if category in FILE_ASSET_CATEGORIES_BY_ROLE.get(role,set()):return category
+    if category not in (None,''):return 'other'
+    return 'original' if role=='input' else 'return_file' if role=='output' else 'other'
+
+def has_clean_original_upload(assets):
+    return any(asset.get('role')=='input' and asset.get('status')=='clean'
+        and asset.get('is_deleted') is not True and file_asset_category(asset)=='original'
+        for asset in assets or [])
+
+def is_return_file_asset(asset):
+    return bool(asset and asset.get('role')=='output' and file_asset_category(asset)=='return_file')
+
+def can_access_internal_file_assets(user):
+    internal_permissions={'tuning.quality.review','tuning.files.work','tuning.orders.manage','tuning.audit.read'}
+    return bool(internal_permissions & set(user.get('permissions',[])))
+
+def visible_file_assets(assets,order,user):
+    if can_access_internal_file_assets(user):return assets
+    delivered_ids={item.get('delivery_asset_id') for item in order.get('items',[])
+        if item.get('state')=='fulfilled' and item.get('delivery_asset_id')}
+    return [asset for asset in assets if asset.get('role')!='output'
+        or asset.get('id') in delivered_ids and is_return_file_asset(asset)]
+
 @router.get('/file-services',response_model=list[Result])
 async def services(user=Depends(current_user)):
     from core import permissions
@@ -500,7 +538,8 @@ async def order_detail(order_id:str,user=Depends(current_user)):
     rows=await scoped_rows(user,'file_orders','file.read',{'id':order_id},1)
     if not rows:fail(404,'NOT_FOUND','Order not found.')
     row=visible_file_order(rows[0],user)
-    assets=await db.file_assets.find({'order_id':order_id},{'_id':0,'storage_path':0}).sort([('created_at',1),('id',1)]).to_list(1000)
+    assets=await db.file_assets.find({'order_id':order_id,'is_deleted':{'$ne':True}},{'_id':0,'storage_path':0}).sort([('created_at',1),('id',1)]).to_list(1000)
+    assets=visible_file_assets(assets,row,user)
     return {**row,'assets':assets}
 
 @router.post('/file-orders/{order_id}/submit',response_model=Result)
@@ -509,7 +548,7 @@ async def submit_order(order_id:str,user=Depends(current_user)):
     c=await customer_record(user,order['customer_id'],'file.write')
     if c['status']!='active' or c.get('file_services_enabled') is False or c.get('wallet_enabled') is False:fail(403,'CUSTOMER_RESTRICTED','New file-service submission is disabled for this customer.')
     if staff(user):await require(user,'file.write')
-    if any(i['requires_file'] for i in order['items']) and not any(f['status']=='clean' and f['role']=='input' for f in order['assets']):
+    if any(i['requires_file'] for i in order['items']) and not has_clean_original_upload(order['assets']):
         fail(409,'CLEAN_FILE_REQUIRED','A scanned original file is required before submission.')
     async def commit(session):
         current=await db.file_orders.find_one({'id':order_id},{'_id':0},session=session)
