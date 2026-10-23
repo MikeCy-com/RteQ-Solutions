@@ -10,7 +10,7 @@ File Services and the former Tuning File Services workspace are one module. The 
 
 - `backend/finance_files.py` remains the authoritative file-service catalogue and customer file-order creation path. Its prices and wallet are token-based; tokens are not a monetary wallet. Staff can manage catalogue definitions but must continue work within a customer-submitted order.
 - `backend/file_workflow.py` remains the order and technician workflow. Uploading an input or output file does not complete an order.
-- `backend/storage.py` remains the private file store, quarantine, malware scan and controlled download path.
+- `backend/storage.py` remains the private file store, quarantine, malware scan and controlled download path. Durable scan jobs run in `backend/file_scan_worker.py`; an asset remains quarantined until the configured scanner returns a clean result. Deployment setup and acceptance are recorded in [FILE_SCANNING.md](FILE_SCANNING.md).
 - `backend/customer360_records.py` remains the customer-owned vehicle record path. The new fitment catalogue contains no customer VIN or registration-plate fields.
 - `backend/core.py` continues to enforce permissions on the server. This slice adds read permission for technicians and manage permission for administrators.
 
