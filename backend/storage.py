@@ -1,4 +1,4 @@
-import os,asyncio,requests,secrets,hashlib,subprocess,tempfile
+import os,asyncio,requests,secrets,hashlib,subprocess,tempfile,shutil
 from pathlib import Path
 from fastapi import APIRouter,Depends,UploadFile,File,Form,Response
 from pymongo import ReturnDocument
@@ -26,16 +26,28 @@ def get_object(path):
     r=requests.get(STORAGE_URL+'/objects/'+path,headers={'X-Storage-Key':init_storage()},timeout=60)
     r.raise_for_status();return r.content
 
+def scanner_executable():
+    configured=(os.environ.get('MALWARE_SCANNER') or '').strip()
+    return shutil.which(configured) if configured else None
+
+def scanner_configured():
+    return scanner_executable() is not None
+
+def scan_status_for_return_code(return_code):
+    if return_code==0:return 'clean'
+    if return_code==1:return 'rejected'
+    raise RuntimeError('Malware scanner returned an error.')
+
 def scan(data):
-    scanner=os.environ.get('MALWARE_SCANNER')
-    if not scanner:return 'quarantined'
+    scanner=scanner_executable()
+    if not scanner:raise RuntimeError('Malware scanner is not configured.')
     with tempfile.NamedTemporaryFile() as f:
         f.write(data);f.flush()
         try:
             result=subprocess.run([scanner,'--no-summary',f.name],capture_output=True,timeout=60)
-            return 'clean' if result.returncode==0 else 'rejected' if result.returncode==1 else 'quarantined'
-        except (OSError,subprocess.TimeoutExpired):return 'quarantined'
-
+        except (OSError,subprocess.TimeoutExpired) as exc:
+            raise RuntimeError('Malware scanner execution failed.') from exc
+    return scan_status_for_return_code(result.returncode)
 
 async def next_asset_version(order_id,role,item_id=None):
     sequence_key={'order_id':order_id,'role':role,'item_id':item_id}
@@ -82,11 +94,13 @@ async def upload(order_id:str,file:UploadFile=File(...),role:str=Form('input'),i
     path=f"{os.environ['STORAGE_APP_NAME']}/private/{order['customer_id']}/{secrets.token_hex(24)}{ext}"
     try:stored=await asyncio.to_thread(put_object,path,data,'application/octet-stream')
     except requests.RequestException:fail(503,'STORAGE_UNAVAILABLE','Private storage is temporarily unavailable.')
-    status=await asyncio.to_thread(scan,data)
     row=document(customer_id=order['customer_id'],order_id=order_id,item_id=item_id,role=role,original_filename=filename,storage_path=stored['path'],
-        sha256=hashlib.sha256(data).hexdigest(),size=len(data),status=status,
+        sha256=hashlib.sha256(data).hexdigest(),size=len(data),status='quarantined',
         version_no=await next_asset_version(order_id,role,item_id),created_by=user['id'],is_deleted=False)
-    await db.file_assets.insert_one(row.copy());await audit(user,'file.uploaded','file_asset',row['id'],after={'status':status,'size':len(data)})
+    await db.file_assets.insert_one(row.copy())
+    from file_scan_worker import enqueue_asset_scan
+    await enqueue_asset_scan(row['id'])
+    await audit(user,'file.uploaded','file_asset',row['id'],after={'status':'quarantined','size':len(data)})
     return {k:v for k,v in row.items() if k!='storage_path'}
 
 @router.get('/files/{file_id}/download')
