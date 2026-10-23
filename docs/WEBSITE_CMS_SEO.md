@@ -24,7 +24,7 @@ Initial public knowledge comprises the three existing RTEQ service summaries, wi
 - **Homepage layout:** edit bilingual text, images/alt text, CTA labels/paths, section visibility and order; add/remove reusable text sections. Edit existing solution/feature/ecosystem lists and card content.
 - **Brand and site content:** logo/accent, legacy public-page copy, contact details, footer columns, legal links and social URLs.
 - **Navigation:** create, rename, remove, reorder and hide public links; reorder/hide staff/portal links while the backend rejects protected-path or permission changes. Public navigation never grants authorization.
-- **Content:** pages, products, public knowledge/articles, training, brands and categories. Bilingual title/description/body, clean slug, image/alt, category/tags, source URL, ordering and SEO fields; products add SKU/brand/price and enquiry versus purchasing availability.
+- **Content:** pages, products, public knowledge/articles, training, brands and categories. Bilingual title/description/body, clean slug, image/alt, category/tags, source URL, ordering and SEO fields; products add SKU/brand/price and enquiry versus purchasing availability. Custom pages also use an ordered block builder for text, accessible images, feature grids, calls to action, and FAQ groups, with bounded block/item counts and bilingual publication checks.
 - **Blog:** bilingual post and category drafts use the same audited review, publication snapshot, revision history and restore workflow. Published categories filter their posts; stable `/blog/{slug}` and `/blog/category/{slug}` pages have public navigation, localized category filters, sitemap entries and server-rendered SEO metadata. A post may be uncategorized; if assigned a category, that category must exist, and it must be published before the post can be published.
 - **Media:** image upload, safe decode/re-encode to WebP, dimensions, name/alt metadata, copy URL and archive. Private customer files use a separate authorized path and remain quarantined without scanning.
 - **Translations:** editable English/Greek interface labels.
@@ -40,7 +40,7 @@ Initial public knowledge comprises the three existing RTEQ service summaries, wi
 5. Protected staff/customer routes, permissions and financial/remote gates cannot be changed using CMS content.
 6. Legacy `/cms/config`, `/cms/pages`, `/cms/products` mutation routes deliberately return `410 EDITORIAL_WORKFLOW_REQUIRED`; reviewed `/cms/site` and `/cms/entries/{kind}` replace them. Existing public legacy endpoints return published snapshots only.
 
-This does not make arbitrary application code, security checks or every possible future page layout editable. Available section types and business operations remain typed server/application features. Campaign scheduling, a rich freeform page builder and remaining business-configuration modules are separate release work.
+This does not make arbitrary application code, security checks or every possible future page layout editable. Available section types and business operations remain typed server/application features. Campaign scheduling and remaining business-configuration modules are separate release work.
 
 ## SEO requirements traced to the PDFs
 
