@@ -11,6 +11,7 @@ from core import db,Input,Result,document,now,fail,require,audit,event,transacti
 from auth import current_user
 from finance_files import order_detail,order_status_history_push
 from customer360_notifications import create_file_order_status_notice
+from tuning_skills import normalize_technician_skills,order_skill_configuration_error,required_order_skills,technician_is_qualified
 
 router=APIRouter()
 
@@ -77,7 +78,9 @@ def tuning_order_summary(row, assigned_names=None, support_only=False):
     result.update(tuning_sla_summary(row))
     if not support_only:
         result.update(customer_id=row.get('customer_id'),items=row.get('items',[]),vehicle=row.get('vehicle',''),
-            ecu=row.get('ecu',''),token_total=row.get('token_total',0))
+            ecu=row.get('ecu',''),token_total=row.get('token_total',0),
+            technician_skills=required_order_skills(row),
+            technician_skills_configured=row.get('technician_skills_configured') is True)
     return result
 
 def tuning_sla_summary(row,at=None):
@@ -101,16 +104,29 @@ def tuning_sla_summary(row,at=None):
 
 CLAIMABLE_ORDER_STATUSES=('submitted','working','revision_requested','partially_fulfilled')
 
-def technician_tuning_order_query(user_id,include_unassigned=False):
+def normalized_profile_skills(user):
+    try:return normalize_technician_skills(user.get('technician_skills',[]))
+    except (TypeError,ValueError):return []
+
+def technician_tuning_order_query(user_id,include_unassigned=False,technician_skills=()):
     assigned={'assigned_user_id':user_id}
     if not include_unassigned:return assigned
+    try:skills=normalize_technician_skills(technician_skills)
+    except (TypeError,ValueError):skills=[]
+    if not skills:return assigned
     return {'$or':[assigned,{'$and':[{'status':{'$in':CLAIMABLE_ORDER_STATUSES}},
-        {'$or':[{'assigned_user_id':None},{'assigned_user_id':{'$exists':False}}]}]}]}
+        {'$or':[{'assigned_user_id':None},{'assigned_user_id':{'$exists':False}}]},
+        {'technician_skills_configured':True},
+        {'$expr':{'$cond':[{'$isArray':'$technician_skills'},
+            {'$and':[{'$gt':[{'$size':'$technician_skills'},0]},
+                {'$setIsSubset':['$technician_skills',skills]}]},False]}}]}]}
 
 def tuning_unassigned_summary(row):
     return {'id':row['id'],'order_no':row.get('order_no'),'status':row.get('status'),**tuning_sla_summary(row),
         'created_at':row.get('created_at'),'updated_at':row.get('updated_at'),
         'assigned_user_id':None,'assigned_user_name':'','service_count':len(row.get('items',[])),
+        'technician_skills':required_order_skills(row),
+        'technician_skills_configured':row.get('technician_skills_configured') is True,
         'queue_state':'unassigned','items':[{'id':item.get('id'),'service_id':item.get('service_id'),
             'name':item.get('name',{}),'state':item.get('state'),
             'fitment_state':(item.get('fitment') or {}).get('state')}
@@ -129,8 +145,9 @@ def _tuning_queue_cursor_key():
     return hmac.new(os.environ['ENCRYPTION_KEY'].encode(),b'rteq-tuning-queue-cursor-v1',hashlib.sha256).digest()
 
 
-def _tuning_queue_cursor_context(user_id,customer_ids,technician_queue,include_unassigned,support_only,limit):
-    raw=json.dumps([user_id,sorted(customer_ids),technician_queue,include_unassigned,support_only,limit],separators=(',',':'),ensure_ascii=False)
+def _tuning_queue_cursor_context(user_id,customer_ids,technician_queue,include_unassigned,support_only,limit,technician_skills=()):
+    skills=normalize_technician_skills(technician_skills)
+    raw=json.dumps([user_id,sorted(customer_ids),technician_queue,include_unassigned,support_only,limit,skills],separators=(',',':'),ensure_ascii=False)
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
@@ -226,17 +243,21 @@ async def tuning_orders_page(limit:int=Query(50,ge=1,le=100),cursor:str|None=Que
     roles=set(user.get('roles',[]))
     technician_queue='technician' in roles and not roles & {'super_admin','admin','tuning_manager','customer_support'}
     support_only='customer_support' in roles and not roles & {'super_admin','admin','tuning_manager'}
+    technician_skills=[]
     if technician_queue:
         claim_permissions={'tuning.orders.claim','tuning.files.work','file.read'}
         include_unassigned=claim_permissions.issubset(set(user.get('permissions',[])))
         customer_ids=[]
-        query=technician_tuning_order_query(user['id'],include_unassigned)
+        if include_unassigned:
+            technician_profile=await db.users.find_one({'id':user['id']},{'_id':0,'technician_skills':1}) or {}
+            technician_skills=normalized_profile_skills(technician_profile)
+        query=technician_tuning_order_query(user['id'],include_unassigned,technician_skills)
     else:
         include_unassigned=False
         scope=await customer_scope(user,'tuning.orders.read')
         customer_ids=await db.customers.distinct('id',scope)
         query={'customer_id':{'$in':customer_ids}}
-    context=_tuning_queue_cursor_context(user['id'],customer_ids,technician_queue,include_unassigned,support_only,limit)
+    context=_tuning_queue_cursor_context(user['id'],customer_ids,technician_queue,include_unassigned,support_only,limit,technician_skills)
     after=_decode_tuning_queue_cursor(cursor,context,user['id']) if cursor else None
     if after:query={'$and':[query,_after_tuning_queue_cursor(after['updated_at'],after['id'])]}
     rows=await db.file_orders.find(query,{'_id':0}).sort([('updated_at',-1),('id',-1)]).limit(limit+1).to_list(limit+1)
@@ -261,8 +282,53 @@ async def tuning_orders_page(limit:int=Query(50,ge=1,le=100),cursor:str|None=Que
 @router.get('/tuning/technicians',response_model=list[Result])
 async def tuning_technicians(user=Depends(current_user)):
     await require(user,'tuning.orders.assign')
-    return await db.users.find({'status':'active','roles':'technician'},
-        {'_id':0,'id':1,'name':1,'job_title':1}).sort('name',1).limit(200).to_list(200)
+    technicians=await db.users.find({'status':'active','roles':'technician'},
+        {'_id':0,'id':1,'name':1,'job_title':1,'technician_skills':1,'technician_skills_revision':1}).sort('name',1).limit(200).to_list(200)
+    technician_ids=[row['id'] for row in technicians]
+    workload={}
+    if technician_ids:
+        counts=await db.file_orders.aggregate([
+            {'$match':{'assigned_user_id':{'$in':technician_ids},
+                'status':{'$in':['submitted','working','quality_review','revision_requested','partially_fulfilled']}}},
+            {'$group':{'_id':'$assigned_user_id','count':{'$sum':1}}},
+        ]).to_list(len(technician_ids))
+        workload={row['_id']:row['count'] for row in counts}
+    return [{**row,'technician_skills':normalized_profile_skills(row),
+        'technician_skills_revision':row.get('technician_skills_revision',1),
+        'workload_count':workload.get(row['id'],0)} for row in technicians]
+
+
+class TechnicianSkillsUpdate(Input):
+    revision:int=Field(ge=1)
+    skills:list[str]=Field(default_factory=list,max_length=30)
+    reason:str=Field(min_length=3,max_length=1000)
+
+    @field_validator('skills')
+    @classmethod
+    def normalize_skills(cls,value):
+        return normalize_technician_skills(value)
+
+
+@router.put('/tuning/technicians/{technician_user_id}/skills',response_model=Result)
+async def update_technician_skills(technician_user_id:str,body:TechnicianSkillsUpdate,user=Depends(current_user)):
+    await require(user,'tuning.orders.assign')
+    target=await db.users.find_one({'id':technician_user_id,'status':'active','roles':'technician'},
+        {'_id':0,'id':1,'name':1,'technician_skills':1,'technician_skills_revision':1})
+    if not target:fail(404,'TECHNICIAN_NOT_FOUND','Active technician not found.')
+    current_revision=target.get('technician_skills_revision',1)
+    if body.revision!=current_revision:fail(409,'VERSION_CONFLICT','This technician profile changed. Reload before editing it.')
+    revision_filter={'id':technician_user_id}
+    if 'technician_skills_revision' in target:revision_filter['technician_skills_revision']=current_revision
+    else:revision_filter['technician_skills_revision']={'$exists':False}
+    next_revision=current_revision+1
+    result=await db.users.update_one(revision_filter,{'$set':{
+        'technician_skills':body.skills,'technician_skills_revision':next_revision,
+        'technician_skills_updated_at':now()}})
+    if not result.modified_count:fail(409,'VERSION_CONFLICT','This technician profile changed. Reload before editing it.')
+    await audit(user,'technician.skills_updated','user',technician_user_id,
+        before={'technician_skills':target.get('technician_skills',[]),'revision':current_revision},
+        after={'technician_skills':body.skills,'revision':next_revision,'reason':body.reason})
+    return {'ok':True,'id':technician_user_id,'technician_skills':body.skills,'technician_skills_revision':next_revision}
 
 @router.get('/file-orders/{id}/history',response_model=list[Result])
 async def file_history(id:str,user=Depends(current_user)):
@@ -369,6 +435,13 @@ async def claim(id:str,user=Depends(current_user)):
     if order.get('assigned_user_id') and order['assigned_user_id']!=user['id']:
         fail(409,'ALREADY_ASSIGNED','This order is assigned to another technician.')
     if order.get('assigned_user_id')==user['id'] and order['status']=='working':return await order_detail(id,user)
+    technician=await db.users.find_one({'id':user['id'],'status':'active','roles':'technician'},
+        {'_id':0,'technician_skills':1}) or user
+    eligibility_error=order_skill_configuration_error(order,technician)
+    if eligibility_error=='TECHNICIAN_SKILLS_UNCONFIGURED':
+        fail(409,eligibility_error,'This service has no configured technician skills. A Tuning Manager must assign it manually.')
+    if eligibility_error:
+        fail(409,eligibility_error,'Your technician profile does not include every skill required for this order.')
     changed=await db.file_orders.update_one({'id':id,'status':order['status'],'record_version':order.get('record_version',1),
         '$or':[{'assigned_user_id':None},{'assigned_user_id':{'$exists':False}},{'assigned_user_id':user['id']}]},
         {'$set':{'status':'working','assigned_user_id':user['id'],'updated_at':now()},'$inc':{'record_version':1},
@@ -391,10 +464,14 @@ async def assign(id:str,body:Assignment,user=Depends(current_user)):
     await order_detail(id,user)
     order=await db.file_orders.find_one({'id':id},{'_id':0})
     if not order:fail(404,'NOT_FOUND','Order not found.')
-    target=await db.users.find_one({'id':body.technician_user_id,'status':'active','roles':'technician'},{'_id':0,'id':1,'name':1})
+    target=await db.users.find_one({'id':body.technician_user_id,'status':'active','roles':'technician'},
+        {'_id':0,'id':1,'name':1,'technician_skills':1})
     if not target:fail(422,'INVALID_TECHNICIAN','Select an active technician.')
     if order.get('status') not in ('submitted','working','revision_requested','partially_fulfilled'):fail(409,'INVALID_STATE','This order cannot be assigned in its current state.')
     if customer_revision_review_only(order):fail(409,'REVISION_REVIEW_REQUIRED','A manager must review the customer revision request before assigning work.')
+    if order.get('technician_skills_configured') is True and not technician_is_qualified(
+            required_order_skills(order),target.get('technician_skills',[]),configured=True):
+        fail(422,'TECHNICIAN_SKILL_MISMATCH','The selected technician does not have every skill required for this order.')
     previous=order.get('assigned_user_id')
     changed=await db.file_orders.update_one({'id':id,'record_version':order.get('record_version',1),
         'status':order['status']},{'$set':{'status':'working','assigned_user_id':target['id'],'updated_at':now()},'$inc':{'record_version':1},
