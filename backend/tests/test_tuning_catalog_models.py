@@ -19,7 +19,8 @@ from core import permissions
 from tuning_catalog import CompatibilityRule, ControlUnit, Make, Variant, _key, choose_rule, vehicle_matches_catalog
 from file_workflow import CustomerRevisionRequest, QualityDecision, completed_customer_revision_requests, customer_revision_review_only, file_asset_matches_item, is_included_customer_revision, order_status_after_items, pending_refund_total, quality_approval_capture_plan, order_skill_configuration_error, technician_tuning_order_query, tuning_order_summary, tuning_unassigned_summary, file_history_page, _tuning_queue_cursor_context, _encode_tuning_queue_cursor, _decode_tuning_queue_cursor, _after_tuning_queue_cursor, _file_history_cursor_context, _encode_file_history_cursor, _decode_file_history_cursor, _after_file_history_cursor
 import finance_files
-from finance_files import FileOrder, Service, combine_control_unit_fitments, visible_file_order, visible_item_quality_reviews, _file_order_cursor_context, _encode_file_order_cursor, _decode_file_order_cursor, _after_file_order_cursor
+from finance_files import FileOrder, Service, combine_control_unit_fitments, visible_file_order, visible_item_quality_reviews, _file_order_cursor_context, _encode_file_order_cursor, _decode_file_order_cursor, _after_file_order_cursor, customer_vehicle_technical_snapshot
+from customer360_models import Vehicle
 
 
 def test_make_requires_a_vehicle_type_and_normalizes_duplicate_aliases():
@@ -553,3 +554,44 @@ def test_tuning_orders_page_enforces_scoped_keyset_query_and_returns_cursor(monk
     assert file_orders.cursor.limit_value == 3
     decoded = _decode_tuning_queue_cursor(page['next_cursor'], _tuning_queue_cursor_context('manager-1', ['customer-1'], False, False, False, 2), 'manager-1')
     assert decoded['id'] == 'order-2'
+
+
+def test_customer_vehicle_supports_multiple_reported_control_units():
+    vehicle = Vehicle(
+        make='Audi', model='A4', ecu_identifier='legacy-ecu', tcu_identifier='legacy-tcu',
+        technical_control_units=[
+            {'unit_type': 'ecu', 'manufacturer': 'Bosch', 'model': 'MD1',
+             'hardware_ids': [' H001 ', 'H002', 'h001'], 'software_ids': ['SW-1'],
+             'calibration_ids': ['CAL-1']},
+            {'unit_type': 'tcu', 'manufacturer': 'ZF', 'model': '8HP',
+             'hardware_ids': ['TCU-HW-1'], 'software_ids': ['TCU-SW-1']},
+        ],
+    )
+    assert vehicle.ecu_identifier == 'legacy-ecu'
+    assert vehicle.tcu_identifier == 'legacy-tcu'
+    assert len(vehicle.technical_control_units) == 2
+    assert vehicle.technical_control_units[0].hardware_ids == ['H001', 'H002']
+    assert vehicle.technical_control_units[1].unit_type == 'tcu'
+    with pytest.raises(ValidationError):
+        Vehicle(make='Audi', model='A4', technical_control_units=[
+            {'unit_type': 'other', 'hardware_ids': ['x' * 161]},
+        ])
+
+
+def test_file_order_vehicle_snapshot_keeps_customer_units_separate_from_catalog_and_excludes_registration_ids():
+    snapshot = customer_vehicle_technical_snapshot({
+        'make': 'Audi', 'model': 'A4', 'year': 2022, 'vin': 'WVWZZZ12345678901',
+        'license_plate': 'ABC-123', 'technical_control_units': [{
+            'unit_type': 'ecu', 'manufacturer': 'Bosch', 'model': 'MD1',
+            'hardware_ids': ['HW-1'], 'software_ids': ['SW-1'],
+            'calibration_ids': ['CAL-1'], 'unexpected': 'discard me',
+        }],
+    })
+    assert snapshot['technical_control_units'] == [{
+        'unit_type': 'ecu', 'manufacturer': 'Bosch', 'model': 'MD1',
+        'hardware_ids': ['HW-1'], 'software_ids': ['SW-1'],
+        'calibration_ids': ['CAL-1'],
+    }]
+    assert 'vin' not in snapshot
+    assert 'license_plate' not in snapshot
+    assert customer_vehicle_technical_snapshot(None) is None
