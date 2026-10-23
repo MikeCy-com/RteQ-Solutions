@@ -77,3 +77,40 @@ def test_customer_portal_has_one_shop_orders_entry():
     assert len(entries) == 1
     assert entries[0]['id'] == 'shop_orders'
     assert entries[0]['label_key'] == 'orders'
+
+
+def test_restock_plan_uses_received_quantity_and_variant_stock_key():
+    item={'product_id':'p1','variant_id':'blue','product_type':'physical','received_quantity':2,'restocking_decision':'restock'}
+    product={'id':'p1','product_type':'physical','stock_tracking':False,'title':{'en':'Pump'},'variants':[
+        {'id':'blue','stock_tracking':True,'sku':'PUMP-B','name':{'en':'Blue'}}]}
+
+    plan=shop_returns._restock_plan(item,product)
+
+    assert plan['stock_key']=='p1:variant:blue'
+    assert plan['quantity']==2
+    assert plan['sku']=='PUMP-B'
+    assert plan['product_name']=='Pump · Blue'
+
+
+def test_restock_plan_rejects_untracked_and_unreceived_items():
+    product={'id':'p1','product_type':'digital','stock_tracking':True,'variants':[]}
+    with pytest.raises(HTTPException) as exc:
+        shop_returns._restock_plan({'product_id':'p1','product_type':'digital','received_quantity':1,'restocking_decision':'restock'},product)
+    assert exc.value.status_code==409
+
+    product['product_type']='physical'
+    with pytest.raises(HTTPException) as exc:
+        shop_returns._restock_plan({'product_id':'p1','product_type':'physical','received_quantity':0,'restocking_decision':'restock'},product)
+    assert exc.value.status_code==409
+
+    product['stock_tracking']=False
+    with pytest.raises(HTTPException) as exc:
+        shop_returns._restock_plan({'product_id':'p1','product_type':'physical','received_quantity':1,'restocking_decision':'restock'},product)
+    assert exc.value.status_code==409
+
+
+def test_return_restock_movement_key_is_scoped_by_return_and_stock_line():
+    first=shop_returns._restock_request_key('return-1','p1:variant:red')
+    assert first==shop_returns._restock_request_key('return-1','p1:variant:red')
+    assert first!=shop_returns._restock_request_key('return-1','p1:variant:blue')
+    assert first!=shop_returns._restock_request_key('return-2','p1:variant:red')
