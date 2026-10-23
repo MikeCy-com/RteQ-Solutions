@@ -20,7 +20,7 @@ File Services and the former Tuning File Services workspace are one module. The 
 
 - Separate, versioned vehicle makes, models, variants and ECU/TCU records.
 - File-service-to-variant rules with optional exact control-unit specificity.
-- Staff can preview and validate a bounded JSON import of make/model/variant rows, review duplicate and conflict results, then confirm an all-or-nothing transaction. Previews expire after 20 minutes, every imported record enters change history, and new variants always enter as `needs_review`; the importer cannot approve fitment or lawful service eligibility. Existing active variants are skipped. Controlled catalogue merging remains pending.
+- Staff can preview and validate a bounded JSON import of make/model/variant rows, review duplicate and conflict results, then confirm an all-or-nothing transaction. Previews expire after 20 minutes, every imported record enters change history, and new variants always enter as `needs_review`; the importer cannot approve fitment or lawful service eligibility. Existing active variants are skipped. Staff can merge makes, same-make models, and matching vehicle variants in a transaction. The source is archived with a merged_into reference, aliases and make vehicle types carry forward, and existing file-order IDs remain valid. Variant merges preserve external IDs and move control units and compatibility rules only when identity, uniqueness, and evidence-scope checks pass; conflicting records stop the entire merge for staff resolution. Variant data review is never promoted automatically.
 - Optimistic record versions, duplicate protection, audit events and an entity change-history collection.
 - Variant records can retain source references, confidence, verification date, confirming reviewer and unique external provider IDs. Data verification is separate from service compatibility and lawful-service approval; the report flags unreviewed variants and confirmed variants missing evidence.
 - Public selector endpoints return only active hierarchy records. A missing rule returns `needs_review`.
@@ -74,7 +74,7 @@ This is the customer communication foundation for missing-information and revisi
 
 **API surface**
 
-- Staff: `/api/v1/tuning-catalog/vehicle-makes`, `vehicle-models`, `vehicle-variants`, `control-units`, and `compatibility-rules` (GET/POST/PUT); `/api/v1/tuning-catalog/quality-report` (GET, staff permission-scoped completeness counts); `/api/v1/tuning-catalog/vehicle-import/preview` and `/vehicle-import/commit` (POST, catalogue-manage permission required).
+- Staff: `/api/v1/tuning-catalog/vehicle-makes`, `vehicle-models`, `vehicle-variants`, `control-units`, and `compatibility-rules` (GET/POST/PUT); `/api/v1/tuning-catalog/quality-report` (GET, staff permission-scoped completeness counts); `/api/v1/tuning-catalog/vehicle-merge` (POST, version-checked, transaction-backed make/model/variant merge); `/api/v1/tuning-catalog/vehicle-import/preview` and `/vehicle-import/commit` (POST, catalogue-manage permission required).
 - Public selectors: `/api/v1/tuning-catalog/public/vehicle-makes`, `vehicle-models`, `vehicle-variants`, `control-units`, and `compatibility` (GET only).
 
 ## Fitment selection and submission gate
@@ -110,6 +110,7 @@ This provides the service eligibility and assignment foundation; the full verifi
 ## Acceptance checks for the next slice
 
 - Add API-level tests for permission enforcement, duplicate handling, parent-child validation, version conflicts, public ancestor filtering, compatibility precedence and the lawful-catalogue gate.
+- Test catalogue merge transactions for alias retention, child reparenting, provider-ID and compatibility conflicts, stale versions, and preservation of existing order variant IDs.
 - Test the order lifecycle against the state-transition rules and existing secure-file quarantine/download checks.
 - Test customer isolation, internal-note visibility, one-answer-per-question enforcement and portal notification routing for file-order messages.
 - Test customer revision requests on delivered items, duplicate/version conflicts, MFA-protected staff decisions, customer redaction, refund/revision mutual exclusion and zero additional wallet debits for an included revision; verify that quote-required revisions cannot be claimed or uploaded before the separate quote acceptance workflow exists.
