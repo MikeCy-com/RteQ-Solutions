@@ -12,6 +12,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends
 from pydantic import Field, model_validator
+from pymongo.errors import DuplicateKeyError
 
 from auth import current_user
 from core import db, Input, Result, document, now, fail, require, audit, staff
@@ -73,6 +74,11 @@ class Variant(Versioned):
     cylinders: int | None = Field(default=None, ge=0, le=32)
     power_kw: int | None = Field(default=None, ge=0, le=5000)
     transmission: str = Field(default='', max_length=100)
+    verification_state: Literal['needs_review', 'confirmed'] = 'needs_review'
+    source_reference: str = Field(default='', max_length=500)
+    confidence: int | None = Field(default=None, ge=0, le=100)
+    verified_on: str = Field(default='', max_length=10)
+    provider_ids: dict[str, str] = Field(default_factory=dict, max_length=20)
     status: RecordState = 'active'
 
     @model_validator(mode='after')
@@ -81,6 +87,26 @@ class Variant(Versioned):
             first, last = getattr(self, start), getattr(self, end)
             if first and last and last < first:
                 raise ValueError('Year range end must follow its start.')
+        if self.verified_on:
+            date.fromisoformat(self.verified_on)
+        if bool(self.source_reference) != bool(self.verified_on):
+            raise ValueError('Variant source and verification date must be provided together.')
+        if self.confidence is not None and not (self.source_reference and self.verified_on):
+            raise ValueError('Variant confidence requires a source and verification date.')
+        if self.verification_state == 'confirmed' and not (self.source_reference and self.verified_on and self.confidence is not None):
+            raise ValueError('Confirmed variant data requires a source, confidence and verification date.')
+        normalized_ids = {}
+        for provider, external_id in self.provider_ids.items():
+            key = provider.strip().casefold() if isinstance(provider, str) else ''
+            value = external_id.strip() if isinstance(external_id, str) else ''
+            if not re.fullmatch(r'[a-z0-9][a-z0-9._-]{0,39}', key):
+                raise ValueError('Provider names must use letters, numbers, dots, underscores or hyphens.')
+            if not value or len(value) > 160:
+                raise ValueError('External provider IDs must be 1–160 characters.')
+            if key in normalized_ids:
+                raise ValueError('A provider can have only one ID for this variant.')
+            normalized_ids[key] = value
+        self.provider_ids = normalized_ids
         return self
 
 
@@ -128,6 +154,10 @@ class CompatibilityRule(Versioned):
         if self.state in {'confirmed', 'unsupported', 'restricted'} and (not self.source_reference or not self.verified_on):
             raise ValueError('Reviewed compatibility requires a source and verification date.')
         return self
+
+
+def variant_provider_id_keys(provider_ids: dict[str, str]) -> list[str]:
+    return sorted(f'{provider}:{external_id.casefold()}' for provider, external_id in provider_ids.items())
 
 
 STARTER_MAKES = (
@@ -222,6 +252,9 @@ async def quality_report(user=Depends(current_user)):
     missing_engine={'status':'active','$or':[{'engine_code':None},{'engine_code':''}]}
     missing_fuel={'status':'active','$or':[{'fuel_type':None},{'fuel_type':''}]}
     missing_market={'status':'active','$or':[{'market':None},{'market':''}]}
+    variants_needs_review={'status':'active','$or':[{'verification_state':None},{'verification_state':'needs_review'}]}
+    variants_confirmed_missing_evidence={'status':'active','verification_state':'confirmed','$or':[
+        {'source_reference':None},{'source_reference':''},{'verified_on':None},{'verified_on':''},{'confidence':None}]}
     missing_hw={'status':'active','$or':[{'hardware_ids':None},{'hardware_ids':{'$size':0}}]}
     missing_sw={'status':'active','$or':[{'software_ids':None},{'software_ids':{'$size':0}}]}
     missing_evidence={'state':{'$in':['confirmed','unsupported','restricted']},'$or':[
@@ -243,6 +276,8 @@ async def quality_report(user=Depends(current_user)):
         'variants_missing_engine_codes':await db.vehicle_variants.count_documents(missing_engine),
         'variants_missing_fuel_types':await db.vehicle_variants.count_documents(missing_fuel),
         'variants_missing_markets':await db.vehicle_variants.count_documents(missing_market),
+        'variants_needs_review':await db.vehicle_variants.count_documents(variants_needs_review),
+        'variants_confirmed_missing_evidence':await db.vehicle_variants.count_documents(variants_confirmed_missing_evidence),
         'variants_without_control_units':uncovered[0]['count'] if uncovered else 0,
         'active_control_units':await db.vehicle_control_units.count_documents(active),
         'control_units_needs_review':await db.vehicle_control_units.count_documents({**active,'verification_state':'needs_review'}),
@@ -265,6 +300,20 @@ async def _unique(collection, field, value, record_id=None, code='DUPLICATE_RECO
         query['id'] = {'$ne': record_id}
     if await db[collection].find_one(query, {'_id': 0, 'id': 1}):
         fail(409, code, message)
+
+async def _check_variant_provider_ids(provider_ids, record_id=None):
+    for key in variant_provider_id_keys(provider_ids):
+        await _unique('vehicle_variants','provider_id_keys',key,record_id,
+            code='DUPLICATE_PROVIDER_ID',message='This external provider ID is already mapped to another vehicle variant.')
+
+
+def _raise_variant_duplicate(exc):
+    key_pattern=(getattr(exc,'details',None) or {}).get('keyPattern') or {}
+    if 'provider_id_keys' in key_pattern:
+        fail(409,'DUPLICATE_PROVIDER_ID','This external provider ID is already mapped to another vehicle variant.')
+    fail(409,'DUPLICATE_VARIANT','This vehicle variant already exists.')
+
+
 
 
 @router.get('/vehicle-makes', response_model=list[Result])
@@ -387,8 +436,13 @@ async def create_variant(body: Variant, user=Depends(current_user)):
     data = body.model_dump(exclude={'record_version'})
     data['dedupe_key'] = _key(body.model_id, body.generation, body.name, str(body.model_year_start), str(body.model_year_end), body.market, body.engine_code)
     await _unique('vehicle_variants', 'dedupe_key', data['dedupe_key'], code='DUPLICATE_VARIANT', message='This vehicle variant already exists.')
+    provider_keys=variant_provider_id_keys(body.provider_ids)
+    await _check_variant_provider_ids(body.provider_ids)
+    if provider_keys:data['provider_id_keys']=provider_keys
+    data['verified_by']=user['id'] if body.verification_state=='confirmed' else None
     row = document(**data, created_by=user['id'])
-    await db.vehicle_variants.insert_one(row.copy())
+    try:await db.vehicle_variants.insert_one(row.copy())
+    except DuplicateKeyError as exc:_raise_variant_duplicate(exc)
     await _history('variant', row['id'], user['id'], 'created', after=row)
     await audit(user, 'tuning.vehicle_variant_created', 'vehicle_variant', row['id'], after={'model_id': row['model_id'], 'engine_code': row['engine_code']})
     return row
@@ -407,8 +461,14 @@ async def update_variant(record_id: str, body: Variant, user=Depends(current_use
     data = body.model_dump(exclude={'record_version'})
     data['dedupe_key'] = _key(body.model_id, body.generation, body.name, str(body.model_year_start), str(body.model_year_end), body.market, body.engine_code)
     await _unique('vehicle_variants', 'dedupe_key', data['dedupe_key'], record_id, 'DUPLICATE_VARIANT', 'This vehicle variant already exists.')
-    result = await db.vehicle_variants.update_one({'id': record_id, 'record_version': body.record_version},
-        {'$set': {**data, 'updated_at': now()}, '$inc': {'record_version': 1}})
+    provider_keys=variant_provider_id_keys(body.provider_ids)
+    await _check_variant_provider_ids(body.provider_ids,record_id)
+    if provider_keys:data['provider_id_keys']=provider_keys
+    data['verified_by']=user['id'] if body.verification_state=='confirmed' else None
+    update={'$set':{**data,'updated_at':now()},'$inc':{'record_version':1}}
+    if not provider_keys:update['$unset']={'provider_id_keys':''}
+    try:result = await db.vehicle_variants.update_one({'id': record_id, 'record_version': body.record_version},update)
+    except DuplicateKeyError as exc:_raise_variant_duplicate(exc)
     if not result.modified_count:
         fail(409, 'VERSION_CONFLICT', 'Vehicle variant changed. Reload before saving.')
     row = await db.vehicle_variants.find_one({'id': record_id}, {'_id': 0})
