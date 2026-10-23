@@ -138,7 +138,9 @@ async def initialize():
     for name, schema in validators.items():
         await db.command({'collMod':name,'validator':{'$jsonSchema':{'bsonType':'object',**schema}},'validationLevel':'strict','validationAction':'error'})
     await db.settings.update_one({'id':'site'},{'$setOnInsert':initial_config()},upsert=True)
-    await db.settings.update_one({'id':'site'},{'$set':{'labels.en.vehicle_database':'Vehicle database','labels.el.vehicle_database':'Βάση οχημάτων'}})
+    await db.settings.update_one({'id':'site'},{'$set':{
+        'labels.en.vehicle_database':'Vehicle database','labels.el.vehicle_database':'Βάση οχημάτων',
+        'labels.en.request_file_service':'Request file service','labels.el.request_file_service':'Αίτημα υπηρεσίας αρχείων'}})
     from tuning_catalog import init_catalog
     await init_catalog()
     from profile_migration import migrate_profile

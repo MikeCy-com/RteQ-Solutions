@@ -4,7 +4,7 @@ This document tracks how the tuning file services specification maps onto the cu
 
 ## Unified customer request and staff workflow
 
-File Services and the former Tuning File Services workspace are one module. The staff navigation has one File Services entry, with customer orders, catalogue services and the vehicle/fitment database in the same workspace. The former tuning queue is now the staff order view, with its assignment, claim, status filters, target dates and quality workflow preserved. Staff open the submitted order and continue work there; they cannot create a customer file order. Customers submit requests from their portal, and Customer 360 links to existing orders without offering a second create action. The old `/workspace/tuning` URL redirects to File Services, and old tuning order links redirect to the shared order detail path.
+File Services and the former Tuning File Services workspace are one module. The staff navigation has one File Services entry, with customer orders, catalogue services and the vehicle/fitment database in the same workspace. The former tuning queue is now the staff order view, with its assignment, claim, status filters, target dates and quality workflow preserved. Staff open the submitted order and continue work there; they cannot create a customer file order. Customers submit requests from their portal using **Request file service**, and Customer 360 links to existing orders without offering a second create action. Portal and staff order links resolve through the shared order-detail router, which selects permitted actions for the current user. The old `/workspace/tuning` URL redirects to File Services, and old tuning order links redirect to the shared order detail path.
 
 ## Existing system reused
 

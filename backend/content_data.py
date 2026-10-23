@@ -28,7 +28,7 @@ LABELS = {
  'title':('Title','Τίτλος'), 'subtitle':('Subtitle','Υπότιτλος'), 'slug':('Page address','Διεύθυνση σελίδας'), 'body':('Content','Περιεχόμενο'),
  'image':('Image URL','URL εικόνας'), 'amount':('Amount','Ποσό'), 'date':('Date','Ημερομηνία'), 'reference':('Reference','Αναφορά'),
  'actions':('Actions','Ενέργειες'), 'all':('All','Όλα'), 'new_customer':('New customer','Νέος πελάτης'), 'new_ticket':('New request','Νέο αίτημα'),
- 'new_order':('New file order','Νέα παραγγελία αρχείου'), 'new_service':('Add catalogue service','Προσθήκη υπηρεσίας στον κατάλογο'), 'new_page':('New page','Νέα σελίδα'),
+ 'new_order':('New file order','Νέα παραγγελία αρχείου'), 'request_file_service':('Request file service','Αίτημα υπηρεσίας αρχείων'), 'new_service':('Add catalogue service','Προσθήκη υπηρεσίας στον κατάλογο'), 'new_page':('New page','Νέα σελίδα'),
  'new_article':('New article','Νέο άρθρο'), 'new_vehicle':('Add vehicle','Προσθήκη οχήματος'), 'new_product':('Add product','Προσθήκη προϊόντος'),
  'field':('Field','Πεδίο'), 'field_key':('Field key','Κλειδί πεδίου'), 'field_type':('Input type','Τύπος πεδίου'),
  'field_label_en':('English label','Αγγλική ετικέτα'), 'field_label_el':('Greek label','Ελληνική ετικέτα'),
