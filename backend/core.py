@@ -83,6 +83,8 @@ PERMISSIONS = {
  'sales_rep': {'customer.read','sales.view','sales.targets.view','sales.opportunities.view','sales.opportunities.create','sales.opportunities.edit','sales.opportunities.close','sales.activities.view','sales.activities.create','sales.tasks.view','sales.tasks.create','sales.tasks.update','sales.quotes.view','sales.quotes.create','sales.quotes.edit','sales.social.view','sales.social.create','pos.read','pos.sell'},
  'customer': {'self.read','self.write'}, 'dealer': {'self.read','self.write','dealer.read'}
 }
+for _role in ('super_admin','admin','customer_support'):
+    PERMISSIONS[_role].add('support.assign')
 for _role in ('super_admin','admin'):
     PERMISSIONS[_role].update({'cms.publish','remote.manage','remote.start'})
     PERMISSIONS[_role].update({'sales.view','sales.reports.view','sales.targets.view','sales.targets.manage','sales.opportunities.view','sales.opportunities.create','sales.opportunities.edit','sales.opportunities.assign','sales.opportunities.close','sales.activities.view','sales.activities.create','sales.tasks.view','sales.tasks.create','sales.tasks.update','sales.quotes.view','sales.quotes.create','sales.quotes.edit','sales.quotes.approve','sales.pipeline.manage','sales.leads.convert','sales.social.view','sales.social.create','sales.social.manage'})

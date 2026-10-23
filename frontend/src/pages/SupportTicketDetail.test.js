@@ -1,0 +1,45 @@
+import React,{act} from 'react';
+import {createRoot} from 'react-dom/client';
+import {api} from '../api';
+import SupportTicketDetail from './SupportTicketDetail';
+
+jest.mock('../api',()=>({api:jest.fn()}));
+jest.mock('../context',()=>({useApp:()=>({t:key=>key,error:jest.fn(),language:'en',user:{id:'manager-1',roles:['customer_support'],permissions:['support.read','support.write','support.assign']}})}));
+jest.mock('../hooks',()=>({useResourceEffect:(effect,deps)=>require('react').useEffect(effect,deps)}));
+jest.mock('react-router-dom',()=>{
+ const ReactLib=jest.requireActual('react');
+ return {Link:({to,children,...props})=>ReactLib.createElement('a',{...props,href:to},children),useLocation:()=>({pathname:'/workspace/support/ticket-1'}),useParams:()=>({id:'ticket-1'})};
+});
+jest.mock('../components/Elements',()=>{
+ const ReactLib=jest.requireActual('react');
+ return {
+  Badge:({value})=>ReactLib.createElement('span',null,value),
+  Button:({children,...props})=>ReactLib.createElement('button',props,children),
+  DateText:({value})=>ReactLib.createElement('time',null,value),
+  Field:({label,children})=>ReactLib.createElement('label',null,label,children),
+  FormActions:({busy,onClose})=>ReactLib.createElement('div',null,ReactLib.createElement('button',{type:'button',onClick:onClose},'cancel'),ReactLib.createElement('button',{type:'submit',disabled:busy},'save')),
+  Notice:({children})=>ReactLib.createElement('aside',null,children),
+  PageHeading:({title,subtitle})=>ReactLib.createElement('header',null,title,subtitle),
+ };
+});
+
+globalThis.IS_REACT_ACT_ENVIRONMENT=true;
+
+test('limits skill based ticket assignment options to technicians who match every required skill',async()=>{
+ const ticket={id:'ticket-1',ticket_no:'RT-1',subject:'ECU calibration',description:'Please calibrate this ECU',customer_name:'Example customer',category:'technical',priority:'normal',status:'open',eligible:true,assigned_user_id:'tech-1',required_technician_skills:['ecu calibration'],messages:[],created_at:'2026-10-23T10:00:00Z'};
+ api.mockImplementation((path,method)=>{
+  if(path==='/support/tickets/ticket-1')return Promise.resolve(ticket);
+  if(path==='/support/technicians')return Promise.resolve({skill_options:['diagnostics','ecu calibration'],technicians:[
+   {id:'tech-1',name:'Qualified technician',technician_skills:['ecu calibration'],workload_count:1},
+   {id:'tech-2',name:'Other technician',technician_skills:['diagnostics'],workload_count:0},
+  ]});
+  if(path==='/support/tickets/ticket-1/assign'&&method==='POST')return Promise.resolve({ok:true});
+  return Promise.reject(new Error(`Unexpected request: ${path}`));
+ });
+ const container=document.createElement('div'),root=createRoot(container);
+ await act(async()=>{root.render(<SupportTicketDetail/>);await Promise.resolve();await Promise.resolve();});
+ const selector=container.querySelector('[data-testid="ticket-technician"]');
+ expect(selector.querySelector('option[value="tech-1"]')).not.toBeNull();
+ expect(selector.querySelector('option[value="tech-2"]')).toBeNull();
+ await act(async()=>root.unmount());
+});
