@@ -1,0 +1,10 @@
+.sales-order-gate-copy{display:flex;align-items:flex-start;gap:9px;line-height:1.6}
+.sales-order-gate-copy>svg{flex:0 0 auto;margin-top:2px}
+.sales-orders .sales-opportunity-section{margin-top:20px}
+.sales-order-state-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:15px 0;padding:13px;border:1px solid #e3e8eb;border-radius:6px;background:#f8fafb}
+.sales-order-state-grid>div{display:flex;flex-direction:column;align-items:flex-start;gap:5px;min-width:0}
+.sales-order-state-grid small{color:#68767e;font-size:10px}
+.sales-order-state-grid strong{overflow-wrap:anywhere;font-size:12px}
+.sales-order-detail .sales-detail-summary>strong{display:flex;align-items:center;gap:7px}
+.sales-order-detail .sales-detail-summary>p{line-height:1.6}
+@media(max-width:560px){.sales-order-state-grid{grid-template-columns:1fr 1fr}.sales-orders .sales-opportunity-card{align-items:flex-start;flex-direction:column}.sales-orders .sales-opportunity-value{align-items:flex-start;width:100%;max-width:none}}

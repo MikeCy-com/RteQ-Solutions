@@ -19,6 +19,7 @@ import ShopWorkspace from './pages/ShopWorkspace';
 import ShopCustomerOrders from './pages/ShopCustomerOrders';
 import SalesWorkspace from './pages/SalesWorkspace';
 import SalesQuotes from './pages/SalesQuotes';
+import SalesOrders from './pages/SalesOrders';
 import SalesPartners from './pages/SalesPartners';
 import PartnerPortal from './pages/PartnerPortal';
 import SocialCommerce from './pages/SocialCommerce';
@@ -55,7 +56,7 @@ export default function AppRouter(){return <BrowserRouter><AppProvider><CartProv
  <Route path="/login" element={<AuthPage key="login"/>}/><Route path="/register" element={<AuthPage mode="register" key="register"/>}/><Route path="/setup" element={<AuthPage mode="setup" key="setup"/>}/><Route path="/verify-email" element={<EmailAccountPage mode="verify"/>}/><Route path="/password-reset" element={<EmailAccountPage mode="reset"/>}/><Route path="/quote-response" element={<QuoteResponsePage/>}/><Route path="/payment/success" element={<PaymentResult/>}/>
  <Route path="/workspace/ai/*" element={<AiLegacyRedirect/>}/>
  <Route path="/workspace/shop/:section?" element={<WorkspaceLayout/>}><Route index element={<ShopWorkspace/>}/></Route>
- <Route path="/workspace/sales" element={<WorkspaceLayout/>}><Route index element={<SalesWorkspace/>}/><Route path="quotes" element={<SalesQuotes/>}/><Route path="social" element={<SocialCommerce/>}/><Route path="partners" element={<SalesPartners/>}/></Route>
+ <Route path="/workspace/sales" element={<WorkspaceLayout/>}><Route index element={<SalesWorkspace/>}/><Route path="quotes" element={<SalesQuotes/>}/><Route path="orders" element={<SalesOrders/>}/><Route path="social" element={<SocialCommerce/>}/><Route path="partners" element={<SalesPartners/>}/></Route>
  <Route path="/workspace/pos" element={<WorkspaceLayout/>}><Route index element={<PosWorkspace/>}/></Route>
  <Route path={AI_ADMIN_ROOT} element={<WorkspaceLayout/>}><Route index element={<AiAssistant/>}/><Route path="readiness" element={<AiReadiness/>}/><Route path="knowledge" element={<Navigate to="/workspace/knowledge" replace/>}/><Route path="providers" element={<AiSettings/>}/><Route path="settings" element={<Navigate to={AI_ADMIN_ROOT+'/providers'} replace/>}/><Route path="connectors" element={<AiConnectors/>}/></Route>
  <Route path="/portal/assistant" element={<WorkspaceLayout/>}><Route index element={<AiAssistant/>}/><Route path="readiness" element={<AiReadiness/>}/></Route>

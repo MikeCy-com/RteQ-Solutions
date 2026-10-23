@@ -421,6 +421,15 @@ async def scoped_quote(user, quote_id):
     return row
 
 
+async def sales_order_scope(user):
+    await require(user, 'sales.quotes.view')
+    if is_manager(user):
+        return {}
+    if 'sales_rep' in user.get('roles', []):
+        return {'owner_user_id': user['id']}
+    fail(403, 'SALES_SCOPE_REQUIRED', 'Sales orders are limited to assigned representatives.')
+
+
 async def save_version(row, actor_id, event_type):
     snapshot = {k: v for k, v in row.items() if k != '_id'}
     await db.sales_quote_versions.insert_one(document(
@@ -448,6 +457,44 @@ async def quotes(q: str = Query('', max_length=100), status: str = '', page: int
 @router.get('/quotes/{quote_id}', response_model=Result)
 async def quote(quote_id: str, user=Depends(current_user)):
     return await scoped_quote(user, quote_id)
+
+
+@router.get('/orders', response_model=Result)
+async def sales_orders(q: str = Query('', max_length=100), status: str = '',
+        page: int = Query(1, ge=1), page_size: int = Query(25, ge=1, le=100),
+        user=Depends(current_user)):
+    scope = await sales_order_scope(user)
+    query = dict(scope)
+    if status:
+        if status not in {'pending_tax_review'}:
+            fail(422, 'INVALID_SALES_ORDER_STATUS', 'Select a valid Sales order status.')
+        query['status'] = status
+    if q.strip():
+        pattern = re.escape(q.strip())
+        query['$or'] = [
+            {'title': {'$regex': pattern, '$options': 'i'}},
+            {'company_name': {'$regex': pattern, '$options': 'i'}},
+            {'source_quote_id': {'$regex': pattern, '$options': 'i'}},
+            {'id': {'$regex': pattern, '$options': 'i'}},
+        ]
+    projection = {'_id': 0, 'id': 1, 'source_quote_id': 1, 'source_quote_version': 1,
+        'customer_id': 1, 'opportunity_id': 1, 'owner_user_id': 1, 'title': 1,
+        'company_name': 1, 'status': 1, 'tax_status': 1, 'payment_status': 1,
+        'fulfillment_status': 1, 'currency': 1, 'net_subtotal_minor': 1,
+        'created_at': 1, 'accepted_at': 1}
+    total = await db.sales_orders.count_documents(query)
+    rows = await db.sales_orders.find(query, projection).sort(
+        [('created_at', -1), ('id', -1)]).skip((page - 1) * page_size).limit(page_size).to_list(page_size)
+    return {'items': rows, 'total': total, 'page': page, 'page_size': page_size}
+
+
+@router.get('/orders/{order_id}', response_model=Result)
+async def sales_order(order_id: str, user=Depends(current_user)):
+    scope = await sales_order_scope(user)
+    row = await db.sales_orders.find_one({'$and': [scope, {'id': order_id}]}, {'_id': 0})
+    if not row:
+        fail(404, 'NOT_FOUND', 'Sales order not found.')
+    return row
 
 
 @router.post('/quotes/{quote_id}/convert-order', response_model=Result)

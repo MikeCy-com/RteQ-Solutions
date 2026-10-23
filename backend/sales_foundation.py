@@ -61,12 +61,15 @@ async def initialize_sales():
     await db.site_drafts.update_many({'data.admin_nav.id':{'$ne':'sales'},'data.admin_nav':{'$type':'array'}}, {'$push': {'data.admin_nav': {'id':'sales','label_key':'sales_management','path':'/workspace/sales','icon':'chart','visible':True,'permission':'sales.opportunities.view'}}})
     await db.settings.update_one({'id':'site','admin_nav.id':{'$ne':'sales_quotes'}}, {'$push': {'admin_nav': {'id':'sales_quotes','label_key':'sales_quotes','path':'/workspace/sales/quotes','icon':'receipt','visible':True,'permission':'sales.quotes.view'}}})
     await db.site_drafts.update_many({'data.admin_nav.id':{'$ne':'sales_quotes'},'data.admin_nav':{'$type':'array'}}, {'$push': {'data.admin_nav': {'id':'sales_quotes','label_key':'sales_quotes','path':'/workspace/sales/quotes','icon':'receipt','visible':True,'permission':'sales.quotes.view'}}})
+    await db.settings.update_one({'id':'site','admin_nav.id':{'$ne':'sales_orders'}}, {'$push': {'admin_nav': {'id':'sales_orders','label_key':'sales_orders','path':'/workspace/sales/orders','icon':'receipt','visible':True,'permission':'sales.quotes.view'}}})
+    await db.site_drafts.update_many({'data.admin_nav.id':{'$ne':'sales_orders'},'data.admin_nav':{'$type':'array'}}, {'$push': {'data.admin_nav': {'id':'sales_orders','label_key':'sales_orders','path':'/workspace/sales/orders','icon':'receipt','visible':True,'permission':'sales.quotes.view'}}})
     await db.settings.update_one({'id':'site','admin_nav.id':{'$ne':'social_commerce'}}, {'$push': {'admin_nav': {'id':'social_commerce','label_key':'social_commerce','path':'/workspace/sales/social','icon':'globe','visible':True,'permission':'sales.social.view'}}})
     await db.site_drafts.update_many({'data.admin_nav.id':{'$ne':'social_commerce'},'data.admin_nav':{'$type':'array'}}, {'$push': {'data.admin_nav': {'id':'social_commerce','label_key':'social_commerce','path':'/workspace/sales/social','icon':'globe','visible':True,'permission':'sales.social.view'}}})
     await db.settings.update_one({'id':'site','admin_nav.id':{'$ne':'sales_partners'}}, {'$push': {'admin_nav': {'id':'sales_partners','label_key':'sales_partners','path':'/workspace/sales/partners','icon':'users','visible':True,'permission':'sales.partners.view'}}})
     await db.site_drafts.update_many({'data.admin_nav.id':{'$ne':'sales_partners'},'data.admin_nav':{'$type':'array'}}, {'$push': {'data.admin_nav': {'id':'sales_partners','label_key':'sales_partners','path':'/workspace/sales/partners','icon':'users','visible':True,'permission':'sales.partners.view'}}})
     labels={'labels.en.sales_management':'Sales','labels.el.sales_management':'Πωλήσεις',
         'labels.en.sales_quotes':'Sales quotes','labels.el.sales_quotes':'Προσφορές πωλήσεων',
+        'labels.en.sales_orders':'Sales orders','labels.el.sales_orders':'Παραγγελίες πωλήσεων',
         'labels.en.social_commerce':'Social Commerce','labels.el.social_commerce':'Κοινωνικό εμπόριο',
         'labels.en.sales_partners':'Partners','labels.el.sales_partners':'Συνεργάτες',
         'labels.en.sales_access':'Sales access','labels.el.sales_access':'Πρόσβαση πωλήσεων'}
