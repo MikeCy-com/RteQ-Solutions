@@ -5,7 +5,7 @@ from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 from auth import current_user
 from core import db,Result,document,fail,audit,require,staff,rate_limit
-from finance_files import order_detail
+from finance_files import order_detail,normalize_file_asset_category,is_return_file_asset,can_access_internal_file_assets
 
 router=APIRouter()
 STORAGE_BASE=(os.environ.get('INTEGRATION_PROXY_URL') or '').strip() or 'https://integrations.emergentagent.com'
@@ -38,6 +38,19 @@ def scan_status_for_return_code(return_code):
     if return_code==1:return 'rejected'
     raise RuntimeError('Malware scanner returned an error.')
 
+def validated_content_type(ext,data):
+    if ext in ('.bin','.ori','.mod'):return 'application/octet-stream'
+    if ext=='.pdf':return 'application/pdf'
+    if ext=='.png':return 'image/png'
+    if ext in ('.jpg','.jpeg'):return 'image/jpeg'
+    if ext=='.csv':content_type='text/csv'
+    elif ext in ('.txt','.log'):content_type='text/plain'
+    else:fail(422,'FILE_TYPE_REJECTED','This file type is not permitted.')
+    if b'\x00' in data:fail(422,'FILE_TYPE_REJECTED','Text files cannot contain binary data.')
+    try:data.decode('utf-8')
+    except UnicodeDecodeError:fail(422,'FILE_TYPE_REJECTED','Text files must use UTF-8 encoding.')
+    return content_type
+
 def scan(data):
     scanner=scanner_executable()
     if not scanner:raise RuntimeError('Malware scanner is not configured.')
@@ -67,10 +80,12 @@ async def next_asset_version(order_id,role,item_id=None):
     return sequence['last_version']
 
 @router.post('/file-orders/{order_id}/upload',response_model=Result)
-async def upload(order_id:str,file:UploadFile=File(...),role:str=Form('input'),item_id:str|None=Form(None),user=Depends(current_user)):
+async def upload(order_id:str,file:UploadFile=File(...),role:str=Form('input'),category:str|None=Form(None),item_id:str|None=Form(None),user=Depends(current_user)):
     await rate_limit('upload:'+user['id'],10,300)
     order=await order_detail(order_id,user)
     if role not in ('input','output'):fail(422,'INVALID_FILE_ROLE','Invalid file role.')
+    try:category=normalize_file_asset_category(role,category)
+    except ValueError:fail(422,'INVALID_FILE_CATEGORY','Choose a file category supported for this upload role.')
     if role=='output' or staff(user):await require(user,'file.write')
     item_id=item_id or None
     item=next((row for row in order.get('items',[]) if row['id']==item_id),None) if item_id else None
@@ -86,21 +101,24 @@ async def upload(order_id:str,file:UploadFile=File(...),role:str=Form('input'),i
     ext=Path(filename).suffix.lower()
     if ext not in ('.bin','.ori','.mod','.txt','.csv','.log','.pdf','.png','.jpg','.jpeg'):
         fail(422,'FILE_TYPE_REJECTED','This file type is not permitted.')
+    if category in ('supporting_attachment','diagnostic_report') and ext in ('.bin','.ori','.mod'):
+        fail(422,'FILE_TYPE_REJECTED','Supporting and diagnostic attachments must be a document, image, or text file.')
     data=await file.read(20*1024*1024+1)
     if not data or len(data)>20*1024*1024:fail(422,'FILE_SIZE_REJECTED','Files must be between 1 byte and 20 MB.')
     if data.startswith((b'MZ',b'\x7fELF')):fail(422,'FILE_TYPE_REJECTED','Executable files are not permitted.')
     magic={'.pdf':b'%PDF-','.png':b'\x89PNG\r\n\x1a\n','.jpg':b'\xff\xd8','.jpeg':b'\xff\xd8'}
     if ext in magic and not data.startswith(magic[ext]):fail(422,'FILE_TYPE_REJECTED','File contents do not match the extension.')
+    content_type=validated_content_type(ext,data)
     path=f"{os.environ['STORAGE_APP_NAME']}/private/{order['customer_id']}/{secrets.token_hex(24)}{ext}"
     try:stored=await asyncio.to_thread(put_object,path,data,'application/octet-stream')
     except requests.RequestException:fail(503,'STORAGE_UNAVAILABLE','Private storage is temporarily unavailable.')
-    row=document(customer_id=order['customer_id'],order_id=order_id,item_id=item_id,role=role,original_filename=filename,storage_path=stored['path'],
+    row=document(customer_id=order['customer_id'],order_id=order_id,item_id=item_id,role=role,category=category,content_type=content_type,original_filename=filename,storage_path=stored['path'],
         sha256=hashlib.sha256(data).hexdigest(),size=len(data),status='quarantined',
         version_no=await next_asset_version(order_id,role,item_id),created_by=user['id'],is_deleted=False)
     await db.file_assets.insert_one(row.copy())
     from file_scan_worker import enqueue_asset_scan
     await enqueue_asset_scan(row['id'])
-    await audit(user,'file.uploaded','file_asset',row['id'],after={'status':'quarantined','size':len(data)})
+    await audit(user,'file.uploaded','file_asset',row['id'],after={'status':'quarantined','size':len(data),'category':category})
     return {k:v for k,v in row.items() if k!='storage_path'}
 
 @router.get('/files/{file_id}/download')
@@ -109,7 +127,9 @@ async def download_file(file_id:str,user=Depends(current_user)):
     if not meta:fail(404,'NOT_FOUND','File not found.')
     order=await order_detail(meta['order_id'],user)
     if meta['status']!='clean':fail(403,'FILE_QUARANTINED','This file is not cleared for download.')
-    if not staff(user) and meta['role']=='output' and not any(i.get('state')=='fulfilled' and i.get('delivery_asset_id')==file_id for i in order['items']):fail(404,'NOT_FOUND','File not found.')
+    if meta['role']=='output':
+        is_customer_delivery=is_return_file_asset(meta) and any(i.get('state')=='fulfilled' and i.get('delivery_asset_id')==file_id for i in order['items'])
+        if not is_customer_delivery and not can_access_internal_file_assets(user):fail(404,'NOT_FOUND','File not found.')
     try:data=await asyncio.to_thread(get_object,meta['storage_path'])
     except requests.RequestException:fail(503,'STORAGE_UNAVAILABLE','File download is temporarily unavailable.')
     if hashlib.sha256(data).hexdigest()!=meta['sha256']:fail(503,'INTEGRITY_FAILED','File integrity verification failed.')
