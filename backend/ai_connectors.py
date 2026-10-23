@@ -105,7 +105,11 @@ async def catalogue_sources(question,language):
         {'_id':0,'id':1,'publication':1}).limit(3).to_list(3)
     result=[]
     for row in rows:
-        p=row['publication'];text=redact((p['description'].get(language) or p['description'].get('en',''))+'\n'+(p['body'].get(language) or p['body'].get('en','')))
+        p=row['publication']
+        localized=[p.get(field,{}).get(language,'') for field in ('description','body')]
+        content_language=language if any(localized) else 'en'
+        content=localized if any(localized) else [p.get(field,{}).get('en','') for field in ('description','body')]
+        text=redact('\n'.join(part for part in content if part))
         result.append({'id':'product:'+row['id'],'kind':'catalogue','title':redact(p['title'].get(language) or p['title'].get('en','')),
-            'text':text[:1500],'content_hash':value_hash(p),'product_id':row['id']})
+            'text':text[:1500],'content_hash':value_hash(p),'product_id':row['id'],'language':content_language})
     return result
