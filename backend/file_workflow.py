@@ -9,7 +9,7 @@ from typing import Literal
 from datetime import datetime,timezone
 from core import db,Input,Result,document,now,fail,require,audit,event,transaction,scoped_rows,staff,customer_record,customer_scope,permissions
 from auth import current_user
-from finance_files import order_detail,order_status_history_push
+from finance_files import order_detail,order_status_history_push,is_return_file_asset
 from customer360_notifications import create_file_order_status_notice
 from tuning_skills import normalize_technician_skills,order_skill_configuration_error,required_order_skills,technician_is_qualified
 
@@ -634,7 +634,7 @@ async def fulfil(id:str,body:Fulfil,user=Depends(current_user)):
     if order.get('status')=='on_hold':fail(409,'ORDER_ON_HOLD','A manager must resume this order before work can be submitted.')
     if order.get('assigned_user_id')!=user['id']:fail(403,'ASSIGNMENT_REQUIRED','Only the assigned technician can submit work for quality review.')
     asset=await db.file_assets.find_one({'id':body.asset_id,'order_id':id,'customer_id':order['customer_id'],'role':'output','status':'clean','is_deleted':False},{'_id':0})
-    if not asset:fail(409,'CLEAN_OUTPUT_REQUIRED','A clean output file linked to this order is required.')
+    if not asset or not is_return_file_asset(asset):fail(409,'CLEAN_OUTPUT_REQUIRED','A clean return file linked to this order is required.')
     items=order.get('items',[]);item=next((i for i in items if i['id']==body.item_id),None)
     if not item:fail(404,'NOT_FOUND','Order item not found.')
     if not file_asset_matches_item(asset,body.item_id,len(items)):
@@ -724,8 +724,8 @@ async def request_customer_revision(id:str,item_id:str,body:CustomerRevisionRequ
     if pending_refund:fail(409,'REFUND_REVIEW_OPEN','A revision request cannot be opened while this item has a refund under review.')
     asset=await db.file_assets.find_one({'id':item['delivery_asset_id'],'order_id':id,
         'customer_id':order['customer_id'],'role':'output','status':'clean','is_deleted':False},
-        {'_id':0,'id':1,'item_id':1,'version_no':1})
-    if not asset or not file_asset_matches_item(asset,item_id,len(order.get('items',[]))):
+        {'_id':0,'id':1,'item_id':1,'version_no':1,'role':1,'category':1})
+    if not asset or not is_return_file_asset(asset) or not file_asset_matches_item(asset,item_id,len(order.get('items',[]))):
         fail(409,'DELIVERY_UNAVAILABLE','The delivered output is not currently available for revision review.')
     request=document(status='pending',reason=body.reason.strip(),requested_by=user['id'],
         requested_at=now(),output_asset_id=asset['id'],output_version_no=asset.get('version_no'),
@@ -810,8 +810,8 @@ async def quality_review(id:str,item_id:str,body:QualityDecision,user=Depends(cu
     if item.get('quality_review',{}).get('submitted_by')==user['id'] or order.get('assigned_user_id')==user['id']:
         fail(403,'INDEPENDENT_REVIEW_REQUIRED','The assigned technician cannot review their own work.')
     asset_id=item.get('review_asset_id')
-    asset=await db.file_assets.find_one({'id':asset_id,'order_id':id,'customer_id':order['customer_id'],'role':'output','status':'clean','is_deleted':False},{'_id':0,'id':1,'version_no':1})
-    if not asset:fail(409,'CLEAN_OUTPUT_REQUIRED','The proposed output is no longer cleared for release.')
+    asset=await db.file_assets.find_one({'id':asset_id,'order_id':id,'customer_id':order['customer_id'],'role':'output','status':'clean','is_deleted':False},{'_id':0,'id':1,'version_no':1,'role':1,'category':1})
+    if not asset or not is_return_file_asset(asset):fail(409,'CLEAN_OUTPUT_REQUIRED','The proposed return file is no longer cleared for release.')
     try:current_revision=max(0,int(item.get('revision_count',0) or 0))
     except (TypeError,ValueError):current_revision=0
     revision_number=current_revision+1
@@ -844,8 +844,8 @@ async def quality_review(id:str,item_id:str,body:QualityDecision,user=Depends(cu
         if current_item.get('state')=='fulfilled':return {'ok':True,'already_approved':True}
         if current_item.get('state')!='quality_review' or current_item.get('review_asset_id')!=asset_id:
             fail(409,'VERSION_CONFLICT','The proposed work changed during review.')
-        clean=await db.file_assets.find_one({'id':asset_id,'order_id':id,'customer_id':current['customer_id'],'role':'output','status':'clean','is_deleted':False},{'_id':0,'id':1,'item_id':1,'version_no':1},session=session)
-        if not clean:fail(409,'CLEAN_OUTPUT_REQUIRED','Output clearance changed. Review the file again.')
+        clean=await db.file_assets.find_one({'id':asset_id,'order_id':id,'customer_id':current['customer_id'],'role':'output','status':'clean','is_deleted':False},{'_id':0,'id':1,'item_id':1,'version_no':1,'role':1,'category':1},session=session)
+        if not clean or not is_return_file_asset(clean):fail(409,'CLEAN_OUTPUT_REQUIRED','Return-file clearance changed. Review the file again.')
         if not file_asset_matches_item(clean,item_id,len(current.get('items',[]))):
             fail(409,'OUTPUT_ITEM_MISMATCH','The output file belongs to a different service item.')
         price=current_item['token_price'];cid=current['customer_id']
