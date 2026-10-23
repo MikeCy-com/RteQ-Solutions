@@ -1,0 +1,24 @@
+.shop-returns-panel,.shop-customer-orders,.shop-customer-returns{margin:0 0 25px;padding:18px 20px;border:1px solid #e1e6e9;border-radius:7px;background:#fff}
+.shop-returns-heading{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-bottom:15px}
+.shop-returns-heading h2,.shop-customer-orders h2,.shop-customer-returns h2{margin:0;font:600 16px var(--heading);color:#344353}
+.shop-returns-heading p{max-width:780px;margin:6px 0 0;color:#68767e;font-size:11px;line-height:1.6}
+.shop-returns-heading>select{min-width:170px}
+.shop-return-detail{display:flex;flex-direction:column;gap:18px;max-height:70vh;overflow:auto}
+.shop-return-request-reason{padding:13px;border:1px solid #e5e9eb;border-radius:5px;background:#f8f9fa}
+.shop-return-request-reason strong{font-size:11px}
+.shop-return-request-reason p{margin:7px 0 0;color:#46545d;font-size:12px;line-height:1.6;white-space:pre-wrap}
+.shop-return-action-form{display:flex;flex-direction:column;gap:12px;padding:16px;border:1px solid #e1e6e9;border-radius:6px;background:#fff}
+.shop-return-action-form h3{margin:0;font:600 13px var(--heading)}
+.shop-return-action-form>p{margin:0;color:#68767e;font-size:11px;line-height:1.6}
+.shop-return-action-form>form{display:flex;flex-direction:column;gap:12px}
+.shop-return-line-form{display:grid;grid-template-columns:minmax(140px,1fr) minmax(150px,1fr);gap:10px;padding:12px 0;border-top:1px solid #edf0f1}
+.shop-return-line-form>strong,.shop-return-line-form>small{grid-column:1/-1;font-size:11px}
+.shop-return-line-form>small{color:#68767e}
+.shop-return-history{display:flex;flex-direction:column;gap:8px}
+.shop-return-history h3{margin:0 0 3px;font:600 13px var(--heading)}
+.shop-return-history>div{display:grid;grid-template-columns:auto auto 1fr;gap:9px;align-items:center;padding:8px 0;border-top:1px solid #edf0f1}
+.shop-return-history>div>span:last-child{color:#68767e;font-size:10px}
+.shop-return-linked-refund{padding:12px;border:1px solid #cfe2d0;background:#f4faf3;border-radius:5px;color:#426d3d;font-size:11px}
+.shop-return-linked-refund small{color:#657b64}
+.shop-return-review-note{margin:0 0 12px;padding:12px;border-left:3px solid #b47a46;background:#fbf7f1;color:#68767e;font-size:11px;line-height:1.6}
+@media(max-width:680px){.shop-returns-heading{flex-direction:column}.shop-returns-heading>select{width:100%}.shop-return-line-form{grid-template-columns:1fr}.shop-return-history>div{grid-template-columns:1fr}.shop-returns-panel,.shop-customer-orders,.shop-customer-returns{padding:14px}}

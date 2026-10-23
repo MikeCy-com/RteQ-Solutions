@@ -2,6 +2,7 @@
 import re
 from core import db,document,now,PERMISSIONS
 from shop_policy import SHOP_PERMISSIONS,PROFILES
+from id_index_migration import ensure_unique_sparse_id_index
 
 async def initialize_shop():
     PERMISSIONS['super_admin'].update(SHOP_PERMISSIONS)
@@ -9,9 +10,17 @@ async def initialize_shop():
     PERMISSIONS['finance'].update(PROFILES['finance'])
     PERMISSIONS['technician'].update(PROFILES['license_operator'])
     PERMISSIONS['marketing'].update(PROFILES['cms_editor'])
+    PERMISSIONS['customer'].update({'shop.orders.view','shop.returns.create'})
+    PERMISSIONS['dealer'].update({'shop.orders.view','shop.returns.create'})
     await db.migration_manifests.update_one({'id':'shop-foundation-v1'},{'$setOnInsert':{'id':'shop-foundation-v1','created_at':now(),'product_count':await db.products.count_documents({}),'brand_count':await db.brands.count_documents({})}},upsert=True)
     for name in ('product_categories','product_collections','license_definitions','price_rules','dealer_price_tiers','shop_presentations','shop_presentation_history','shop_settings','product_revisions'):
-        await db[name].create_index('id',unique=True,sparse=True)
+        await ensure_unique_sparse_id_index(db[name])
+    await db.shop_return_requests.create_index('active_order_id', unique=True, sparse=True, name='shop_return_one_open_per_order')
+    await db.shop_return_requests.create_index([('customer_id',1),('created_at',-1),('id',-1)])
+    await db.shop_return_requests.create_index([('status',1),('updated_at',-1),('id',-1)])
+    await db.shop_return_requests.create_index([('customer_id',1),('idempotency_key',1)], unique=True, sparse=True, name='shop_return_idempotency')
+    await db.shop_return_requests.create_index('return_no', unique=True, sparse=True, name='shop_return_number_unique')
+    await db.shop_return_requests.create_index('refund_event_id', unique=True, sparse=True, name='shop_return_refund_event_link')
     for name in ('product_categories','product_collections'):
         await db[name].create_index('slug',unique=True,sparse=True)
     async for product in db.products.find({'commerce_schema_version':{'$ne':1}},{'_id':0}):

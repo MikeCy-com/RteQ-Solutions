@@ -5,22 +5,23 @@ SHOP_PERMISSIONS={
  'shop.view','shop.products.view','shop.products.create','shop.products.edit','shop.products.publish',
  'shop.pricing.view','shop.pricing.edit','shop.pricing.override','shop.cost.view','shop.inventory.view','shop.inventory.adjust',
  'shop.orders.view','shop.orders.place','shop.orders.manage','shop.orders.cancel','shop.orders.fulfil',
+ 'shop.returns.view','shop.returns.create','shop.returns.manage',
  'shop.refunds.view','shop.refunds.create','shop.refunds.approve','shop.licenses.view','shop.licenses.assign','shop.licenses.revoke',
  'shop.promotions.manage','shop.reports.view','shop.settings.manage','shop.permissions.manage','shop.audit.view','shop.presentation.edit',
 }
 PROFILES={
  'shop_manager':SHOP_PERMISSIONS-{'shop.permissions.manage','shop.refunds.approve','shop.pricing.override','shop.cost.view'},
  'catalog_manager':{'shop.view','shop.products.view','shop.products.create','shop.products.edit','shop.products.publish','shop.presentation.edit','shop.audit.view'},
- 'sales_support':{'shop.view','shop.products.view','shop.pricing.view','shop.orders.view','shop.orders.place','shop.orders.manage','shop.licenses.view'},
+ 'sales_support':{'shop.view','shop.products.view','shop.pricing.view','shop.orders.view','shop.orders.place','shop.orders.manage','shop.returns.view','shop.licenses.view'},
  'license_operator':{'shop.view','shop.products.view','shop.orders.view','shop.licenses.view','shop.licenses.assign'},
- 'finance':{'shop.view','shop.products.view','shop.pricing.view','shop.cost.view','shop.orders.view','shop.refunds.view','shop.refunds.create','shop.refunds.approve','shop.reports.view','shop.audit.view'},
+ 'finance':{'shop.view','shop.products.view','shop.pricing.view','shop.cost.view','shop.orders.view','shop.returns.view','shop.refunds.view','shop.refunds.create','shop.refunds.approve','shop.reports.view','shop.audit.view'},
  'cms_editor':{'shop.presentation.edit'},
  'auditor':{'shop.view','shop.products.view','shop.pricing.view','shop.inventory.view','shop.orders.view','shop.refunds.view','shop.licenses.view','shop.reports.view','shop.audit.view'},
 }
 
 async def action(user,permission):
     await require(user,permission)
-    if permission not in ('shop.view','shop.products.view','shop.pricing.view','shop.orders.view','shop.licenses.view','shop.orders.place') and not staff(user):
+    if permission not in ('shop.view','shop.products.view','shop.pricing.view','shop.orders.view','shop.licenses.view','shop.orders.place','shop.returns.create') and not staff(user):
         fail(403,'STAFF_REQUIRED','This Shop operation is restricted to authorized RTEQ staff.')
 
 async def order_scope(user,permission='shop.orders.view'):
@@ -31,7 +32,7 @@ async def order_scope(user,permission='shop.orders.view'):
             return {'$or':[{'assigned_user_id':user['id']},{'id':{'$in':ids}}]}
         return {}
     if 'dealer' in user['roles']:
-        return {'dealer_org_id':user.get('organization_id'),'buyer_customer_id':{'$in':user.get('customer_ids',[])}}
+        return {'dealer_org_id':user.get('organization_id'),'$or':[{'buyer_customer_id':{'$in':user.get('customer_ids',[])}},{'customer_id':{'$in':user.get('customer_ids',[])}}]}
     return {'customer_id':{'$in':user.get('customer_ids',[])},'dealer_org_id':None}
 
 async def order_record(user,id,permission='shop.orders.view'):

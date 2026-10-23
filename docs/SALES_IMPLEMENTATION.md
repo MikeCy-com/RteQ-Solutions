@@ -55,7 +55,7 @@ This document tracks the Sales increment against the user-provided Sales & Comme
 - Quote sending, customer acceptance, e-signature, and idempotent quote-to-order conversion.
 - POS-to-Sales order attribution (POS sale finalization is not implemented yet).
 - Payment request/link records attached to quotes, orders, invoices, renewals, and deposits; provider integration and event/reconciliation workflows.
-- Partner, reseller and commission workflows; direct social publishing; inventory/warehouse, fulfilment, returns, and further sales reports. Lead-source reporting and affiliate classification are implemented, but they do not create partner payouts or commissions.
+- Partner, reseller and commission workflows; direct social publishing; inventory/warehouse, shipping and fulfillment; provider refund initiation and automated restocking; and further sales reports. The Shop return request, staff review/inspection and processed-refund linkage workflow is implemented, but does not create partner payouts, payment refunds or inventory movements. Lead-source reporting and affiliate classification are implemented, but they do not create partner payouts or commissions.
 - Provider sandbox verification, full role-scope tests, and end-to-end acceptance tests before declaring the module complete.
 
 ## Current safety limits
