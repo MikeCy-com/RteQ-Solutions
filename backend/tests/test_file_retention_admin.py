@@ -48,3 +48,45 @@ def test_review_requires_a_meaningful_reason():
     assert RetentionReview(reason='Customer confirmed retain').reason == 'Customer confirmed retain'
     with pytest.raises(ValidationError):
         RetentionReview(reason='keep')
+
+
+@pytest.mark.parametrize(('asset_kind', 'collection_name'), [
+    ('file_asset', 'file_assets'),
+    ('ticket_attachment', 'ticket_attachments'),
+])
+def test_review_records_retain_decision_without_deleting_private_asset(monkeypatch, asset_kind, collection_name):
+    import asyncio
+    from types import SimpleNamespace
+    import file_retention_admin
+
+    class Collection:
+        def __init__(self):self.update=None
+        async def find_one(self, query, projection=None):
+            assert query['$and'][0] == {'id': 'asset-1'}
+            return {'id': 'asset-1', 'record_version': 1}
+        async def update_one(self, query, update):
+            self.query=query;self.update=update
+            return SimpleNamespace(modified_count=1)
+
+    collection=Collection();audits=[]
+    class Database:
+        def __getitem__(self, name):
+            assert name == collection_name
+            return collection
+    async def no_op(*args, **kwargs):return None
+    async def record_audit(*args, **kwargs):audits.append((args,kwargs))
+    monkeypatch.setattr(file_retention_admin,'db',Database())
+    monkeypatch.setattr(file_retention_admin,'require',no_op)
+    monkeypatch.setattr(file_retention_admin,'audit',record_audit)
+    monkeypatch.setattr(file_retention_admin,'now',lambda:'2026-10-24T10:00:00+00:00')
+    result=asyncio.run(file_retention_admin.mark_file_retained_after_review(
+        asset_kind,'asset-1',RetentionReview(reason='Review completed; retain pending legal check'),
+        {'id':'admin-1'}))
+
+    assert result['retention_review_status'] == 'reviewed_retained'
+    assert result['retention_review_decision'] == 'retain'
+    assert collection.update['$set']['retention_policy'] == 'retain_until_manual_review'
+    assert collection.update['$set']['retention_reviewed_by'] == 'admin-1'
+    assert collection.update['$inc'] == {'record_version': 1}
+    assert '$unset' not in collection.update and '$pull' not in collection.update
+    assert audits[0][0][1] == 'file.retention_reviewed'
