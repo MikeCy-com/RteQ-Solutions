@@ -164,8 +164,51 @@ class VehicleImportCommitRequest(Input):
     preview_id: str = Field(min_length=1, max_length=100)
 
 
+class VehicleMergeRequest(Input):
+    entity: Literal['make', 'model', 'variant']
+    source_id: str = Field(min_length=1, max_length=100)
+    target_id: str = Field(min_length=1, max_length=100)
+    source_version: int = Field(ge=1)
+    target_version: int = Field(ge=1)
+
+
 def variant_provider_id_keys(provider_ids: dict[str, str]) -> list[str]:
     return sorted(f'{provider}:{external_id.casefold()}' for provider, external_id in provider_ids.items())
+
+
+def variant_dedupe_key(row: dict, model_id: str | None = None) -> str:
+    return _key(model_id or row.get('model_id'), row.get('generation'), row.get('name'),
+        str(row.get('model_year_start')), str(row.get('model_year_end')), row.get('market'), row.get('engine_code'))
+
+
+def variant_identity_key(row: dict) -> str:
+    return _key(row.get('generation'), row.get('name'), str(row.get('model_year_start')),
+        str(row.get('model_year_end')), row.get('market'), row.get('engine_code'))
+
+
+def control_unit_dedupe_key(row: dict, variant_id: str | None = None) -> str:
+    return _key(variant_id or row.get('variant_id'), row.get('unit_type'), row.get('manufacturer'), row.get('model'),
+        'hw', *sorted(row.get('hardware_ids') or []), 'sw', *sorted(row.get('software_ids') or []),
+        'cal', *sorted(row.get('calibration_ids') or []))
+
+
+def compatibility_rule_key(row: dict, variant_id: str | None = None) -> str:
+    return _key(row.get('service_id'), variant_id or row.get('variant_id'), row.get('control_unit_id') or '*')
+
+
+def merge_aliases(target_name: str, target_aliases: list[str], source_name: str, source_slug: str,
+        source_aliases: list[str]) -> list[str]:
+    values = []
+    seen = {target_name.strip().casefold()}
+    for value in [*(target_aliases or []), source_name, source_slug, *(source_aliases or [])]:
+        value = value.strip() if isinstance(value, str) else ''
+        key = value.casefold()
+        if value and key not in seen:
+            seen.add(key)
+            values.append(value)
+    if len(values) > 30:
+        fail(409, 'MERGE_ALIAS_LIMIT', 'This merge would exceed the 30-alias limit. Reduce aliases before merging.')
+    return values
 
 
 def normalize_vehicle_import_row(raw: dict) -> dict:
@@ -236,6 +279,7 @@ def vehicle_matches_catalog(vehicle: dict, make: dict, model: dict, variant: dic
 
 
 async def variant_matches_customer_vehicle(vehicle: dict, variant_id: str, session=None) -> bool:
+    variant_id = await canonical_vehicle_variant_id(variant_id, session=session)
     variant = await db.vehicle_variants.find_one({'id': variant_id, 'status': 'active'},
         {'_id': 0, 'model_id': 1, 'model_year_start': 1, 'model_year_end': 1, 'engine_code': 1, 'fuel_type': 1}, session=session)
     model = await db.vehicle_models.find_one({'id': variant.get('model_id') if variant else None, 'status': 'active'},
@@ -243,6 +287,24 @@ async def variant_matches_customer_vehicle(vehicle: dict, variant_id: str, sessi
     make = await db.vehicle_makes.find_one({'id': model.get('make_id') if model else None, 'status': 'active'},
         {'_id': 0, 'name': 1, 'aliases': 1}, session=session)
     return bool(variant and model and make and vehicle_matches_catalog(vehicle, make, model, variant))
+
+
+async def canonical_vehicle_variant_id(variant_id: str, session=None) -> str | None:
+    """Resolve a merged variant ID while keeping stored order snapshots stable."""
+    seen = set()
+    current_id = variant_id
+    for _ in range(8):
+        if not current_id or current_id in seen:
+            return None
+        seen.add(current_id)
+        row = await db.vehicle_variants.find_one({'id': current_id},
+            {'_id': 0, 'id': 1, 'status': 1, 'merged_into': 1}, session=session)
+        if not row:
+            return None
+        if row.get('status') != 'archived':
+            return row['id']
+        current_id = row.get('merged_into')
+    return None
 
 
 async def init_catalog():
@@ -703,6 +765,205 @@ async def update_variant(record_id: str, body: Variant, user=Depends(current_use
     return row
 
 
+async def _write_merge_record(collection: str, entity_type: str, old: dict, changes: dict,
+        actor_id: str, session, unset: list[str] | None = None) -> dict:
+    stamp = now()
+    update = {'$set': {**changes, 'updated_at': stamp}, '$inc': {'record_version': 1}}
+    if unset:
+        update['$unset'] = {field: '' for field in unset}
+    result = await db[collection].update_one(
+        {'id': old['id'], 'record_version': old.get('record_version', 1)}, update, session=session)
+    if not result.modified_count:
+        fail(409, 'VERSION_CONFLICT', 'A catalogue record changed during this merge. Reload and retry.')
+    after = {**old, **changes, 'record_version': old.get('record_version', 1) + 1, 'updated_at': stamp}
+    for field in unset or []:
+        after.pop(field, None)
+    await _history(entity_type, old['id'], actor_id, 'merged' if changes.get('merged_into') else 'merge_updated',
+        before=old, after=after, session=session)
+    return after
+
+
+async def _move_model_variants(source_model_id: str, target_model_id: str, actor_id: str, session) -> int:
+    source_rows = await db.vehicle_variants.find({'model_id': source_model_id, 'status': {'$ne': 'archived'}},
+        {'_id': 0}, session=session).to_list(501)
+    target_rows = await db.vehicle_variants.find({'model_id': target_model_id},
+        {'_id': 0, 'id': 1, 'dedupe_key': 1}, session=session).to_list(501)
+    if len(source_rows) > 500 or len(target_rows) > 500:
+        fail(409, 'MERGE_TOO_LARGE', 'This hierarchy has more than 500 variants. Merge smaller sections first.')
+    keys = {row.get('dedupe_key') for row in target_rows if row.get('dedupe_key')}
+    planned = []
+    for row in source_rows:
+        key = variant_dedupe_key(row, target_model_id)
+        if key in keys:
+            fail(409, 'MERGE_VARIANT_CONFLICT', 'A variant with the same fitment identity already exists under the target model.')
+        keys.add(key)
+        planned.append((row, key))
+    for row, key in planned:
+        await _write_merge_record('vehicle_variants', 'variant', row,
+            {'model_id': target_model_id, 'dedupe_key': key}, actor_id, session)
+    return len(planned)
+
+
+@router.post('/vehicle-merge', response_model=Result)
+async def merge_vehicle_record(body: VehicleMergeRequest, user=Depends(current_user)):
+    """Merge duplicate catalogue identities without rewriting customer order snapshots."""
+    await _access(user, True)
+    if body.source_id == body.target_id:
+        fail(422, 'INVALID_MERGE', 'Choose two different catalogue records.')
+    hello = await client.admin.command('hello')
+    if not hello.get('setName') and hello.get('msg') != 'isdbgrid':
+        fail(503, 'TRANSACTIONS_REQUIRED', 'Catalogue merges require a transaction-capable database.')
+    collection_by_entity = {'make': 'vehicle_makes', 'model': 'vehicle_models', 'variant': 'vehicle_variants'}
+
+    async def commit(session):
+        collection = collection_by_entity[body.entity]
+        source = await db[collection].find_one({'id': body.source_id}, {'_id': 0}, session=session)
+        target = await db[collection].find_one({'id': body.target_id}, {'_id': 0}, session=session)
+        if not source or not target:
+            fail(404, 'NOT_FOUND', 'A source or target catalogue record was not found.')
+        if source.get('status') == 'archived' or target.get('status') == 'archived':
+            fail(409, 'INVALID_MERGE_STATE', 'Only non-archived records can be merged.')
+        if source.get('record_version', 1) != body.source_version or target.get('record_version', 1) != body.target_version:
+            fail(409, 'VERSION_CONFLICT', 'A catalogue record changed. Reload before merging.')
+        moved_models = 0
+        moved_variants = 0
+        moved_control_units = 0
+        moved_rules = 0
+
+        if body.entity == 'make':
+            source_models = await db.vehicle_models.find({'make_id': source['id'], 'status': {'$ne': 'archived'}},
+                {'_id': 0}, session=session).to_list(501)
+            target_models = await db.vehicle_models.find({'make_id': target['id']},
+                {'_id': 0}, session=session).to_list(501)
+            if len(source_models) > 500 or len(target_models) > 500:
+                fail(409, 'MERGE_TOO_LARGE', 'This make has more than 500 models. Merge smaller sections first.')
+            target_by_slug = {row.get('slug_key') or row.get('slug', '').casefold(): row
+                for row in target_models if row.get('status') != 'archived'}
+            archived_target_slugs = {row.get('slug_key') or row.get('slug', '').casefold()
+                for row in target_models if row.get('status') == 'archived'}
+            for model in source_models:
+                model_slug_key = model.get('slug_key') or model.get('slug', '').casefold()
+                matching = target_by_slug.get(model_slug_key)
+                if not matching and model_slug_key in archived_target_slugs:
+                    fail(409, 'MERGE_ARCHIVED_MODEL_CONFLICT', 'An archived model already uses this slug under the target make.')
+                if matching:
+                    moved_variants += await _move_model_variants(model['id'], matching['id'], user['id'], session)
+                    aliases = merge_aliases(matching.get('name', ''), matching.get('aliases', []),
+                        model.get('name', ''), model.get('slug', ''), model.get('aliases', []))
+                    await _write_merge_record('vehicle_models', 'model', matching,
+                        {'aliases': aliases}, user['id'], session)
+                    await _write_merge_record('vehicle_models', 'model', model,
+                        {'status': 'archived', 'merged_into': matching['id']}, user['id'], session)
+                    moved_models += 1
+                else:
+                    new_key = _key(target['id'], model.get('slug'))
+                    await _write_merge_record('vehicle_models', 'model', model,
+                        {'make_id': target['id'], 'dedupe_key': new_key}, user['id'], session)
+                    moved_models += 1
+            aliases = merge_aliases(target.get('name', ''), target.get('aliases', []),
+                source.get('name', ''), source.get('slug', ''), source.get('aliases', []))
+            vehicle_types = list(dict.fromkeys([*(target.get('vehicle_types') or []), *(source.get('vehicle_types') or [])]))
+            if len(vehicle_types) > 8:
+                fail(409, 'MERGE_VEHICLE_TYPE_LIMIT', 'This merge would exceed the eight-vehicle-type limit.')
+            await _write_merge_record('vehicle_makes', 'make', target,
+                {'aliases': aliases, 'vehicle_types': vehicle_types}, user['id'], session)
+            await _write_merge_record('vehicle_makes', 'make', source,
+                {'status': 'archived', 'merged_into': target['id']}, user['id'], session)
+
+        elif body.entity == 'model':
+            if source.get('make_id') != target.get('make_id'):
+                fail(409, 'MERGE_PARENT_MISMATCH', 'Models can only be merged within the same vehicle make.')
+            moved_variants = await _move_model_variants(source['id'], target['id'], user['id'], session)
+            aliases = merge_aliases(target.get('name', ''), target.get('aliases', []),
+                source.get('name', ''), source.get('slug', ''), source.get('aliases', []))
+            await _write_merge_record('vehicle_models', 'model', target, {'aliases': aliases}, user['id'], session)
+            await _write_merge_record('vehicle_models', 'model', source,
+                {'status': 'archived', 'merged_into': target['id']}, user['id'], session)
+
+        else:
+            if variant_identity_key(source) != variant_identity_key(target):
+                fail(409, 'MERGE_VARIANT_IDENTITY_MISMATCH', 'Variants must have the same generation, engine, market and model-year identity before they can be merged.')
+            if source.get('model_id') != target.get('model_id'):
+                source_model = await db.vehicle_models.find_one({'id': source.get('model_id')},
+                    {'_id': 0, 'name': 1, 'slug': 1, 'aliases': 1}, session=session)
+                target_model = await db.vehicle_models.find_one({'id': target.get('model_id')},
+                    {'_id': 0, 'name': 1, 'slug': 1, 'aliases': 1}, session=session)
+                source_model_keys = {_normalized_vehicle_name(value) for value in
+                    ([source_model.get('name', ''), source_model.get('slug', '')] + (source_model.get('aliases') or [])) if value} if source_model else set()
+                target_model_keys = {_normalized_vehicle_name(value) for value in
+                    ([target_model.get('name', ''), target_model.get('slug', '')] + (target_model.get('aliases') or [])) if value} if target_model else set()
+                if not source_model or not target_model or not source_model_keys.intersection(target_model_keys):
+                    fail(409, 'MERGE_PARENT_MISMATCH', 'Variants in different models can only be merged when the model names or aliases match.')
+            merged_provider_ids = {str(k).casefold(): str(v).strip() for k, v in (target.get('provider_ids') or {}).items()}
+            for provider, external_id in (source.get('provider_ids') or {}).items():
+                provider_key = str(provider).casefold()
+                value = str(external_id).strip()
+                existing = merged_provider_ids.get(provider_key)
+                if existing and existing.casefold() != value.casefold():
+                    fail(409, 'MERGE_PROVIDER_ID_CONFLICT', 'The variants have different external IDs for the same provider.')
+                merged_provider_ids[provider_key] = existing or value
+            source_units = await db.vehicle_control_units.find({'variant_id': source['id']},
+                {'_id': 0}, session=session).to_list(501)
+            target_units = await db.vehicle_control_units.find({'variant_id': target['id']},
+                {'_id': 0, 'id': 1, 'dedupe_key': 1}, session=session).to_list(501)
+            source_rules = await db.file_service_compatibility.find({'variant_id': source['id']},
+                {'_id': 0}, session=session).to_list(501)
+            target_rules = await db.file_service_compatibility.find({'variant_id': target['id']},
+                {'_id': 0, 'id': 1, 'rule_key': 1}, session=session).to_list(501)
+            if max(len(source_units), len(target_units), len(source_rules), len(target_rules)) > 500:
+                fail(409, 'MERGE_TOO_LARGE', 'This variant has more than 500 control units or rules. Resolve it in smaller sections first.')
+            unit_keys = {row.get('dedupe_key') for row in target_units if row.get('dedupe_key')}
+            for unit in source_units:
+                key = control_unit_dedupe_key(unit, target['id'])
+                if key in unit_keys:
+                    fail(409, 'MERGE_CONTROL_UNIT_CONFLICT', 'A matching control unit exists on the target variant. Resolve the unit records before merging.')
+                unit_keys.add(key)
+            rule_keys = {row.get('rule_key') for row in target_rules if row.get('rule_key')}
+            for rule in source_rules:
+                key = compatibility_rule_key(rule, target['id'])
+                if key in rule_keys:
+                    fail(409, 'MERGE_COMPATIBILITY_CONFLICT', 'Both variants have a rule for the same service and control-unit scope. Resolve the evidence before merging.')
+                rule_keys.add(key)
+            merged_keys = variant_provider_id_keys(merged_provider_ids)
+            target_changes = {'provider_ids': merged_provider_ids}
+            target_unset = ['provider_id_keys'] if not merged_keys else None
+            if merged_keys:
+                target_changes['provider_id_keys'] = merged_keys
+            await _write_merge_record('vehicle_variants', 'variant', source,
+                {'status': 'archived', 'merged_into': target['id']}, user['id'], session,
+                unset=['provider_id_keys'])
+            await _write_merge_record('vehicle_variants', 'variant', target,
+                target_changes, user['id'], session, unset=target_unset)
+            for unit in source_units:
+                await _write_merge_record('vehicle_control_units', 'control_unit', unit,
+                    {'variant_id': target['id'], 'dedupe_key': control_unit_dedupe_key(unit, target['id'])},
+                    user['id'], session)
+                moved_control_units += 1
+            for rule in source_rules:
+                await _write_merge_record('file_service_compatibility', 'compatibility_rule', rule,
+                    {'variant_id': target['id'], 'rule_key': compatibility_rule_key(rule, target['id'])},
+                    user['id'], session)
+                moved_rules += 1
+
+        await audit(user, 'tuning.vehicle_catalog_merged', f'vehicle_{body.entity}', source['id'],
+            before={'source_id': source['id'], 'source_version': body.source_version},
+            after={'target_id': target['id'], 'entity': body.entity, 'models_moved': moved_models,
+                'variants_moved': moved_variants, 'control_units_moved': moved_control_units, 'rules_moved': moved_rules},
+            session=session)
+        return {'entity': body.entity, 'source_id': source['id'], 'target_id': target['id'],
+            'models_moved': moved_models, 'variants_moved': moved_variants,
+            'control_units_moved': moved_control_units, 'rules_moved': moved_rules,
+            'historical_order_ids_preserved': True}
+
+    try:
+        async with await client.start_session() as session:
+            return await session.with_transaction(commit)
+    except DuplicateKeyError as exc:
+        if body.entity == 'variant':
+            _raise_variant_duplicate(exc)
+        fail(409, 'MERGE_CONFLICT', 'A duplicate catalogue key prevented the merge. Review conflicting records and retry.')
+
+
 @router.get('/control-units', response_model=list[Result])
 async def control_units(variant_id: str = '', include_archived: bool = False, user=Depends(current_user)):
     await _access(user)
@@ -873,6 +1134,7 @@ async def public_vehicle_variants(model_id: str = '', q: str = ''):
 
 @router.get('/public/control-units', response_model=list[Result])
 async def public_control_units(variant_id: str = ''):
+    variant_id = await canonical_vehicle_variant_id(variant_id)
     if not variant_id or not await db.vehicle_variants.find_one({'id': variant_id, 'status': 'active'}, {'_id': 0, 'id': 1}):
         return []
     variant = await db.vehicle_variants.find_one({'id': variant_id, 'status': 'active'}, {'_id': 0, 'model_id': 1})
@@ -896,6 +1158,9 @@ async def resolve_compatibility(service_id: str, variant_id: str, control_unit_i
 async def resolve_compatibility_batch(service_ids: list[str], variant_id: str, control_unit_id: str | None = None, session=None):
     service_ids=list(dict.fromkeys(service_ids))
     if not service_ids:return {}
+    variant_id = await canonical_vehicle_variant_id(variant_id, session=session)
+    if not variant_id:
+        fail(404, 'NOT_FOUND', 'Service or vehicle variant not found.')
     services=await db.file_services.find({'id':{'$in':service_ids},'status':'active'},
         {'_id':0,'id':1},session=session).to_list(len(service_ids))
     variant = await db.vehicle_variants.find_one({'id': variant_id, 'status': 'active'}, {'_id': 0, 'id': 1, 'model_id': 1}, session=session)
@@ -930,3 +1195,4 @@ async def resolve_compatibility_batch(service_ids: list[str], variant_id: str, c
         results[service_id]={'state':state,'verified_on':rule.get('verified_on') if rule and state=='confirmed' else None,
             'confidence':rule.get('confidence') if rule and state=='confirmed' else None,'final_price_available':False,'message':message}
     return results
+
