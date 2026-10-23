@@ -19,7 +19,7 @@ from core import permissions
 from tuning_catalog import CompatibilityRule, ControlUnit, Make, Variant, _key, choose_rule, vehicle_matches_catalog
 from file_workflow import CustomerRevisionRequest, QualityDecision, completed_customer_revision_requests, customer_revision_review_only, file_asset_matches_item, is_included_customer_revision, order_status_after_items, pending_refund_total, quality_approval_capture_plan, order_skill_configuration_error, technician_tuning_order_query, tuning_order_summary, tuning_unassigned_summary, file_history_page, _tuning_queue_cursor_context, _encode_tuning_queue_cursor, _decode_tuning_queue_cursor, _after_tuning_queue_cursor, _file_history_cursor_context, _encode_file_history_cursor, _decode_file_history_cursor, _after_file_history_cursor
 import finance_files
-from finance_files import FileOrder, Service, visible_file_order, visible_item_quality_reviews, _file_order_cursor_context, _encode_file_order_cursor, _decode_file_order_cursor, _after_file_order_cursor
+from finance_files import FileOrder, Service, combine_control_unit_fitments, visible_file_order, visible_item_quality_reviews, _file_order_cursor_context, _encode_file_order_cursor, _decode_file_order_cursor, _after_file_order_cursor
 
 
 def test_make_requires_a_vehicle_type_and_normalizes_duplicate_aliases():
@@ -162,6 +162,26 @@ def test_order_control_unit_requires_a_catalogue_variant():
         FileOrder(service_ids=['svc-1'], vehicle='Manual vehicle', control_unit_id='ecu-1')
     row = FileOrder(service_ids=['svc-1'], vehicle='Manual vehicle', catalog_variant_id='variant-1', control_unit_id='ecu-1')
     assert row.catalog_variant_id == 'variant-1'
+    assert row.control_unit_ids == ['ecu-1']
+
+
+def test_order_accepts_multiple_catalogue_control_units_as_structured_ids():
+    with pytest.raises(ValidationError):
+        FileOrder(service_ids=['svc-1'], vehicle='Manual vehicle', control_unit_ids=['ecu-1','tcu-1'])
+    row=FileOrder(service_ids=['svc-1'],vehicle='Manual vehicle',catalog_variant_id='variant-1',
+        control_unit_ids=['ecu-1','tcu-1'])
+    assert row.control_unit_ids==['ecu-1','tcu-1']
+
+
+def test_combined_fitment_needs_every_selected_control_unit_to_be_confirmed():
+    combined=combine_control_unit_fitments(['ecu-1','tcu-1'],[
+        {'svc-1':{'state':'confirmed','verified_on':'2026-10-20','confidence':95}},
+        {'svc-1':{'state':'needs_review','verified_on':None,'confidence':None}},
+    ])
+    assert combined['svc-1']['state']=='needs_review'
+    assert combined['svc-1']['verified_on'] is None
+    assert combined['svc-1']['control_units']==[
+        {'id':'ecu-1','state':'confirmed'},{'id':'tcu-1','state':'needs_review'}]
 
 
 def test_output_asset_must_match_item_and_legacy_unlinked_files_are_single_item_only():
