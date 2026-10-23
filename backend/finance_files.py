@@ -296,6 +296,11 @@ def visible_file_order(row,user):
     view.pop('technician_skills',None)
     view.pop('technician_skills_configured',None)
     for item in view.get('items',[]):item.pop('technician_skills',None)
+    if not include_internal:
+        for key in ('held_from_status','hold_reason','held_by','held_at','escalation_reason','escalated_by',
+                'escalated_at','escalation_history','escalation_resolution','escalation_resolved_by','escalation_resolved_at'):
+            view.pop(key,None)
+        if not staff(user):view.pop('escalation_status',None)
     if not staff(user):view.pop('cancel_reason',None)
     return view
 
