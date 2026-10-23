@@ -18,7 +18,7 @@ PROFILES={
 }
 
 async def initialize_settings():
-    await db.ai_settings.update_one({'id':'gateway'},{'$setOnInsert':{'id':'gateway','active_provider':'openai','enabled':False,'revision':1,'daily_limit':int(os.environ['RTEQ_AI_DAILY_REQUESTS']),'max_output_tokens':int(os.environ['RTEQ_AI_MAX_OUTPUT_TOKENS']),'timeout_seconds':int(os.environ['RTEQ_AI_TIMEOUT_SECONDS'])}},upsert=True)
+    await db.ai_settings.update_one({'id':'gateway'},{'$setOnInsert':{'id':'gateway','active_provider':'openai','enabled':False,'knowledge_only_enabled':True,'revision':1,'daily_limit':int(os.environ['RTEQ_AI_DAILY_REQUESTS']),'max_output_tokens':int(os.environ['RTEQ_AI_MAX_OUTPUT_TOKENS']),'timeout_seconds':int(os.environ['RTEQ_AI_TIMEOUT_SECONDS'])}},upsert=True)
     for id,p in PROFILES.items():
         await db.ai_provider_configs.update_one({'id':id},{'$setOnInsert':{'id':id,'name':p['name'],'protocol':p['protocol'],'model':p['model'],'base_url':os.environ[p['env']] if p['env'] else '',
             'encrypted_key':None,'validated':False,'validated_at':None,'revision':1,'structured_output':True,'usage_stream':True}},upsert=True)
@@ -94,6 +94,7 @@ async def validate_provider(id:str,user=Depends(current_user)):
 class GatewayEdit(StepUp):
     active_provider:str
     enabled:bool
+    knowledge_only_enabled:bool=True
     revision:int
     daily_limit:int=Field(ge=1,le=500)
     max_output_tokens:int=Field(ge=300,le=4000)
