@@ -32,6 +32,7 @@ export default function PublicAiAssistant(){
   <h1 data-testid="public-ai-title">{t('ai_public_title')}</h1><p className="library-description">{t('ai_public_subtitle')}</p>
   <div className="public-ai-shell"><div className="public-ai-heading"><span><BrainCircuit size={22}/></span><div><strong>RTEQ AI</strong><small><ShieldCheck size={13}/>{t('ai_public_guest')}</small></div></div>
    {!status?.enabled&&<div className="public-ai-unavailable" data-testid="public-ai-disabled"><LockKeyhole size={19}/><div><strong>{t('ai_public_disabled')}</strong><p>{t('ai_public_disabled_help')}</p></div></div>}
+   {status?.mode==='knowledge_only'&&<p className="public-ai-contact-note" data-testid="public-ai-grounded-mode">{t('ai_grounded_mode_help')}</p>}
    <div className="public-ai-transcript" data-testid="public-ai-conversation" aria-live="polite">
     {!messages.length&&<div className="public-ai-welcome"><BookOpen size={31}/><p>{t('ai_public_empty')}</p><A to="/knowledge" className="orange-text-link" data-testid="public-ai-knowledge-link">{t('knowledge')}<ArrowRight size={15}/></A></div>}
     {messages.map(message=>message.role==='user'?<div className="public-ai-question" key={message.id}><span>{language==='el'?'Εσείς':'You'}</span><p>{message.body}</p></div>:<article className="public-ai-answer" key={message.id}><span><BrainCircuit size={15}/>RTEQ AI</span><p>{message.answer?.answer}</p>{message.answer?.steps?.length>0&&<ol>{message.answer.steps.map((step:string,i:number)=><li key={i}>{step}</li>)}</ol>}{message.answer?.missing_information?.length>0&&<p className="public-ai-missing">{message.answer.missing_information.join(' ')}</p>}{message.sources?.length>0&&<div className="public-ai-sources"><b>{t('ai_sources')}</b>{message.sources.map((source:any,i:number)=><A key={source.id} to={source.path||'/knowledge'} data-testid={`public-ai-source-${i}`}><BookOpen size={14}/>{source.title}<ArrowRight size={13}/></A>)}</div>}</article>)}
@@ -40,6 +41,6 @@ export default function PublicAiAssistant(){
    </div>
    <form className="public-ai-composer" onSubmit={ask}><textarea data-testid="public-ai-question" aria-label={t('ai_public_placeholder')} value={question} onChange={e=>setQuestion(e.target.value)} maxLength={2000} rows={3} placeholder={t('ai_public_placeholder')} disabled={busy||!status?.enabled}/><div><span>{question.length}/2000</span><button className="ref-button dark" data-testid="public-ai-submit" disabled={busy||!status?.enabled||question.trim().length<3}>{busy?t('ai_checking'):t('ai_ask')}<Send size={15}/></button></div></form>
   </div>
-  <p className="public-ai-contact-note">{t('ai_public_privacy')}<br/>{t('ai_public_signin')} <A to="/login">{t('login')}</A> · <A to="/contact">{t('contact')}</A></p>
+  <p className="public-ai-contact-note">{t(status?.mode==='knowledge_only'?'ai_public_privacy_grounded':'ai_public_privacy')}<br/>{t('ai_public_signin')} <A to="/login">{t('login')}</A> · <A to="/contact">{t('contact')}</A></p>
  </div>;
 }
