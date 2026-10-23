@@ -20,6 +20,15 @@ export default function FileOrderFitment({items=[],language='en',controlUnits=[]
   {vehicleSnapshot&&<p className="file-order-vehicle-snapshot" data-testid="file-order-vehicle-snapshot">
    {[vehicleSnapshot.make,vehicleSnapshot.model,vehicleSnapshot.year,vehicleSnapshot.engine&&`${greek?'Κινητήρας':'Engine'} ${vehicleSnapshot.engine}`,vehicleSnapshot.transmission,vehicleSnapshot.fuel_type,vehicleSnapshot.mileage_km!=null?`${vehicleSnapshot.mileage_km} km`:null,vehicleSnapshot.ecu_identifier&&`ECU ${vehicleSnapshot.ecu_identifier}`,vehicleSnapshot.tcu_identifier&&`TCU ${vehicleSnapshot.tcu_identifier}`].filter(Boolean).join(' · ')}
   </p>}
+  {!!vehicleSnapshot?.technical_control_units?.length&&<div className="file-order-customer-control-units" data-testid="file-order-customer-control-units">
+   <h4>{greek?'Μονάδες που δήλωσε ο πελάτης':'Customer-reported control units'}</h4>
+   {vehicleSnapshot.technical_control_units.map((unit:any,index:number)=><article key={String(unit.unit_type||'other')+'-'+index}>
+    <strong>{(unit.unit_type||'other').toUpperCase()}{unit.manufacturer||unit.model?' · '+[unit.manufacturer,unit.model].filter(Boolean).join(' '):''}</strong>
+    {!!unit.hardware_ids?.length&&<small>HW: {unit.hardware_ids.join(', ')}</small>}
+    {!!unit.software_ids?.length&&<small>SW: {unit.software_ids.join(', ')}</small>}
+    {!!unit.calibration_ids?.length&&<small>{greek?'Βαθμονόμηση: ':'Calibration: '}{unit.calibration_ids.join(', ')}</small>}
+   </article>)}
+  </div>}
   {!!controlUnits.length&&<div className="file-order-control-units" data-testid="file-order-control-units">{controlUnits.map(unit=><article key={unit.id} data-testid={`file-order-control-unit-${unit.id}`}>
    <strong>{`${(unit.unit_type||'control').toUpperCase()} · ${unit.manufacturer||''} ${unit.model||''}`.trim()}</strong>
    <span>{greek?'Επαλήθευση: ':'Verification: '}{unit.verification_state||'needs_review'}</span>
