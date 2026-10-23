@@ -6,6 +6,8 @@ import {useApp} from '../context';
 import {api} from '../api';
 import {useResourceEffect} from '../hooks';
 import {Badge,Button,DateText,Empty,Field,FormActions,Modal,PageHeading} from '../components/Elements';
+import {money} from '../components/customer360/FinancePanel';
+import {shopOrderAddressLines,shopOrderLineTotalMinor} from '../shop-order-details';
 import '../components/shop/returns.css';
 
 const ACTIVE_RETURN_STATES=new Set(['requested','approved','received','inspected']);
@@ -13,7 +15,7 @@ const lineKey=(item:any)=>`${item.product_id||''}:${item.variant_id||''}`;
 
 export default function ShopCustomerOrders(){
  const{language,user,error}=useApp();
- const[orders,setOrders]=useState<any[]>([]),[returns,setReturns]=useState<any[]>([]),[selected,setSelected]=useState<any>(null),[reason,setReason]=useState(''),[quantities,setQuantities]=useState<Record<string,number>>({}),[busy,setBusy]=useState(false);
+ const[orders,setOrders]=useState<any[]>([]),[returns,setReturns]=useState<any[]>([]),[selected,setSelected]=useState<any>(null),[detail,setDetail]=useState<any>(null),[reason,setReason]=useState(''),[quantities,setQuantities]=useState<Record<string,number>>({}),[busy,setBusy]=useState(false);
  const L=(en:string,el:string)=>language==='el'?el:en;
  const load=async()=>{try{const[orderRows,returnRows]=await Promise.all([api('/shop/customer/orders'),api('/shop/customer/returns')]);setOrders(orderRows);setReturns(returnRows);}catch(e){error(e);}};
  useResourceEffect(()=>{void load();},[user.id]);
@@ -27,7 +29,7 @@ export default function ShopCustomerOrders(){
   <PageHeading title={L('Shop orders','Παραγγελίες καταστήματος')} subtitle={L('Review your shop purchases and request a return for eligible orders. Every request is reviewed by RTEQ staff.','Δείτε τις αγορές σας και ζητήστε επιστροφή για επιλέξιμες παραγγελίες. Κάθε αίτημα ελέγχεται από το προσωπικό της RTEQ.')}/>
   <section className="shop-customer-orders" data-testid="shop-customer-orders">
    <h2>{L('Orders','Παραγγελίες')}</h2>
-   {orders.length?<div className="table-wrap"><table><thead><tr><th>{L('Order','Παραγγελία')}</th><th>{L('Date','Ημερομηνία')}</th><th>{L('Items','Είδη')}</th><th>{L('Payment','Πληρωμή')}</th><th>{L('Status','Κατάσταση')}</th><th>{L('Actions','Ενέργειες')}</th></tr></thead><tbody>{orders.map(order=>{const canRequest=order.return_request_eligible&&!activeOrders.has(order.id)&&eligibleItems(order).length>0;return <tr key={order.id} data-testid={`shop-customer-order-${order.id}`}><td><strong>{order.order_no||order.id}</strong></td><td><DateText value={order.created_at}/></td><td>{(order.items||[]).reduce((sum:number,item:any)=>sum+Number(item.quantity||0),0)}</td><td><Badge value={order.payment_status||'pending'}/></td><td><Badge value={order.fulfilment_status||'not_started'}/></td><td>{canRequest?<Button variant="secondary small" data-testid={`request-shop-return-${order.id}`} onClick={()=>openReturn(order)}><RotateCcw size={14}/>{L('Request return','Αίτημα επιστροφής')}</Button>:activeOrders.has(order.id)?<Badge value={returns.find(row=>row.order_id===order.id&&ACTIVE_RETURN_STATES.has(row.status))?.status||'requested'}/>:<span>—</span>}</td></tr>;})}</tbody></table></div>:<Empty title={L('No shop orders yet','Δεν υπάρχουν ακόμη παραγγελίες καταστήματος')}/>}
+   {orders.length?<div className="table-wrap"><table><thead><tr><th>{L('Order','Παραγγελία')}</th><th>{L('Date','Ημερομηνία')}</th><th>{L('Items','Είδη')}</th><th>{L('Payment','Πληρωμή')}</th><th>{L('Status','Κατάσταση')}</th><th>{L('Actions','Ενέργειες')}</th></tr></thead><tbody>{orders.map(order=>{const canRequest=order.return_request_eligible&&!activeOrders.has(order.id)&&eligibleItems(order).length>0;return <tr key={order.id} data-testid={`shop-customer-order-${order.id}`}><td><strong>{order.order_no||order.id}</strong></td><td><DateText value={order.created_at}/></td><td>{(order.items||[]).reduce((sum:number,item:any)=>sum+Number(item.quantity||0),0)}</td><td><Badge value={order.payment_status||'pending'}/></td><td><Badge value={order.fulfilment_status||'not_started'}/></td><td><div className="shop-customer-order-actions"><Button variant="secondary small" data-testid={`shop-customer-order-details-${order.id}`} onClick={()=>setDetail(order)}>{L('Details','Λεπτομέρειες')}</Button>{canRequest?<Button variant="secondary small" data-testid={`request-shop-return-${order.id}`} onClick={()=>openReturn(order)}><RotateCcw size={14}/>{L('Request return','Αίτημα επιστροφής')}</Button>:activeOrders.has(order.id)?<Badge value={returns.find(row=>row.order_id===order.id&&ACTIVE_RETURN_STATES.has(row.status))?.status||'requested'}/>:null}</div></td></tr>;})}</tbody></table></div>:<Empty title={L('No shop orders yet','Δεν υπάρχουν ακόμη παραγγελίες καταστήματος')}/>}
   </section>
   <section className="shop-customer-returns" data-testid="shop-customer-returns">
    <h2>{L('Return requests','Αιτήματα επιστροφής')}</h2>
@@ -40,6 +42,16 @@ export default function ShopCustomerOrders(){
     <Field label={L('Return reason','Αιτιολογία επιστροφής')}><textarea data-testid="shop-return-reason" required minLength={5} maxLength={2000} value={reason} onChange={event=>setReason(event.target.value)}/></Field>
     <FormActions busy={busy||!reason.trim()||!Object.values(quantities).some(value=>value>0)} onClose={closeReturn}/>
    </form>
+  </Modal>
+  <Modal open={!!detail} onClose={()=>setDetail(null)} title={detail?.order_no||detail?.id} description={detail?new Date(detail.created_at).toLocaleString(language==='el'?'el-CY':'en-IE'):undefined}>
+   {detail&&<div className="shop-customer-order-detail" data-testid="shop-customer-order-detail">
+    <div className="shop-customer-order-status"><div><small>{L('Payment','Πληρωμή')}</small><Badge value={detail.payment_status||'pending'}/></div><div><small>{L('Fulfilment','Εκτέλεση')}</small><Badge value={detail.fulfilment_status||'not_started'}/></div></div>
+    <h3>{L('Order items','Είδη παραγγελίας')}</h3>
+    <div className="table-wrap"><table><thead><tr><th>{L('Item','Είδος')}</th><th>{L('SKU','SKU')}</th><th>{L('Quantity','Ποσότητα')}</th><th>{L('Line total','Σύνολο γραμμής')}</th></tr></thead><tbody>{(detail.items||[]).map((item:any,index:number)=><tr key={item.id||`${item.product_id}-${item.variant_id||''}-${index}`} data-testid={`shop-customer-order-detail-item-${index}`}><td>{item.title||item.name||item.product_id}</td><td>{item.variant_sku||item.sku||'—'}</td><td>{item.quantity}</td><td>{typeof shopOrderLineTotalMinor(item)==='number'?money(shopOrderLineTotalMinor(item),detail.currency||'EUR',language):'—'}</td></tr>)}</tbody></table></div>
+    <dl className="shop-customer-order-totals">{[['subtotal_minor',detail.subtotal_minor],['discount_minor',detail.discount_minor],['tax_minor',detail.tax_minor],['shipping_minor',detail.shipping_minor],['total_minor',detail.total_minor??detail.amount_total_minor],['refunded_minor',detail.refunded_minor]].filter(([,value]:any)=>typeof value==='number').map(([key,value]:any)=><div key={key}><dt>{L(({subtotal_minor:'Subtotal',discount_minor:'Discount',tax_minor:'Tax',shipping_minor:'Shipping',total_minor:'Total',refunded_minor:'Refunded'} as any)[key],({subtotal_minor:'Υποσύνολο',discount_minor:'Έκπτωση',tax_minor:'Φόρος',shipping_minor:'Αποστολή',total_minor:'Σύνολο',refunded_minor:'Επιστροφή'} as any)[key])}</dt><dd>{money(value,detail.currency||'EUR',language)}</dd></div>)}</dl>
+    {detail.customer_note&&<p><strong>{L('Your note','Η σημείωσή σας')}:</strong> {detail.customer_note}</p>}
+    {shopOrderAddressLines(detail.shipping_address).length>0&&<div className="shop-customer-order-address"><h3>{L('Shipping address','Διεύθυνση αποστολής')}</h3><address>{shopOrderAddressLines(detail.shipping_address).map((line:string,index:number)=><span key={`${line}-${index}`}>{line}</span>)}</address></div>}
+   </div>}
   </Modal>
  </>;
 }
