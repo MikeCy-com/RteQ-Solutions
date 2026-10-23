@@ -34,6 +34,9 @@ export default function TuningVehicleDatabase(){
  const[importOpen,setImportOpen]=useState(false);
  const[importText,setImportText]=useState('');
  const[importPreview,setImportPreview]=useState<any>(null);
+ const[mergeSource,setMergeSource]=useState<{group:Group;row:any}|null>(null);
+ const[mergeTargetId,setMergeTargetId]=useState('');
+ const[mergeOpen,setMergeOpen]=useState(false);
  const[busy,setBusy]=useState(false);
  const canManage=user.permissions?.includes('tuning.catalog.manage');
  const load=async()=>{
@@ -48,7 +51,10 @@ export default function TuningVehicleDatabase(){
  const getLabel=(g:Group,row:any)=>{
   if(g==='makes')return row.name;
   if(g==='models')return `${rows.makes.find(x=>x.id===row.make_id)?.name||'Unknown make'} ${row.name}`;
-  if(g==='variants')return `${rows.models.find(x=>x.id===row.model_id)?.name||'Unknown model'} · ${row.generation?row.generation+' · ':''}${row.name}${row.engine_code?' · '+row.engine_code:''}`;
+  if(g==='variants'){
+   const model=rows.models.find(x=>x.id===row.model_id),make=rows.makes.find(x=>x.id===model?.make_id);
+   return `${make?.name||'Unknown make'} ${model?.name||'Unknown model'} · ${row.generation?row.generation+' · ':''}${row.name}${row.engine_code?' · '+row.engine_code:''}`;
+  }
   if(g==='control_units')return `${row.unit_type?.toUpperCase()} · ${row.manufacturer} ${row.model||''}`.trim();
   return `${services.find(s=>s.id===row.service_id)?.name?.en||'Service'} · ${rows.variants.find(v=>v.id===row.variant_id)?.name||'Vehicle'}${row.control_unit_id?' · control unit specific':''}`;
  };
@@ -110,6 +116,21 @@ export default function TuningVehicleDatabase(){
    toast.success('Vehicle catalogue import completed');setImportOpen(false);setImportText('');setImportPreview(null);await load();
   }catch(e){error(e);}finally{setBusy(false);}
  };
+ const openMerge=(row:any)=>{setMergeSource({group:section,row});setMergeTargetId('');setMergeOpen(true);};
+ const commitMerge=async()=>{
+  if(!mergeSource||!mergeTargetId)return;
+  const target=rows[mergeSource.group].find(row=>row.id===mergeTargetId);
+  if(!target)return;
+  const entity=({makes:'make',models:'model',variants:'variant'} as Record<string,string>)[mergeSource.group];
+  setBusy(true);
+  try{
+   const result=await api('/tuning-catalog/vehicle-merge','POST',{entity,source_id:mergeSource.row.id,target_id:target.id,
+    source_version:mergeSource.row.record_version||1,target_version:target.record_version||1});
+   toast.success(`Merged into ${getLabel(mergeSource.group,target)} · ${result.variants_moved||0} variants moved`);
+   setMergeOpen(false);setMergeSource(null);setMergeTargetId('');await load();
+  }catch(e){error(e);}finally{setBusy(false);}
+ };
+ const mergeable=section==='makes'||section==='models'||section==='variants';
  const itemState=(g:Group,row:any)=>g==='compatibility_rules'?row.state:g==='control_units'?row.verification_state:row.status;
  return <section className="tuning-catalog" data-testid="tuning-vehicle-database">
   <div className="tuning-catalog-intro"><div><span className="eyebrow">FILE SERVICES · PHASE 1</span><h2>Vehicle database</h2><p>Build exact vehicle and control-unit records, then review compatibility against a file service.</p></div><div className="tuning-catalog-count"><strong>{rows.variants.length}</strong><span>vehicle variants</span></div></div>
@@ -135,9 +156,29 @@ export default function TuningVehicleDatabase(){
     {key:'compatibility_missing_evidence',label:'Fitment rules missing evidence',target:'compatibility_rules'}
    ].map(item=><button type="button" key={item.key} className="tuning-catalog-quality-item" onClick={()=>setSection(item.target as Group)} data-testid={`tuning-quality-${item.key}`}><strong>{quality.counts[item.key]??0}</strong><span>{item.label}</span></button>)}</div>
   </section>}
-  <Tabs items={(Object.keys(endpoints) as Group[]).map(id=>({id,label:groupLabels[id]}))} value={section} onChange={id=>setSection(id as Group)}/>
-  <div className="tuning-catalog-toolbar"><div><strong>{rows[section].length}</strong><span>{groupLabels[section].toLowerCase()}</span></div>{canManage&&<div className="tuning-catalog-toolbar-actions"><Button variant="secondary" data-testid="tuning-catalog-import" onClick={()=>{setImportOpen(true);setImportText('');setImportPreview(null);}}>Import catalogue JSON</Button><Button data-testid="tuning-catalog-create" onClick={openNew}>＋ Add {groupLabels[section].replace(/s$/,'')}</Button></div>}</div>
-  {rows[section].length?<div className="tuning-record-list">{rows[section].map(row=><article key={row.id} data-testid={`tuning-record-${row.id}`}><div className="tuning-record-main"><strong>{getLabel(section,row)}</strong><small>{section==='makes'?row.slug:section==='models'?row.slug:section==='variants'?`${row.model_year_start||'Year unknown'}–${row.model_year_end||'current'} · ${row.fuel_type||'fuel not recorded'} · ${row.verification_state||'needs_review'}${row.verified_on?' · verified '+row.verified_on:''}`:section==='control_units'?(row.hardware_ids||[]).join(' · ')||'No hardware ID recorded':row.verified_on?`Verified ${row.verified_on}`:'No verified fitment evidence'}</small></div><Badge value={itemState(section,row)||'needs_review'}/>{canManage&&<Button variant="secondary small" data-testid={`tuning-record-edit-${row.id}`} onClick={()=>openEdit(row)}>Edit</Button>}</article>)}</div>:<Empty title={`No ${groupLabels[section].toLowerCase()} yet`} detail={canManage?'Add a record to build the verified vehicle catalogue.':'Catalogue records will appear here once configured.'} action={canManage&&<Button onClick={openNew}>＋ Add first record</Button>}/>}
+  <Tabs items={(Object.keys(endpoints) as Group[]).map(id=>({id,label:groupLabels[id]}))} value={section} onChange={id=>{setSection(id as Group);setMergeSource(null);}}/>
+  <div className="tuning-catalog-toolbar">
+   <div><strong>{rows[section].length}</strong><span>{groupLabels[section].toLowerCase()}</span></div>
+   {canManage&&<div className="tuning-catalog-toolbar-actions">
+    <Button variant="secondary" data-testid="tuning-catalog-import" onClick={()=>{setImportOpen(true);setImportText('');setImportPreview(null);}}>Import catalogue JSON</Button>
+    {mergeable&&mergeSource?.group===section&&<Button variant="secondary" data-testid="tuning-catalog-merge" onClick={()=>{setMergeTargetId('');setMergeOpen(true);}}>Merge selected record…</Button>}
+    <Button data-testid="tuning-catalog-create" onClick={openNew}>＋ Add {groupLabels[section].replace(/s$/,'')}</Button>
+   </div>}
+  </div>
+  {rows[section].length ? <div className="tuning-record-list">
+   {rows[section].map(row=><article key={row.id} data-testid={`tuning-record-${row.id}`}>
+    <div className="tuning-record-main">
+     <strong>{getLabel(section,row)}</strong>
+     <small>{section==='makes'?row.slug:section==='models'?row.slug:section==='variants'?`${row.model_year_start||'Year unknown'}–${row.model_year_end||'current'} · ${row.fuel_type||'fuel not recorded'} · ${row.verification_state||'needs_review'}${row.verified_on?' · verified '+row.verified_on:''}`:section==='control_units'?(row.hardware_ids||[]).join(' · ')||'No hardware ID recorded':row.verified_on?`Verified ${row.verified_on}`:'No verified fitment evidence'}</small>
+    </div>
+    <Badge value={itemState(section,row)||'needs_review'}/>
+    {canManage&&mergeable&&row.status!=='archived'&&<Button variant="secondary small" data-testid={`tuning-record-merge-source-${row.id}`} onClick={()=>openMerge(row)}>{mergeSource?.row.id===row.id?'Selected source':'Select to merge'}</Button>}
+    {canManage&&<Button variant="secondary small" data-testid={`tuning-record-edit-${row.id}`} onClick={()=>openEdit(row)}>Edit</Button>}
+   </article>)}
+  </div> : <div className="tuning-record-list">
+   <Empty title={`No ${groupLabels[section].toLowerCase()} yet`} detail={canManage?'Add a record to build the verified vehicle catalogue.':'Catalogue records will appear here once configured.'}/>
+   {canManage&&<Button onClick={openNew}>＋ Add first record</Button>}
+  </div>}
   {editing&&<Modal open onClose={()=>setEditing(null)} title={`${editing.row.id?'Edit':'Add'} ${groupLabels[editing.group].replace(/s$/,'').toLowerCase()}`} description="Changes are versioned and recorded in the catalogue audit history."><form onSubmit={save}><div className="tuning-catalog-form">{fields[editing.group].map(field=><Field key={field.key} label={field.label}>
    {field.type==='select'?<select required={field.key!=='control_unit_id'} value={editing.row[field.key]??''} onChange={e=>setEditing({...editing,row:{...editing.row,[field.key]:e.target.value,...(field.key==='variant_id'?{control_unit_id:''}:{})}})}><option value="">{field.key==='control_unit_id'?'Any / not specified':'— Select —'}</option>{field.options?.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select>:field.type==='multi-select'?<select multiple required value={editing.row[field.key]||[]} onChange={e=>setEditing({...editing,row:{...editing.row,[field.key]:Array.from(e.target.selectedOptions).map(o=>o.value)}})}>{field.options?.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select>:field.type==='textarea'?<textarea value={editing.row[field.key]||''} onChange={e=>setEditing({...editing,row:{...editing.row,[field.key]:e.target.value}})}/>:<input type={field.type||'text'} required={['name','slug','manufacturer'].includes(field.key)} value={editing.row[field.key]??''} onChange={e=>setEditing({...editing,row:{...editing.row,[field.key]:e.target.value}})}/>}
   </Field>)}</div><FormActions busy={busy} onClose={()=>setEditing(null)}/></form></Modal>}
@@ -153,5 +194,11 @@ export default function TuningVehicleDatabase(){
     <div className="form-actions"><Button disabled={busy||!importPreview.summary.ready} onClick={commitImport}>{busy?'Importing…':'Confirm and import'}</Button></div>
    </div>}
   </Modal>}
+  {mergeOpen&&mergeSource?.group===section&&<Modal open onClose={()=>{if(!busy)setMergeOpen(false);}} title={`Merge ${groupLabels[section].replace(/s$/,'').toLowerCase()}`} description="The selected source record will be archived and linked to the target. Existing file order IDs remain valid.">
+   <p className="tuning-merge-warning">Choose the record to keep. Conflicting variant identities, control units, compatibility evidence or provider IDs stop the merge for review. Variant evidence is never promoted automatically.</p>
+   <Field label="Keep this record"><select required value={mergeTargetId} onChange={e=>setMergeTargetId(e.target.value)}><option value="">— Select target —</option>{rows[section].filter(row=>row.id!==mergeSource.row.id&&row.status!=='archived').map(row=><option key={row.id} value={row.id}>{getLabel(section,row)}</option>)}</select></Field>
+   <div className="form-actions"><Button type="button" variant="secondary" disabled={busy} onClick={()=>setMergeOpen(false)}>Cancel</Button><Button type="button" disabled={busy||!mergeTargetId} onClick={commitMerge}>{busy?'Merging…':'Merge records'}</Button></div>
+  </Modal>}
  </section>;
 }
+
