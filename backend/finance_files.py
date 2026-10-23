@@ -12,7 +12,7 @@ from pydantic import Field, field_validator, model_validator
 from core import db,Input,Result,document,now,uid,fail,audit,event,require,customer_record,customer_scope,scoped_rows,staff,transaction
 from auth import current_user
 from customer360_notifications import create_file_order_status_notice
-from tuning_catalog import resolve_compatibility_batch, variant_matches_customer_vehicle
+from tuning_catalog import resolve_compatibility_batch, variant_matches_customer_vehicle, public_control_unit_view
 from tuning_skills import normalize_technician_skills
 
 router=APIRouter()
@@ -565,10 +565,10 @@ async def order_create(body:FileOrder,user=Depends(current_user)):
         control_unit_rows=await db.vehicle_control_units.find({'id':{'$in':control_unit_ids},
             'variant_id':body.catalog_variant_id,'status':'active'},
             {'_id':0,'id':1,'unit_type':1,'manufacturer':1,'model':1,'hardware_ids':1,'software_ids':1,
-                'calibration_ids':1,'read_methods':1,'write_methods':1,'verification_state':1}).to_list(len(control_unit_ids))
+                'calibration_ids':1,'read_methods':1,'write_methods':1,'verification_state':1,'source_reference':1,'verified_on':1}).to_list(len(control_unit_ids))
         by_id={row['id']:row for row in control_unit_rows}
         if len(by_id)!=len(control_unit_ids):fail(422,'INVALID_CONTROL_UNIT','A selected control unit is not active for this vehicle variant.')
-        control_units=[by_id[unit_id] for unit_id in control_unit_ids]
+        control_units=[public_control_unit_view(by_id[unit_id]) for unit_id in control_unit_ids]
     if body.catalog_variant_id:
         if control_unit_ids:
             per_unit=[]

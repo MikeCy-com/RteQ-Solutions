@@ -1132,6 +1132,14 @@ async def public_vehicle_variants(model_id: str = '', q: str = ''):
         'transmission': 1, 'status': 1}).sort('name', 1).limit(500).to_list(500)
 
 
+def public_control_unit_view(row):
+    visible=dict(row)
+    if not (visible.get('verification_state')=='confirmed' and visible.get('source_reference') and visible.get('verified_on')):
+        for key in ('read_methods','write_methods','source_reference','verified_on'):
+            visible.pop(key,None)
+    return visible
+
+
 @router.get('/public/control-units', response_model=list[Result])
 async def public_control_units(variant_id: str = ''):
     variant_id = await canonical_vehicle_variant_id(variant_id)
@@ -1141,9 +1149,11 @@ async def public_control_units(variant_id: str = ''):
     model = await db.vehicle_models.find_one({'id': variant.get('model_id') if variant else None, 'status': 'active'}, {'_id': 0, 'make_id': 1})
     if not model or not await db.vehicle_makes.find_one({'id': model.get('make_id'), 'status': 'active'}, {'_id': 0, 'id': 1}):
         return []
-    return await db.vehicle_control_units.find({'variant_id': variant_id, 'status': 'active'},
+    rows=await db.vehicle_control_units.find({'variant_id': variant_id, 'status': 'active'},
         {'_id': 0, 'id': 1, 'variant_id': 1, 'unit_type': 1, 'manufacturer': 1, 'model': 1,
-         'hardware_ids': 1, 'software_ids': 1, 'verification_state': 1}).sort('unit_type', 1).limit(200).to_list(200)
+         'hardware_ids': 1, 'software_ids': 1, 'verification_state': 1, 'read_methods': 1, 'write_methods': 1,
+         'source_reference': 1, 'verified_on': 1}).sort('unit_type', 1).limit(200).to_list(200)
+    return [public_control_unit_view(row) for row in rows]
 
 
 @router.get('/public/compatibility', response_model=Result)

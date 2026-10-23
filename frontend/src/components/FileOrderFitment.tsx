@@ -68,7 +68,7 @@ export default function FileOrderFitment({items=[],language='en',controlUnits=[]
    <h4>{greek?'Καταχωρημένες μονάδες καταλόγου':'Catalogue control units'}</h4>
    {controlUnits.map(unit=><article key={unit.id} data-testid={'file-order-control-unit-'+unit.id}>
     <strong>{((unit.unit_type||'control').toUpperCase()+' · '+(unit.manufacturer||'')+' '+(unit.model||'')).trim()}</strong>
-    <span>{greek?'Επαλήθευση: ':'Verification: '}{unit.verification_state||'needs_review'}</span>
+    <span>{greek?'Επαλήθευση: ':'Verification: '}{unit.verification_state||'needs_review'}</span>{unit.verification_state==='confirmed'&&<>{!!unit.read_methods?.length&&<small>{greek?'Ανάγνωση: ':'Read: '}{unit.read_methods.join(', ')}</small>}{!!unit.write_methods?.length&&<small>{greek?'Εγγραφή: ':'Write: '}{unit.write_methods.join(', ')}</small>}{(unit.verified_on||unit.source_reference)&&<small>{greek?'Επαληθεύτηκε: ':'Verified: '}{unit.verified_on||'—'}{unit.source_reference?' · '+unit.source_reference:''}</small>}</>}
     {!!unit.hardware_ids?.length&&<small>HW: {unit.hardware_ids.join(', ')}</small>}
     {!!unit.software_ids?.length&&<small>SW: {unit.software_ids.join(', ')}</small>}
     {!!unit.calibration_ids?.length&&<small>{greek?'Βαθμονόμηση: ':'Calibration: '}{unit.calibration_ids.join(', ')}</small>}

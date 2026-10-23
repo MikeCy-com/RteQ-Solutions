@@ -55,3 +55,24 @@ test('shows structured order-reported vehicle and ECU identifiers separately fro
   expect(container.textContent).not.toContain('Verification: confirmed');
   await act(async () => root.unmount());
 });
+
+test('shows only evidence-backed ECU read/write methods from catalogue units', async () => {
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  await act(async () => {
+    root.render(React.createElement(FileOrderFitment, {
+      items: [],
+      language: 'en',
+      controlUnits: [
+        {id: 'confirmed', unit_type: 'ecu', manufacturer: 'Bosch', model: 'MD1', verification_state: 'confirmed', read_methods: ['OBD'], write_methods: ['Bench'], source_reference: 'Service manual', verified_on: '2026-01-01'},
+        {id: 'review', unit_type: 'tcu', manufacturer: 'ZF', model: '8HP', verification_state: 'needs_review', read_methods: ['Unverified read'], write_methods: ['Unverified write']},
+      ],
+    }));
+  });
+  expect(container.textContent).toContain('Read: OBD');
+  expect(container.textContent).toContain('Write: Bench');
+  expect(container.textContent).toContain('Service manual');
+  expect(container.textContent).not.toContain('Unverified read');
+  expect(container.textContent).not.toContain('Unverified write');
+  await act(async () => root.unmount());
+});

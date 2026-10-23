@@ -18,7 +18,7 @@ from content_data import initial_config
 from core import permissions
 from tuning_catalog import (CompatibilityRule, ControlUnit, Make, Variant, _key, canonical_vehicle_variant_id,
     choose_rule, compatibility_rule_key, control_unit_dedupe_key, merge_aliases, normalize_vehicle_import_row,
-    variant_dedupe_key, variant_identity_key, vehicle_matches_catalog, variant_provider_id_keys)
+    variant_dedupe_key, variant_identity_key, vehicle_matches_catalog, variant_provider_id_keys, public_control_unit_view)
 from file_workflow import CustomerRevisionRequest, EscalationAction, EscalationResolution, HoldAction, QualityDecision, ResumeAction, completed_customer_revision_requests, customer_revision_review_only, file_asset_matches_item, is_included_customer_revision, order_status_after_items, pending_refund_total, quality_approval_capture_plan, order_skill_configuration_error, technician_tuning_order_query, tuning_order_summary, tuning_unassigned_summary, file_history_page, _tuning_queue_cursor_context, _encode_tuning_queue_cursor, _decode_tuning_queue_cursor, _after_tuning_queue_cursor, _file_history_cursor_context, _encode_file_history_cursor, _decode_file_history_cursor, _after_file_history_cursor
 import finance_files
 from finance_files import FileOrder, Service, combine_control_unit_fitments, resolve_file_order_fitments, visible_file_order, visible_item_quality_reviews, _file_order_cursor_context, _encode_file_order_cursor, _decode_file_order_cursor, _after_file_order_cursor, customer_vehicle_technical_snapshot, normalize_file_asset_category, file_asset_category, has_clean_original_upload, is_return_file_asset, visible_file_assets, can_access_internal_file_assets
