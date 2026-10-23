@@ -133,6 +133,18 @@ def account_email_content(kind, name, link, language="en"):
         description = "There is a new update in your account. Sign in to the RTEQ portal to view it."
         action = "Open RTEQ portal"
         text = f"Hello {name},\n\n{description}\n\n{link}\n\nYou can change your email notification preference in your profile settings."
+    elif kind == "sales_quote" and language == "el":
+        subject = "Η προσφορά RTEQ είναι έτοιμη για έλεγχο"
+        title = "Προσφορά προς έλεγχο"
+        description = "Η RTEQ σας έστειλε μια εμπορική πρόταση. Τα ποσά εμφανίζονται πριν από τον ΦΠΑ και η φορολογική μεταχείριση εκκρεμεί."
+        action = "Προβολή προσφοράς"
+        text = f"Γεια σας {name},\n\n{description}\nΗ απάντησή σας καταγράφει την πρόταση και δεν δημιουργεί παραγγελία, πληρωμή ή τιμολόγιο.\n\n{link}"
+    elif kind == "sales_quote":
+        subject = "Your RTEQ quote is ready to review"
+        title = "Quote for your review"
+        description = "RTEQ sent you a commercial proposal. Amounts are shown before VAT and tax treatment is still under review."
+        action = "View quote"
+        text = f"Hello {name},\n\n{description}\nYour response records your position on the proposal and does not create an order, payment, or invoice.\n\n{link}"
     elif kind == "verify":
         subject = "Verify your RTEQ OS email address"
         title = "Verify your email"
@@ -149,11 +161,18 @@ def account_email_content(kind, name, link, language="en"):
     if kind in {"verify", "reset"}:
         expiry_copy = "Ο σύνδεσμος λήγει σε 30 λεπτά." if language == "el" else "This link expires in 30 minutes."
     expiry_html = f"<p style='font-size:13px;color:#67717e'>{expiry_copy}</p>" if expiry_copy else ""
+    quote_notice = ""
+    if kind == "sales_quote":
+        quote_notice = (
+            "<p style='font-size:13px;color:#67717e'>Η απάντηση δεν δημιουργεί παραγγελία, πληρωμή ή τιμολόγιο.</p>"
+            if language == "el" else
+            "<p style='font-size:13px;color:#67717e'>Your response does not create an order, payment, or invoice.</p>"
+        )
     html = (
         "<main style='font:16px/1.6 Arial,sans-serif;color:#202833;max-width:560px;margin:32px auto'>"
         f"<h1 style='font-size:24px'>{title}</h1><p>{'Γεια σας' if language == 'el' else 'Hello'} {safe_name},</p>"
         f"<p>{description}</p><p><a href=\"{safe_link}\" style='display:inline-block;padding:12px 18px;background:#c65b18;color:#fff;text-decoration:none'>{action}</a></p>"
-        f"{expiry_html}"
+        f"{expiry_html}{quote_notice}"
         "<p style='font-size:12px;color:#87909a'>RTEQ Solutions</p></main>"
     )
     return subject, text, html

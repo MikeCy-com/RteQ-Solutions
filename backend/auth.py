@@ -230,6 +230,13 @@ async def queue_account_email(user,kind,token,expires):
         state='pending',attempts=0,next_attempt_at=now())
     await db.account_email_outbox.insert_one(row.copy())
 
+async def queue_sales_quote_email(quote_id,token,token_hash,expires):
+    row=document(quote_id=quote_id,kind='sales_quote',token_hash=token_hash,
+        token_ciphertext=crypto.encrypt(token.encode()).decode(),token_expires_at=expires,
+        state='waiting',attempts=0,next_attempt_at=now())
+    await db.account_email_outbox.insert_one(row.copy())
+    return row
+
 async def queue_notification_email(user_id,customer_id,notice_id,session=None):
     delivery_key=f"notification:{notice_id}:{user_id}:email"
     delivery=document(notification_id=notice_id,recipient_user_id=user_id,customer_id=customer_id,
@@ -247,6 +254,11 @@ async def _set_notification_delivery(job,state,**fields):
     if job and job.get('kind')=='notification' and job.get('delivery_id'):
         await db.notification_deliveries.update_one({'id':job['delivery_id']},
             {'$set':{'state':state,'updated_at':now(),**fields}})
+
+async def _set_sales_quote_delivery(job,state,**fields):
+    if job and job.get('kind')=='sales_quote' and job.get('quote_id'):
+        from sales_quotes import set_quote_delivery_status
+        await set_quote_delivery_status(job,state,**fields)
 
 async def notification_email_context(job):
     user=await db.users.find_one({'id':job['user_id'],'status':'active','email_verified':True},
@@ -273,12 +285,13 @@ async def account_email_worker():
         job=None;lease_token=''
         try:
             current=now()
-            expired=await collection.find_one_and_update({'state':{'$in':['pending','retry','sending']},'token_expires_at':{'$lte':current}},
+            expired=await collection.find_one_and_update({'state':{'$in':['waiting','pending','retry','sending']},'token_expires_at':{'$lte':current}},
                 {'$set':{'state':'expired','updated_at':current,'purge_at':datetime.now(timezone.utc)+timedelta(days=30)},
                  '$unset':{'token_ciphertext':'','lease_expires_at':'','lease_token':''}},
                 sort=[('token_expires_at',1)],return_document=ReturnDocument.AFTER,projection={'_id':0})
             if expired:
                 await _set_notification_delivery(expired,'expired')
+                await _set_sales_quote_delivery(expired,'expired')
                 continue
             if not smtp_configured():
                 await asyncio.sleep(5)
@@ -301,6 +314,11 @@ async def account_email_worker():
                 field='email_verification' if job['kind']=='verify' else 'password_reset'
                 user=await db.users.find_one({'id':job['user_id'],'status':'active',field+'.token_hash':email_action_token_digest(token),
                     field+'.expires_at':{'$gt':now()}},{'_id':0,'id':1,'name':1,'email':1,'language':1})
+            elif job['kind']=='sales_quote':
+                token=crypto.decrypt(job['token_ciphertext'].encode()).decode()
+                from sales_quotes import sales_quote_email_context
+                quote_context=await sales_quote_email_context(job,token)
+                user=quote_context
             else:
                 user=None
             if not user:
@@ -308,14 +326,18 @@ async def account_email_worker():
                     {'$set':{'state':'cancelled','updated_at':now(),'purge_at':datetime.now(timezone.utc)+timedelta(days=30)},
                      '$unset':{'token_ciphertext':'','lease_expires_at':'','lease_token':''}})
                 await _set_notification_delivery(job,'cancelled')
+                await _set_sales_quote_delivery(job,'cancelled')
                 continue
-            link=(public_app_url()+'/portal') if job['kind']=='notification' else account_action_link('/verify-email' if job['kind']=='verify' else '/password-reset',token)
+            if job['kind']=='notification':link=public_app_url()+'/portal'
+            elif job['kind']=='sales_quote':link=account_action_link('/quote-response',token)
+            else:link=account_action_link('/verify-email' if job['kind']=='verify' else '/password-reset',token)
             subject,text_body,html_body=account_email_content(job['kind'],user.get('name',''),link,user.get('language','en'))
             await send_account_email(user['email'],subject,text_body,html_body)
             await collection.update_one({'id':job['id'],'state':'sending','lease_token':lease_token},
                 {'$set':{'state':'sent','sent_at':now(),'updated_at':now(),'purge_at':datetime.now(timezone.utc)+timedelta(days=30)},
                  '$unset':{'token_ciphertext':'','lease_expires_at':'','lease_token':'','last_error':''}})
             await _set_notification_delivery(job,'sent',sent_at=now())
+            await _set_sales_quote_delivery(job,'sent',sent_at=now())
         except EmailDeliveryError as exc:
             try:await _retry_account_email_job(job,type(exc).__name__,lease_token if job else '')
             except Exception as retry_exc:
@@ -349,6 +371,7 @@ async def _retry_account_email_job(job,error_type,lease_token):
     delivery_fields={'last_error':error_type,'attempts':attempts}
     if not retries_exhausted(attempts):delivery_fields['next_attempt_at']=changes['next_attempt_at']
     await _set_notification_delivery(job,delivery_state,**delivery_fields)
+    await _set_sales_quote_delivery(job,delivery_state,**delivery_fields)
 
 @router.post('/verify-email', response_model=Result)
 async def verify_email(body:EmailVerification,request:Request):

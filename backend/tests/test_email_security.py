@@ -29,6 +29,7 @@ class EmailSecurityTests(unittest.TestCase):
     def test_account_links_keep_tokens_in_the_fragment(self):
         env = {"PUBLIC_APP_URL": "https://portal.example.test", "SMTP_HOST": "relay", "SMTP_FROM": "accounts@example.test"}
         self.assertEqual(account_action_link("/verify-email", "opaque", env), "https://portal.example.test/verify-email#token=opaque")
+        self.assertEqual(account_action_link("/quote-response", "opaque", env), "https://portal.example.test/quote-response#token=opaque")
         self.assertEqual(public_app_url({"PUBLIC_APP_URL": "javascript:alert(1)"}), "")
         self.assertEqual(public_app_url({"PUBLIC_APP_URL": "http://localhost:3000"}), "http://localhost:3000")
         self.assertEqual(public_app_url({"PUBLIC_APP_URL": "http://portal.example.test"}), "")
@@ -48,6 +49,15 @@ class EmailSecurityTests(unittest.TestCase):
         self.assertIn("profile settings", text)
         greek = account_email_content("notification", "Πελάτης", "https://portal.example.test/portal", "el")
         self.assertNotIn("λήγει", greek[2])
+
+    def test_quote_email_discloses_pending_tax_and_does_not_create_order(self):
+        _, text, html = account_email_content("sales_quote", "Buyer", "https://portal.example.test/quote-response#token=x")
+        self.assertIn("before VAT", text)
+        self.assertIn("does not create an order", text)
+        self.assertIn("does not create an order", html)
+        greek = account_email_content("sales_quote", "Αγοραστής", "https://portal.example.test/quote-response#token=x", "el")
+        self.assertIn("ΦΠΑ", greek[1])
+        self.assertIn("δεν δημιουργεί παραγγελία", greek[1])
 
     def test_email_retry_schedule_is_exponential_and_bounded(self):
         self.assertEqual([retry_delay_seconds(n) for n in (1, 2, 3, 4)], [15, 30, 60, 120])

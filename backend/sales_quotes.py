@@ -1,13 +1,15 @@
-"""Versioned internal sales quotes using the shared catalogue and price resolver."""
+"""Versioned sales quotes with controlled customer delivery and one-time responses."""
 import re
-from datetime import date
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from pydantic import Field, model_validator
 
-from auth import current_user
-from core import db, Input, Result, document, now, fail, require, audit
+from auth import current_user, queue_sales_quote_email
+from core import db, Input, Result, document, now, fail, require, audit, rate_limit
+from email_delivery import smtp_configured
+from email_tokens import email_action_token_digest, new_email_action_token
 from sales import is_manager, scoped_record, scoped_query, validate_customer, normalized_contact_email
 from shop_pricing import resolve_price
 
@@ -59,6 +61,7 @@ class QuoteInput(Input):
     title: str = Field(min_length=3, max_length=200)
     contact_name: str = Field(default='', max_length=160)
     contact_email: str = Field(default='', max_length=254)
+    contact_language: Literal['en', 'el'] = 'en'
     valid_until: date | None = None
     payment_terms: str = Field(default='', max_length=2000)
     delivery_terms: str = Field(default='', max_length=2000)
@@ -91,6 +94,107 @@ class QuoteDecision(Input):
         if self.decision == 'reject' and len(self.reason.strip()) < 3:
             raise ValueError('Add a reason when rejecting a quote.')
         return self
+
+
+class QuotePublicToken(Input):
+    token: str = Field(min_length=40, max_length=100)
+
+
+class QuotePublicDecision(QuotePublicToken):
+    decision: Literal['accept', 'decline']
+    acknowledges_tax_pending: bool = False
+    message: str = Field(default='', max_length=1000)
+
+    @model_validator(mode='after')
+    def accept_acknowledges_tax_review(self):
+        if self.decision == 'accept' and not self.acknowledges_tax_pending:
+            raise ValueError('Confirm that tax is still under review before accepting this proposal.')
+        return self
+
+
+def quote_token_expiry(valid_until):
+    """Expire response tokens at the end of the quote's stated validity date (UTC)."""
+    day = date.fromisoformat(valid_until)
+    return datetime.combine(day + timedelta(days=1), time.min, tzinfo=timezone.utc).isoformat()
+
+
+def quote_needs_approval(quote):
+    if quote.get('discount_minor', 0) > 0:
+        return True
+    for group in [quote.get('lines', []), *(item.get('lines', []) for item in quote.get('alternatives', []))]:
+        if any(line.get('approval_required') or line.get('price_source') == 'negotiated' for line in group):
+            return True
+    return any(option.get('discount_minor', 0) > 0 for option in quote.get('alternatives', []))
+
+
+def public_quote_view(quote):
+    """Return only customer-facing quote fields; never expose internal notes or record IDs."""
+    def public_line(line):
+        return {
+            'title': line.get('title', ''),
+            'quantity': line.get('quantity', 0),
+            'unit_price_minor': line.get('unit_price_minor', 0),
+            'subtotal_minor': line.get('subtotal_minor', 0),
+        }
+    return {
+        'title': quote.get('title', ''),
+        'company_name': quote.get('company_name', ''),
+        'version': quote.get('version', 1),
+        'valid_until': quote.get('valid_until'),
+        'currency': quote.get('currency', 'EUR'),
+        'lines': [public_line(line) for line in quote.get('lines', [])],
+        'subtotal_minor': quote.get('subtotal_minor', 0),
+        'discount_minor': quote.get('discount_minor', 0),
+        'net_subtotal_minor': quote.get('net_subtotal_minor', 0),
+        'tax_status': 'pending_review',
+        'payment_terms': quote.get('payment_terms', ''),
+        'delivery_terms': quote.get('delivery_terms', ''),
+        'warranty_terms': quote.get('warranty_terms', ''),
+        'license_terms': quote.get('license_terms', ''),
+        'alternatives': [{
+            'title': option.get('title', ''),
+            'lines': [public_line(line) for line in option.get('lines', [])],
+            'subtotal_minor': option.get('subtotal_minor', 0),
+            'discount_minor': option.get('discount_minor', 0),
+            'net_subtotal_minor': option.get('net_subtotal_minor', 0),
+            'tax_status': 'pending_review',
+        } for option in quote.get('alternatives', [])],
+    }
+
+
+async def sales_quote_email_context(job, token):
+    quote = await db.sales_quotes.find_one({
+        'id': job.get('quote_id'),
+        'customer_response_token_hash': job.get('token_hash'),
+        'delivery_status': {'$in': ['queued', 'retry']},
+        'customer_response_status': 'pending',
+        'customer_response_token_expires_at': {'$gt': now()},
+        'status': 'approved',
+    }, {'_id': 0, 'id': 1, 'contact_email': 1, 'contact_name': 1, 'contact_language': 1,
+        'customer_response_token_hash': 1, 'valid_until': 1})
+    if not quote or quote['customer_response_token_hash'] != email_action_token_digest(token):
+        return None
+    return {'id': quote['id'], 'name': quote.get('contact_name', ''),
+            'email': quote['contact_email'], 'language': quote.get('contact_language', 'en')}
+
+
+async def set_quote_delivery_status(job, state, **fields):
+    if not job or not job.get('quote_id') or not job.get('token_hash'):
+        return
+    status = {'sent': 'sent', 'expired': 'expired', 'cancelled': 'failed',
+              'retry': 'retry', 'dead': 'failed'}.get(state)
+    if not status:
+        return
+    changes = {'delivery_status': status, 'updated_at': now()}
+    if state == 'sent':
+        changes['delivered_at'] = fields.get('sent_at', now())
+    updated = await db.sales_quotes.update_one({
+        'id': job['quote_id'], 'customer_response_token_hash': job['token_hash'],
+        'customer_response_status': 'pending',
+    }, {'$set': changes})
+    if updated.modified_count and state == 'sent':
+        await audit(None, 'sales.quote_email_sent', 'sales_quote', job['quote_id'],
+            after={'delivery_status': 'sent'})
 
 
 async def prepare_quote_lines(requested_lines, customer_id, currency):
@@ -190,7 +294,8 @@ async def prepare_quote(user, body):
     return {
         'opportunity_id': body.opportunity_id, 'customer_id': customer_id,
         'company_name': company_name, 'contact_name': contact_name,
-        'contact_email': contact_email, 'owner_user_id': owner_user_id,
+        'contact_email': contact_email, 'contact_language': body.contact_language,
+        'owner_user_id': owner_user_id,
         'owner_name': owner_name, 'title': body.title,
         'valid_until': body.valid_until.isoformat() if body.valid_until else None,
         'payment_terms': body.payment_terms, 'delivery_terms': body.delivery_terms,
@@ -248,6 +353,121 @@ async def quotes(q: str = Query('', max_length=100), status: str = '', page: int
 @router.get('/quotes/{quote_id}', response_model=Result)
 async def quote(quote_id: str, user=Depends(current_user)):
     return await scoped_quote(user, quote_id)
+
+
+@router.post('/quotes/{quote_id}/send', response_model=Result)
+async def send_quote(quote_id: str, user=Depends(current_user)):
+    await require(user, 'sales.quotes.approve')
+    if not is_manager(user):
+        fail(403, 'SALES_MANAGER_REQUIRED', 'Only a Sales Manager can approve and send a customer quote.')
+    await rate_limit('sales-quote-send:' + user['id'], 6, 3600)
+    if not smtp_configured():
+        fail(409, 'EMAIL_NOT_CONFIGURED', 'Configure the SMTP relay and public application URL before sending customer quotes.')
+    old = await scoped_quote(user, quote_id)
+    if old.get('status') not in {'draft', 'approved'}:
+        fail(409, 'QUOTE_NOT_READY_TO_SEND', 'Resolve internal price approval before sending this quote.')
+    if old.get('status') == 'draft' and quote_needs_approval(old):
+        fail(409, 'QUOTE_APPROVAL_REQUIRED', 'A different Sales Manager must approve discounts or negotiated prices before delivery.')
+    if not old.get('contact_email'):
+        fail(422, 'QUOTE_CONTACT_EMAIL_REQUIRED', 'Add a customer contact email before sending the quote.')
+    if not old.get('valid_until'):
+        fail(422, 'QUOTE_VALIDITY_REQUIRED', 'Set a quote validity date before sending it.')
+    today = datetime.now(timezone.utc).date().isoformat()
+    if old['valid_until'] < today:
+        fail(409, 'QUOTE_EXPIRED', 'Set a future quote validity date before sending it.')
+    if old.get('customer_response_status') in {'accepted', 'declined'}:
+        fail(409, 'QUOTE_ALREADY_ANSWERED', 'Create a new quote version after a customer response.')
+    if old.get('delivery_status') in {'queued', 'retry'}:
+        fail(409, 'QUOTE_ALREADY_SENT', 'This quote already has an active delivery.')
+
+    token = new_email_action_token()
+    token_hash = email_action_token_digest(token)
+    expires = quote_token_expiry(old['valid_until'])
+    job = await queue_sales_quote_email(quote_id, token, token_hash, expires)
+    update = {'delivery_status': 'queued', 'customer_response_status': 'pending',
+        'customer_response_token_hash': token_hash, 'customer_response_token_expires_at': expires,
+        'email_outbox_id': job['id'], 'updated_at': now(), 'updated_by': user['id']}
+    if old.get('status') == 'draft':
+        update.update({'status': 'approved', 'decided_by': user['id'],
+                       'decision_reason': 'Approved by Sales Manager for customer delivery'})
+    changed = await db.sales_quotes.update_one({
+        'id': quote_id, 'revision': old['revision'], 'status': old['status'],
+        '$or': [{'delivery_status': {'$exists': False}},
+               {'delivery_status': {'$in': ['failed', 'expired', 'sent']}}],
+        'customer_response_status': {'$in': [None, 'pending']},
+    }, {'$set': update})
+    if not changed.modified_count:
+        await db.account_email_outbox.update_one({'id': job['id'], 'state': 'waiting'},
+            {'$set': {'state': 'cancelled', 'updated_at': now(),
+                      'purge_at': datetime.now(timezone.utc) + timedelta(days=30)},
+             '$unset': {'token_ciphertext': ''}})
+        fail(409, 'VERSION_CONFLICT', 'Quote changed or was sent. Reload before trying again.')
+    activated = await db.account_email_outbox.update_one({'id': job['id'], 'state': 'waiting'},
+        {'$set': {'state': 'pending', 'next_attempt_at': now(), 'updated_at': now()}})
+    if not activated.modified_count:
+        await db.account_email_outbox.update_one({'id': job['id'], 'state': 'waiting'},
+            {'$set': {'state': 'cancelled', 'updated_at': now(),
+                      'purge_at': datetime.now(timezone.utc) + timedelta(days=30)},
+             '$unset': {'token_ciphertext': ''}})
+        await db.sales_quotes.update_one({'id': quote_id, 'customer_response_token_hash': token_hash},
+            {'$set': {'delivery_status': 'failed', 'updated_at': now()},
+             '$unset': {'customer_response_token_hash': '', 'customer_response_token_expires_at': ''}})
+        fail(503, 'QUOTE_EMAIL_QUEUE_FAILED', 'The quote email could not be queued. Try again.')
+    row = await db.sales_quotes.find_one({'id': quote_id}, {'_id': 0})
+    await save_version(row, user['id'], 'delivery_queued')
+    await audit(user, 'sales.quote_delivery_queued', 'sales_quote', quote_id,
+        before={'status': old['status'], 'delivery_status': old.get('delivery_status')},
+        after={'status': row['status'], 'delivery_status': 'queued', 'version': row['version']})
+    return row
+
+
+@router.post('/quotes/public/view', response_model=Result)
+async def public_quote(token: QuotePublicToken, request: Request):
+    ip = request.client.host if request.client else 'unknown'
+    await rate_limit('sales-quote-view:' + ip, 30, 60)
+    token_hash = email_action_token_digest(token.token)
+    row = await db.sales_quotes.find_one({
+        'customer_response_token_hash': token_hash, 'customer_response_status': 'pending',
+        'customer_response_token_expires_at': {'$gt': now()},
+        'delivery_status': {'$in': ['queued', 'retry', 'sent']},
+        'status': 'approved',
+    }, {'_id': 0})
+    if not row:
+        fail(400, 'QUOTE_LINK_INVALID', 'This quote link is invalid or expired. Contact RTEQ for an updated quote.')
+    return public_quote_view(row)
+
+
+@router.post('/quotes/public/respond', response_model=Result)
+async def public_quote_respond(body: QuotePublicDecision, request: Request):
+    ip = request.client.host if request.client else 'unknown'
+    await rate_limit('sales-quote-response:' + ip, 10, 300)
+    token_hash = email_action_token_digest(body.token)
+    current = await db.sales_quotes.find_one({
+        'customer_response_token_hash': token_hash, 'customer_response_status': 'pending',
+        'customer_response_token_expires_at': {'$gt': now()},
+        'delivery_status': {'$in': ['queued', 'retry', 'sent']},
+        'status': 'approved',
+    }, {'_id': 0, 'id': 1, 'version': 1})
+    if not current:
+        fail(400, 'QUOTE_LINK_INVALID', 'This quote link is invalid or expired. Contact RTEQ for an updated quote.')
+    status = 'accepted' if body.decision == 'accept' else 'declined'
+    responded_at = now()
+    result = await db.sales_quotes.update_one({
+        'id': current['id'], 'customer_response_token_hash': token_hash,
+        'customer_response_status': 'pending', 'customer_response_token_expires_at': {'$gt': now()},
+        'delivery_status': {'$in': ['queued', 'retry', 'sent']}, 'status': 'approved',
+    }, {'$set': {'customer_response_status': status, 'customer_responded_at': responded_at,
+        'customer_response_message': body.message.strip(),
+        'customer_acknowledged_tax_pending': body.acknowledges_tax_pending,
+        'updated_at': responded_at}, '$unset': {'customer_response_token_hash': '',
+            'customer_response_token_expires_at': ''}})
+    if not result.modified_count:
+        fail(400, 'QUOTE_LINK_INVALID', 'This quote link is invalid or expired. Contact RTEQ for an updated quote.')
+    await audit(None, 'sales.quote_customer_response', 'sales_quote', current['id'],
+        before={'customer_response_status': 'pending'},
+        after={'customer_response_status': status, 'version': current['version']})
+    return {'recorded': True, 'response': status, 'order_created': False,
+        'payment_requested': False, 'invoice_issued': False, 'tax_status': 'pending_review'}
 
 
 @router.post('/quotes', response_model=Result)
@@ -328,6 +548,7 @@ async def create_quote_version(quote_id: str, user=Depends(current_user)):
     source = QuoteInput(
         opportunity_id=old.get('opportunity_id'), customer_id=old.get('customer_id'),
         title=old['title'], contact_name=old.get('contact_name', ''), contact_email=old.get('contact_email', ''),
+        contact_language=old.get('contact_language', 'en'),
         valid_until=old.get('valid_until') if not old.get('valid_until') or old['valid_until'] >= date.today().isoformat() else None, payment_terms=old.get('payment_terms', ''),
         delivery_terms=old.get('delivery_terms', ''), warranty_terms=old.get('warranty_terms', ''),
         license_terms=old.get('license_terms', ''), internal_notes=old.get('internal_notes', ''),

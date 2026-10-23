@@ -1,0 +1,71 @@
+import React, {useCallback, useEffect, useState} from 'react';
+import {ArrowLeft, CheckCircle2, FileText, ShieldCheck} from 'lucide-react';
+import {publicApi} from '../api';
+import {useApp} from '../context';
+
+const Button=({children,variant='',...props}:React.ButtonHTMLAttributes<HTMLButtonElement>&{variant?:string})=><button {...props} type={props.type||'button'} className={`btn ${variant} ${props.className||''}`}>{children}</button>;
+const Field=({label,children}:{label:string;children:React.ReactNode})=><label className="field"><span>{label}</span>{children}</label>;
+
+const quoteMoney = (minor:number, currency:string, language:string) => new Intl.NumberFormat(
+  language === 'el' ? 'el-CY' : 'en-GB', {style:'currency', currency},
+).format((minor || 0) / 100);
+
+export default function QuoteResponsePage(){
+ const {language} = useApp();
+ const greek = language === 'el';
+ const [token] = useState(()=>new URLSearchParams(window.location.hash.slice(1)).get('token') || '');
+ const [quote,setQuote] = useState<any>(null);
+ const [loading,setLoading] = useState(true);
+ const [busy,setBusy] = useState(false);
+ const [acknowledged,setAcknowledged] = useState(false);
+ const [message,setMessage] = useState('');
+ const [failure,setFailure] = useState('');
+ const [completed,setCompleted] = useState('');
+ const t=useCallback((en:string,el:string)=>greek?el:en,[greek]);
+
+ useEffect(()=>{
+  if(token) window.history.replaceState(null,'',window.location.pathname);
+  if(!token){setFailure(t('This quote link is missing or expired. Contact RTEQ for help.','Ο σύνδεσμος της προσφοράς λείπει ή έχει λήξει. Επικοινωνήστε με την RTEQ.'));setLoading(false);return;}
+  publicApi('/sales/quotes/public/view','POST',{token})
+   .then(setQuote)
+   .catch((e:any)=>setFailure(e.message || t('This quote link is invalid or expired.','Ο σύνδεσμος της προσφοράς δεν είναι έγκυρος ή έχει λήξει.')))
+   .finally(()=>setLoading(false));
+ },[token,t]);
+
+ const respond=async(decision:'accept'|'decline')=>{
+  setBusy(true);setFailure('');
+  try{
+   await publicApi('/sales/quotes/public/respond','POST',{
+    token,decision,acknowledges_tax_pending:decision==='accept'&&acknowledged,message:message.trim(),
+   });
+   setCompleted(decision);
+  }catch(e:any){setFailure(e.message || t('We could not record your response.','Δεν ήταν δυνατή η καταχώριση της απάντησής σας.'));}
+  finally{setBusy(false);}
+ };
+
+ if(loading)return <main className="quote-response-page"><div className="quote-response-card" role="status">{t('Loading quote…','Φόρτωση προσφοράς…')}</div></main>;
+ if(failure&&!quote)return <main className="quote-response-page"><div className="quote-response-card"><ShieldCheck size={26}/><h1>{t('Quote link unavailable','Ο σύνδεσμος προσφοράς δεν είναι διαθέσιμος')}</h1><p role="alert">{failure}</p><a href="/" className="btn secondary"><ArrowLeft size={16}/>{t('RTEQ home','Αρχική RTEQ')}</a></div></main>;
+
+ return <main className="quote-response-page">
+  <article className="quote-response-card" data-testid="quote-response-page">
+   <header><span className="quote-response-icon"><FileText size={21}/></span><span className="eyebrow">RTEQ SOLUTIONS</span><h1>{quote?.title}</h1><p>{quote?.company_name}</p></header>
+   {completed?<section className="quote-response-result" role="status" data-testid="quote-response-complete"><CheckCircle2 size={30}/><h2>{completed==='accept'?t('Response recorded','Η απάντησή σας καταχωρίστηκε'):t('Decline recorded','Η απόρριψή σας καταχωρίστηκε')}</h2><p>{t('Tax treatment is still under review. RTEQ will confirm any applicable tax and next steps separately. This response does not create an order, payment, or invoice.','Η φορολογική μεταχείριση εξακολουθεί να ελέγχεται. Η RTEQ θα επιβεβαιώσει χωριστά τυχόν φόρο και τα επόμενα βήματα. Η απάντηση δεν δημιουργεί παραγγελία, πληρωμή ή τιμολόγιο.')}</p></section>
+    :<>
+     <div className="quote-response-meta"><span>{t('Version','Έκδοση')} {quote?.version}</span><span>{t('Valid until','Ισχύει έως')} {quote?.valid_until}</span></div>
+     <div className="quote-response-tax"><ShieldCheck size={17}/><span>{t('Prices are before VAT. Tax treatment is pending review; no order, payment, or invoice is created by your response.','Οι τιμές είναι προ ΦΠΑ. Η φορολογική μεταχείριση εκκρεμεί προς έλεγχο· η απάντησή σας δεν δημιουργεί παραγγελία, πληρωμή ή τιμολόγιο.')}</span></div>
+     <section className="quote-response-items"><h2>{t('Proposal','Πρόταση')}</h2>{quote?.lines?.map((line:any,index:number)=><div className="quote-response-line" key={index}><span><strong>{line.title}</strong><small>{line.quantity} × {quoteMoney(line.unit_price_minor,quote.currency,language)}</small></span><strong>{quoteMoney(line.subtotal_minor,quote.currency,language)}</strong></div>)}
+      <div className="quote-response-total"><span>{t('Subtotal','Υποσύνολο')}</span><strong>{quoteMoney(quote?.subtotal_minor,quote?.currency,language)}</strong></div>
+      {quote?.discount_minor>0&&<div className="quote-response-total"><span>{t('Discount','Έκπτωση')}</span><strong>−{quoteMoney(quote.discount_minor,quote.currency,language)}</strong></div>}
+      <div className="quote-response-total final"><span>{t('Total before VAT','Σύνολο προ ΦΠΑ')}</span><strong>{quoteMoney(quote?.net_subtotal_minor,quote?.currency,language)}</strong></div>
+     </section>
+     {quote?.alternatives?.length>0&&<section className="quote-response-items"><h2>{t('Optional alternatives','Προαιρετικές εναλλακτικές')}</h2>{quote.alternatives.map((option:any,index:number)=><div className="quote-response-option" key={index}><strong>{option.title}</strong>{option.lines.map((line:any,lineIndex:number)=><div className="quote-response-line" key={lineIndex}><span>{line.title}<small>{line.quantity} × {quoteMoney(line.unit_price_minor,quote.currency,language)}</small></span><strong>{quoteMoney(line.subtotal_minor,quote.currency,language)}</strong></div>)}<div className="quote-response-total final"><span>{t('Option total before VAT','Σύνολο επιλογής προ ΦΠΑ')}</span><strong>{quoteMoney(option.net_subtotal_minor,quote.currency,language)}</strong></div></div>)}</section>}
+     <details className="quote-response-terms"><summary>{t('Commercial terms','Εμπορικοί όροι')}</summary>{[['Payment',quote.payment_terms],['Delivery',quote.delivery_terms],['Warranty',quote.warranty_terms],['License',quote.license_terms]].filter(([,value])=>!!value).map(([label,value]:any)=><p key={label}><strong>{t(label,({Payment:'Πληρωμή',Delivery:'Παράδοση',Warranty:'Εγγύηση',License:'Άδεια'} as any)[label])}</strong><br/>{value}</p>)}</details>
+     <Field label={t('Message (optional)','Μήνυμα (προαιρετικό)')}><textarea maxLength={1000} value={message} onChange={e=>setMessage(e.target.value)} data-testid="quote-response-message"/></Field>
+     <label className="quote-response-ack"><input type="checkbox" checked={acknowledged} onChange={e=>setAcknowledged(e.target.checked)} data-testid="quote-response-tax-ack"/><span>{t('I understand the proposal is before VAT and any applicable tax will be confirmed separately.','Κατανοώ ότι η πρόταση είναι προ ΦΠΑ και τυχόν εφαρμοστέος φόρος θα επιβεβαιωθεί χωριστά.')}</span></label>
+     {failure&&<p className="quote-response-error" role="alert">{failure}</p>}
+     <div className="quote-response-actions"><Button variant="secondary" disabled={busy} onClick={()=>respond('decline')}>{t('Decline proposal','Απόρριψη πρότασης')}</Button><Button disabled={busy||!acknowledged} onClick={()=>respond('accept')} data-testid="quote-response-accept">{busy?t('Sending…','Αποστολή…'):t('Accept proposal','Αποδοχή πρότασης')}</Button></div>
+    </>}
+   <footer>{t('Questions? Contact RTEQ Solutions through your usual contact channel.','Ερωτήσεις; Επικοινωνήστε με την RTEQ Solutions μέσω του συνήθους καναλιού επικοινωνίας.')}</footer>
+  </article>
+ </main>;
+}

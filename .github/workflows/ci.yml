@@ -49,4 +49,6 @@ jobs:
           tests/test_support_sla.py
           tests/test_support_sla_policy_models.py
           tests/test_tuning_catalog_models.py
+          tests/test_sales_quotes.py
+          tests/test_email_security.py
         working-directory: backend
