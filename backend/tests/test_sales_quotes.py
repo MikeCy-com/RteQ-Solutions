@@ -9,13 +9,20 @@ os.environ.setdefault('ENCRYPTION_KEY', 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
+from types import SimpleNamespace
+from datetime import datetime, timedelta, timezone
+from copy import deepcopy
+import asyncio
 
+import sales_quotes as sales_quote_service
 from sales_quotes import (
     QuoteAlternative, QuoteDecision, QuoteInput, QuoteLine, QuotePublicDecision, QuoteUpdate,
-    decision_status, public_quote_view, quote_needs_approval, quote_status,
+    build_sales_order_document, decision_status,
+    public_quote_view, quote_needs_approval, quote_status,
     quote_net_subtotal, quote_token_expiry, validate_decision,
     validate_quote_product_channel,
 )
+from email_tokens import email_action_token_digest
 
 
 def valid_quote(**overrides):
@@ -178,3 +185,140 @@ def test_public_quote_acceptance_requires_tax_review_acknowledgment():
     declined = QuotePublicDecision(token='x' * 40, decision='decline')
     assert accepted.acknowledges_tax_pending is True
     assert declined.decision == 'decline'
+
+
+def accepted_quote(**overrides):
+    quote = {
+        'id': 'quote-1', 'version': 3, 'customer_id': 'customer-1',
+        'opportunity_id': 'opportunity-1', 'owner_user_id': 'sales-1',
+        'created_by': 'sales-1', 'customer_response_status': 'accepted',
+        'customer_acknowledged_tax_pending': True, 'customer_responded_at': '2026-10-24T10:00:00+00:00',
+        'contact_name': 'Buyer', 'contact_email': 'buyer@example.test', 'company_name': 'Example Ltd',
+        'title': 'Workshop proposal', 'currency': 'EUR', 'subtotal_minor': 24000,
+        'discount_minor': 1000, 'net_subtotal_minor': 23000, 'tax_minor': None,
+        'amount_total_minor': None, 'payment_terms': 'Due after tax confirmation',
+        'delivery_terms': 'Dispatch after confirmation', 'warranty_terms': 'Two years',
+        'license_terms': 'One year', 'internal_notes': 'Private note',
+        'lines': [{'product_id': 'product-1', 'variant_id': 'variant-1',
+                   'title': 'Workshop tool', 'sku': 'TOOL-1', 'quantity': 2,
+                   'unit_price_minor': 12000, 'subtotal_minor': 24000,
+                   'price_source': 'catalog', 'price_rule_id': 'private-rule'}],
+        'alternatives': [{'title': 'Unselected option', 'lines': []}],
+    }
+    quote.update(overrides)
+    return quote
+
+
+def test_accepted_quote_creates_only_a_pending_tax_order_snapshot():
+    order = build_sales_order_document(accepted_quote())
+
+    assert order['source_quote_id'] == 'quote-1'
+    assert order['source_quote_version'] == 3
+    assert order['status'] == 'pending_tax_review'
+    assert order['tax_status'] == 'pending_review'
+    assert order['payment_status'] == 'not_requested'
+    assert order['fulfillment_status'] == 'blocked_pending_tax_review'
+    assert order['financial_posting_status'] == 'not_posted'
+    assert order['subtotal_minor'] == 24000
+    assert order['discount_minor'] == 1000
+    assert order['net_subtotal_minor'] == 23000
+    assert order['tax_minor'] is None and order['amount_total_minor'] is None
+    assert order['lines'][0]['product_id'] == 'product-1'
+    assert 'internal_notes' not in order
+    assert 'alternatives' not in order
+
+
+@pytest.mark.parametrize('overrides', [
+    {'customer_response_status': 'pending'},
+    {'customer_acknowledged_tax_pending': False},
+])
+def test_order_snapshot_requires_customer_acceptance_and_tax_acknowledgment(overrides):
+    with pytest.raises(HTTPException) as error:
+        build_sales_order_document(accepted_quote(**overrides))
+    assert error.value.status_code == 409
+
+
+class FakeCollection:
+    def __init__(self, rows=()):
+        self.rows = {row['id']: deepcopy(row) for row in rows}
+
+    async def find_one(self, query, projection=None):
+        for row in self.rows.values():
+            if self._matches(row, query):
+                return deepcopy(row)
+        return None
+
+    async def update_one(self, query, update, upsert=False):
+        existing = next((row for row in self.rows.values() if self._matches(row, query)), None)
+        if existing is None:
+            if not upsert:
+                return SimpleNamespace(modified_count=0, upserted_id=None)
+            row = deepcopy(update.get('$setOnInsert', {}))
+            self.rows[row['id']] = row
+            return SimpleNamespace(modified_count=0, upserted_id=row['id'])
+        before = deepcopy(existing)
+        existing.update(deepcopy(update.get('$set', {})))
+        for key in update.get('$unset', {}):
+            existing.pop(key, None)
+        return SimpleNamespace(modified_count=int(before != existing), upserted_id=None)
+
+    @classmethod
+    def _matches(cls, row, query):
+        for key, expected in query.items():
+            if key == '$or':
+                if not any(cls._matches(row, branch) for branch in expected):
+                    return False
+                continue
+            if key == '$and':
+                if not all(cls._matches(row, branch) for branch in expected):
+                    return False
+                continue
+            actual = row.get(key)
+            if isinstance(expected, dict):
+                for operator, value in expected.items():
+                    if operator == '$in' and actual not in value:
+                        return False
+                    if operator == '$gt' and (actual is None or actual <= value):
+                        return False
+                    if operator == '$ne' and actual == value:
+                        return False
+            elif actual != expected:
+                return False
+        return True
+
+
+def test_customer_quote_acceptance_and_retry_are_idempotent(monkeypatch):
+    token = 'customer-response-token-' + 'a' * 40
+    quote = accepted_quote(
+        customer_response_status='pending', customer_acknowledged_tax_pending=False,
+        delivery_status='sent', customer_response_token_hash=email_action_token_digest(token),
+        customer_response_token_expires_at=(datetime.now(timezone.utc) + timedelta(days=1)).isoformat(),
+    )
+    quotes = FakeCollection([quote])
+    orders = FakeCollection()
+    monkeypatch.setattr(sales_quote_service, 'db', SimpleNamespace(sales_quotes=quotes, sales_orders=orders))
+    async def no_op(*args, **kwargs):
+        return None
+    monkeypatch.setattr(sales_quote_service, 'rate_limit', no_op)
+    monkeypatch.setattr(sales_quote_service, 'audit', no_op)
+    request = SimpleNamespace(client=SimpleNamespace(host='203.0.113.10'))
+    body = QuotePublicDecision(token=token, decision='accept', acknowledges_tax_pending=True)
+
+    first = asyncio.run(sales_quote_service.public_quote_respond(body, request))
+    replay = asyncio.run(sales_quote_service.public_quote_respond(body, request))
+
+    assert first['order_created'] is True
+    assert replay['order_created'] is True
+    assert first['order_status'] == 'pending_tax_review'
+    assert first['payment_requested'] is False
+    assert first['invoice_issued'] is False
+    assert first['fulfillment_started'] is False
+    assert len(orders.rows) == 1
+    saved_quote = next(iter(quotes.rows.values()))
+    assert saved_quote['order_conversion_status'] == 'created'
+    assert saved_quote['sales_order_id'] == next(iter(orders.rows.values()))['id']
+
+    conflicting_response = QuotePublicDecision(token=token, decision='decline')
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(sales_quote_service.public_quote_respond(conflicting_response, request))
+    assert error.value.status_code == 409

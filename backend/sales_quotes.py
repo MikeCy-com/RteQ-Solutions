@@ -1,10 +1,12 @@
 """Versioned sales quotes with controlled customer delivery and one-time responses."""
+import logging
 import re
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import Field, model_validator
+from pymongo.errors import DuplicateKeyError
 
 from auth import current_user, queue_sales_quote_email
 from core import db, Input, Result, document, now, fail, require, audit, rate_limit
@@ -14,6 +16,7 @@ from sales import is_manager, scoped_record, scoped_query, validate_customer, no
 from shop_pricing import resolve_price
 
 router = APIRouter(prefix='/sales')
+logger = logging.getLogger(__name__)
 
 
 def quote_status(needs_approval, discount_minor=0):
@@ -160,6 +163,98 @@ def public_quote_view(quote):
             'tax_status': 'pending_review',
         } for option in quote.get('alternatives', [])],
     }
+
+
+def build_sales_order_document(quote):
+    """Build a non-financial order snapshot for an accepted quote.
+
+    Tax is unresolved, so this record cannot request payment, issue an invoice,
+    post Finance entries, reserve inventory, or start fulfillment.
+    """
+    if quote.get('customer_response_status') != 'accepted' or not quote.get('customer_acknowledged_tax_pending'):
+        fail(409, 'QUOTE_ACCEPTANCE_REQUIRED', 'An accepted quote with tax-review acknowledgement is required.')
+    return document(
+        source_type='sales_quote', source_quote_id=quote['id'],
+        source_quote_version=quote.get('version', 1),
+        customer_id=quote.get('customer_id'), opportunity_id=quote.get('opportunity_id'),
+        owner_user_id=quote.get('owner_user_id'), created_by=quote.get('created_by'),
+        contact_name=quote.get('contact_name', ''), contact_email=quote.get('contact_email', ''),
+        company_name=quote.get('company_name', ''), title=quote.get('title', ''),
+        status='pending_tax_review', tax_status='pending_review',
+        payment_status='not_requested', fulfillment_status='blocked_pending_tax_review',
+        financial_posting_status='not_posted', currency=quote.get('currency', 'EUR'),
+        lines=[{key: line.get(key) for key in (
+            'product_id', 'variant_id', 'title', 'sku', 'quantity', 'unit_price_minor',
+            'subtotal_minor', 'price_source', 'price_rule_id',
+        ) if key in line} for line in quote.get('lines', [])],
+        subtotal_minor=quote.get('subtotal_minor', 0),
+        discount_minor=quote.get('discount_minor', 0),
+        net_subtotal_minor=quote.get('net_subtotal_minor', 0),
+        tax_minor=None, amount_total_minor=None,
+        commercial_terms={key: quote.get(key, '') for key in (
+            'payment_terms', 'delivery_terms', 'warranty_terms', 'license_terms',
+        )},
+        accepted_at=quote.get('customer_responded_at'),
+    )
+
+
+async def ensure_sales_order_for_accepted_quote(quote):
+    """Create or recover the one order shell belonging to an accepted quote."""
+    candidate = build_sales_order_document(quote)
+    inserted = False
+    try:
+        result = await db.sales_orders.update_one(
+            {'source_quote_id': quote['id']}, {'$setOnInsert': candidate}, upsert=True,
+        )
+        inserted = bool(result.upserted_id)
+    except DuplicateKeyError:
+        # Concurrent acceptance/retry: the unique source-quote index picked a winner.
+        pass
+    order = await db.sales_orders.find_one({'source_quote_id': quote['id']}, {'_id': 0})
+    if not order:
+        raise RuntimeError('Accepted quote order could not be recovered')
+    quote_link = await db.sales_quotes.find_one(
+        {'id': quote['id'], 'customer_response_status': 'accepted'},
+        {'_id': 0, 'sales_order_id': 1, 'order_conversion_status': 1,
+         'sales_order_status': 1, 'sales_order_tax_status': 1, 'order_converted_at': 1},
+    )
+    link_values = {
+        'sales_order_id': order['id'], 'order_conversion_status': 'created',
+        'sales_order_status': order['status'], 'sales_order_tax_status': order['tax_status'],
+        'order_converted_at': order['created_at'],
+    }
+    link_needs_repair = quote_link and any(quote_link.get(key) != value for key, value in link_values.items())
+    update = None
+    if link_needs_repair:
+        update = await db.sales_quotes.update_one(
+            {'id': quote['id'], 'customer_response_status': 'accepted'},
+            {'$set': {**link_values, 'updated_at': now()}},
+        )
+    if inserted:
+        await audit(None, 'sales.quote_order_created', 'sales_order', order['id'],
+            after={'source_quote_id': quote['id'], 'status': order['status'],
+                   'tax_status': order['tax_status'], 'payment_status': order['payment_status']})
+    elif update and update.modified_count:
+        await audit(None, 'sales.quote_order_conversion_recovered', 'sales_quote', quote['id'],
+            after={'order_conversion_status': 'created', 'sales_order_id': order['id']})
+    return order
+
+
+async def public_order_conversion_result(quote):
+    """Try conversion without losing the customer's already-recorded response."""
+    try:
+        order = await ensure_sales_order_for_accepted_quote(quote)
+        return {'order_created': True, 'order_conversion_status': 'created',
+                'order_status': order['status']}
+    except Exception as error:
+        logger.warning('Sales quote order conversion remains pending (%s)', type(error).__name__)
+        await db.sales_quotes.update_one(
+            {'id': quote['id'], 'customer_response_status': 'accepted',
+             'order_conversion_status': {'$ne': 'created'}},
+            {'$set': {'order_conversion_status': 'pending', 'updated_at': now()}},
+        )
+        return {'order_created': False, 'order_conversion_status': 'pending',
+                'order_status': None}
 
 
 async def sales_quote_email_context(job, token):
@@ -355,6 +450,31 @@ async def quote(quote_id: str, user=Depends(current_user)):
     return await scoped_quote(user, quote_id)
 
 
+@router.post('/quotes/{quote_id}/convert-order', response_model=Result)
+async def convert_accepted_quote_order(quote_id: str, user=Depends(current_user)):
+    await require(user, 'sales.quotes.approve')
+    if not is_manager(user):
+        fail(403, 'SALES_MANAGER_REQUIRED', 'Only a Sales Manager can retry accepted quote conversion.')
+    old = await scoped_quote(user, quote_id)
+    if old.get('customer_response_status') != 'accepted':
+        fail(409, 'QUOTE_NOT_ACCEPTED', 'Only a customer-accepted quote can be converted to an order.')
+    try:
+        order = await ensure_sales_order_for_accepted_quote(old)
+    except Exception as error:
+        logger.warning('Sales manager order conversion retry failed (%s)', type(error).__name__)
+        await db.sales_quotes.update_one(
+            {'id': quote_id, 'customer_response_status': 'accepted',
+             'order_conversion_status': {'$ne': 'created'}},
+            {'$set': {'order_conversion_status': 'pending', 'updated_at': now()}},
+        )
+        fail(503, 'QUOTE_ORDER_CONVERSION_PENDING', 'The accepted quote is saved. Order conversion can be retried.')
+    return {'order_conversion_status': 'created', 'sales_order': {
+        'id': order['id'], 'status': order['status'], 'tax_status': order['tax_status'],
+        'payment_status': order['payment_status'],
+        'fulfillment_status': order['fulfillment_status'],
+    }}
+
+
 @router.post('/quotes/{quote_id}/send', response_model=Result)
 async def send_quote(quote_id: str, user=Depends(current_user)):
     await require(user, 'sales.quotes.approve')
@@ -442,15 +562,30 @@ async def public_quote_respond(body: QuotePublicDecision, request: Request):
     ip = request.client.host if request.client else 'unknown'
     await rate_limit('sales-quote-response:' + ip, 10, 300)
     token_hash = email_action_token_digest(body.token)
+    status = 'accepted' if body.decision == 'accept' else 'declined'
     current = await db.sales_quotes.find_one({
         'customer_response_token_hash': token_hash, 'customer_response_status': 'pending',
         'customer_response_token_expires_at': {'$gt': now()},
         'delivery_status': {'$in': ['queued', 'retry', 'sent']},
         'status': 'approved',
-    }, {'_id': 0, 'id': 1, 'version': 1})
+    }, {'_id': 0})
     if not current:
-        fail(400, 'QUOTE_LINK_INVALID', 'This quote link is invalid or expired. Contact RTEQ for an updated quote.')
-    status = 'accepted' if body.decision == 'accept' else 'declined'
+        # A consumed link may safely repeat the same answer to recover a lost
+        # response or finish an interrupted order conversion, but cannot change it.
+        current = await db.sales_quotes.find_one({
+            'customer_response_token_used_hash': token_hash,
+            'customer_response_status': {'$in': ['accepted', 'declined']},
+        }, {'_id': 0})
+        if not current:
+            fail(400, 'QUOTE_LINK_INVALID', 'This quote link is invalid or expired. Contact RTEQ for an updated quote.')
+        if current.get('customer_response_status') != status:
+            fail(409, 'QUOTE_ALREADY_ANSWERED', 'This quote link has already recorded a different response.')
+        conversion = await public_order_conversion_result(current) if status == 'accepted' else {
+            'order_created': False, 'order_conversion_status': 'not_applicable', 'order_status': None,
+        }
+        return {'recorded': True, 'response': status, **conversion,
+            'payment_requested': False, 'invoice_issued': False,
+            'tax_status': 'pending_review', 'fulfillment_started': False}
     responded_at = now()
     result = await db.sales_quotes.update_one({
         'id': current['id'], 'customer_response_token_hash': token_hash,
@@ -459,15 +594,33 @@ async def public_quote_respond(body: QuotePublicDecision, request: Request):
     }, {'$set': {'customer_response_status': status, 'customer_responded_at': responded_at,
         'customer_response_message': body.message.strip(),
         'customer_acknowledged_tax_pending': body.acknowledges_tax_pending,
+        'customer_response_token_used_hash': token_hash,
+        'order_conversion_status': 'pending' if status == 'accepted' else 'not_applicable',
         'updated_at': responded_at}, '$unset': {'customer_response_token_hash': '',
             'customer_response_token_expires_at': ''}})
     if not result.modified_count:
-        fail(400, 'QUOTE_LINK_INVALID', 'This quote link is invalid or expired. Contact RTEQ for an updated quote.')
+        current = await db.sales_quotes.find_one({
+            'customer_response_token_used_hash': token_hash,
+            'customer_response_status': {'$in': ['accepted', 'declined']},
+        }, {'_id': 0})
+        if not current:
+            fail(400, 'QUOTE_LINK_INVALID', 'This quote link is invalid or expired. Contact RTEQ for an updated quote.')
+        if current.get('customer_response_status') != status:
+            fail(409, 'QUOTE_ALREADY_ANSWERED', 'This quote link has already recorded a different response.')
     await audit(None, 'sales.quote_customer_response', 'sales_quote', current['id'],
         before={'customer_response_status': 'pending'},
         after={'customer_response_status': status, 'version': current['version']})
-    return {'recorded': True, 'response': status, 'order_created': False,
-        'payment_requested': False, 'invoice_issued': False, 'tax_status': 'pending_review'}
+    if status == 'accepted':
+        current.update({'customer_response_status': status,
+            'customer_acknowledged_tax_pending': body.acknowledges_tax_pending,
+            'customer_responded_at': responded_at})
+        conversion = await public_order_conversion_result(current)
+    else:
+        conversion = {'order_created': False, 'order_conversion_status': 'not_applicable',
+                      'order_status': None}
+    return {'recorded': True, 'response': status, **conversion,
+        'payment_requested': False, 'invoice_issued': False,
+        'tax_status': 'pending_review', 'fulfillment_started': False}
 
 
 @router.post('/quotes', response_model=Result)

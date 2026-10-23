@@ -21,6 +21,7 @@ export default function QuoteResponsePage(){
  const [message,setMessage] = useState('');
  const [failure,setFailure] = useState('');
  const [completed,setCompleted] = useState('');
+ const [orderCreated,setOrderCreated] = useState(false);
  const t=useCallback((en:string,el:string)=>greek?el:en,[greek]);
 
  useEffect(()=>{
@@ -35,10 +36,11 @@ export default function QuoteResponsePage(){
  const respond=async(decision:'accept'|'decline')=>{
   setBusy(true);setFailure('');
   try{
-   await publicApi('/sales/quotes/public/respond','POST',{
+   const result=await publicApi('/sales/quotes/public/respond','POST',{
     token,decision,acknowledges_tax_pending:decision==='accept'&&acknowledged,message:message.trim(),
    });
    setCompleted(decision);
+   setOrderCreated(decision==='accept'&&result.order_created===true);
   }catch(e:any){setFailure(e.message || t('We could not record your response.','Δεν ήταν δυνατή η καταχώριση της απάντησής σας.'));}
   finally{setBusy(false);}
  };
@@ -49,10 +51,10 @@ export default function QuoteResponsePage(){
  return <main className="quote-response-page">
   <article className="quote-response-card" data-testid="quote-response-page">
    <header><span className="quote-response-icon"><FileText size={21}/></span><span className="eyebrow">RTEQ SOLUTIONS</span><h1>{quote?.title}</h1><p>{quote?.company_name}</p></header>
-   {completed?<section className="quote-response-result" role="status" data-testid="quote-response-complete"><CheckCircle2 size={30}/><h2>{completed==='accept'?t('Response recorded','Η απάντησή σας καταχωρίστηκε'):t('Decline recorded','Η απόρριψή σας καταχωρίστηκε')}</h2><p>{t('Tax treatment is still under review. RTEQ will confirm any applicable tax and next steps separately. This response does not create an order, payment, or invoice.','Η φορολογική μεταχείριση εξακολουθεί να ελέγχεται. Η RTEQ θα επιβεβαιώσει χωριστά τυχόν φόρο και τα επόμενα βήματα. Η απάντηση δεν δημιουργεί παραγγελία, πληρωμή ή τιμολόγιο.')}</p></section>
+   {completed?<section className="quote-response-result" role="status" data-testid="quote-response-complete"><CheckCircle2 size={30}/><h2>{completed==='accept'?t(orderCreated?'Accepted order recorded':'Acceptance recorded; order processing',orderCreated?'Η αποδεκτή παραγγελία καταχωρίστηκε':'Η αποδοχή καταχωρίστηκε· η παραγγελία ετοιμάζεται') :t('Decline recorded','Η απόρριψή σας καταχωρίστηκε')}</h2><p>{completed==='accept'?t('Your accepted proposal is recorded as an order pending VAT review. RTEQ will confirm any applicable tax and next steps separately. No payment has been requested, no invoice has been issued, and fulfillment has not started.','Η αποδεκτή πρότασή σας καταχωρίστηκε ως παραγγελία που εκκρεμεί φορολογικό έλεγχο. Η RTEQ θα επιβεβαιώσει χωριστά τυχόν φόρο και τα επόμενα βήματα. Δεν ζητήθηκε πληρωμή, δεν εκδόθηκε τιμολόγιο και δεν ξεκίνησε η εκτέλεση.') :t('Your response has been recorded. No order was created.','Η απάντησή σας καταχωρίστηκε. Δεν δημιουργήθηκε παραγγελία.')}</p></section>
     :<>
      <div className="quote-response-meta"><span>{t('Version','Έκδοση')} {quote?.version}</span><span>{t('Valid until','Ισχύει έως')} {quote?.valid_until}</span></div>
-     <div className="quote-response-tax"><ShieldCheck size={17}/><span>{t('Prices are before VAT. Tax treatment is pending review; no order, payment, or invoice is created by your response.','Οι τιμές είναι προ ΦΠΑ. Η φορολογική μεταχείριση εκκρεμεί προς έλεγχο· η απάντησή σας δεν δημιουργεί παραγγελία, πληρωμή ή τιμολόγιο.')}</span></div>
+     <div className="quote-response-tax"><ShieldCheck size={17}/><span>{t('Prices are before VAT. Accepting records an internal order pending tax review. No payment is requested, invoice issued, or fulfillment started until review is complete.','Οι τιμές είναι προ ΦΠΑ. Η αποδοχή καταχωρίζει εσωτερική παραγγελία που εκκρεμεί φορολογικό έλεγχο. Δεν ζητείται πληρωμή, δεν εκδίδεται τιμολόγιο και δεν ξεκινά η εκτέλεση πριν ολοκληρωθεί ο έλεγχος.')}</span></div>
      <section className="quote-response-items"><h2>{t('Proposal','Πρόταση')}</h2>{quote?.lines?.map((line:any,index:number)=><div className="quote-response-line" key={index}><span><strong>{line.title}</strong><small>{line.quantity} × {quoteMoney(line.unit_price_minor,quote.currency,language)}</small></span><strong>{quoteMoney(line.subtotal_minor,quote.currency,language)}</strong></div>)}
       <div className="quote-response-total"><span>{t('Subtotal','Υποσύνολο')}</span><strong>{quoteMoney(quote?.subtotal_minor,quote?.currency,language)}</strong></div>
       {quote?.discount_minor>0&&<div className="quote-response-total"><span>{t('Discount','Έκπτωση')}</span><strong>−{quoteMoney(quote.discount_minor,quote.currency,language)}</strong></div>}

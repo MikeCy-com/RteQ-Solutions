@@ -25,7 +25,7 @@ const quote = {
 beforeEach(() => {
   jest.clearAllMocks();
   window.history.replaceState(null, '', '/quote-response#token=one-time-secret-token-12345678901234567890');
-  publicApi.mockResolvedValueOnce(quote).mockResolvedValueOnce({recorded: true, response: 'accepted'});
+  publicApi.mockResolvedValueOnce(quote).mockResolvedValueOnce({recorded: true, response: 'accepted', order_created: true});
 });
 
 test('customer must acknowledge pending tax before accepting and submits the one-time token in the request body', async () => {
@@ -46,6 +46,8 @@ test('customer must acknowledge pending tax before accepting and submits the one
   await act(async () => { accept.click(); await flush(); });
 
   expect(container.querySelector('[data-testid="quote-response-complete"]')).not.toBeNull();
+  expect(container.textContent).toContain('Accepted order recorded');
+  expect(container.textContent).toContain('No payment has been requested');
   expect(publicApi).toHaveBeenNthCalledWith(1, '/sales/quotes/public/view', 'POST', {
     token: 'one-time-secret-token-12345678901234567890',
   });

@@ -44,6 +44,13 @@ async def initialize_sales():
     await db.sales_tasks.create_index([('status', 1), ('completed_at', 1), ('owner_user_id', 1)])
     await db.sales_quotes.create_index([('owner_user_id', 1), ('status', 1), ('updated_at', -1)])
     await db.sales_quotes.create_index([('quote_family_id', 1), ('version', 1)], unique=True)
+    await db.sales_orders.create_index('source_quote_id', unique=True,
+        partialFilterExpression={'source_quote_id': {'$type': 'string'}},
+        name='sales_order_source_quote_unique')
+    await db.sales_orders.create_index([('owner_user_id', 1), ('status', 1), ('created_at', -1)],
+        name='sales_order_owner_status_created')
+    await db.sales_orders.create_index([('customer_id', 1), ('created_at', -1)],
+        sparse=True, name='sales_order_customer_created')
     await db.sales_quote_versions.create_index([('quote_id', 1), ('revision', 1)], unique=True)
     await db.sales_quote_versions.create_index([('quote_id', 1), ('created_at', 1)])
     await db.sales_social_posts.create_index([('created_by', 1), ('scheduled_at', 1), ('id', 1)])
