@@ -16,6 +16,7 @@ import sales,sales_quotes,sales_social,campaign_tracking
 import pos
 import tuning_catalog
 import email_outbox_ops
+import outbox_worker
 
 @asynccontextmanager
 async def lifespan(app):
@@ -23,11 +24,12 @@ async def lifespan(app):
     payment_worker=asyncio.create_task(payments.payment_event_worker())
     report_export_worker=asyncio.create_task(admin.report_export_worker())
     account_email_worker=asyncio.create_task(auth.account_email_worker())
+    ai_outbox_worker=asyncio.create_task(outbox_worker.run_ai_event_worker())
     try:
         yield
     finally:
-        for worker in (payment_worker,report_export_worker,account_email_worker):worker.cancel()
-        for worker in (payment_worker,report_export_worker,account_email_worker):
+        for worker in (payment_worker,report_export_worker,account_email_worker,ai_outbox_worker):worker.cancel()
+        for worker in (payment_worker,report_export_worker,account_email_worker,ai_outbox_worker):
             try:await worker
             except asyncio.CancelledError:pass
         client.close()
@@ -84,3 +86,4 @@ app.include_router(payments.webhook_router)
 async def health():
     await db.command('ping')
     return {'status':'ok','service':'rteq-os','release_approved':False}
+
