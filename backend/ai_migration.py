@@ -88,6 +88,7 @@ async def migrate_ai():
     await db.ai_context_versions.create_index('customer_id',unique=True)
     await db.outbox_events.create_index([('consumers.ai.status',1),('consumers.ai.retry_at',1),('created_at',1)],name='ai_event_retry_queue')
     await db.outbox_events.create_index([('consumers.ai.status',1),('consumers.ai.lease_until',1)],name='ai_event_lease_queue')
+    await db.outbox_events.create_index([('consumers.ai.status',1),('consumers.ai.failed_at',-1)],name='ai_event_dead_letter_queue')
     await db.tickets.create_index('ai_request_key',unique=True,partialFilterExpression={'ai_request_key':{'$type':'string'}})
     await db.command({'collMod':'ai_provider_configs','validator':{'$jsonSchema':{'bsonType':'object','required':['id','protocol','model','validated','revision'],
         'properties':{'protocol':{'enum':['openai','anthropic','gemini','compatible']},'validated':{'bsonType':'bool'},'revision':{'bsonType':['int','long']},
