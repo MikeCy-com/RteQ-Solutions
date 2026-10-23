@@ -1,0 +1,7 @@
+.shop-shipping-methods{margin-top:28px;padding-top:22px;border-top:1px solid #e5e9ec}
+.shop-shipping-methods .c360-section-top{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.shop-shipping-methods h3{margin:0}
+.shop-shipping-methods .shop-shipping-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 14px}
+.shop-shipping-methods .form-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
+.shop-shipping-methods .c360-gate{font-size:11px;line-height:1.6}
+@media(max-width:640px){.shop-shipping-methods .shop-shipping-form-grid{grid-template-columns:1fr}.shop-shipping-methods .c360-section-top{align-items:flex-start;flex-direction:column}}

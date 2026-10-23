@@ -1,10 +1,11 @@
 import re
 from datetime import date,datetime,time,timezone,timedelta
 from typing import Literal
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo,ZoneInfoNotFoundError
 from fastapi import APIRouter,Depends,Query
 from pydantic import Field,model_validator
-from core import db,Input,Result,now,fail,audit,permissions
+from core import db,Input,Result,now,fail,audit,permissions,uid
 from auth import current_user
 from shop_policy import action,order_scope,order_record,order_projection,PROFILES
 from shop_inventory import inventory_status_counts
@@ -240,7 +241,68 @@ async def update_order_internal_note(id:str,body:OrderInternalNote,user=Depends(
 
 @router.get('/settings',response_model=Result)
 async def settings(user=Depends(current_user)):
-    await action(user,'shop.settings.manage');r=await db.shop_settings.find_one({'id':'shop'},{'_id':0});return {**r,'permission_profiles':{k:sorted(v) for k,v in PROFILES.items()}}
+    await action(user,'shop.settings.manage')
+    row=await db.shop_settings.find_one({'id':'shop'},{'_id':0}) or {}
+    row['shipping_methods']=row.get('shipping_methods',[])
+    return {**row,'permission_profiles':{k:sorted(v) for k,v in PROFILES.items()}}
+
+class ShippingMethod(Input):
+    id:str|None=Field(default=None,min_length=1,max_length=128)
+    code:str=Field(min_length=2,max_length=32)
+    name_en:str=Field(min_length=1,max_length=100)
+    name_el:str=Field(min_length=1,max_length=100)
+    carrier:str=Field(min_length=1,max_length=80)
+    service_level:str=Field(min_length=1,max_length=80)
+    countries:list[str]=Field(default_factory=lambda:['CY'],max_length=50)
+    tracking_url_template:str=Field(default='',max_length=500)
+    enabled:bool=False
+    @model_validator(mode='after')
+    def validate_shipping_method(self):
+        if not re.fullmatch(r'[a-z0-9][a-z0-9_-]{1,31}',self.code):raise ValueError('Use a lowercase shipping code with letters, numbers, hyphens or underscores.')
+        for key in ('name_en','name_el','carrier','service_level'):
+            value=getattr(self,key).strip()
+            if not value:raise ValueError(f'{key} is required.')
+            setattr(self,key,value)
+        countries=[str(country).strip().upper() for country in self.countries]
+        if not countries or len(set(countries))!=len(countries) or any(not re.fullmatch(r'[A-Z]{2}',country) for country in countries):raise ValueError('Use a unique list of two-letter destination country codes.')
+        self.countries=countries
+        template=self.tracking_url_template.strip()
+        self.tracking_url_template=template
+        if template:
+            if template.count('{tracking_number}')!=1:raise ValueError('Tracking URL must contain exactly one {tracking_number} placeholder.')
+            try:parsed=urlsplit(template.replace('{tracking_number}','RTEQ123'))
+            except ValueError:raise ValueError('Enter a valid HTTPS tracking URL.')
+            if parsed.scheme!='https' or not parsed.hostname or parsed.username or parsed.password:raise ValueError('Tracking URL must use HTTPS and must not contain credentials.')
+        return self
+
+class ShippingMethodsUpdate(Input):
+    revision:int=Field(ge=1)
+    methods:list[ShippingMethod]=Field(max_length=40)
+    reason:str=Field(min_length=5,max_length=1000)
+    @model_validator(mode='after')
+    def unique_methods(self):
+        codes=[method.code for method in self.methods]
+        ids=[method.id for method in self.methods if method.id]
+        if len(codes)!=len(set(codes)) or len(ids)!=len(set(ids)):raise ValueError('Shipping method codes and IDs must be unique.')
+        return self
+
+@router.put('/settings/shipping-methods',response_model=Result)
+async def save_shipping_methods(body:ShippingMethodsUpdate,user=Depends(current_user)):
+    await action(user,'shop.settings.manage')
+    current=await db.shop_settings.find_one({'id':'shop','revision':body.revision},{'_id':0,'revision':1,'shipping_methods':1})
+    if not current:fail(409,'VERSION_CONFLICT','Shop settings changed. Reload before saving shipping methods.')
+    methods=[]
+    for method in body.methods:
+        row=method.model_dump()
+        if not row.get('id'):row['id']=uid()
+        methods.append(row)
+    previous=current.get('shipping_methods',[])
+    if methods==previous:return await settings(user)
+    result=await db.shop_settings.update_one({'id':'shop','revision':body.revision},{'$set':{'shipping_methods':methods,'updated_at':now()},'$inc':{'revision':1}})
+    if not result.modified_count:fail(409,'VERSION_CONFLICT','Shop settings changed. Reload before saving shipping methods.')
+    summary=lambda rows:[{k:method.get(k) for k in ('id','code','carrier','countries','enabled')} for method in rows]
+    await audit(user,'shop.shipping_methods_updated','shop_settings','shop',before=summary(previous),after={'methods':summary(methods),'reason':body.reason})
+    return await settings(user)
 
 class ShopSettings(Input):
     revision:int=Field(ge=1)

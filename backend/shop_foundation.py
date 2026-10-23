@@ -63,7 +63,7 @@ async def initialize_shop():
             await db.products.update_one({'id':product['id']},{'$set':{'barcode_keys':keys}})
     await db.products.create_index('barcode_keys',unique=True,sparse=True)
     # The existing editorial migration owns the partial publication.slug index; retain its exact definition.
-    await db.shop_settings.update_one({'id':'shop'},{'$setOnInsert':document(id='shop',revision=1,guest_checkout=False,currency='EUR',storefront_enabled=True,price_precedence=['customer','dealer','tier','quantity','promotion','retail'],checkout_enabled=False) },upsert=True)
+    await db.shop_settings.update_one({'id':'shop'},{'$setOnInsert':document(id='shop',revision=1,guest_checkout=False,currency='EUR',storefront_enabled=True,price_precedence=['customer','dealer','tier','quantity','promotion','retail'],shipping_methods=[],checkout_enabled=False) },upsert=True)
     await db.shop_presentations.update_one({'id':'catalogue'},{'$setOnInsert':document(id='catalogue',revision=1,workflow='draft',draft={'title':{'en':'Shop','el':'Κατάστημα'},'intro':{'en':'','el':''},'featured_product_ids':[],'collection_ids':[],'columns':3,'spacing':'comfortable','show_brand_directory':True},publication=None)},upsert=True)
     nav={'id':'shop','label_key':'shop_management','path':'/workspace/shop','icon':'cart','visible':True,'permission':'shop.view'}
     await db.settings.update_one({'id':'site','admin_nav.id':{'$ne':'shop'}},{'$push':{'admin_nav':{'$each':[nav],'$position':2}}})
