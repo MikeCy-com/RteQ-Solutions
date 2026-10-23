@@ -1,7 +1,7 @@
 """Validated customer-domain inputs; financial requests never masquerade as postings."""
 from datetime import datetime, timezone
 from typing import Literal
-from pydantic import Field, EmailStr, model_validator
+from pydantic import Field, EmailStr, model_validator, field_validator
 from core import Input
 
 class Versioned(Input):
@@ -96,6 +96,30 @@ class Contact(Versioned):
     portal_enabled:bool=False
     portal_permissions:list[Literal['customer.read','tools.read','tools.write','licenses.read','support.read','support.write','file.read','file.write','finance.read','finance.write','message.read','message.write','remote.read','remote.write','customer.documents.read']]=Field(default_factory=lambda:['customer.read','tools.read','licenses.read','support.read','support.write','message.read','message.write'],max_length=16)
 
+class CustomerVehicleControlUnit(Input):
+    unit_type:Literal['ecu','tcu','other']='ecu'
+    manufacturer:str=Field(default='',max_length=120)
+    model:str=Field(default='',max_length=120)
+    hardware_ids:list[str]=Field(default_factory=list,max_length=20)
+    software_ids:list[str]=Field(default_factory=list,max_length=20)
+    calibration_ids:list[str]=Field(default_factory=list,max_length=20)
+
+    @field_validator('hardware_ids','software_ids','calibration_ids',mode='before')
+    @classmethod
+    def clean_identifiers(cls,value):
+        if value is None:return []
+        if not isinstance(value,list):raise ValueError('Identifiers must be provided as a list.')
+        cleaned=[];seen=set()
+        for identifier in value:
+            if not isinstance(identifier,str):raise ValueError('Identifiers must be text.')
+            identifier=identifier.strip()
+            if not identifier:continue
+            if len(identifier)>160:raise ValueError('Identifiers must be 160 characters or less.')
+            key=identifier.casefold()
+            if key not in seen:cleaned.append(identifier);seen.add(key)
+        return cleaned
+
+
 class Vehicle(Versioned):
     make:str=Field(min_length=1,max_length=80)
     model:str=Field(min_length=1,max_length=100)
@@ -105,6 +129,7 @@ class Vehicle(Versioned):
     fuel_type:str=Field(default='',max_length=80)
     ecu_identifier:str=Field(default='',max_length=160)
     tcu_identifier:str=Field(default='',max_length=160)
+    technical_control_units:list[CustomerVehicleControlUnit]=Field(default_factory=list,max_length=20)
     # Masked values are accepted so an unchanged identifier can round-trip from
     # an ordinary Customer 360 edit without requiring reveal access.
     vin:str=Field(default='',max_length=17,pattern=r'^(?:[A-HJ-NPR-Z0-9]{0,17}|•{1,16}.{1,4})$')
