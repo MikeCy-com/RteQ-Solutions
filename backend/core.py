@@ -47,11 +47,8 @@ async def event(kind, customer_id=None, entity_id=None, session=None):
     row=document(kind=kind,customer_id=customer_id,entity_id=entity_id,state='pending',attempts=0)
     await db.outbox_events.insert_one(row.copy(),session=session)
     if session is None:
-        try:
-            from ai_events import consume
-            await consume(row)
-        except Exception:
-            await db.outbox_events.update_one({'id':row['id']},{'$set':{'consumers.ai':{'status':'pending_retry'}}})
+        from outbox_worker import process_ai_event_once
+        await process_ai_event_once(row['id'])
 
 async def transaction(callback):
     hello = await client.admin.command('hello')
@@ -192,3 +189,4 @@ async def scoped_rows(user, collection, permission, extra=None, limit=200):
         if collection in ('tickets', 'file_orders'):
             query['assigned_user_id'] = user['id']
     return await db[collection].find(query, {'_id': 0}).sort('created_at', -1).limit(limit).to_list(limit)
+
