@@ -1,12 +1,13 @@
 import React,{useState} from 'react';
 import {Link,useLocation,useParams} from 'react-router-dom';
-import {ArrowLeft,Download,FileText,Headphones,LockKeyhole,Monitor,Paperclip,Send} from 'lucide-react';
+import {ArrowLeft,Clock3,Download,FileText,Headphones,LockKeyhole,Monitor,Paperclip,Send} from 'lucide-react';
 import {toast} from 'sonner';
 import {api,download,uploadFile} from '../api';
 import {useApp} from '../context';
 import {useResourceEffect} from '../hooks';
 import {Badge,Button,DateText,Field,FormActions,Notice,PageHeading} from '../components/Elements';
 import '../support-attachments.css';
+import '../components/support-sla.css';
 
 export default function SupportTicketDetail(){
  const{id}=useParams();
@@ -32,6 +33,10 @@ export default function SupportTicketDetail(){
     {d.status!=='closed'&&<form className="message-composer" onSubmit={async e=>{e.preventDefault();setBusy(true);try{await api(`/support/tickets/${id}/messages`,'POST',{body:message,internal});setMessage('');await load();}catch(e){error(e);}finally{setBusy(false);}}}>{!portal&&<label className="checkbox-label"><input data-testid="ticket-internal-toggle" type="checkbox" checked={internal} onChange={e=>setInternal(e.target.checked)}/>{t('internal_note')}</label>}<textarea data-testid="ticket-reply" placeholder={t('message')} value={message} onChange={e=>setMessage(e.target.value)} required rows={3}/><Button disabled={busy} data-testid="ticket-send-reply">{t('send')}<Send size={16}/></Button></form>}
    </section>
    <aside className="ticket-context">
+    {d.sla?.configured&&<section className="support-sla-summary" data-testid="support-ticket-sla"><Clock3 size={21}/><h2>{language==='el'?'Στόχοι υποστήριξης':'Support targets'}</h2>
+     {[['first_response','first_response_due_at','first_response_state'],['resolution','resolution_due_at','resolution_state']].map(([label,due,state])=><div className="detail-line" key={label}><span>{language==='el'?(label==='resolution'?'Επίλυση':'Πρώτη απάντηση'):(label==='resolution'?'Resolution':'First response')}</span><div><DateText value={d.sla[due]}/><Badge value={language==='el'?({pending:'Σε αναμονή',met:'Εντός στόχου',breached:'Εκπρόθεσμη',paused:'Παύση'} as any)[d.sla[state]]:d.sla[state]}/></div></div>)}
+     {d.sla.resolution_paused&&<small>{language==='el'?'Ο στόχος επίλυσης έχει παύσει όσο αναμένεται ο πελάτης.':'The resolution target is paused while waiting for the customer.'}</small>}
+    </section>}
     <section><Headphones size={22}/><h2>{t('customer_details')}</h2><strong data-testid="ticket-customer-name">{d.customer_name}</strong><div className="detail-line"><span>{t('priority')}</span><span>{t(d.priority)}</span></div><div className="detail-line"><span>{t('tools')}</span><Badge value={d.eligible?'active':'inactive'}/></div>
      {!portal&&<><Field label={t('status')}><select data-testid="ticket-change-status" value={d.status} onChange={async e=>{try{await api(`/support/tickets/${id}`,'PATCH',{status:e.target.value,priority:d.priority});await load();toast.success(t('saved'));}catch(e){error(e);}}}>{['open','working','waiting','resolved','closed'].map(x=><option value={x} key={x}>{t('status.'+x)}</option>)}</select></Field>{user.roles?.includes('technician')&&(!d.assigned_user_id||d.assigned_user_id===user.id)&&<Button data-testid="ticket-claim" variant="secondary" disabled={busy||!d.required_technician_skills?.length} onClick={claim}>{t('assigned')}</Button>}{user.roles?.includes('technician')&&!d.required_technician_skills?.length&&<Notice>{language==='el'?'Απαιτείται ρύθμιση δεξιοτήτων και ανάθεση από υπεύθυνο.':'A manager must configure required skills and assign this request.'}</Notice>}</>}
     </section>

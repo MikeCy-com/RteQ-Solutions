@@ -11,10 +11,26 @@ test('pending customer requests are reviewable by staff and prevent duplicate re
 
 test('awaiting quote holds revisions without enabling duplicate requests or staff review',()=>{
  expect(customerRevisionState({state:'fulfilled',customer_revision_requests:[{status:'awaiting_quote'}]}))
-  .toMatchObject({canRequest:false,canReview:false,open:true});
+  .toMatchObject({canRequest:false,canReview:false,canQuote:true,open:true});
+});
+
+test('issued quotes stay open for customer response and allow staff to revise the offer',()=>{
+ expect(customerRevisionState({state:'fulfilled',customer_revision_requests:[{status:'quote_issued'}]}))
+  .toMatchObject({canRequest:false,canReview:false,canQuote:true,open:true});
+});
+
+test('accepted quote revisions remain open while work is in progress',()=>{
+ expect(customerRevisionState({state:'revision_requested',customer_revision_requests:[{status:'accepted'}]}))
+  .toMatchObject({canRequest:false,canReview:false,canQuote:false,open:true});
 });
 
 test('a completed included revision can be followed by a later customer request',()=>{
  expect(customerRevisionState({state:'fulfilled',customer_revision_requests:[{status:'completed'}]}))
   .toMatchObject({canRequest:true,canReview:false,open:false});
+});
+
+test('a cancelled revision leaves the previous delivery available for a new request',()=>{
+ expect(customerRevisionState({state:'fulfilled',customer_revision_requests:[{
+  status:'cancelled',billing_status:'released',delivery_asset_id:'output-v1'
+ }]})).toMatchObject({canRequest:true,canReview:false,open:false});
 });

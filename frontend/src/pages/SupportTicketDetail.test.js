@@ -62,3 +62,15 @@ test('shows ticket attachment status, gates downloads until clean, and accepts f
  expect(container.querySelector('[data-testid="support-attachment-upload"]')).not.toBeNull();
  await act(async()=>root.unmount());
 });
+
+test('shows snapshotted business-hour response and resolution targets on a ticket',async()=>{
+ const ticket={id:'ticket-1',ticket_no:'RT-1',subject:'ECU calibration',description:'Please calibrate this ECU',customer_name:'Example customer',category:'technical',priority:'normal',status:'open',eligible:true,messages:[],created_at:'2026-10-23T10:00:00Z',sla:{configured:true,first_response_due_at:'2026-10-23T11:00:00Z',resolution_due_at:'2026-10-26T10:00:00Z',first_response_state:'pending',resolution_state:'paused',resolution_paused:true}};
+ api.mockImplementation(path=>path==='/support/tickets/ticket-1'?Promise.resolve(ticket):path==='/support/technicians'?Promise.resolve({technicians:[],skill_options:[]}):Promise.reject(new Error(`Unexpected request: ${path}`)));
+ const container=document.createElement('div'),root=createRoot(container);
+ await act(async()=>{root.render(<SupportTicketDetail/>);await Promise.resolve();await Promise.resolve();});
+ expect(container.querySelector('[data-testid="support-ticket-sla"]')).not.toBeNull();
+ expect(container.textContent).toContain('Support targets');
+ expect(container.textContent).toContain('First response');
+ expect(container.textContent).toContain('paused');
+ await act(async()=>root.unmount());
+});

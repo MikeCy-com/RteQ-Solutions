@@ -3,7 +3,7 @@ from content_data import initial_config
 from id_index_migration import ensure_unique_sparse_id_index
 
 # V3 entity names retained, translated to MongoDB collections; no client database access.
-DOMAIN_COLLECTIONS='organizations users roles permissions user_roles role_permissions user_permission_overrides customers customer_contacts customer_consents customer_status_history customer_relationship_history customer_notes customer_documents customer_migration_review update_licenses subscriptions vehicles vehicle_makes vehicle_models vehicle_variants vehicle_control_units file_service_compatibility vehicle_catalog_history vehicle_catalog_imports products brands product_categories product_collections license_definitions price_rules dealer_price_tiers shop_presentations shop_presentation_history shop_settings product_revisions shop_migration_snapshots shop_return_requests shop_shipments customer_tools devices tool_devices entitlements entitlement_events tickets ticket_messages ticket_attachments support_routing_policies remote_sessions remote_session_events service_categories file_services service_fields file_orders file_order_messages file_order_items file_assets file_asset_sequences file_scan_jobs wallets wallet_entries invoices invoice_lines invoice_sequences payments payment_allocations credit_notes expenses refund_requests conversations communications conversation_reads appointments notifications staff_notifications notification_deliveries cron_runs cms_pages blog_posts blog_categories seo_metadata redirects campaigns campaign_recipients marketing_consents campaign_sessions campaign_order_attributions audit_events trusted_devices security_events sessions auth_challenges outbox_events account_email_outbox funding_requests knowledge_articles ai_settings ai_provider_configs ai_runs ai_messages ai_conversations ai_knowledge_chunks ai_context_versions contact_enquiries vies_checks report_exports sales_opportunities sales_activities sales_tasks sales_quotes sales_quote_versions sales_stage_settings sales_targets sales_order_attributions sales_social_posts partner_profiles pos_terminals pos_shifts pos_cash_movements pos_carts pos_transactions pos_receipts inventory_accounts inventory_movements'.split()
+DOMAIN_COLLECTIONS='organizations users roles permissions user_roles role_permissions user_permission_overrides customers customer_contacts customer_consents customer_status_history customer_relationship_history customer_notes customer_documents customer_migration_review update_licenses subscriptions vehicles vehicle_makes vehicle_models vehicle_variants vehicle_control_units file_service_compatibility vehicle_catalog_history vehicle_catalog_imports products brands product_categories product_collections license_definitions price_rules dealer_price_tiers shop_presentations shop_presentation_history shop_settings product_revisions shop_migration_snapshots shop_return_requests shop_shipments customer_tools devices tool_devices entitlements entitlement_events tickets ticket_messages ticket_attachments support_routing_policies support_sla_policies remote_sessions remote_session_events service_categories file_services service_fields file_orders file_order_messages file_order_items file_assets file_asset_sequences file_scan_jobs wallets wallet_entries loyalty_accounts loyalty_entries invoices invoice_lines invoice_sequences payments payment_allocations credit_notes expenses refund_requests conversations communications conversation_reads appointments notifications staff_notifications notification_deliveries cron_runs cms_pages blog_posts blog_categories seo_metadata redirects campaigns campaign_recipients marketing_consents campaign_sessions campaign_order_attributions audit_events trusted_devices security_events sessions auth_challenges outbox_events account_email_outbox funding_requests knowledge_articles ai_settings ai_provider_configs ai_runs ai_messages ai_conversations ai_knowledge_chunks ai_context_versions contact_enquiries vies_checks report_exports sales_opportunities sales_activities sales_tasks sales_quotes sales_quote_versions sales_stage_settings sales_targets sales_order_attributions sales_social_posts partner_profiles pos_terminals pos_shifts pos_cash_movements pos_carts pos_transactions pos_receipts inventory_accounts inventory_movements'.split()
 
 async def initialize():
     existing=await db.list_collection_names()
@@ -22,6 +22,10 @@ async def initialize():
     await db.users.create_index('bootstrap_owner',unique=True,partialFilterExpression={'bootstrap_owner':True})
     await db.wallets.create_index('customer_id',unique=True)
     await db.wallet_entries.create_index('idempotency_key',unique=True,sparse=True)
+    await db.wallet_entries.create_index([('customer_id',1),('reference_id',1),('type',1)],name='wallet_order_ledger')
+    await db.loyalty_accounts.create_index('customer_id',unique=True,name='loyalty_account_customer_unique')
+    await db.loyalty_entries.create_index('idempotency_key',unique=True,name='loyalty_entry_idempotency')
+    await db.loyalty_entries.create_index([('customer_id',1),('created_at',-1),('id',-1)],name='loyalty_entry_customer_history')
     await db.notifications.create_index('dedupe_key',unique=True,sparse=True)
     await db.staff_notifications.create_index('dedupe_key',unique=True,sparse=True)
     await db.staff_notifications.create_index([('recipient_user_id',1),('read_at',1),('created_at',-1)])
@@ -111,6 +115,12 @@ async def initialize():
         'wallet_entries': {'required':['id','customer_id','type','amount_tokens','idempotency_key'], 'properties':{
             'amount_tokens':{'bsonType':['int','long'],'minimum':0},
             'type':{'enum':['credit','debit','hold','release','refund','adjustment']},'idempotency_key':{'bsonType':'string'}}},
+        'loyalty_accounts': {'required':['id','customer_id','balance_points','record_version'], 'properties':{
+            'customer_id':{'bsonType':'string'},'balance_points':{'bsonType':['int','long'],'minimum':0},
+            'record_version':{'bsonType':['int','long'],'minimum':1}}},
+        'loyalty_entries': {'required':['id','customer_id','type','points_delta','idempotency_key'], 'properties':{
+            'customer_id':{'bsonType':'string'},'type':{'enum':['earn','redeem','expiry','reversal','adjustment_credit','adjustment_debit']},
+            'points_delta':{'bsonType':['int','long']},'idempotency_key':{'bsonType':'string'}}},
         'sessions': {'required':['id','user_id','token_hash','csrf','expires_at','revoked'], 'properties':{
             'token_hash':{'bsonType':'string','minLength':64,'maxLength':64},'revoked':{'bsonType':'bool'}}},
         'audit_events': {'required':['id','created_at','action'], 'properties':{'action':{'bsonType':'string'}}},
@@ -151,6 +161,7 @@ async def initialize():
         await db.command({'collMod':name,'validator':{'$jsonSchema':{'bsonType':'object',**schema}},'validationLevel':'strict','validationAction':'error'})
     await db.settings.update_one({'id':'site'},{'$setOnInsert':initial_config()},upsert=True)
     await db.settings.update_one({'id':'site'},{'$set':{
+        'labels.en.loyalty':'Loyalty points','labels.el.loyalty':'Πόντοι επιβράβευσης',
         'labels.en.vehicle_database':'Vehicle database','labels.el.vehicle_database':'Βάση οχημάτων',
         'labels.en.request_file_service':'Request file service','labels.el.request_file_service':'Αίτημα υπηρεσίας αρχείων',
         'labels.en.new_service':'Add catalogue service','labels.el.new_service':'Προσθήκη υπηρεσίας στον κατάλογο'}})

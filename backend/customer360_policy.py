@@ -4,6 +4,7 @@ from sensitive_data import decrypt_identifier,mask_identifier
 
 DOMAINS={
  'business':'customer.read','contacts':'customer.read','tools':'tools.read',
+ 'loyalty':'tuning.points.read',
  'licenses':'licenses.read','files':'file.read','accounting':'finance.read',
  'support':'support.read','remote':'remote.read','communications':'message.read',
  'vehicles':'tools.read','documents':'customer.documents.read',

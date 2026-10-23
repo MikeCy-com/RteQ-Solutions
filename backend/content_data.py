@@ -105,6 +105,7 @@ LABELS = {
  'orders':('Orders','Παραγγελίες'), 'catalog':('Service catalog','Κατάλογος υπηρεσιών'), 'token_price':('Token price','Τιμή σε tokens'),
  'instructions':('Instructions','Οδηγίες'), 'requires_file':('Original file required','Απαιτείται αρχικό αρχείο'),
  'available':('Available','Διαθέσιμα'), 'reserved':('Reserved','Δεσμευμένα'), 'tokens':('tokens','tokens'),
+ 'loyalty':('Loyalty points','Πόντοι επιβράβευσης'),
  'wallet_subtitle':('Every token. Every transaction. Accounted for.','Κάθε token. Κάθε συναλλαγή. Καταγεγραμμένα.'),
  'add_tokens':('Request token funding','Αίτημα χρηματοδότησης tokens'), 'ledger':('Transaction history','Ιστορικό συναλλαγών'),
  'funding_requests':('Funding requests','Αιτήματα χρηματοδότησης'), 'payment_method':('Payment method','Μέθοδος πληρωμής'),

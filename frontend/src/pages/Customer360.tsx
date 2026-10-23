@@ -10,13 +10,14 @@ import {CustomerForm} from '../components/CustomerOnboarding';
 import {RecordForm} from '../components/customer360/RecordForm';
 import {RecordsPanel} from '../components/customer360/RecordsPanel';
 import {FinancePanel,money} from '../components/customer360/FinancePanel';
+import LoyaltyPoints from '../components/LoyaltyPoints';
 import {SettingsPanel,ConsentPanel,DocumentsPanel} from '../components/customer360/SettingsPanels';
 import {LinkedPanel} from '../components/customer360/LinkedPanel';
 import {cLabel} from '../customer360-labels';
 import '../customer360.css';
 
-const sections=['overview','business','tools','licenses','files','accounting','support','remote','communications','vehicles','documents','consent','notes','activity','settings'];
-const iconFor:Record<string,string>={overview:'layout',business:'building',tools:'wrench',licenses:'book',files:'files',accounting:'receipt',support:'headset',remote:'monitor',communications:'message',vehicles:'car',documents:'files',consent:'megaphone',notes:'book',activity:'chart',settings:'settings'};
+const sections=['overview','business','tools','licenses','files','accounting','loyalty','support','remote','communications','vehicles','documents','consent','notes','activity','settings'];
+const iconFor:Record<string,string>={overview:'layout',business:'building',tools:'wrench',licenses:'book',files:'files',accounting:'receipt',loyalty:'wallet',support:'headset',remote:'monitor',communications:'message',vehicles:'car',documents:'files',consent:'megaphone',notes:'book',activity:'chart',settings:'settings'};
 export default function Customer360(){
  const{id:cid}=useParams();const[params,setParams]=useSearchParams();const{language,user}=useApp();const L=(k:string)=>cLabel(k,language);
  const[d,setD]=useState<any>(null),[error,setError]=useState<any>(null),[version,setVersion]=useState(0),[options,setOptions]=useState<any>({}),[edit,setEdit]=useState(false),[editor,setEditor]=useState<any>(null),[licenseTab,setLicenseTab]=useState('updates'),[activity,setActivity]=useState<any[]>([]);
@@ -39,6 +40,7 @@ export default function Customer360(){
  {active==='licenses'&&<><div className="c360-subnav">{['updates','support-licenses','subscriptions'].map(k=><button key={k} className={licenseTab===k?'active':''} data-testid={`c360-license-tab-${k}`} onClick={()=>setLicenseTab(k)}>{L(k)}</button>)}</div><RecordsPanel cid={cid!} kind={licenseTab} version={version} canWrite={can('licenses.write')} onEdit={onEdit} refresh={refresh}/></>}
  {['support','remote','files','communications'].includes(active)&&<LinkedPanel key={active} cid={cid!} domain={active} version={version} options={options} refresh={refresh}/>}
  {active==='accounting'&&<FinancePanel cid={cid!} version={version} refresh={refresh}/>}
+ {active==='loyalty'&&<LoyaltyPoints customerId={cid!} staffView/>}
  {active==='documents'&&<DocumentsPanel cid={cid!} version={version} refresh={refresh} canWrite={can('customer.documents.write')} vehicles={options.vehicles||[]}/>}
  {active==='consent'&&<ConsentPanel cid={cid!} version={version} options={options} refresh={refresh} canWrite={can('customer.consent.write')}/>}
  {active==='settings'&&<SettingsPanel cid={cid!} customer={c} options={options} refresh={refresh} version={version}/>}

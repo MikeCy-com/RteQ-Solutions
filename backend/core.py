@@ -73,11 +73,11 @@ PERMISSIONS = {
  'admin': {'customer.read','customer.write','support.read','support.write','file.read','file.write','catalog.write','tuning.catalog.read','tuning.catalog.manage','vehicles.sensitive.read','cms.write','message.read','message.write','report.read','knowledge.write','pos.read','pos.sell','pos.manage','pos.report.read','payments.events.view','payments.events.retry','sales.social.view','sales.social.create','sales.social.manage'},
  'finance': {'customer.read','finance.read','finance.approve','report.read','audit.read','pos.read','pos.report.read','payments.events.view'},
  'technician': {'customer.read','support.read','support.write','file.read','file.write','tuning.catalog.read','message.read','message.write'},
- 'finance_manager': {'customer.read','finance.read','finance.write','finance.approve','report.read','audit.read','tuning.wallet.read','tuning.wallet.manage','tuning.wallet.approve','tuning.reports.read','tuning.audit.read','pos.read','pos.report.read','payments.events.view','payments.events.retry'},
- 'tuning_manager': {'customer.read','tools.read','file.read','file.write','catalog.write','tuning.catalog.read','tuning.catalog.manage','vehicles.sensitive.read','tuning.orders.read','tuning.orders.manage','tuning.orders.assign','tuning.quality.review','tuning.technicians.manage','tuning.pricing.manage','tuning.points.read','tuning.promotions.manage','tuning.reports.read','tuning.design.manage','tuning.audit.read','report.read','audit.read'},
+ 'finance_manager': {'customer.read','finance.read','finance.write','finance.approve','report.read','audit.read','tuning.wallet.read','tuning.wallet.manage','tuning.wallet.approve','tuning.points.read','tuning.reports.read','tuning.audit.read','pos.read','pos.report.read','payments.events.view','payments.events.retry'},
+ 'tuning_manager': {'customer.read','tools.read','file.read','file.write','catalog.write','tuning.catalog.read','tuning.catalog.manage','vehicles.sensitive.read','tuning.orders.read','tuning.orders.manage','tuning.orders.assign','tuning.quality.review','tuning.technicians.manage','tuning.pricing.manage','tuning.points.read','tuning.points.manage','tuning.promotions.manage','tuning.reports.read','tuning.design.manage','tuning.audit.read','report.read','audit.read'},
  'customer_support': {'customer.read','tools.read','support.read','support.write','message.read','message.write','tuning.orders.read','tuning.audit.read'},
  'catalogue_manager': {'catalog.write','tuning.catalog.read','tuning.catalog.manage'},
- 'auditor': {'report.read','audit.read','tuning.reports.read','tuning.audit.read'},
+ 'auditor': {'customer.read','report.read','audit.read','tuning.points.read','tuning.reports.read','tuning.audit.read'},
  'marketing': {'cms.write','marketing.write','knowledge.write','sales.social.view','sales.social.create','sales.social.manage'},
  'sales_manager': {'customer.read','sales.view','sales.reports.view','sales.targets.view','sales.targets.manage','sales.opportunities.view','sales.opportunities.create','sales.opportunities.edit','sales.opportunities.assign','sales.opportunities.close','sales.activities.view','sales.activities.create','sales.tasks.view','sales.tasks.create','sales.tasks.update','sales.quotes.view','sales.quotes.create','sales.quotes.edit','sales.quotes.approve','sales.pipeline.manage','sales.leads.convert','sales.social.view','sales.social.create','sales.social.manage','pos.read','pos.sell','pos.manage','pos.report.read'},
  'sales_rep': {'customer.read','sales.view','sales.targets.view','sales.opportunities.view','sales.opportunities.create','sales.opportunities.edit','sales.opportunities.close','sales.activities.view','sales.activities.create','sales.tasks.view','sales.tasks.create','sales.tasks.update','sales.quotes.view','sales.quotes.create','sales.quotes.edit','sales.social.view','sales.social.create','pos.read','pos.sell'},
@@ -89,6 +89,7 @@ for _role in ('super_admin','admin'):
     PERMISSIONS[_role].update({'cms.publish','remote.manage','remote.start'})
     PERMISSIONS[_role].update({'sales.view','sales.reports.view','sales.targets.view','sales.targets.manage','sales.opportunities.view','sales.opportunities.create','sales.opportunities.edit','sales.opportunities.assign','sales.opportunities.close','sales.activities.view','sales.activities.create','sales.tasks.view','sales.tasks.create','sales.tasks.update','sales.quotes.view','sales.quotes.create','sales.quotes.edit','sales.quotes.approve','sales.pipeline.manage','sales.leads.convert','sales.social.view','sales.social.create','sales.social.manage'})
     PERMISSIONS[_role].update({'tuning.orders.read','tuning.orders.manage','tuning.orders.assign','tuning.quality.review','tuning.files.work','tuning.pricing.manage','tuning.technicians.manage','tuning.reports.read','tuning.design.manage','tuning.promotions.manage','tuning.audit.read'})
+    PERMISSIONS[_role].update({'tuning.points.read','tuning.points.manage'})
 PERMISSIONS['technician'].update({'remote.manage','remote.start'})
 PERMISSIONS['technician'].update({'tuning.orders.read','tuning.orders.claim','tuning.files.work'})
 PERMISSIONS['tuning_manager'].update({'tuning.files.work'})
@@ -124,14 +125,14 @@ async def customer_scope(user, permission='customer.read'):
         return {}
     if roles & {'finance','finance_manager'} and permission in {
         'customer.read','finance.read','finance.write','report.read','audit.read',
-        'tuning.wallet.read','tuning.wallet.manage','tuning.wallet.approve','tuning.reports.read','tuning.audit.read'
+        'tuning.wallet.read','tuning.wallet.manage','tuning.wallet.approve','tuning.points.read','tuning.reports.read','tuning.audit.read'
     }:
         await require(user, permission)
         return {}
     if 'tuning_manager' in roles and permission in {
         'customer.read','tools.read','file.read','file.write','tuning.orders.read','tuning.orders.manage',
         'tuning.orders.assign','tuning.quality.review','tuning.files.work','tuning.technicians.manage',
-        'tuning.points.read','tuning.promotions.manage',
+        'tuning.points.read','tuning.points.manage','tuning.promotions.manage',
         'tuning.reports.read','tuning.design.manage','tuning.audit.read','report.read','audit.read'
     }:
         await require(user, permission)
@@ -143,6 +144,9 @@ async def customer_scope(user, permission='customer.read'):
         await require(user, permission)
         return {}
     if roles & {'finance','finance_manager','sales_manager'}:
+        await require(user, permission)
+        return {}
+    if 'auditor' in roles and permission in {'customer.read','tuning.points.read','report.read','audit.read','tuning.reports.read','tuning.audit.read'}:
         await require(user, permission)
         return {}
     if 'sales_rep' in roles:

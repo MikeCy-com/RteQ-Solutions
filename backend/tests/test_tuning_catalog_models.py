@@ -19,7 +19,7 @@ from core import permissions
 from tuning_catalog import (CompatibilityRule, ControlUnit, Make, Variant, _key, canonical_vehicle_variant_id,
     choose_rule, compatibility_rule_key, control_unit_dedupe_key, merge_aliases, normalize_vehicle_import_row,
     variant_dedupe_key, variant_identity_key, vehicle_matches_catalog, variant_provider_id_keys, public_control_unit_view)
-from file_workflow import CustomerRevisionRequest, EscalationAction, EscalationResolution, HoldAction, QualityDecision, ResumeAction, completed_customer_revision_requests, customer_revision_review_only, file_asset_matches_item, is_included_customer_revision, order_status_after_items, pending_refund_total, quality_approval_capture_plan, order_skill_configuration_error, technician_tuning_order_query, tuning_order_summary, tuning_unassigned_summary, file_history_page, _tuning_queue_cursor_context, _encode_tuning_queue_cursor, _decode_tuning_queue_cursor, _after_tuning_queue_cursor, _file_history_cursor_context, _encode_file_history_cursor, _decode_file_history_cursor, _after_file_history_cursor
+from file_workflow import CustomerRevisionRequest, CustomerRevisionQuote, EscalationAction, EscalationResolution, HoldAction, QualityDecision, ResumeAction, completed_customer_revision_requests, customer_revision_review_only, file_asset_matches_item, is_included_customer_revision, order_status_after_items, pending_refund_total, quality_approval_capture_plan, order_skill_configuration_error, technician_tuning_order_query, tuning_order_summary, tuning_unassigned_summary, file_history_page, _tuning_queue_cursor_context, _encode_tuning_queue_cursor, _decode_tuning_queue_cursor, _after_tuning_queue_cursor, _file_history_cursor_context, _encode_file_history_cursor, _decode_file_history_cursor, _after_file_history_cursor
 import finance_files
 from finance_files import FileOrder, Service, combine_control_unit_fitments, resolve_file_order_fitments, visible_file_order, visible_item_quality_reviews, _file_order_cursor_context, _encode_file_order_cursor, _decode_file_order_cursor, _after_file_order_cursor, customer_vehicle_technical_snapshot, normalize_file_asset_category, file_asset_category, has_clean_original_upload, is_return_file_asset, visible_file_assets, can_access_internal_file_assets
 from storage import validated_content_type
@@ -421,6 +421,16 @@ def test_customer_revision_request_moves_delivered_order_to_review_and_quote_doe
     assert order_status_after_items([{'state':'revision_requested','customer_revision_requests':[{'status':'approved'}]}])=='revision_requested'
     assert is_included_customer_revision({'customer_revision_requests':[{'status':'approved','included':True,'billing_status':'included'}]})
     assert not is_included_customer_revision({'customer_revision_requests':[{'status':'awaiting_quote','included':False,'billing_status':'quote_required'}]})
+    quote=CustomerRevisionQuote(amount_tokens=350,reason='Additional calibration work for the requested changes.')
+    assert quote.amount_tokens==350
+    with pytest.raises(ValidationError):CustomerRevisionQuote(amount_tokens=0,reason='Invalid quote amount.')
+    quoted_item={'token_price':900,'captured_tokens':900,'refunded_tokens':100,
+        'customer_revision_requests':[{'status':'accepted','billing_status':'reserved','quote_amount_tokens':350}]}
+    assert quality_approval_capture_plan(quoted_item,900)=={
+        'additional_charge_tokens':350,'captured_tokens':1250,'refunded_tokens':100}
+    completed_quote=completed_customer_revision_requests(quoted_item,'asset-quoted',3,'now')
+    assert completed_quote[-1]['status']=='completed'
+    assert completed_quote[-1]['billing_status']=='captured'
     assert quality_approval_capture_plan({'captured_tokens':900,'refunded_tokens':200,
         'customer_revision_requests':[{'status':'approved','included':True,'billing_status':'included'}]},900)=={
             'additional_charge_tokens':0,'captured_tokens':900,'refunded_tokens':200}

@@ -1,4 +1,6 @@
 import re
+from datetime import date,time
+from zoneinfo import ZoneInfo,ZoneInfoNotFoundError
 from typing import Literal
 from fastapi import APIRouter,Depends
 from pydantic import Field,field_validator,model_validator
@@ -9,6 +11,7 @@ from pymongo.errors import DuplicateKeyError
 from core import digest
 from tuning_skills import normalize_technician_skills,technician_is_qualified
 from support_routing import ticket_is_claimable,select_routing_policy,choose_qualified_technician
+from support_sla import snapshot_for_policy,deadlines_for_snapshot,business_minutes_between,add_business_minutes,sla_projection,DAY_KEYS
 
 router=APIRouter()
 
@@ -17,6 +20,10 @@ _STAFF_TICKET_FIELDS={'required_technician_skills','technician_skills_configured
 
 def ticket_view(row,user):
     row.pop('_skill_claimable',None)
+    row['sla']=sla_projection(row)
+    for field in ('sla_snapshot','sla_first_response_due_at','sla_resolution_due_at','sla_first_response_at',
+            'sla_resolved_at','sla_resolution_paused_at','sla_resolution_pause_minutes_total'):
+        row.pop(field,None)
     if not staff(user):
         for field in _STAFF_TICKET_FIELDS:row.pop(field,None)
     return row
@@ -56,6 +63,75 @@ class SupportRoutingPolicy(Input):
     @model_validator(mode='after')
     def require_skills(self):
         if not self.required_technician_skills:raise ValueError('Select at least one technician skill.')
+        return self
+
+class SupportSLABusinessWindow(Input):
+    start:str
+    end:str
+
+    @field_validator('start','end')
+    @classmethod
+    def valid_local_time(cls,value):
+        try:parsed=time.fromisoformat(value)
+        except (TypeError,ValueError):raise ValueError('Business hours must use HH:MM.')
+        if parsed.second or parsed.microsecond or parsed.tzinfo:raise ValueError('Business hours must use local HH:MM values.')
+        return parsed.strftime('%H:%M')
+
+    @model_validator(mode='after')
+    def increasing_window(self):
+        if time.fromisoformat(self.start)>=time.fromisoformat(self.end):
+            raise ValueError('The business-hours end time must be after its start time.')
+        return self
+
+class SupportSLATarget(Input):
+    first_response_minutes:int=Field(gt=0,le=10080)
+    resolution_minutes:int=Field(gt=0,le=43200)
+
+    @model_validator(mode='after')
+    def resolution_is_not_faster_than_first_reply(self):
+        if self.resolution_minutes<self.first_response_minutes:
+            raise ValueError('The resolution target must be at least as long as the first-response target.')
+        return self
+
+class SupportSLAPolicy(Input):
+    enabled:bool=False
+    timezone:str=Field(min_length=1,max_length=100)
+    business_hours:dict[str,SupportSLABusinessWindow]=Field(default_factory=dict)
+    holidays:list[str]=Field(default_factory=list,max_length=200)
+    targets:dict[str,dict[str,SupportSLATarget]]=Field(default_factory=dict)
+    pause_resolution_when_waiting:bool=True
+    record_version:int=Field(ge=0)
+
+    @field_validator('timezone')
+    @classmethod
+    def valid_timezone(cls,value):
+        try:ZoneInfo(value)
+        except (ZoneInfoNotFoundError,ValueError):raise ValueError('Select a valid IANA timezone.')
+        return value
+
+    @field_validator('holidays')
+    @classmethod
+    def valid_holidays(cls,values):
+        normalized=[]
+        for value in values:
+            if not isinstance(value,str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}',value):
+                raise ValueError('Holiday dates must use YYYY-MM-DD.')
+            try:normalized.append(date.fromisoformat(value).isoformat())
+            except (TypeError,ValueError):raise ValueError('Holiday dates must use YYYY-MM-DD.')
+        if len(set(normalized))!=len(normalized):raise ValueError('Holiday dates must be unique.')
+        return sorted(normalized)
+
+    @model_validator(mode='after')
+    def enabled_policy_is_complete(self):
+        if set(self.business_hours)-set(DAY_KEYS):raise ValueError('Business-hour day keys are invalid.')
+        if set(self.targets)-{'technical','sales'}:raise ValueError('Support target categories are invalid.')
+        for category,priorities in self.targets.items():
+            if set(priorities)-{'normal','high','urgent'}:raise ValueError('Support target priorities are invalid.')
+        if self.enabled:
+            if not self.business_hours:raise ValueError('Configure business hours before enabling the SLA policy.')
+            for category in ('technical','sales'):
+                if set(self.targets.get(category,{}))!={'normal','high','urgent'}:
+                    raise ValueError('Configure response and resolution targets for every category and priority.')
         return self
 
 class TechnicianSkillsUpdate(Input):
@@ -162,6 +238,36 @@ async def support_routing_data(user=Depends(current_user)):
     skills=sorted({skill for row in technicians for skill in row['technician_skills']})
     return {'policies':policies,'vehicle_makes':makes,'products':products,
         'technicians':technicians,'skill_options':skills}
+
+@router.get('/support/sla-policy',response_model=Result)
+async def support_sla_policy(user=Depends(current_user)):
+    await require(user,'support.assign')
+    row=await db.support_sla_policies.find_one({'id':'support-default'},{'_id':0})
+    return {'policy':row,'record_version':row.get('record_version',1) if row else 0}
+
+@router.put('/support/sla-policy',response_model=Result)
+async def save_support_sla_policy(body:SupportSLAPolicy,user=Depends(current_user)):
+    await require(user,'support.assign')
+    if not user.get('_session',{}).get('mfa_verified'):fail(403,'MFA_REQUIRED','MFA is required to change customer-support response targets.')
+    old=await db.support_sla_policies.find_one({'id':'support-default'},{'_id':0})
+    current=old.get('record_version',1) if old else 0
+    if body.record_version!=current:fail(409,'VERSION_CONFLICT','The support SLA policy changed. Reload before saving.')
+    saved_version=current+1
+    data=body.model_dump(exclude={'record_version'})
+    row=document(id='support-default',**data,record_version=saved_version,updated_by=user['id'],updated_at=now())
+    if old:
+        result=await db.support_sla_policies.update_one({'id':'support-default','record_version':current},
+            {'$set':{**data,'record_version':saved_version,'updated_by':user['id'],'updated_at':row['updated_at']}})
+        if not result.modified_count:fail(409,'VERSION_CONFLICT','The support SLA policy changed. Reload before saving.')
+    else:
+        try:await db.support_sla_policies.insert_one(row.copy())
+        except DuplicateKeyError:fail(409,'VERSION_CONFLICT','The support SLA policy was created by another administrator. Reload before saving.')
+    await audit(user,'support.sla_policy_saved','support_sla_policy','support-default',
+        before={'enabled':old.get('enabled'),'record_version':current} if old else None,
+        after={'enabled':body.enabled,'timezone':body.timezone,'business_hours':data['business_hours'],
+            'holidays':body.holidays,'targets':data['targets'],'pause_resolution_when_waiting':body.pause_resolution_when_waiting,
+            'record_version':saved_version})
+    return row
 
 @router.post('/support/routing-policies',response_model=Result)
 async def create_support_routing_policy(body:SupportRoutingPolicy,user=Depends(current_user)):
@@ -279,6 +385,11 @@ async def open_ticket(body:Ticket,user,idempotency_key=None,source='portal',ai_r
     data=body.model_dump(exclude={'customer_id'})
     route=await _route_support_ticket(cid,data)
     row=document(**data,customer_id=cid,status='open',created_by=user['id'],**route)
+    policy=await db.support_sla_policies.find_one({'id':'support-default','enabled':True},{'_id':0})
+    snapshot=snapshot_for_policy(policy,body.category,body.priority) if policy else None
+    if snapshot:
+        row['sla_snapshot']=snapshot
+        row.update(deadlines_for_snapshot(row['created_at'],snapshot))
     if idempotency_key:
         row.update(ai_request_key=idempotency_digest,source=source,ai_run_id=ai_run_id)
     row['ticket_no']='RT-'+row['id'][:8].upper()
@@ -327,6 +438,10 @@ async def ticket_message(ticket_id:str,body:Message,user=Depends(current_user)):
     await rate_limit('message:'+user['id'],40,60)
     row=document(**body.model_dump(),ticket_id=ticket_id,customer_id=ticket['customer_id'],author_id=user['id'],author_name=user['name'])
     await db.ticket_messages.insert_one(row.copy());await audit(user,'support.message_sent','ticket',ticket_id)
+    if staff(user) and not body.internal:
+        await db.tickets.update_one({'id':ticket_id,'sla_snapshot':{'$exists':True},
+            'sla_first_response_at':{'$exists':False}},
+            {'$set':{'sla_first_response_at':row['created_at']},'$inc':{'record_version':1}})
     return row
 
 @router.patch('/support/tickets/{ticket_id}',response_model=Result)
@@ -334,7 +449,45 @@ async def change_ticket(ticket_id:str,body:TicketChange,user=Depends(current_use
     await require(user,'support.write');old=await get_ticket(user,ticket_id)
     if 'technician' in user.get('roles',[]) and not (set(user.get('roles',[])) & {'admin','super_admin','customer_support'}) and old.get('assigned_user_id')!=user['id']:
         fail(403,'TICKET_NOT_ASSIGNED','Claim this request before changing it.')
-    await db.tickets.update_one({'id':ticket_id},{'$set':{**body.model_dump(),'updated_at':now()},'$inc':{'record_version':1}})
+    changed_at=now();changes={**body.model_dump(),'updated_at':changed_at};unset={}
+    snapshot=old.get('sla_snapshot');shifted_waiting_time=False
+    if snapshot:
+        if body.priority!=old.get('priority'):
+            snapshot={**snapshot,'priority':body.priority}
+            changes['sla_snapshot']=snapshot
+            deadlines=deadlines_for_snapshot(old.get('created_at'),snapshot)
+            changes['sla_first_response_due_at']=deadlines['sla_first_response_due_at']
+            pause_total=max(0,int(old.get('sla_resolution_pause_minutes_total',0) or 0))
+            if old.get('status')=='waiting' and old.get('sla_resolution_paused_at'):
+                pause_total+=business_minutes_between(old['sla_resolution_paused_at'],changed_at,
+                    snapshot['timezone'],snapshot['business_hours'],snapshot.get('holidays',[]))
+                if body.status=='waiting':changes['sla_resolution_paused_at']=changed_at
+                else:unset['sla_resolution_paused_at']='';shifted_waiting_time=True
+            changes['sla_resolution_pause_minutes_total']=pause_total
+            changes['sla_resolution_due_at']=add_business_minutes(deadlines['sla_resolution_due_at'],pause_total,
+                snapshot['timezone'],snapshot['business_hours'],snapshot.get('holidays',[])) if pause_total else deadlines['sla_resolution_due_at']
+        if snapshot.get('pause_resolution_when_waiting'):
+            if body.status=='waiting' and old.get('status')!='waiting':
+                changes['sla_resolution_paused_at']=changed_at
+            elif old.get('status')=='waiting' and body.status!='waiting' and old.get('sla_resolution_paused_at') and not shifted_waiting_time:
+                paused=business_minutes_between(old['sla_resolution_paused_at'],changed_at,snapshot['timezone'],
+                    snapshot['business_hours'],snapshot.get('holidays',[]))
+                if paused and old.get('sla_resolution_due_at'):
+                    changes['sla_resolution_due_at']=add_business_minutes(old['sla_resolution_due_at'],paused,
+                        snapshot['timezone'],snapshot['business_hours'],snapshot.get('holidays',[]))
+                changes['sla_resolution_pause_minutes_total']=max(0,int(old.get('sla_resolution_pause_minutes_total',0) or 0))+paused
+                unset['sla_resolution_paused_at']=''
+        if old.get('status') in ('resolved','closed') and body.status not in ('resolved','closed'):
+            unset['sla_resolved_at']=''
+        if body.status in ('resolved','closed') and old.get('status') not in ('resolved','closed') and not old.get('sla_resolved_at'):
+            changes['sla_resolved_at']=changed_at
+    ticket_filter={'id':ticket_id}
+    version=old.get('record_version',1)
+    ticket_filter['record_version']=version if 'record_version' in old else {'$exists':False}
+    update={'$set':changes,'$inc':{'record_version':1}}
+    if unset:update['$unset']=unset
+    saved=await db.tickets.update_one(ticket_filter,update)
+    if not saved.modified_count:fail(409,'VERSION_CONFLICT','This request changed. Reload before updating it.')
     await audit(user,'support.status_changed','ticket',ticket_id,before={'status':old['status']},after={'status':body.status})
     await event('support.ticket.updated',old['customer_id'],ticket_id)
     return await ticket_detail(ticket_id,user)
