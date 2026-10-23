@@ -78,3 +78,9 @@ test('hides manual adjustment while the ledger needs reconciliation',async()=>{
  expect(container.querySelector('[data-testid="loyalty-adjust-open"]')).toBeNull();
  await act(async()=>root.unmount());
 });
+
+test('explains that configured loyalty rules are still gated from automatic posting',async()=>{
+ const{container,root}=await render(false,[],{...summary,program_state:'configured_but_posting_gated'});
+ expect(container.textContent).toContain('Rules are saved. Earning stays disabled');
+ await act(async()=>root.unmount());
+});

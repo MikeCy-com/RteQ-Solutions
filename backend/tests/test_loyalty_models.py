@@ -8,7 +8,8 @@ os.environ.setdefault('ENCRYPTION_KEY', 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 import pytest
 from pydantic import ValidationError
 
-from loyalty import PointsAdjustment, _customer_entry_view, adjustment_request_hash, loyalty_balance_from_entries
+from loyalty import (EarningPolicy, LoyaltyReward, PointsAdjustment, _customer_entry_view,
+    adjustment_request_hash, loyalty_balance_from_entries)
 
 
 def test_points_ledger_uses_signed_integer_deltas_only():
@@ -56,3 +57,35 @@ def test_customer_points_history_hides_internal_adjustment_reason_and_actor():
     assert customer_view['customer_note'] == 'Goodwill points adjustment'
     assert 'reason' not in customer_view and 'actor_user_id' not in customer_view
     assert staff_view['reason'] == 'Staff-only review detail'
+
+
+def test_earning_policy_defaults_to_unconfigured_and_requires_complete_rate():
+    empty = EarningPolicy()
+    assert empty.currency is None
+    assert empty.points_per_currency_unit is None
+    assert empty.eligible_order_types == []
+    assert empty.wallet_payment_eligible is False
+
+    policy = EarningPolicy(currency='eur', minor_units_per_currency_unit=100,
+        spend_basis='after_discounts_excluding_tax', points_per_currency_unit=5,
+        eligible_order_types=['products', 'services'], refund_policy='manual_review')
+    assert policy.currency == 'EUR'
+    assert policy.points_per_currency_unit == 5
+
+    with pytest.raises(ValidationError):
+        EarningPolicy(currency='EUR', points_per_currency_unit=5)
+
+
+def test_reward_catalog_only_allows_draft_or_archived_rewards():
+    reward = LoyaltyReward(name_en='Workshop credit', reward_type='fixed_reward', points_cost=500)
+    assert reward.status == 'draft'
+    assert reward.value_minor_units is None
+
+    discount = LoyaltyReward(name_en='Order discount', reward_type='points_discount', points_cost=100,
+        value_minor_units=250, currency='eur', maximum_order_discount_bps=1500)
+    assert discount.currency == 'EUR'
+
+    with pytest.raises(ValidationError):
+        LoyaltyReward(name_en='Ready reward', reward_type='fixed_reward', points_cost=100, status='active')
+    with pytest.raises(ValidationError):
+        LoyaltyReward(name_en='Incomplete discount', reward_type='points_discount', points_cost=100)

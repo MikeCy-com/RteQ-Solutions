@@ -23,7 +23,8 @@ export default function LoyaltyPoints({customerId,staffView=false}:Props){
  const copy=greek?{
   title:'Πόντοι επιβράβευσης',balance:'Διαθέσιμο υπόλοιπο πόντων',ledger:'Ιστορικό πόντων',
   note:'Οι πόντοι είναι ξεχωριστοί από το χρηματικό πορτοφόλι και δεν έχουν ισοτιμία με νόμισμα.',
-  inactive:'Η αυτόματη συλλογή και εξαργύρωση παραμένουν απενεργοποιημένες μέχρι να οριστούν κανόνες επιβράβευσης.',
+  inactive:'Τα κέρδη και οι εξαργυρώσεις παραμένουν απενεργοποιημένα μέχρι να διαμορφωθούν κανόνες.',
+  configured:'Οι κανόνες έχουν αποθηκευτεί. Τα κέρδη παραμένουν απενεργοποιημένα μέχρι να συνδεθεί επαληθευμένη πηγή πληρωμένων παραγγελιών και επιστροφών και να υλοποιηθεί η εξαργύρωση.',
   noRows:'Δεν υπάρχει ακόμη δραστηριότητα πόντων',adjust:'Χειροκίνητη προσαρμογή',credit:'Πίστωση πόντων',debit:'Αφαίρεση πόντων',
   points:'Πόντοι',reason:'Εσωτερική αιτιολογία',customerNote:'Περιγραφή προς τον πελάτη',save:'Καταχώριση προσαρμογής',
   reconciliation:'Το υπόλοιπο δεν συμφωνεί με το καθολικό. Οι αλλαγές έχουν αποκλειστεί μέχρι να ελεγχθεί το καθολικό.',
@@ -31,7 +32,8 @@ export default function LoyaltyPoints({customerId,staffView=false}:Props){
  }:{
   title:'Loyalty points',balance:'Available points balance',ledger:'Points history',
   note:'Points are separate from the monetary wallet and have no currency conversion.',
-  inactive:'Automatic earning and redemption stay disabled until reward rules are configured.',
+  inactive:'Earning and redemption stay disabled until rules are configured.',
+  configured:'Rules are saved. Earning stays disabled until a verified paid-order and refund source is connected and redemption is implemented.',
   noRows:'No points activity yet',adjust:'Manual adjustment',credit:'Credit points',debit:'Debit points',
   points:'Points',reason:'Internal reason',customerNote:'Customer visible description',save:'Record adjustment',
   reconciliation:'The balance does not match its ledger. Adjustments are blocked until the ledger is reviewed.',
@@ -49,7 +51,7 @@ export default function LoyaltyPoints({customerId,staffView=false}:Props){
  return <section className="workspace-section" data-testid="loyalty-points-panel">
   <div className="section-header"><h2><Award size={17}/>{copy.title}</h2>{canAdjust&&<Button variant="secondary small" data-testid="loyalty-adjust-open" onClick={()=>setOpen(true)}><Plus size={14}/>{copy.adjust}</Button>}</div>
   <div className="c360-metrics"><div><span>{copy.balance}</span><strong data-testid="loyalty-points-balance">{data.points_balance??'—'}</strong></div></div>
-  <Notice>{copy.note} {copy.inactive}</Notice>
+  <Notice>{copy.note} {data.program_state==='configured_but_posting_gated'?copy.configured:copy.inactive}</Notice>
   {!data.ledger_reconciled&&<p className="c360-error" role="alert" data-testid="loyalty-reconciliation-warning">{copy.reconciliation}</p>}
   {data.entries?.length?<div className="table-wrap"><table><thead><tr><th>{copy.date}</th><th>{copy.type}</th><th>{copy.amount}</th><th>{copy.details}</th></tr></thead><tbody>{data.entries.map((entry:any)=><tr key={entry.id} data-testid={`loyalty-entry-${entry.id}`}><td><DateText value={entry.created_at}/></td><td><Badge value={entry.type}/></td><td>{entry.points_delta>0?'+':''}{entry.points_delta}</td><td>{entry.customer_note||entry.reason||'—'}</td></tr>)}</tbody></table></div>:<Empty title={copy.noRows} detail={copy.empty}/>}
   {staffView&&<div className="section-header"><small><ShieldCheck size={14}/>{greek?'Προβολή μόνο για εξουσιοδοτημένο προσωπικό':'Visible to authorized staff only'}</small></div>}
