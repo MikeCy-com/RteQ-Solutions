@@ -31,6 +31,9 @@ export default function TuningVehicleDatabase(){
  const[services,setServices]=useState<any[]>([]);
  const[quality,setQuality]=useState<any>(null);
  const[editing,setEditing]=useState<{group:Group;row:any}|null>(null);
+ const[importOpen,setImportOpen]=useState(false);
+ const[importText,setImportText]=useState('');
+ const[importPreview,setImportPreview]=useState<any>(null);
  const[busy,setBusy]=useState(false);
  const canManage=user.permissions?.includes('tuning.catalog.manage');
  const load=async()=>{
@@ -90,6 +93,23 @@ export default function TuningVehicleDatabase(){
    await api(path,editing.row.id?'PUT':'POST',row);toast.success(editing.row.id?'Changes saved':'Created successfully');setEditing(null);await load();
   }catch(e){error(e);}finally{setBusy(false);}
  };
+ const previewImport=async(e:React.FormEvent)=>{
+  e.preventDefault();setBusy(true);setImportPreview(null);
+  try{
+   const payload=JSON.parse(importText);
+   if(!Array.isArray(payload.rows)||payload.rows.length<1)throw new Error('The JSON file must contain a non-empty rows array.');
+   const result=await api('/tuning-catalog/vehicle-import/preview','POST',payload);
+   setImportPreview(result);
+  }catch(e){error(e);}finally{setBusy(false);}
+ };
+ const commitImport=async()=>{
+  if(!importPreview?.preview_id||!importPreview.summary?.ready)return;
+  setBusy(true);
+  try{
+   await api('/tuning-catalog/vehicle-import/commit','POST',{preview_id:importPreview.preview_id});
+   toast.success('Vehicle catalogue import completed');setImportOpen(false);setImportText('');setImportPreview(null);await load();
+  }catch(e){error(e);}finally{setBusy(false);}
+ };
  const itemState=(g:Group,row:any)=>g==='compatibility_rules'?row.state:g==='control_units'?row.verification_state:row.status;
  return <section className="tuning-catalog" data-testid="tuning-vehicle-database">
   <div className="tuning-catalog-intro"><div><span className="eyebrow">FILE SERVICES · PHASE 1</span><h2>Vehicle database</h2><p>Build exact vehicle and control-unit records, then review compatibility against a file service.</p></div><div className="tuning-catalog-count"><strong>{rows.variants.length}</strong><span>vehicle variants</span></div></div>
@@ -116,10 +136,22 @@ export default function TuningVehicleDatabase(){
    ].map(item=><button type="button" key={item.key} className="tuning-catalog-quality-item" onClick={()=>setSection(item.target as Group)} data-testid={`tuning-quality-${item.key}`}><strong>{quality.counts[item.key]??0}</strong><span>{item.label}</span></button>)}</div>
   </section>}
   <Tabs items={(Object.keys(endpoints) as Group[]).map(id=>({id,label:groupLabels[id]}))} value={section} onChange={id=>setSection(id as Group)}/>
-  <div className="tuning-catalog-toolbar"><div><strong>{rows[section].length}</strong><span>{groupLabels[section].toLowerCase()}</span></div>{canManage&&<Button data-testid="tuning-catalog-create" onClick={openNew}>＋ Add {groupLabels[section].replace(/s$/,'')}</Button>}</div>
+  <div className="tuning-catalog-toolbar"><div><strong>{rows[section].length}</strong><span>{groupLabels[section].toLowerCase()}</span></div>{canManage&&<div className="tuning-catalog-toolbar-actions"><Button variant="secondary" data-testid="tuning-catalog-import" onClick={()=>{setImportOpen(true);setImportText('');setImportPreview(null);}}>Import catalogue JSON</Button><Button data-testid="tuning-catalog-create" onClick={openNew}>＋ Add {groupLabels[section].replace(/s$/,'')}</Button></div>}</div>
   {rows[section].length?<div className="tuning-record-list">{rows[section].map(row=><article key={row.id} data-testid={`tuning-record-${row.id}`}><div className="tuning-record-main"><strong>{getLabel(section,row)}</strong><small>{section==='makes'?row.slug:section==='models'?row.slug:section==='variants'?`${row.model_year_start||'Year unknown'}–${row.model_year_end||'current'} · ${row.fuel_type||'fuel not recorded'} · ${row.verification_state||'needs_review'}${row.verified_on?' · verified '+row.verified_on:''}`:section==='control_units'?(row.hardware_ids||[]).join(' · ')||'No hardware ID recorded':row.verified_on?`Verified ${row.verified_on}`:'No verified fitment evidence'}</small></div><Badge value={itemState(section,row)||'needs_review'}/>{canManage&&<Button variant="secondary small" data-testid={`tuning-record-edit-${row.id}`} onClick={()=>openEdit(row)}>Edit</Button>}</article>)}</div>:<Empty title={`No ${groupLabels[section].toLowerCase()} yet`} detail={canManage?'Add a record to build the verified vehicle catalogue.':'Catalogue records will appear here once configured.'} action={canManage&&<Button onClick={openNew}>＋ Add first record</Button>}/>}
   {editing&&<Modal open onClose={()=>setEditing(null)} title={`${editing.row.id?'Edit':'Add'} ${groupLabels[editing.group].replace(/s$/,'').toLowerCase()}`} description="Changes are versioned and recorded in the catalogue audit history."><form onSubmit={save}><div className="tuning-catalog-form">{fields[editing.group].map(field=><Field key={field.key} label={field.label}>
    {field.type==='select'?<select required={field.key!=='control_unit_id'} value={editing.row[field.key]??''} onChange={e=>setEditing({...editing,row:{...editing.row,[field.key]:e.target.value,...(field.key==='variant_id'?{control_unit_id:''}:{})}})}><option value="">{field.key==='control_unit_id'?'Any / not specified':'— Select —'}</option>{field.options?.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select>:field.type==='multi-select'?<select multiple required value={editing.row[field.key]||[]} onChange={e=>setEditing({...editing,row:{...editing.row,[field.key]:Array.from(e.target.selectedOptions).map(o=>o.value)}})}>{field.options?.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select>:field.type==='textarea'?<textarea value={editing.row[field.key]||''} onChange={e=>setEditing({...editing,row:{...editing.row,[field.key]:e.target.value}})}/>:<input type={field.type||'text'} required={['name','slug','manufacturer'].includes(field.key)} value={editing.row[field.key]??''} onChange={e=>setEditing({...editing,row:{...editing.row,[field.key]:e.target.value}})}/>}
   </Field>)}</div><FormActions busy={busy} onClose={()=>setEditing(null)}/></form></Modal>}
+  {importOpen&&<Modal open onClose={()=>{if(!busy){setImportOpen(false);setImportPreview(null);}}} title="Import vehicle catalogue" description="Preview validates duplicates and relationships first. New variants enter as Needs Review; this does not approve compatibility or service eligibility.">
+   <form onSubmit={previewImport}>
+    <Field label="Catalogue JSON file"><input type="file" accept=".json,application/json" onChange={async e=>{const file=e.target.files?.[0];if(file){setImportText(await file.text());setImportPreview(null);}}}/></Field>
+    <Field label="JSON data"><textarea rows={12} value={importText} onChange={e=>{setImportText(e.target.value);setImportPreview(null);}} placeholder="Upload a JSON file containing a rows array with make, model and variant objects."/></Field>
+    <div className="form-actions"><Button type="button" variant="secondary" disabled={busy} onClick={()=>{setImportOpen(false);setImportPreview(null);}}>Cancel</Button><Button type="submit" disabled={busy||!importText}>{busy?'Checking…':'Preview import'}</Button></div>
+   </form>
+   {importPreview&&<div className="tuning-import-preview" data-testid="tuning-import-preview">
+    <h3>Preview results</h3><p>{importPreview.summary.rows} rows · {importPreview.summary.makes_to_create} makes · {importPreview.summary.models_to_create} models · {importPreview.summary.variants_to_create} variants to create · {importPreview.summary.variants_already_present} already present · {importPreview.summary.errors} errors</p>
+    <ol>{importPreview.rows.map((row:any)=><li key={row.row_number}>Row {row.row_number}: {row.vehicle?row.vehicle+' — ':''}{row.action}{row.errors?.length?' — '+row.errors.join('; '):''}</li>)}</ol>
+    <div className="form-actions"><Button disabled={busy||!importPreview.summary.ready} onClick={commitImport}>{busy?'Importing…':'Confirm and import'}</Button></div>
+   </div>}
+  </Modal>}
  </section>;
 }
