@@ -1,0 +1,22 @@
+import React,{useState} from 'react';
+import {Link} from 'react-router-dom';
+import {ClipboardCheck,ExternalLink,RefreshCw} from 'lucide-react';
+import {toast} from 'sonner';
+import {api} from '../api';
+import {useApp} from '../context';
+import {useResourceEffect} from '../hooks';
+import {Badge,Button,Empty,Field,FormActions,Modal,Notice} from './Elements';
+import './file-retention-review.css';
+
+type RetentionRow={id:string;asset_kind:'file_asset'|'ticket_attachment';original_filename:string;size:number;status:string;created_at:string;order_id?:string;ticket_id?:string;category?:string;role?:string;retention_policy?:string};
+
+export default function FileRetentionReview(){
+ const{error,language}=useApp();const el=language==='el';
+ const[rows,setRows]=useState<RetentionRow[]>([]),[selected,setSelected]=useState<RetentionRow|null>(null),[reason,setReason]=useState(''),[busy,setBusy]=useState(false),[loading,setLoading]=useState(false);
+ const copy=el?{title:'Χειροκίνητος έλεγχος διατήρησης',note:'Δεν εκτελείται αυτόματη διαγραφή. Μετά τον έλεγχο, η καταχώριση δηλώνεται ως διατηρημένη· το αρχείο παραμένει αποθηκευμένο.',kind:'Τύπος',file:'Αρχείο',status:'Κατάσταση',date:'Μεταφόρτωση',action:'Ενέργεια',open:'Άνοιγμα',review:'Έλεγχος και διατήρηση',empty:'Δεν υπάρχουν εκκρεμείς έλεγχοι',reason:'Αιτιολογία ελέγχου',confirm:'Καταχώριση διατήρησης',saved:'Ο έλεγχος καταχωρίστηκε',refresh:'Ανανέωση'}:{title:'Manual retention review',note:'No automatic deletion runs. After review, the record is marked as retained and the file stays stored.',kind:'Type',file:'File',status:'Status',date:'Uploaded',action:'Action',open:'Open record',review:'Review and retain',empty:'No pending retention reviews',reason:'Review reason',confirm:'Record retention decision',saved:'Review recorded',refresh:'Refresh'};
+ const load=async()=>{setLoading(true);try{setRows(await api('/admin/file-retention/review?limit=100'));}catch(e){error(e);}finally{setLoading(false);}};
+ useResourceEffect(()=>{load();},[]);
+ const destination=(row:RetentionRow)=>row.asset_kind==='file_asset'?`/workspace/files/${row.order_id}`:`/workspace/support/${row.ticket_id}`;
+ const submit=async(e:React.FormEvent)=>{e.preventDefault();if(!selected)return;setBusy(true);try{await api(`/admin/file-retention/${selected.asset_kind}/${encodeURIComponent(selected.id)}/review`,'POST',{reason});setSelected(null);setReason('');toast.success(copy.saved);await load();}catch(e){error(e);}finally{setBusy(false);}};
+ return <section className="file-retention-review" data-testid="file-retention-review"><div className="file-retention-heading"><div><ClipboardCheck size={20}/><div><h2>{copy.title}</h2><p>{el?'Αρχεία προέλευσης, εργασίας τεχνικού, παράδοσης και διαγνωστικά συνημμένα.':'Original uploads, technician work files, deliveries and diagnostic attachments.'}</p></div></div><Button variant="secondary small" data-testid="file-retention-refresh" disabled={loading} onClick={load}><RefreshCw size={14}/>{copy.refresh}</Button></div><Notice>{copy.note}</Notice>{rows.length?<div className="table-wrap"><table><thead><tr>{[copy.file,copy.kind,copy.status,copy.date,copy.action].map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>{rows.map(row=><tr key={`${row.asset_kind}:${row.id}`} data-testid={`retention-row-${row.id}`}><td><strong>{row.original_filename}</strong><small>{row.category||row.asset_kind} · {Math.ceil(row.size/1024)} KB</small></td><td>{row.asset_kind==='file_asset'?'File service':'Support ticket'}<small>{row.order_id||row.ticket_id}</small></td><td><Badge value={row.status}/></td><td>{new Date(row.created_at).toLocaleString(el?'el-GR':'en-GB',{dateStyle:'medium',timeStyle:'short'})}</td><td><div className="file-retention-actions"><Link className="text-link" to={destination(row)}><ExternalLink size={14}/>{copy.open}</Link><Button variant="secondary small" data-testid={`retention-review-${row.id}`} onClick={()=>{setSelected(row);setReason('');}}>{copy.review}</Button></div></td></tr>)}</tbody></table></div>:<Empty title={loading?(el?'Φόρτωση…':'Loading…'):copy.empty}/>}<Modal open={!!selected} onClose={()=>{if(!busy){setSelected(null);setReason('');}}} title={copy.confirm} description={copy.note}><form onSubmit={submit}><Field label={copy.reason}><textarea data-testid="retention-review-reason" value={reason} minLength={8} maxLength={500} required onChange={e=>setReason(e.target.value)}/></Field><FormActions busy={busy} onClose={()=>{if(!busy){setSelected(null);setReason('');}}}/></form></Modal></section>;
+}

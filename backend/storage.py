@@ -5,7 +5,7 @@ from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 from auth import current_user
 from core import db,Result,document,fail,audit,require,staff,rate_limit
-from finance_files import order_detail,normalize_file_asset_category,is_return_file_asset,can_access_internal_file_assets
+from finance_files import order_detail,normalize_file_asset_category,retention_metadata_for_file_asset,is_return_file_asset,can_access_internal_file_assets
 
 router=APIRouter()
 STORAGE_BASE=(os.environ.get('INTEGRATION_PROXY_URL') or '').strip() or 'https://integrations.emergentagent.com'
@@ -107,13 +107,14 @@ async def upload(order_id:str,file:UploadFile=File(...),role:str=Form('input'),c
     data=await file.read(20*1024*1024+1)
     if not data or len(data)>20*1024*1024:fail(422,'FILE_SIZE_REJECTED','Files must be between 1 byte and 20 MB.')
     if data.startswith((b'MZ',b'\x7fELF')):fail(422,'FILE_TYPE_REJECTED','Executable files are not permitted.')
-    magic={'.pdf':b'%PDF-','.png':b'\x89PNG\n\x1a\n','.jpg':b'\xff\xd8','.jpeg':b'\xff\xd8'}
+    magic={'.pdf':b'%PDF-','.png':b'\x89PNG\r\n\x1a\n','.jpg':b'\xff\xd8','.jpeg':b'\xff\xd8'}
     if ext in magic and not data.startswith(magic[ext]):fail(422,'FILE_TYPE_REJECTED','File contents do not match the extension.')
     content_type=validated_content_type(ext,data)
     path=f"{os.environ['STORAGE_APP_NAME']}/private/{order['customer_id']}/{secrets.token_hex(24)}{ext}"
     try:stored=await asyncio.to_thread(put_object,path,data,'application/octet-stream')
     except requests.RequestException:fail(503,'STORAGE_UNAVAILABLE','Private storage is temporarily unavailable.')
-    row=document(customer_id=order['customer_id'],order_id=order_id,item_id=item_id,role=role,category=category,
+    retention=retention_metadata_for_file_asset(role,category)
+    row=document(customer_id=order['customer_id'],order_id=order_id,item_id=item_id,role=role,category=category,**retention,
         content_type=content_type,original_filename=filename,storage_path=stored['path'],
         sha256=hashlib.sha256(data).hexdigest(),size=len(data),status='quarantined',
         version_no=await next_asset_version(order_id,role,item_id),created_by=user['id'],is_deleted=False)
@@ -121,7 +122,8 @@ async def upload(order_id:str,file:UploadFile=File(...),role:str=Form('input'),c
     from file_scan_worker import enqueue_asset_scan
     await enqueue_asset_scan(row['id'])
     await audit(user,'file.uploaded','file_asset',row['id'],after={'status':'quarantined','size':len(data),'category':category})
-    return {k:v for k,v in row.items() if k!='storage_path'}
+    private_fields={'storage_path','retention_policy','retention_review_status','retention_review_decision','retention_reviewed_at','retention_reviewed_by','retention_review_reason'}
+    return {k:v for k,v in row.items() if k not in private_fields}
 
 @router.get('/files/{file_id}/download')
 async def download_file(file_id:str,user=Depends(current_user)):

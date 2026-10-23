@@ -311,6 +311,12 @@ FILE_ASSET_CATEGORIES_BY_ROLE={
 }
 
 
+def retention_metadata_for_file_asset(role,category):
+    if category not in FILE_ASSET_CATEGORIES_BY_ROLE.get(role,set()):
+        raise ValueError('File category does not match the selected role.')
+    return {'retention_policy':'retain_until_manual_review','retention_review_status':'pending'}
+
+
 def normalize_file_asset_category(role,category=None):
     allowed=FILE_ASSET_CATEGORIES_BY_ROLE.get(role)
     if not allowed:raise ValueError('Invalid file role.')
@@ -344,7 +350,12 @@ def can_access_internal_file_assets(user):
     return bool(internal_permissions & set(user.get('permissions',[])))
 
 
+RETENTION_PRIVATE_FIELDS={'retention_policy','retention_review_status','retention_review_decision','retention_reviewed_at','retention_reviewed_by','retention_review_reason'}
+
+
 def visible_file_assets(assets,order,user):
+    for asset in assets or []:
+        for field in RETENTION_PRIVATE_FIELDS:asset.pop(field,None)
     if can_access_internal_file_assets(user):return assets
     delivered_ids={item.get('delivery_asset_id') for item in order.get('items',[])
         if item.get('state')=='fulfilled' and item.get('delivery_asset_id')}

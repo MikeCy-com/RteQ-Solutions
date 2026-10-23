@@ -524,7 +524,7 @@ def test_customer_file_order_response_hides_internal_working_files_but_keeps_del
 
 def test_upload_content_type_is_server_derived_and_text_files_are_validated():
     assert validated_content_type('.pdf',b'%PDF-1.7')=='application/pdf'
-    assert validated_content_type('.png',b'\x89PNG\n\x1a\n')=='image/png'
+    assert validated_content_type('.png',b'\x89PNG\r\n\x1a\n')=='image/png'
     assert validated_content_type('.csv',b'part,version\nA,1\n')=='text/csv'
     assert validated_content_type('.bin',b'\x00\x01')=='application/octet-stream'
     with pytest.raises(HTTPException):validated_content_type('.txt',b'\xff')
@@ -813,3 +813,9 @@ def test_file_order_preserves_structured_customer_report_without_confusing_it_wi
         FileOrder(service_ids=['service-1'], vehicle='Audi A4', technical_intake={
             'vehicle': {'vehicle_type': 'spaceship'},
         })
+def test_file_retention_audit_fields_are_hidden_from_file_order_asset_views():
+    asset={'id':'original-1','role':'input','category':'original','retention_policy':'retain_until_manual_review',
+        'retention_review_status':'reviewed_retained','retention_review_decision':'retain',
+        'retention_reviewed_by':'admin-secret','retention_review_reason':'private review notes'}
+    visible=visible_file_assets([asset],{'items':[]},{'permissions':['file.read'],'roles':['customer']})
+    assert visible==[{'id':'original-1','role':'input','category':'original'}]
