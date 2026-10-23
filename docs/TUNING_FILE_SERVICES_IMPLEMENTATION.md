@@ -91,7 +91,7 @@ Customer 360 vehicle records now have structured transmission, ECU/TCU identifie
 
 - Catalogue Managers can configure up to 30 normalized skill tags per service. The skill list is internal and is omitted from the customer catalogue and customer order detail.
 - Submitted orders snapshot each service's required skills and whether every service had skills configured. Later catalogue edits do not change an existing order's requirements.
-- Technicians can self-claim only an unassigned order whose configured skill set is a subset of their own profile. The server applies this filter before pagination and rechecks eligibility when the claim is submitted. Orders with missing skill configuration stay visible to Tuning Managers for manual assignment with an audited reason.
+- Technicians can self-claim only an unassigned order whose configured skill set is a subset of their own profile. The server applies this filter before pagination and rechecks eligibility when the claim is submitted. The signed queue cursor is bound to the technician's skill profile, so profile edits invalidate old cursors. Orders with missing skill configuration stay visible to Tuning Managers for manual assignment with an audited reason.
 - Tuning Managers can review each active technician's skills and count of open orders, edit a profile with an optimistic revision check, and assign configured work only to a matching technician. Existing assignments are not silently changed when a profile changes.
 - Skill profile edits are audited. Customer Support's restricted queue remains free of technical and skill metadata.
 
