@@ -87,7 +87,7 @@ The catalogue currently contains starter make names only. Model, variant, contro
 
 ## Customer vehicle technical profiles
 
-Customer 360 vehicle records now have structured transmission, ECU/TCU identifiers, registration country, mileage and modifications alongside make/model/year/engine/fuel. VIN and plate handling follows the encrypted, masked, audited access path described in the Customer 360 notes. Staff can associate customer-visible vehicle photos and diagnostic reports with a customer-owned vehicle. These documents remain in private storage, are scanned on upload, and cannot be downloaded before a clean scan result. The association does not supply verified shared vehicle-catalogue data. Full technical intake and retention/deletion policy remain pending.
+Customer 360 vehicle records now have structured transmission, ECU/TCU identifiers, registration country, mileage and modifications alongside make/model/year/engine/fuel. Order technical details show the customer's reported registration country, modifications and technical notes alongside the vehicle and control-unit snapshot; these entries are customer-reported and do not establish verified catalogue data. VIN and plate handling follows the encrypted, masked, audited access path described in the Customer 360 notes. Staff can associate customer-visible vehicle photos and diagnostic reports with a customer-owned vehicle. These documents remain in private storage, are scanned on upload, and cannot be downloaded before a clean scan result. The association does not supply verified shared vehicle-catalogue data. Full technical intake remains pending. Physical deletion remains gated: no deletion-capable storage provider has been selected and approved retention periods have not been provided.
 
 ## Technician skills and workload (implemented)
 
@@ -106,7 +106,7 @@ This provides the service eligibility and assignment foundation; the full verifi
 - Assigned Technicians and Tuning Managers can open a reasoned escalation; Managers resolve it with a recorded resolution. The queue has open-escalation and on-hold filters, and displays an escalation badge. Escalation history is bounded and all lifecycle actions are audited.
 - Held orders remain in technician workload totals and cannot be claimed, assigned, uploaded to, or submitted for review until a manager resumes them.
 
-Physical retention and deletion remain pending. A deletion-capable storage provider and approved retention periods for original uploads, technician working files, delivered files, and diagnostic attachments have not been selected, so no deletion workflow is enabled.
+Physical retention and deletion remain pending. The user confirmed that no storage provider has been selected; approved retention periods for original uploads, technician working files, delivered files, and diagnostic attachments have not been provided. No deletion workflow is enabled.
 
 ## Secure order file categories (implemented foundation)
 

@@ -13,13 +13,21 @@ const explanations:Record<string,[string,string]>={
 
 export default function FileOrderFitment({items=[],language='en',controlUnits=[],vehicleSnapshot=null}:{items:any[];language:string;controlUnits?:any[];vehicleSnapshot?:any}){
  const rows=items.filter(item=>item.fitment);
- if(!rows.length&&!controlUnits.length&&!vehicleSnapshot)return null;
  const greek=language==='el';
+ const customerDetails=vehicleSnapshot?[
+  [greek?'Χώρα ταξινόμησης':'Registration country',vehicleSnapshot.registration_country],
+  [greek?'Τροποποιήσεις':'Modifications',vehicleSnapshot.modifications],
+  [greek?'Τεχνικές σημειώσεις πελάτη':'Customer technical notes',vehicleSnapshot.technical_details],
+ ].filter(([,value])=>typeof value==='string'&&value.trim()):[];
+ if(!rows.length&&!controlUnits.length&&!vehicleSnapshot)return null;
  return <section className="file-order-fitment" data-testid="file-order-fitment">
   <h3>{greek?'Τεχνική λήψη και συμβατότητα':'Technical intake and fitment'}</h3>
   {vehicleSnapshot&&<p className="file-order-vehicle-snapshot" data-testid="file-order-vehicle-snapshot">
    {[vehicleSnapshot.make,vehicleSnapshot.model,vehicleSnapshot.year,vehicleSnapshot.engine&&`${greek?'Κινητήρας':'Engine'} ${vehicleSnapshot.engine}`,vehicleSnapshot.transmission,vehicleSnapshot.fuel_type,vehicleSnapshot.mileage_km!=null?`${vehicleSnapshot.mileage_km} km`:null,vehicleSnapshot.ecu_identifier&&`ECU ${vehicleSnapshot.ecu_identifier}`,vehicleSnapshot.tcu_identifier&&`TCU ${vehicleSnapshot.tcu_identifier}`].filter(Boolean).join(' · ')}
   </p>}
+  {!!customerDetails.length&&<dl className="file-order-customer-details" data-testid="file-order-customer-details">
+   {customerDetails.map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+  </dl>}
   {!!vehicleSnapshot?.technical_control_units?.length&&<div className="file-order-customer-control-units" data-testid="file-order-customer-control-units">
    <h4>{greek?'Μονάδες που δήλωσε ο πελάτης':'Customer-reported control units'}</h4>
    {vehicleSnapshot.technical_control_units.map((unit:any,index:number)=><article key={String(unit.unit_type||'other')+'-'+index}>
