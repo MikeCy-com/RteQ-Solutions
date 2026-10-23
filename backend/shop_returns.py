@@ -1,4 +1,4 @@
-"""Customer return requests and staff review, without issuing refunds or stock changes."""
+"""Customer returns, staff inspection, and transaction-backed restocking."""
 import hashlib
 import json
 from typing import Literal
@@ -8,7 +8,7 @@ from pydantic import Field
 from pymongo.errors import DuplicateKeyError
 
 from auth import current_user
-from core import Input, Result, audit, db, document, fail, now, permissions, staff
+from core import Input, Result, audit, client, db, document, fail, now, permissions, staff
 from shop_policy import action, order_record, order_scope
 
 router = APIRouter(prefix='/shop')
@@ -188,7 +188,7 @@ async def create_return_request(body: ReturnRequest, user=Depends(current_user),
         snapshots.append({
             'product_id': source['product_id'], 'variant_id': source.get('variant_id'),
             'title': source.get('title') or source.get('name') or '', 'sku': source.get('variant_sku') or source.get('sku') or '',
-            'requested_quantity': line.quantity, 'received_quantity': 0, 'condition_note': '',
+            'product_type': source.get('product_type'), 'requested_quantity': line.quantity, 'received_quantity': 0, 'condition_note': '',
             'inspection_outcome': '', 'restocking_decision': 'pending',
         })
     created_at = now()
@@ -249,6 +249,128 @@ def _checked_items(row, supplied, field, maximum_field):
                 fail(422, 'RETURN_INSPECTION_RECEIPT_MISMATCH', 'Restocking decisions must match the recorded received quantity.')
 
 
+def _restock_plan(item, product):
+    if item.get('restocking_decision') != 'restock':
+        return None
+    quantity = int(item.get('received_quantity') or 0)
+    if quantity < 1:
+        fail(409, 'RETURN_RESTOCK_NOT_RECEIVED', 'Only physically received quantities can be restocked.')
+    if item.get('product_type') not in ('physical', 'accessory') or not product or product.get('product_type') not in ('physical', 'accessory'):
+        fail(409, 'RETURN_STOCK_UNAVAILABLE', 'Only an order-snapshotted physical product or accessory can be restocked.')
+    variant_id = item.get('variant_id')
+    if variant_id:
+        variant = next((row for row in product.get('variants', []) if row.get('id') == variant_id), None)
+        if not variant or not variant.get('stock_tracking'):
+            fail(409, 'RETURN_STOCK_UNAVAILABLE', 'Enable stock tracking for the returned product variant before restocking it.')
+        sku = variant.get('sku') or product.get('sku', '')
+        variant_name = variant.get('name') or {}
+        name = variant_name.get('en') or variant_name.get('el') or sku
+    else:
+        if not product.get('stock_tracking'):
+            fail(409, 'RETURN_STOCK_UNAVAILABLE', 'Enable stock tracking for the returned product before restocking it.')
+        sku = product.get('sku', '')
+        name = ''
+    title = product.get('title') or {}
+    product_name = title.get('en') or title.get('el') or product.get('id', '')
+    if name:
+        product_name = f'{product_name} · {name}'
+    stock_key = f"{product['id']}:variant:{variant_id}" if variant_id else f"{product['id']}:base"
+    return {'stock_key': stock_key, 'product_id': product['id'], 'variant_id': variant_id,
+        'quantity': quantity, 'product_name': product_name, 'sku': sku}
+
+
+def _restock_request_key(return_id, stock_id):
+    return hashlib.sha256(f'shop-return-restock:{return_id}:{stock_id}'.encode()).hexdigest()
+
+
+async def _inspect_return_with_restock(return_id, body, items, user):
+    await action(user, 'shop.inventory.adjust')
+    hello = await client.admin.command('hello')
+    if not hello.get('setName') and hello.get('msg') != 'isdbgrid':
+        fail(503, 'TRANSACTIONS_REQUIRED', 'Return restocking requires a transaction-capable database.')
+    stamp = now()
+
+    async def commit(session):
+        current = await db.shop_return_requests.find_one({'id': return_id, 'status': 'received', 'revision': body.revision},
+            {'_id': 0}, session=session)
+        if not current:
+            fail(409, 'VERSION_CONFLICT', 'The return request changed. Reload before inspecting it.')
+        current_items = {_line_key(item['product_id'], item.get('variant_id')): item for item in current.get('items', [])}
+        updated_items = []
+        for item in items:
+            key = _line_key(item['product_id'], item.get('variant_id'))
+            saved = dict(item)
+            if saved.get('restocking_decision') == 'restock':
+                source = current_items.get(key)
+                if not source or int(source.get('received_quantity') or 0) != int(saved.get('received_quantity') or 0):
+                    fail(409, 'RETURN_LINES_CHANGED', 'The received quantities changed. Reload the return before inspection.')
+                product = await db.products.find_one({'id': saved['product_id']},
+                    {'_id': 0, 'id': 1, 'revision': 1, 'title': 1, 'sku': 1, 'product_type': 1,
+                        'stock_tracking': 1, 'variants': 1}, session=session)
+                plan = _restock_plan(saved, product)
+                request_key = _restock_request_key(return_id, plan['stock_key'])
+                request_payload = {'return_id': return_id, 'stock_key': plan['stock_key'], 'quantity': plan['quantity']}
+                request_hash = hashlib.sha256(json.dumps(request_payload, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+                replay = await db.inventory_movements.find_one({'request_key': request_key}, {'_id': 0}, session=session)
+                if replay:
+                    if replay.get('request_hash') != request_hash or replay.get('return_request_id') != return_id:
+                        fail(409, 'RETURN_STOCK_CONFLICT', 'A stock movement already exists for this returned item.')
+                    saved['restock_movement_id'] = replay['id']
+                    updated_items.append(saved)
+                    continue
+                product_lock = await db.products.update_one({'id': plan['product_id'], 'revision': product.get('revision')},
+                    {'$inc': {'inventory_revision': 1}}, session=session)
+                if not product_lock.modified_count:
+                    fail(409, 'PRODUCT_CHANGED', 'Product changed. Reload the return before restocking it.')
+                account = await db.inventory_accounts.find_one({'stock_key': plan['stock_key']}, {'_id': 0}, session=session)
+                current_revision = int(account.get('revision', 0)) if account else 0
+                before = int(account.get('on_hand', 0)) if account else 0
+                after = before + plan['quantity']
+                if account:
+                    result = await db.inventory_accounts.update_one({'stock_key': plan['stock_key'], 'revision': current_revision},
+                        {'$set': {'on_hand': after, 'updated_at': stamp, 'updated_by': user['id']}, '$inc': {'revision': 1}}, session=session)
+                    if not result.modified_count:
+                        fail(409, 'VERSION_CONFLICT', 'Inventory changed. Reload before recording the return.')
+                    revision_after = current_revision + 1
+                else:
+                    await db.inventory_accounts.insert_one(document(stock_key=plan['stock_key'], product_id=plan['product_id'],
+                        variant_id=plan['variant_id'], on_hand=after, reserved=0, revision=1, updated_by=user['id']), session=session)
+                    revision_after = 1
+                movement = document(stock_key=plan['stock_key'], product_id=plan['product_id'], variant_id=plan['variant_id'],
+                    product_name=plan['product_name'], sku=plan['sku'], quantity_delta=plan['quantity'], quantity_before=before,
+                    quantity_after=after, revision_before=current_revision, revision_after=revision_after,
+                    reason=f"Return restock {current.get('return_no', return_id)}: {body.reason.strip()}"[:500],
+                    actor_user_id=user['id'], return_request_id=return_id, return_no=current.get('return_no'),
+                    return_received_quantity=int(source.get('received_quantity') or plan['quantity']),
+                    request_key=request_key, request_hash=request_hash)
+                await db.inventory_movements.insert_one(movement, session=session)
+                await audit(user, 'shop.inventory.return_restocked', 'inventory', plan['stock_key'],
+                    before={'on_hand': before, 'revision': current_revision},
+                    after={'on_hand': after, 'quantity_delta': plan['quantity'], 'return_id': return_id}, session=session)
+                saved['restock_movement_id'] = movement['id']
+            updated_items.append(saved)
+        status_event = {'status': 'inspected', 'actor_user_id': user['id'], 'actor_name': user.get('name', ''),
+            'occurred_at': stamp, 'reason': body.reason.strip()}
+        result = await db.shop_return_requests.update_one(
+            {'id': return_id, 'status': 'received', 'revision': body.revision},
+            {'$set': {'status': 'inspected', 'items': updated_items, 'inspected_by': user['id'], 'updated_at': stamp},
+                '$inc': {'revision': 1}, '$push': {'status_history': status_event}}, session=session)
+        if not result.modified_count:
+            fail(409, 'VERSION_CONFLICT', 'The return request changed. Reload before inspecting it.')
+        await audit(user, 'shop.return_inspected', 'shop_return_request', return_id,
+            before={'status': current['status']}, after={'status': 'inspected', 'reason': body.reason.strip()}, session=session)
+        return await db.shop_return_requests.find_one({'id': return_id}, {'_id': 0}, session=session)
+
+    try:
+        async with await client.start_session() as session:
+            return await session.with_transaction(commit)
+    except DuplicateKeyError:
+        saved = await db.shop_return_requests.find_one({'id': return_id, 'status': 'inspected'}, {'_id': 0})
+        if saved:
+            return saved
+        fail(409, 'VERSION_CONFLICT', 'The return request changed. Reload before inspecting it.')
+
+
 async def _update_staff_return(return_id, user, body, expected_status, set_values, audit_action, reason):
     await action(user, 'shop.returns.manage')
     row = await _return_record(return_id, user, manage=True)
@@ -299,6 +421,9 @@ async def inspect_return(return_id: str, body: ReturnInspection, user=Depends(cu
         'restocking_decision': decisions[_line_key(item['product_id'], item.get('variant_id'))].restocking_decision} for item in row['items']]
     if not any(item.get('received_quantity', 0) > 0 for item in items):
         fail(409, 'RETURN_NOT_RECEIVED', 'Record at least one received item before inspection.')
+    if any(item.get('restocking_decision') == 'restock' for item in items):
+        row = await _inspect_return_with_restock(return_id, body, items, user)
+        return staff_return_projection(row, user)
     row = await _update_staff_return(return_id, user, body, 'received', {'status': 'inspected', 'items': items, 'inspected_by': user['id']}, 'shop.return_inspected', body.reason)
     return staff_return_projection(row, user)
 
