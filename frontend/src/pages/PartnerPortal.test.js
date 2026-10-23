@@ -33,6 +33,12 @@ test('shows approved partner products and refreshes central price for a selected
         partner_type: 'reseller', status: 'active', approved_product_ids: ['product-1'],
       });
     }
+    if (path === '/sales/partners/portal/orders') {
+      return Promise.resolve([{
+        id: 'order-1', order_no: 'SO-1', created_at: '2026-10-22T10:00:00Z', currency: 'EUR',
+        total_minor: 12500, payment_status: 'paid', fulfilment_status: 'shipped', items: [{quantity: 2}],
+      }]);
+    }
     if (path === '/sales/partners/portal/catalog') {
       return Promise.resolve([{
         id: 'product-1', title: {en: 'Diagnostic tool'}, description: {en: 'Approved workshop tool'},
@@ -56,6 +62,9 @@ test('shows approved partner products and refreshes central price for a selected
   });
 
   expect(container.textContent).toContain('Diagnostic tool');
+  expect(container.textContent).toContain('SO-1');
+  expect(container.textContent).toContain('shipped');
+  expect(container.textContent).toContain('125.00');
   expect(container.textContent).toContain('Approved workshop tool');
   expect(container.textContent).toContain('99.00');
   expect(container.textContent).toContain('Tax is not calculated');
@@ -71,5 +80,6 @@ test('shows approved partner products and refreshes central price for a selected
 
   expect(container.textContent).toContain('104.00');
   expect(api).toHaveBeenCalledWith('/sales/partners/portal/catalog/product-1/price?variant_id=variant-1');
+  expect(api).toHaveBeenCalledWith('/sales/partners/portal/orders');
   await act(async () => root.unmount());
 });

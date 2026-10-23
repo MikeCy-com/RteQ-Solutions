@@ -126,6 +126,22 @@ def partner_catalog_product_view(row, base_price):
     return result
 
 
+def partner_order_view(row):
+    return {
+        key: row[key] for key in (
+            'id', 'order_no', 'created_at', 'updated_at', 'status', 'payment_status',
+            'fulfilment_status', 'currency', 'subtotal_minor', 'discount_minor', 'tax_minor',
+            'shipping_minor', 'total_minor', 'amount_total_minor', 'refunded_minor',
+        ) if key in row
+    } | {
+        'fulfilment_status': row.get('fulfilment_status', 'not_started'),
+        'items': [{key: item.get(key) for key in (
+            'title', 'title_localized', 'sku', 'variant_sku', 'variant_name', 'quantity',
+            'price_minor', 'unit_price_minor', 'line_total_minor',
+        ) if key in item} for item in row.get('items', [])],
+    }
+
+
 async def active_partner_for_portal(user):
     await require(user, 'partner.portal')
     if 'dealer' not in user.get('roles', []) or not user.get('organization_id'):
@@ -293,6 +309,19 @@ async def partner_portal_catalog(q: str = Query('', max_length=100), user=Depend
         price = await resolve_price(public, None, 1, None, user['organization_id'])
         catalog.append(partner_catalog_product_view(row, price))
     return catalog
+
+
+@router.get('/portal/orders', response_model=list[Result])
+async def partner_portal_orders(user=Depends(current_user)):
+    await require(user, 'partner.portal')
+    if 'dealer' not in user.get('roles', []) or not user.get('organization_id'):
+        fail(403, 'PARTNER_ORGANIZATION_REQUIRED', 'This account is not linked to a partner organization.')
+    profile = await db.partner_profiles.find_one({'organization_id': user['organization_id']}, {'_id': 0, 'id': 1})
+    if not profile:
+        fail(404, 'PARTNER_PROFILE_NOT_FOUND', 'A partner profile has not been set up for this organization.')
+    rows = await db.checkout_orders.find({'dealer_org_id': user['organization_id']}, {'_id': 0}) \
+        .sort([('created_at', -1), ('id', -1)]).limit(200).to_list(200)
+    return [partner_order_view(row) for row in rows]
 
 
 @router.get('/portal/catalog/{product_id}/price', response_model=Result)

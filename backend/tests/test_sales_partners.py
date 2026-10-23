@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from pydantic import ValidationError
 from sales_partners import (
-    PartnerProfileInput, partner_catalog_price_view, partner_catalog_product_view,
+    PartnerProfileInput, partner_catalog_price_view, partner_catalog_product_view, partner_order_view,
     partner_contract_is_current, partner_transition, partner_view,
 )
 
@@ -93,6 +93,25 @@ class PartnerLifecycleTests(unittest.TestCase):
         })
         self.assertEqual(result['tax_status'], 'not_calculated')
         self.assertFalse(result['checkout_enabled'])
+
+    def test_partner_order_projection_excludes_customer_and_provider_private_fields(self):
+        result = partner_order_view({
+            'id': 'order-1', 'order_no': 'SO-1', 'dealer_org_id': 'org-1', 'customer_id': 'customer-secret',
+            'payment_intent': 'provider-secret', 'payment_id': 'payment-secret', 'shipping_address': {'line1': 'private'},
+            'payment_status': 'paid', 'fulfilment_status': 'shipped', 'currency': 'EUR', 'total_minor': 12500,
+            'items': [{'title': 'Tool', 'sku': 'TOOL-1', 'quantity': 2, 'price_minor': 6250,
+                'price_rule_id': 'internal-rule', 'price_source': 'tier', 'product_id': 'private-product-id'}],
+        })
+        self.assertEqual(result['payment_status'], 'paid')
+        self.assertEqual(result['items'][0]['quantity'], 2)
+        self.assertNotIn('customer_id', result)
+        self.assertNotIn('dealer_org_id', result)
+        self.assertNotIn('payment_intent', result)
+        self.assertNotIn('payment_id', result)
+        self.assertNotIn('shipping_address', result)
+        self.assertNotIn('price_rule_id', result['items'][0])
+        self.assertNotIn('price_source', result['items'][0])
+        self.assertNotIn('product_id', result['items'][0])
 
 
 if __name__ == '__main__':
