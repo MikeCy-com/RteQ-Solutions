@@ -20,6 +20,7 @@ File Services and the former Tuning File Services workspace are one module. The 
 
 - Separate, versioned vehicle makes, models, variants and ECU/TCU records.
 - File-service-to-variant rules with optional exact control-unit specificity.
+- Staff can preview and validate a bounded JSON import of make/model/variant rows, review duplicate and conflict results, then confirm an all-or-nothing transaction. Previews expire after 20 minutes, every imported record enters change history, and new variants always enter as `needs_review`; the importer cannot approve fitment or lawful service eligibility. Existing active variants are skipped. Controlled catalogue merging remains pending.
 - Optimistic record versions, duplicate protection, audit events and an entity change-history collection.
 - Variant records can retain source references, confidence, verification date, confirming reviewer and unique external provider IDs. Data verification is separate from service compatibility and lawful-service approval; the report flags unreviewed variants and confirmed variants missing evidence.
 - Public selector endpoints return only active hierarchy records. A missing rule returns `needs_review`.
@@ -73,7 +74,7 @@ This is the customer communication foundation for missing-information and revisi
 
 **API surface**
 
-- Staff: `/api/v1/tuning-catalog/vehicle-makes`, `vehicle-models`, `vehicle-variants`, `control-units`, and `compatibility-rules` (GET/POST/PUT); `/api/v1/tuning-catalog/quality-report` (GET, staff permission-scoped completeness counts).
+- Staff: `/api/v1/tuning-catalog/vehicle-makes`, `vehicle-models`, `vehicle-variants`, `control-units`, and `compatibility-rules` (GET/POST/PUT); `/api/v1/tuning-catalog/quality-report` (GET, staff permission-scoped completeness counts); `/api/v1/tuning-catalog/vehicle-import/preview` and `/vehicle-import/commit` (POST, catalogue-manage permission required).
 - Public selectors: `/api/v1/tuning-catalog/public/vehicle-makes`, `vehicle-models`, `vehicle-variants`, `control-units`, and `compatibility` (GET only).
 
 ## Fitment selection and submission gate
