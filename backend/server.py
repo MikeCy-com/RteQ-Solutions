@@ -18,19 +18,22 @@ import tuning_catalog
 import email_outbox_ops
 import outbox_worker
 import ai_outbox_admin
+import file_scan_worker
 
 @asynccontextmanager
 async def lifespan(app):
     await initialize()
+    await file_scan_worker.ensure_indexes()
     payment_worker=asyncio.create_task(payments.payment_event_worker())
     report_export_worker=asyncio.create_task(admin.report_export_worker())
     account_email_worker=asyncio.create_task(auth.account_email_worker())
     ai_outbox_worker=asyncio.create_task(outbox_worker.run_ai_event_worker())
+    file_scan_task=asyncio.create_task(file_scan_worker.run_file_scan_worker())
     try:
         yield
     finally:
-        for worker in (payment_worker,report_export_worker,account_email_worker,ai_outbox_worker):worker.cancel()
-        for worker in (payment_worker,report_export_worker,account_email_worker,ai_outbox_worker):
+        for worker in (payment_worker,report_export_worker,account_email_worker,ai_outbox_worker,file_scan_task):worker.cancel()
+        for worker in (payment_worker,report_export_worker,account_email_worker,ai_outbox_worker,file_scan_task):
             try:await worker
             except asyncio.CancelledError:pass
         client.close()
