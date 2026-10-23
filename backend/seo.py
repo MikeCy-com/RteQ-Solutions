@@ -15,6 +15,17 @@ def esc(value):return html.escape(str(value),quote=True)
 def local_path(path,lang):return '/el'+('' if path=='/' else path) if lang=='el' else path
 def absolute(path):return path if path.startswith('https://') else ORIGIN+path
 
+def page_sections_text(sections,lang):
+    parts=[]
+    for section in sections if isinstance(sections,list) else []:
+        if not isinstance(section,dict):continue
+        parts.extend((loc(section.get('title'),lang),loc(section.get('body'),lang)))
+        for feature in section.get('features',[]) if isinstance(section.get('features'),list) else []:
+            if isinstance(feature,dict):parts.extend((loc(feature.get('title'),lang),loc(feature.get('description'),lang)))
+        for item in section.get('items',[]) if isinstance(section.get('items'),list) else []:
+            if isinstance(item,dict):parts.extend((loc(item.get('question'),lang),loc(item.get('answer'),lang)))
+    return '\n\n'.join(value for value in parts if value.strip())
+
 async def metadata(path):
     path=urlsplit(path).path or '/'
     if not path.startswith('/') or path.startswith('//'):fail(422,'INVALID_PATH','Invalid path.')
@@ -50,6 +61,7 @@ async def metadata(path):
                 else:row=await db[COLLECTIONS[kind]].find_one({'publication.slug':bare[len(prefix):]},{'_id':0,'publication':1,'id':1})
                 if row:
                     entry=row['publication'];found=entry;title=loc(entry.get('seo_title'),lang) or loc(entry['title'],lang);description=loc(entry.get('seo_description'),lang) or loc(entry.get('description'),lang);body=loc(entry.get('body'),lang);image=entry.get('image') or image;noindex=noindex or entry.get('noindex',False)
+                    if kind=='pages':body='\n\n'.join(value for value in (body,page_sections_text(entry.get('sections',[]),lang)) if value.strip())
                     if kind in ('articles','blog_posts'):schema={'@type':'Article','headline':loc(entry['title'],lang),'datePublished':entry.get('published_at'),'publisher':{'@type':'Organization','name':cfg['brand']['name']}}
                     if kind=='blog_categories':
                         schema={'@type':'CollectionPage','name':title}
