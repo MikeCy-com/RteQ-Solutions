@@ -16,7 +16,7 @@ import tuning_catalog
 import file_workflow
 from content_data import initial_config
 from core import permissions
-from tuning_catalog import CompatibilityRule, ControlUnit, Make, Variant, _key, choose_rule, vehicle_matches_catalog
+from tuning_catalog import CompatibilityRule, ControlUnit, Make, Variant, _key, choose_rule, vehicle_matches_catalog, variant_provider_id_keys
 from file_workflow import CustomerRevisionRequest, QualityDecision, completed_customer_revision_requests, customer_revision_review_only, file_asset_matches_item, is_included_customer_revision, order_status_after_items, pending_refund_total, quality_approval_capture_plan, order_skill_configuration_error, technician_tuning_order_query, tuning_order_summary, tuning_unassigned_summary, file_history_page, _tuning_queue_cursor_context, _encode_tuning_queue_cursor, _decode_tuning_queue_cursor, _after_tuning_queue_cursor, _file_history_cursor_context, _encode_file_history_cursor, _decode_file_history_cursor, _after_file_history_cursor
 import finance_files
 from finance_files import FileOrder, Service, combine_control_unit_fitments, visible_file_order, visible_item_quality_reviews, _file_order_cursor_context, _encode_file_order_cursor, _decode_file_order_cursor, _after_file_order_cursor, customer_vehicle_technical_snapshot
@@ -70,7 +70,7 @@ def test_catalogue_quality_report_counts_active_completeness_gaps_and_checks_acc
 
     makes = Collection([2])
     models = Collection([3])
-    variants = Collection([5, 1, 2, 1, 2])
+    variants = Collection([5, 1, 2, 1, 2, 3, 1])
     units = Collection([6, 2, 3, 1])
     compatibility = Collection([1, 2])
     monkeypatch.setattr(tuning_catalog, 'db', SimpleNamespace(
@@ -95,6 +95,8 @@ def test_catalogue_quality_report_counts_active_completeness_gaps_and_checks_acc
         'variants_missing_engine_codes': 2,
         'variants_missing_fuel_types': 1,
         'variants_missing_markets': 2,
+        'variants_needs_review': 3,
+        'variants_confirmed_missing_evidence': 1,
         'variants_without_control_units': 4,
         'active_control_units': 6,
         'control_units_needs_review': 2,
@@ -115,6 +117,22 @@ def test_catalogue_quality_report_counts_active_completeness_gaps_and_checks_acc
 def test_variant_rejects_reversed_model_year_range():
     with pytest.raises(ValidationError):
         Variant(model_id='model-1', name='2.0 TDI', model_year_start=2024, model_year_end=2018)
+
+
+def test_variant_data_provenance_and_external_provider_ids_are_validated_separately_from_fitment():
+    with pytest.raises(ValidationError):
+        Variant(model_id='model-1', name='2.0 TDI', verification_state='confirmed')
+    with pytest.raises(ValidationError):
+        Variant(model_id='model-1', name='2.0 TDI', provider_ids={'Bad Provider':'v-1'})
+    with pytest.raises(ValidationError):
+        Variant(model_id='model-1', name='2.0 TDI',
+            provider_ids={'example':'v-1','EXAMPLE':'v-2'})
+    variant=Variant(model_id='model-1',name='2.0 TDI',verification_state='confirmed',
+        source_reference='https://provider.example/variant/17',confidence=92,verified_on='2026-10-23',
+        provider_ids={' Example ':' V-17 '})
+    assert variant.verification_state=='confirmed'
+    assert variant.provider_ids=={'example':'V-17'}
+    assert variant_provider_id_keys(variant.provider_ids)==['example:v-17']
 
 
 def test_confirmed_control_unit_requires_traceable_evidence():
