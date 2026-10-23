@@ -99,6 +99,15 @@ Customer 360 vehicle records retain the legacy ECU/TCU fields and also support m
 
 This provides the service eligibility and assignment foundation; the full verified compatibility catalogue and legal service approval remain separate gates.
 
+## Order holds and escalation (implemented foundation)
+
+- Tuning Managers can place active submitted work on hold with an audited internal reason and an optional customer message. The customer sees the `on_hold` state and only the customer-visible message; internal hold reasons, actor identifiers and escalation history are filtered from customer order responses.
+- Managers can resume held work to its recorded prior active state, reconciled with the current item states, with an audited reason and optional customer message. Work submission and quality review stay blocked while an order is held, and the hold is preserved if an item update recalculates the parent status.
+- Assigned Technicians and Tuning Managers can open a reasoned escalation; Managers resolve it with a recorded resolution. The queue has open-escalation and on-hold filters, and displays an escalation badge. Escalation history is bounded and all lifecycle actions are audited.
+- Held orders remain in technician workload totals and cannot be claimed, assigned, uploaded to, or submitted for review until a manager resumes them.
+
+Physical retention and deletion remain pending. A deletion-capable storage provider and approved retention periods for original uploads, technician working files, delivered files, and diagnostic attachments have not been selected, so no deletion workflow is enabled.
+
 ## Later phases
 
 1. **Catalogue completion and customer vehicle matching:** add verified market-specific model, variant and control-unit data, source attribution and a review queue for uncertain matches. Customer VIN or plate data is never added to the shared catalogue.
@@ -111,9 +120,10 @@ This provides the service eligibility and assignment foundation; the full verifi
 
 - Add API-level tests for permission enforcement, duplicate handling, parent-child validation, version conflicts, public ancestor filtering, compatibility precedence and the lawful-catalogue gate.
 - Test catalogue merge transactions for alias retention, child reparenting, provider-ID and compatibility conflicts, stale versions, and preservation of existing order variant IDs.
-- Test the order lifecycle against the state-transition rules and existing secure-file quarantine/download checks.
+- Test the order lifecycle against the state-transition rules and existing secure-file quarantine/download checks, including hold/resume, escalation, optimistic conflicts and customer redaction.
+- Verify uploads, work submission and quality review are rejected while an order is held, and that held work is counted but cannot be claimed or assigned.
 - Test customer isolation, internal-note visibility, one-answer-per-question enforcement and portal notification routing for file-order messages.
 - Test customer revision requests on delivered items, duplicate/version conflicts, MFA-protected staff decisions, customer redaction, refund/revision mutual exclusion and zero additional wallet debits for an included revision; verify that quote-required revisions cannot be claimed or uploaded before the separate quote acceptance workflow exists.
 - Run the complete backend and frontend suites in the project test environment before calling the module production-ready.
 
-The current slice is a catalogue foundation; it does not make the full specification production-complete.
+The current slice adds catalogue and order hold/escalation foundations; it does not make the full specification production-complete.
