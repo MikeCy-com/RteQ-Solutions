@@ -34,7 +34,7 @@ def test_new_ticket_sla_uses_snapshotted_category_priority_targets():
     assert snapshot['policy_version']==3
     assert snapshot['priority']=='high'
     assert deadlines_for_snapshot(dt('2026-10-05T16:30:00'),snapshot)=={
-        'sla_first_response_due_at':dt('2026-10-06T09:30:00'),
+        'sla_first_response_due_at':dt('2026-10-05T17:00:00'),
         'sla_resolution_due_at':dt('2026-10-06T12:30:00')}
 
 
