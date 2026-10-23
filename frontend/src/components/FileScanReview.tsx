@@ -47,4 +47,3 @@ export default function FileScanReview(){
   </form></Modal>
  </section>;
 }
-

@@ -183,4 +183,3 @@ async def run_file_scan_worker():
         except Exception as exc:
             logging.warning('file_scan_worker_poll_failed error_type=%s', type(exc).__name__)
             await asyncio.sleep(POLL_SECONDS)
-

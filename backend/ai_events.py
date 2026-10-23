@@ -25,4 +25,3 @@ async def emit(kind,cid=None,entity_id=None):
     from outbox_worker import process_ai_event_once
     await process_ai_event_once(row['id'])
     return row['id']
-

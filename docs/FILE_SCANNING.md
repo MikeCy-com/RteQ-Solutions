@@ -6,7 +6,6 @@ If the scanner is missing, times out or reports an execution error, the asset st
 
 ## Deployment configuration
 
-Set `MALWARE_SCANNER` to a ClamAV `clamscan` executable available to the API process, for example `MALWARE_SCANNER=clamscan` when it is on `PATH`. The process must have current ClamAV signature databases. The worker invokes the executable with `--no-summary` and a temporary file path, without a shell. It treats exit code `0` as clean, `1` as malware found, and every other exit code as a scanner error. ClamAV documents [`clamscan`](https://docs.clamav.net/manual/Usage/Scanning.html) as its one-time file scanner; the [`clamscan` manual](https://manpages.debian.org/experimental/clamav/clamscan.1.en.html) defines these return codes.
+Set `MALWARE_SCANNER` to a ClamAV `clamscan` executable available to the API process, for example `MALWARE_SCANNER=clamscan` when it is on `PATH`. The process must have current ClamAV signature databases. The worker invokes the executable with `--no-summary` and a temporary file path, without a shell. It treats exit code `0` as clean, `1` as malware found, and every other exit code as a scanner error. ClamAV documents `clamscan` as its one-time file scanner; the `clamscan` manual defines these return codes.
 
 The Administration integration status reports the scanner as available only when the configured executable resolves. Without it, uploads continue to be accepted into quarantine and remain unavailable for download. Production acceptance still requires a deployment-level clean-file, infected-file, scanner-timeout, retry-recovery and private-download test using the installed scanner and signature database.
-

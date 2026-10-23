@@ -189,4 +189,3 @@ async def scoped_rows(user, collection, permission, extra=None, limit=200):
         if collection in ('tickets', 'file_orders'):
             query['assigned_user_id'] = user['id']
     return await db[collection].find(query, {'_id': 0}).sort('created_at', -1).limit(limit).to_list(limit)
-

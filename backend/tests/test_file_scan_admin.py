@@ -46,4 +46,3 @@ def test_file_scan_retry_requires_a_bounded_reason():
         RetryFileScan(reason='short')
     with pytest.raises(ValidationError):
         RetryFileScan(reason='x' * 501)
-

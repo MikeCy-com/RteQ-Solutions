@@ -5,7 +5,8 @@ from sales import DEFAULT_STAGE_DEFINITIONS
 SALES_MANAGER = {'sales.view','sales.reports.view','sales.targets.view','sales.targets.manage','sales.opportunities.view','sales.opportunities.create','sales.opportunities.edit','sales.leads.convert',
     'sales.opportunities.assign','sales.opportunities.close','sales.activities.view','sales.activities.create',
     'sales.tasks.view','sales.tasks.create','sales.tasks.update',
-    'sales.quotes.view','sales.quotes.create','sales.quotes.edit','sales.quotes.approve','sales.pipeline.manage','sales.partners.view','sales.partners.manage'}
+    'sales.quotes.view','sales.quotes.create','sales.quotes.edit','sales.quotes.approve','sales.pipeline.manage'}
+SALES_MANAGER.update({'sales.partners.view','sales.partners.manage'})
 
 
 async def initialize_sales():
@@ -55,6 +56,8 @@ async def initialize_sales():
     await db.site_drafts.update_many({'data.admin_nav.id':{'$ne':'sales_quotes'},'data.admin_nav':{'$type':'array'}}, {'$push': {'data.admin_nav': {'id':'sales_quotes','label_key':'sales_quotes','path':'/workspace/sales/quotes','icon':'receipt','visible':True,'permission':'sales.quotes.view'}}})
     await db.settings.update_one({'id':'site','admin_nav.id':{'$ne':'social_commerce'}}, {'$push': {'admin_nav': {'id':'social_commerce','label_key':'social_commerce','path':'/workspace/sales/social','icon':'globe','visible':True,'permission':'sales.social.view'}}})
     await db.site_drafts.update_many({'data.admin_nav.id':{'$ne':'social_commerce'},'data.admin_nav':{'$type':'array'}}, {'$push': {'data.admin_nav': {'id':'social_commerce','label_key':'social_commerce','path':'/workspace/sales/social','icon':'globe','visible':True,'permission':'sales.social.view'}}})
+    await db.settings.update_one({'id':'site','admin_nav.id':{'$ne':'sales_partners'}}, {'$push': {'admin_nav': {'id':'sales_partners','label_key':'sales_partners','path':'/workspace/sales/partners','icon':'users','visible':True,'permission':'sales.partners.view'}}})
+    await db.site_drafts.update_many({'data.admin_nav.id':{'$ne':'sales_partners'},'data.admin_nav':{'$type':'array'}}, {'$push': {'data.admin_nav': {'id':'sales_partners','label_key':'sales_partners','path':'/workspace/sales/partners','icon':'users','visible':True,'permission':'sales.partners.view'}}})
     labels={'labels.en.sales_management':'Sales','labels.el.sales_management':'Πωλήσεις',
         'labels.en.sales_quotes':'Sales quotes','labels.el.sales_quotes':'Προσφορές πωλήσεων',
         'labels.en.social_commerce':'Social Commerce','labels.el.social_commerce':'Κοινωνικό εμπόριο',

@@ -22,4 +22,3 @@ test('tracking links only allow credential-free HTTPS URLs',()=>{
  expect(safeTrackingHref('http://carrier.example/track/123')).toBe('');
  expect(safeTrackingHref('https://user:pass@carrier.example/track/123')).toBe('');
 });
-

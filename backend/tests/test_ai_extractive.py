@@ -56,4 +56,3 @@ def test_grounded_answer_routes_missing_or_untranslated_evidence_to_human_help()
     assert missing['source_ids'] == ['kb:car-service']
     assert untranslated['needs_human'] is True
     assert 'επαληθευμένη ελληνική έκδοση' in untranslated['answer']
-

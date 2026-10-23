@@ -51,4 +51,3 @@ export default function SalesPartners(){
   {decision&&<Modal open onClose={()=>!busy&&setDecision(null)} title={actionLabel(decision.action)}><p>{t('Record a reason for this partner decision. Approval and rejection require a different manager from the person who submitted the application.','Καταγράψτε αιτιολογία για την απόφαση. Η έγκριση και η απόρριψη απαιτούν διαφορετικό διαχειριστή από εκείνον που υπέβαλε την αίτηση.')}</p><Field label={t('Reason','Αιτιολογία')}><textarea required minLength={5} maxLength={500} rows={4} value={reason} onChange={e=>setReason(e.target.value)} data-testid="partner-decision-reason"/></Field><div className="form-actions"><Button variant="secondary" disabled={busy} onClick={()=>setDecision(null)}>{t('Cancel','Ακύρωση')}</Button><Button disabled={busy||reason.trim().length<5} onClick={act}><Check size={15}/>{actionLabel(decision.action)}</Button></div></Modal>}
  </div>;
 }
-

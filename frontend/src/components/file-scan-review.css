@@ -9,4 +9,3 @@
 .file-scan-review textarea{width:100%;min-height:6rem;resize:vertical}
 .file-scan-limit{font-size:.85rem;color:var(--muted-foreground,#697386)}
 @media(max-width:640px){.file-scan-heading{align-items:flex-start;flex-direction:column}.file-scan-table{overflow-x:auto}}
-

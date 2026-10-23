@@ -62,8 +62,7 @@ async def retry_ai_dead_letter(event_id: str, body: RetryAIEvent, user=Depends(c
          'consumers.ai.manual_retry_count': 1},
     )
     if not current:
-        fail(404, 'NOT_FOUND', 'Failed AI event not found or manual retry limit reached.')
-    current_ai = current.get('consumers', {}).get('ai', {})
+        fail(404, 'NOT_FOUND', 'Failed AI event not found.')
     requested_at = now()
     result = await db.outbox_events.update_one(
         manual_retry_query(event_id),
@@ -83,7 +82,7 @@ async def retry_ai_dead_letter(event_id: str, body: RetryAIEvent, user=Depends(c
     if result.modified_count != 1:
         raise HTTPException(409, {'code': 'RETRY_LIMIT_OR_EVENT_CHANGED', 'message': 'The event changed or its manual retry limit was reached. Refresh the queue.'})
     await audit(user, 'outbox.ai.manual_retry_requested', 'outbox_event', event_id,
-                before={'status': 'failed', 'attempts': current_ai.get('attempts', 0)},
-                after={'status': 'pending_retry', 'manual_retry_count': current_ai.get('manual_retry_count', 0) + 1,
+                before={'status': 'failed', 'attempts': current.get('consumers', {}).get('ai', {}).get('attempts', 0)},
+                after={'status': 'pending_retry', 'manual_retry_count': current.get('consumers', {}).get('ai', {}).get('manual_retry_count', 0) + 1,
                        'reason': body.reason})
     return {'ok': True, 'status': 'pending_retry'}

@@ -22,4 +22,3 @@ export default function FileOrderNotifications(){
    </article>)}</div>:<p className="operations-note">{language==='el'?'Δεν υπάρχουν ενημερώσεις παραγγελιών.':'No order updates yet.'}</p>}
  </section>;
 }
-

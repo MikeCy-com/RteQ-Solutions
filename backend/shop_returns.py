@@ -188,7 +188,8 @@ async def create_return_request(body: ReturnRequest, user=Depends(current_user),
         snapshots.append({
             'product_id': source['product_id'], 'variant_id': source.get('variant_id'),
             'title': source.get('title') or source.get('name') or '', 'sku': source.get('variant_sku') or source.get('sku') or '',
-            'product_type': source.get('product_type'), 'requested_quantity': line.quantity, 'received_quantity': 0, 'condition_note': '',
+            'product_type': source.get('product_type'),
+            'requested_quantity': line.quantity, 'received_quantity': 0, 'condition_note': '',
             'inspection_outcome': '', 'restocking_decision': 'pending',
         })
     created_at = now()
@@ -341,7 +342,7 @@ async def _inspect_return_with_restock(return_id, body, items, user):
                     quantity_after=after, revision_before=current_revision, revision_after=revision_after,
                     reason=f"Return restock {current.get('return_no', return_id)}: {body.reason.strip()}"[:500],
                     actor_user_id=user['id'], return_request_id=return_id, return_no=current.get('return_no'),
-                    return_received_quantity=int(source.get('received_quantity') or plan['quantity']),
+                    return_received_quantity=int((source or {}).get('received_quantity') or plan['quantity']),
                     request_key=request_key, request_hash=request_hash)
                 await db.inventory_movements.insert_one(movement, session=session)
                 await audit(user, 'shop.inventory.return_restocked', 'inventory', plan['stock_key'],

@@ -37,4 +37,3 @@ def test_iso_after_uses_utc_and_preserves_the_supplied_base_time():
 def test_ai_event_retries_back_off_and_have_a_fixed_cap():
     assert [retry_delay(i) for i in (1, 2, 3, 8)] == [5, 10, 20, 640]
     assert retry_delay(20) == 3600
-

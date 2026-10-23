@@ -49,4 +49,3 @@ export default function UnifiedFileOrderQueue(){
   <Modal open={!!skillEditor} onClose={()=>setSkillEditor(null)} title={language==='el'?'Δεξιότητες τεχνικού':'Technician skills'} description={skillEditor?.name}><form onSubmit={saveSkillProfile}><Field label={language==='el'?'Δεξιότητες (μία ανά γραμμή)':'Skills (one per line)'}><textarea data-testid="technician-skills-input" value={skillsText} onChange={e=>setSkillsText(e.target.value)}/></Field><Field label={language==='el'?'Αιτιολογία αλλαγής':'Reason for change'}><textarea required minLength={3} maxLength={1000} data-testid="technician-skills-reason" value={skillReason} onChange={e=>setSkillReason(e.target.value)}/></Field><FormActions busy={busy} onClose={()=>setSkillEditor(null)}/></form></Modal>
  </>;
 }
-

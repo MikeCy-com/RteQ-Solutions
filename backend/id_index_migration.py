@@ -66,4 +66,3 @@ async def ensure_unique_sparse_id_index(collection):
     if "id_1" in indexes and _key_pattern(indexes["id_1"]) != ID_INDEX_KEYS:
         options["name"] = _available_index_name(indexes, "rteq_id_unique_sparse")
     await collection.create_index("id", **options)
-

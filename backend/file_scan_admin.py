@@ -80,4 +80,3 @@ async def retry_failed_file_scan(job_id: str, body: RetryFileScan, user=Depends(
                 after={'status': 'pending_retry', 'manual_retry_count': current_retries + 1,
                        'asset_id': current.get('asset_id'), 'reason': body.reason})
     return {'ok': True, 'status': 'pending_retry'}
-

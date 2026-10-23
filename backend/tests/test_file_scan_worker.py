@@ -39,4 +39,3 @@ def test_clamav_compatible_scanner_codes_fail_closed():
         pass
     else:
         raise AssertionError('Scanner infrastructure errors must remain quarantined.')
-

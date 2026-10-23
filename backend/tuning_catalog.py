@@ -1195,4 +1195,3 @@ async def resolve_compatibility_batch(service_ids: list[str], variant_id: str, c
         results[service_id]={'state':state,'verified_on':rule.get('verified_on') if rule and state=='confirmed' else None,
             'confidence':rule.get('confidence') if rule and state=='confirmed' else None,'final_price_available':False,'message':message}
     return results
-

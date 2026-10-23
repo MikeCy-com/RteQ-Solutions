@@ -41,4 +41,3 @@ def test_digital_stripe_checkout_does_not_request_shipping_address():
         asyncio.run(StripeGateway().checkout(order, 'https://example.test/success', 'https://example.test/cancel', 'diy'))
 
     assert 'shipping_address_collection' not in create.call_args.kwargs
-

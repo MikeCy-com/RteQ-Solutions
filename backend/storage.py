@@ -62,6 +62,7 @@ def scan(data):
             raise RuntimeError('Malware scanner execution failed.') from exc
     return scan_status_for_return_code(result.returncode)
 
+
 async def next_asset_version(order_id,role,item_id=None):
     sequence_key={'order_id':order_id,'role':role,'item_id':item_id}
     version_query={'order_id':order_id,'role':role}
@@ -112,7 +113,8 @@ async def upload(order_id:str,file:UploadFile=File(...),role:str=Form('input'),c
     path=f"{os.environ['STORAGE_APP_NAME']}/private/{order['customer_id']}/{secrets.token_hex(24)}{ext}"
     try:stored=await asyncio.to_thread(put_object,path,data,'application/octet-stream')
     except requests.RequestException:fail(503,'STORAGE_UNAVAILABLE','Private storage is temporarily unavailable.')
-    row=document(customer_id=order['customer_id'],order_id=order_id,item_id=item_id,role=role,category=category,content_type=content_type,original_filename=filename,storage_path=stored['path'],
+    row=document(customer_id=order['customer_id'],order_id=order_id,item_id=item_id,role=role,category=category,
+        content_type=content_type,original_filename=filename,storage_path=stored['path'],
         sha256=hashlib.sha256(data).hexdigest(),size=len(data),status='quarantined',
         version_no=await next_asset_version(order_id,role,item_id),created_by=user['id'],is_deleted=False)
     await db.file_assets.insert_one(row.copy())
@@ -135,4 +137,4 @@ async def download_file(file_id:str,user=Depends(current_user)):
     if hashlib.sha256(data).hexdigest()!=meta['sha256']:fail(503,'INTEGRITY_FAILED','File integrity verification failed.')
     await audit(user,'file.download','file_asset',file_id)
     from urllib.parse import quote
-    return Response(data,media_type='application/octet-stream',headers={'Content-Disposition':"attachment; filename*=UTF-8''"+quote(meta['original_filename']),'Cache-Control':'no-store'})
+    return Response(data,media_type=meta.get('content_type') or 'application/octet-stream',headers={'Content-Disposition':"attachment; filename*=UTF-8''"+quote(meta['original_filename']),'Cache-Control':'no-store'})

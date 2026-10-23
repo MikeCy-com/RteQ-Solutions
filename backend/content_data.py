@@ -250,4 +250,3 @@ def initial_config():
         {'id':'remote-support','icon':'headset','title':{'en':'Remote Technical Support','el':'Απομακρυσμένη υποστήριξη'},'description':{'en':'Pass-Thru assistance and remote troubleshooting, connected to the right technical expertise.','el':'Υποστήριξη Pass-Thru και απομακρυσμένη διάγνωση, με την κατάλληλη τεχνική εξειδίκευση.'}},
         {'id':'diagnostics','icon':'wrench','title':{'en':'Tools & Software','el':'Εργαλεία & λογισμικό'},'description':{'en':'Professional diagnostic tools and software from TOPDON, AutoTuner, FLEX and more.','el':'Επαγγελματικά διαγνωστικά εργαλεία και λογισμικό από TOPDON, AutoTuner, FLEX και άλλα.'}}]
     }
-

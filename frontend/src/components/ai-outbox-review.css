@@ -8,4 +8,3 @@
 .ai-outbox-id{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;overflow-wrap:anywhere}
 .ai-outbox-review textarea{width:100%;min-height:6rem;resize:vertical}
 @media(max-width:640px){.ai-outbox-heading{align-items:flex-start;flex-direction:column}.ai-outbox-table{overflow-x:auto}}
-.ai-outbox-limit{font-size:.85rem;color:var(--muted-foreground,#697386)}

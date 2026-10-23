@@ -19,4 +19,3 @@ describe('tuning role view boundaries',()=>{
   expect(filterTuningOrders(held,'on_hold')).toEqual([held[0]]);
  });
 });
-

@@ -143,4 +143,3 @@ async def run_ai_event_worker():
         except Exception as exc:
             logging.warning('ai_outbox_worker_poll_failed error_type=%s', type(exc).__name__)
             await asyncio.sleep(POLL_SECONDS)
-

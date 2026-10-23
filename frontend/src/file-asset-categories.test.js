@@ -20,4 +20,3 @@ describe('file-service asset categories',()=>{
   expect(isReturnFileAsset({role:'input',category:'original'})).toBe(false);
  });
 });
-

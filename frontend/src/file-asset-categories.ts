@@ -18,4 +18,3 @@ export function categoryForFileAsset(asset:{role?:string;category?:string}){
 export function isReturnFileAsset(asset:{role?:string;category?:string}){
  return asset.role==='output'&&categoryForFileAsset(asset)==='return_file';
 }
-

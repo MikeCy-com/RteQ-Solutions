@@ -96,4 +96,3 @@ def grounded_extractive_answer(question, sources, language='en'):
         missing = ['More specific approved information is needed.']
     related_sources = [sources[0]['id']] if sources else []
     return _answer(answer_text, related_sources, True, missing)
-

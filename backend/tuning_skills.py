@@ -62,4 +62,3 @@ def order_skill_configuration_error(order, technician):
     if not technician_is_qualified(required, technician.get("technician_skills", []), configured=True):
         return "TECHNICIAN_SKILL_MISMATCH"
     return None
-

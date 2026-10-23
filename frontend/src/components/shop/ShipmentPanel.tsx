@@ -105,4 +105,3 @@ export default function ShipmentPanel({order,customerMode=false,canManage=false,
   </div>}
  </section>;
 }
-

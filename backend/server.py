@@ -29,12 +29,12 @@ async def lifespan(app):
     report_export_worker=asyncio.create_task(admin.report_export_worker())
     account_email_worker=asyncio.create_task(auth.account_email_worker())
     ai_outbox_worker=asyncio.create_task(outbox_worker.run_ai_event_worker())
-    file_scan_task=asyncio.create_task(file_scan_worker.run_file_scan_worker())
+    file_scan_worker_task=asyncio.create_task(file_scan_worker.run_file_scan_worker())
     try:
         yield
     finally:
-        for worker in (payment_worker,report_export_worker,account_email_worker,ai_outbox_worker,file_scan_task):worker.cancel()
-        for worker in (payment_worker,report_export_worker,account_email_worker,ai_outbox_worker,file_scan_task):
+        for worker in (payment_worker,report_export_worker,account_email_worker,ai_outbox_worker,file_scan_worker_task):worker.cancel()
+        for worker in (payment_worker,report_export_worker,account_email_worker,ai_outbox_worker,file_scan_worker_task):
             try:await worker
             except asyncio.CancelledError:pass
         client.close()
@@ -92,4 +92,3 @@ app.include_router(payments.webhook_router)
 async def health():
     await db.command('ping')
     return {'status':'ok','service':'rteq-os','release_approved':False}
-

@@ -115,4 +115,3 @@ async def migrate_ai():
             nav.insert(1,{'id':'ai_assistant','label_key':'ai_assistant','path':path,'icon':'brain','visible':True,'permission':'ai.use'});changed=True
         navs[key]=nav
     if changed:await db.settings.update_one({'id':'site','version':cfg['version']},{'$set':{'labels':labels,**navs},'$inc':{'version':1}})
-
