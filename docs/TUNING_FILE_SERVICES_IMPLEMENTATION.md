@@ -21,12 +21,13 @@ File Services and the former Tuning File Services workspace are one module. The 
 - Separate, versioned vehicle makes, models, variants and ECU/TCU records.
 - File-service-to-variant rules with optional exact control-unit specificity.
 - Optimistic record versions, duplicate protection, audit events and an entity change-history collection.
+- Variant records can retain source references, confidence, verification date, confirming reviewer and unique external provider IDs. Data verification is separate from service compatibility and lawful-service approval; the report flags unreviewed variants and confirmed variants missing evidence.
 - Public selector endpoints return only active hierarchy records. A missing rule returns `needs_review`.
 - Exact ECU/TCU fitment takes precedence over a variant-wide rule.
 - `confirmed` fitment requires evidence and date. Public confirmation additionally requires a documented `lawful_catalog` approval; an unapproved or unverified result remains `needs_review`.
 - Starter data adds manufacturer names only. It does not seed model, ECU, compatibility, support or price claims.
 - Staff catalogue editor is embedded under File Services. Technicians can read; administrators can manage.
-- The staff-only completeness report counts missing variant years, engine/fuel/market fields, missing control-unit coverage, control-unit review/identifier gaps and fitment rules needing review or evidence. Its tiles link to the corresponding catalogue section. Counts indicate data-quality work only and do not establish compatibility or lawful-service approval.
+- The staff-only completeness report counts missing variant years, engine/fuel/market fields, variant data-review/evidence gaps, missing control-unit coverage, control-unit review/identifier gaps and fitment rules needing review or evidence. Its tiles link to the corresponding catalogue section. Counts indicate data-quality work only and do not establish compatibility or lawful-service approval.
 
 ## Role foundation (implemented)
 
