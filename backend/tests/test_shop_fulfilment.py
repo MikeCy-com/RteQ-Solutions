@@ -62,13 +62,14 @@ def test_cancelled_fulfilment_is_terminal():
 
 def test_shipment_projection_removes_customer_and_internal_audit_fields():
     row = {
-        'id': 'shipment-1', 'order_id': 'order-1', 'customer_id': 'customer-1',
+        'id': 'shipment-1', 'order_id': 'order-1', 'shipment_no': 'SHP-1', 'customer_id': 'customer-1',
         'idempotency_key': 'secret-key', 'tracking_number': 'TRACK-1', 'status': 'shipped',
         'status_history': [{'status': 'shipped', 'occurred_at': 'now', 'customer_message': 'On its way',
                             'internal_reason': 'staff note', 'actor_user_id': 'staff-1'}],
     }
 
     view = shipment_projection(row)
+    assert view['shipment_no'] == 'SHP-1'
     assert view['tracking_number'] == 'TRACK-1'
     assert view['status_history'] == [{'status': 'shipped', 'occurred_at': 'now', 'customer_message': 'On its way'}]
     assert 'customer_id' not in view and 'idempotency_key' not in view
@@ -96,4 +97,3 @@ def test_tracking_url_must_be_https_without_credentials():
     assert _tracking_url({'tracking_url_template': 'https://carrier.example/track/{tracking_number}'}, 'A B') == 'https://carrier.example/track/A%20B'
     assert _tracking_url({'tracking_url_template': 'javascript:alert({tracking_number})'}, 'TRACK') == ''
     assert _tracking_url({'tracking_url_template': 'https://user:pass@carrier.example/{tracking_number}'}, 'TRACK') == ''
-

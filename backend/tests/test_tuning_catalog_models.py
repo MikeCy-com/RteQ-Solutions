@@ -342,26 +342,27 @@ def test_technician_queue_query_only_includes_skill_qualified_unassigned_orders(
     assert technician_tuning_order_query('tech-1',include_unassigned=True) == {'assigned_user_id':'tech-1'}
     query=technician_tuning_order_query('tech-1',include_unassigned=True,technician_skills=['ECU calibration','bench work'])
     assert query['$or'][0] == {'assigned_user_id':'tech-1'}
-    claimable=query['$or'][1]['$and']
-    assert claimable[0]['status']['$in'] == ('submitted','working','revision_requested','partially_fulfilled')
-    assert claimable[1]['$or'] == [{'assigned_user_id':None},{'assigned_user_id':{'$exists':False}}]
-    assert claimable[2] == {'technician_skills_configured':True}
-    assert claimable[3] == {'$expr':{'$cond':[{'$isArray':'$technician_skills'},
+    assert query['$or'][1]['$and'][0]['status']['$in'] == ('submitted','working','revision_requested','partially_fulfilled')
+    assert query['$or'][1]['$and'][1]['$or'] == [{'assigned_user_id':None},{'assigned_user_id':{'$exists':False}}]
+    assert query['$or'][1]['$and'][2] == {'technician_skills_configured':True}
+    assert query['$or'][1]['$and'][3] == {'$expr':{'$cond':[{'$isArray':'$technician_skills'},
         {'$and':[{'$gt':[{'$size':'$technician_skills'},0]},
             {'$setIsSubset':['$technician_skills',['bench work','ecu calibration']]}]},False]}}
 
 
 def test_service_technician_skills_are_normalized_and_bounded():
-    base={'name':{'en':'Diagnostics','el':'Διαγνωστικά'},'description':{'en':'','el':''},'token_price':0,'category':'Diagnostics'}
+    base={'name':{'en':'Diagnostics','el':'Διαγνωστικά'},'description':{'en':'','el':''},
+          'token_price':0,'category':'Diagnostics'}
     assert Service(**base).technician_skills==[]
-    assert Service(**base,technician_skills=[' ECU calibration ','bench work','ECU CALIBRATION']).technician_skills==['bench work','ecu calibration']
+    assert Service(**base,technician_skills=[' ECU calibration ','bench work','ECU CALIBRATION']).technician_skills==[
+        'bench work','ecu calibration']
     with pytest.raises(ValidationError):Service(**base,technician_skills=['invalid; tag'])
     with pytest.raises(ValidationError):Service(**base,technician_skills=[f'skill {index}' for index in range(31)])
 
 
 def test_only_configured_matching_technicians_can_self_claim():
     order={'technician_skills':['ecu calibration','bench work'],'technician_skills_configured':True}
-    assert order_skill_configuration_error(order,{'technician_skills':['ECU calibration','bench work']}) is None
+    assert order_skill_configuration_error(order,{'technician_skills':['ECU Calibration','bench work']}) is None
     assert order_skill_configuration_error(order,{'technician_skills':['ecu calibration']})=='TECHNICIAN_SKILL_MISMATCH'
     assert order_skill_configuration_error({'technician_skills_configured':False},{'technician_skills':['ecu calibration']})=='TECHNICIAN_SKILLS_UNCONFIGURED'
 

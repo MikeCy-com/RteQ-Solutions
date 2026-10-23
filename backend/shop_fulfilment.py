@@ -56,7 +56,7 @@ def _tracking_url(method, tracking_number):
 
 def shipment_projection(row):
     allowed = (
-        'id', 'order_id', 'order_no', 'method_code', 'carrier', 'service_level',
+        'id', 'order_id', 'order_no', 'shipment_no', 'method_code', 'carrier', 'service_level',
         'name_en', 'name_el', 'destination_country', 'tracking_number', 'tracking_url',
         'status', 'items', 'created_at', 'updated_at', 'revision',
     )
@@ -394,4 +394,3 @@ async def update_shipment_status(order_id: str, shipment_id: str, body: Shipment
 
     saved = await transaction(work)
     return shipment_projection(saved)
-
