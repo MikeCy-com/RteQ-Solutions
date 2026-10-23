@@ -52,8 +52,12 @@ def pending_refund_total(rows):
     return total
 
 
-def order_status_after_items(items):
+def order_status_after_items(items, current_status=None):
+    if current_status == 'on_hold':
+        return 'on_hold'
     states=[item.get('state') for item in items]
+    if current_status == 'submitted' and states and all(state == 'draft' for state in states):
+        return 'submitted'
     if any(latest_customer_revision_request(item).get('status')=='pending' for item in items):
         return 'revision_requested'
     if states and all(state in ('fulfilled','cancelled') for state in states):
@@ -74,11 +78,12 @@ def tuning_order_summary(row, assigned_names=None, support_only=False):
     result={'id':row['id'],'order_no':row.get('order_no'),'customer_name':row.get('customer_name'),
         'status':row.get('status'),'created_at':row.get('created_at'),'updated_at':row.get('updated_at'),
         'assigned_user_id':row.get('assigned_user_id'),'assigned_user_name':assigned_names.get(row.get('assigned_user_id')),
-        'service_count':len(row.get('items',[]))}
+        'service_count':len(row.get('items',[])),'escalation_status':row.get('escalation_status')}
     result.update(tuning_sla_summary(row))
     if not support_only:
         result.update(customer_id=row.get('customer_id'),items=row.get('items',[]),vehicle=row.get('vehicle',''),
             ecu=row.get('ecu',''),token_total=row.get('token_total',0),
+            escalation_reason=row.get('escalation_reason'),escalated_at=row.get('escalated_at'),
             technician_skills=required_order_skills(row),
             technician_skills_configured=row.get('technician_skills_configured') is True)
     return result
@@ -289,7 +294,7 @@ async def tuning_technicians(user=Depends(current_user)):
     if technician_ids:
         counts=await db.file_orders.aggregate([
             {'$match':{'assigned_user_id':{'$in':technician_ids},
-                'status':{'$in':['submitted','working','quality_review','revision_requested','partially_fulfilled']}}},
+                'status':{'$in':['submitted','working','quality_review','revision_requested','partially_fulfilled','on_hold']}}},
             {'$group':{'_id':'$assigned_user_id','count':{'$sum':1}}},
         ]).to_list(len(technician_ids))
         workload={row['_id']:row['count'] for row in counts}
@@ -482,6 +487,142 @@ async def assign(id:str,body:Assignment,user=Depends(current_user)):
     await event('file_order.assigned',order['customer_id'],id)
     return {'ok':True,'id':id,'assigned_user_id':target['id'],'assigned_user_name':target['name'],'status':'working'}
 
+
+HOLDABLE_ORDER_STATUSES={'submitted','working','quality_review','revision_requested','partially_fulfilled'}
+
+
+class HoldAction(Input):
+    reason:str=Field(min_length=5,max_length=2000)
+    customer_message:str=Field(default='',max_length=500)
+
+    @field_validator('reason')
+    @classmethod
+    def clean_reason(cls,value):
+        value=value.strip()
+        if len(value)<5:raise ValueError('A meaningful hold reason is required.')
+        return value
+
+
+class ResumeAction(Input):
+    reason:str=Field(min_length=3,max_length=1000)
+    customer_message:str=Field(default='',max_length=500)
+
+    @field_validator('reason')
+    @classmethod
+    def clean_reason(cls,value):
+        value=value.strip()
+        if len(value)<3:raise ValueError('A meaningful resume reason is required.')
+        return value
+
+
+class EscalationAction(Input):
+    reason:str=Field(min_length=5,max_length=2000)
+
+    @field_validator('reason')
+    @classmethod
+    def clean_reason(cls,value):
+        value=value.strip()
+        if len(value)<5:raise ValueError('A meaningful escalation reason is required.')
+        return value
+
+
+class EscalationResolution(Input):
+    reason:str=Field(min_length=5,max_length=2000)
+
+    @field_validator('reason')
+    @classmethod
+    def clean_reason(cls,value):
+        value=value.strip()
+        if len(value)<5:raise ValueError('A meaningful resolution reason is required.')
+        return value
+
+
+@router.post('/file-orders/{id}/hold',response_model=Result)
+async def hold_file_order(id:str,body:HoldAction,user=Depends(current_user)):
+    order=await order_detail(id,user)
+    await require(user,'tuning.orders.manage')
+    if order.get('status') not in HOLDABLE_ORDER_STATUSES:
+        fail(409,'INVALID_HOLD_STATE','Only active submitted work can be placed on hold.')
+    if not any(item.get('state') not in ('fulfilled','cancelled') for item in order.get('items',[])):
+        fail(409,'NO_ACTIVE_WORK','This order has no active work to place on hold.')
+    held_at=now()
+    message=body.customer_message.strip()
+    update={'$set':{'status':'on_hold','held_from_status':order['status'],'hold_reason':body.reason.strip(),
+        'held_by':user['id'],'held_at':held_at,'updated_at':held_at},'$inc':{'record_version':1},
+        **order_status_history_push(order['status'],'on_hold',user,body.reason.strip(),message)}
+    changed=await db.file_orders.update_one({'id':id,'status':order['status'],
+        'record_version':order.get('record_version',1)},update)
+    if not changed.modified_count:fail(409,'VERSION_CONFLICT','The order changed. Reload before placing it on hold.')
+    await create_file_order_status_notice(order,order['status'],'on_hold',order.get('record_version',1)+1,
+        message or 'Work on your order is temporarily on hold.')
+    await audit(user,'file_order.held','file_order',id,before={'status':order['status']},
+        after={'status':'on_hold','reason':body.reason.strip()})
+    return {'ok':True,'id':id,'status':'on_hold'}
+
+
+@router.post('/file-orders/{id}/resume',response_model=Result)
+async def resume_file_order(id:str,body:ResumeAction,user=Depends(current_user)):
+    order=await order_detail(id,user)
+    await require(user,'tuning.orders.manage')
+    held_from_status=order.get('held_from_status')
+    if order.get('status')!='on_hold' or held_from_status not in HOLDABLE_ORDER_STATUSES:
+        fail(409,'INVALID_RESUME_STATE','This order is not on hold or its previous state is invalid.')
+    resume_status=order_status_after_items(order.get('items',[]),held_from_status)
+    resumed_at=now()
+    message=body.customer_message.strip()
+    update={'$set':{'status':resume_status,'updated_at':resumed_at},'$inc':{'record_version':1},
+        '$unset':{'held_from_status':'','hold_reason':'','held_by':'','held_at':''},
+        **order_status_history_push('on_hold',resume_status,user,body.reason.strip(),message)}
+    changed=await db.file_orders.update_one({'id':id,'status':'on_hold',
+        'record_version':order.get('record_version',1)},update)
+    if not changed.modified_count:fail(409,'VERSION_CONFLICT','The order changed. Reload before resuming it.')
+    await create_file_order_status_notice(order,'on_hold',resume_status,order.get('record_version',1)+1,
+        message or 'Work on your order has resumed.')
+    await audit(user,'file_order.resumed','file_order',id,before={'status':'on_hold'},
+        after={'status':resume_status,'reason':body.reason.strip()})
+    return {'ok':True,'id':id,'status':resume_status}
+
+
+@router.post('/file-orders/{id}/escalate',response_model=Result)
+async def escalate_file_order(id:str,body:EscalationAction,user=Depends(current_user)):
+    order=await order_detail(id,user)
+    if not staff(user):fail(403,'STAFF_REQUIRED','Only assigned staff can escalate file-service work.')
+    if 'tuning.orders.manage' not in permissions(user):
+        await require(user,'tuning.files.work')
+        if order.get('assigned_user_id')!=user['id']:
+            fail(403,'ASSIGNMENT_REQUIRED','Technicians can escalate only work assigned to them.')
+    if order.get('status') in ('draft','cancelled','fulfilled'):
+        fail(409,'INVALID_ESCALATION_STATE','Only active file-service work can be escalated.')
+    if order.get('escalation_status')=='open':
+        fail(409,'ESCALATION_ALREADY_OPEN','Resolve the current escalation before opening another.')
+    escalated_at=now()
+    entry=document(status='open',reason=body.reason.strip(),actor_user_id=user['id'],actor_name=user.get('name',''),occurred_at=escalated_at)
+    update={'$set':{'escalation_status':'open','escalation_reason':body.reason.strip(),'escalated_by':user['id'],
+        'escalated_at':escalated_at,'updated_at':escalated_at},'$inc':{'record_version':1},
+        '$push':{'escalation_history':{'$each':[entry],'$slice':-100}}}
+    changed=await db.file_orders.update_one({'id':id,'record_version':order.get('record_version',1),
+        'escalation_status':{'$ne':'open'}},update)
+    if not changed.modified_count:fail(409,'VERSION_CONFLICT','The order changed. Reload before escalating it.')
+    await audit(user,'file_order.escalated','file_order',id,after={'reason':body.reason.strip()})
+    return {'ok':True,'id':id,'escalation_status':'open'}
+
+
+@router.post('/file-orders/{id}/resolve-escalation',response_model=Result)
+async def resolve_file_order_escalation(id:str,body:EscalationResolution,user=Depends(current_user)):
+    order=await order_detail(id,user)
+    await require(user,'tuning.orders.manage')
+    if order.get('escalation_status')!='open':
+        fail(409,'NO_OPEN_ESCALATION','This order has no open escalation.')
+    resolved_at=now()
+    entry=document(status='resolved',reason=body.reason.strip(),actor_user_id=user['id'],actor_name=user.get('name',''),occurred_at=resolved_at)
+    changed=await db.file_orders.update_one({'id':id,'record_version':order.get('record_version',1),
+        'escalation_status':'open'},{'$set':{'escalation_status':'resolved','escalation_resolution':body.reason.strip(),
+            'escalation_resolved_by':user['id'],'escalation_resolved_at':resolved_at,'updated_at':resolved_at},
+        '$inc':{'record_version':1},'$push':{'escalation_history':{'$each':[entry],'$slice':-100}}})
+    if not changed.modified_count:fail(409,'VERSION_CONFLICT','The order changed. Reload before resolving its escalation.')
+    await audit(user,'file_order.escalation_resolved','file_order',id,after={'reason':body.reason.strip()})
+    return {'ok':True,'id':id,'escalation_status':'resolved'}
+
 class Fulfil(Input):
     item_id:str
     asset_id:str
@@ -490,6 +631,7 @@ class Fulfil(Input):
 @router.post('/file-orders/{id}/fulfil',response_model=Result)
 async def fulfil(id:str,body:Fulfil,user=Depends(current_user)):
     await require(user,'tuning.files.work');order=await order_detail(id,user)
+    if order.get('status')=='on_hold':fail(409,'ORDER_ON_HOLD','A manager must resume this order before work can be submitted.')
     if order.get('assigned_user_id')!=user['id']:fail(403,'ASSIGNMENT_REQUIRED','Only the assigned technician can submit work for quality review.')
     asset=await db.file_assets.find_one({'id':body.asset_id,'order_id':id,'customer_id':order['customer_id'],'role':'output','status':'clean','is_deleted':False},{'_id':0})
     if not asset:fail(409,'CLEAN_OUTPUT_REQUIRED','A clean output file linked to this order is required.')
@@ -502,7 +644,7 @@ async def fulfil(id:str,body:Fulfil,user=Depends(current_user)):
     review={**item.get('quality_review',{}),'submitted_by':user['id'],'submitted_at':now(),'asset_id':body.asset_id,
         'technician_note':body.note,'revision_number':item.get('revision_count',0),'decision':None}
     new_items=[{**i,'state':'quality_review','review_asset_id':body.asset_id,'quality_review':review} if i['id']==body.item_id else i for i in items]
-    next_status=order_status_after_items(new_items)
+    next_status=order_status_after_items(new_items,order.get('status'))
     changed=await db.file_orders.update_one({'id':id,'record_version':order.get('record_version',1)},
         {'$set':{'items':new_items,'status':next_status,'updated_at':now()},'$inc':{'record_version':1},
          **order_status_history_push(order['status'],next_status,user,body.note,evidence={'item_id':body.item_id,'asset_id':body.asset_id})})
@@ -590,7 +732,7 @@ async def request_customer_revision(id:str,item_id:str,body:CustomerRevisionRequ
         included=None,billing_status='pending_review')
     updated_item={**item,'customer_revision_requests':requests+[request]}
     items=[updated_item if row.get('id')==item_id else row for row in order['items']]
-    next_status=order_status_after_items(items)
+    next_status=order_status_after_items(items,order.get('status'))
     changed=await db.file_orders.update_one({'id':id,'record_version':order.get('record_version',1),
         'items':{'$elemMatch':{'id':item_id,'state':'fulfilled'} }},
         {'$set':{'items':items,'status':next_status,'updated_at':now()},'$inc':{'record_version':1},
@@ -634,7 +776,7 @@ async def decide_customer_revision(id:str,item_id:str,body:CustomerRevisionDecis
     requests[-1]=request
     updated_item['customer_revision_requests']=requests
     items=[updated_item if row.get('id')==item_id else row for row in order['items']]
-    next_status=order_status_after_items(items)
+    next_status=order_status_after_items(items,order.get('status'))
     customer_message={
         'approve_included':'Your included revision was approved and assigned for rework.',
         'require_quote':'A quote is required before this revision can proceed.',
@@ -660,6 +802,7 @@ async def quality_review(id:str,item_id:str,body:QualityDecision,user=Depends(cu
     await require(user,'tuning.quality.review')
     if not user.get('_session',{}).get('mfa_verified'):fail(403,'MFA_REQUIRED','MFA is required for quality review.')
     order=await order_detail(id,user)
+    if order.get('status')=='on_hold':fail(409,'ORDER_ON_HOLD','A manager must resume this order before quality review can continue.')
     item=next((i for i in order.get('items',[]) if i['id']==item_id),None)
     if not item:fail(404,'NOT_FOUND','Order item not found.')
     if item.get('state')=='fulfilled' and body.action=='approve':return {'ok':True,'already_approved':True}
@@ -682,7 +825,7 @@ async def quality_review(id:str,item_id:str,body:QualityDecision,user=Depends(cu
         items=[{**i,'state':'revision_requested','review_asset_id':None,'revision_count':revision_number,
             'quality_review_history':i.get('quality_review_history',[])+[{**i.get('quality_review',{}),**review_entry}]}
             if i['id']==item_id else i for i in order['items']]
-        next_status=order_status_after_items(items)
+        next_status=order_status_after_items(items,order.get('status'))
         changed=await db.file_orders.update_one({'id':id,'record_version':order.get('record_version',1),'items.id':item_id,'items.state':'quality_review'},
             {'$set':{'items':items,'status':next_status,'updated_at':now()},'$inc':{'record_version':1},
              **order_status_history_push(order['status'],next_status,user,body.reason,body.reason,evidence={'item_id':item_id,'asset_id':asset_id,
@@ -721,7 +864,7 @@ async def quality_review(id:str,item_id:str,body:QualityDecision,user=Depends(cu
             'customer_revision_requests':completed_customer_revision_requests(i,asset_id,clean.get('version_no'),now()),
             'quality_review_history':i.get('quality_review_history',[])+[{**i.get('quality_review',{}),**review_entry}]}
             if i['id']==item_id else i for i in current['items']]
-        next_status=order_status_after_items(items)
+        next_status=order_status_after_items(items,current.get('status'))
         saved=await db.file_orders.update_one({'id':id,'record_version':current.get('record_version',1)},
             {'$set':{'items':items,'status':next_status,'updated_at':now()},'$inc':{'record_version':1},
              **order_status_history_push(current['status'],next_status,user,body.reason,evidence={'item_id':item_id,'asset_id':asset_id})},session=session)
@@ -829,3 +972,4 @@ async def decide_refund(id:str,body:RefundDecision,user=Depends(current_user)):
         await audit(user,'wallet.refund_approved','refund',id,after={'tokens':amount,'reason':body.reason},session=session)
         return {'ok':True,'refunded_tokens':amount}
     return await transaction(commit)
+
