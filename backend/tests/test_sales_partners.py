@@ -2,6 +2,7 @@
 import os
 import sys
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 
 os.environ.setdefault('MONGO_URL', 'mongodb://127.0.0.1:27017')
@@ -11,7 +12,10 @@ os.environ.setdefault('ENCRYPTION_KEY', 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from pydantic import ValidationError
-from sales_partners import PartnerProfileInput, partner_transition, partner_view
+from sales_partners import (
+    PartnerProfileInput, partner_catalog_price_view, partner_catalog_product_view,
+    partner_contract_is_current, partner_transition, partner_view,
+)
 
 
 class PartnerLifecycleTests(unittest.TestCase):
@@ -48,7 +52,48 @@ class PartnerLifecycleTests(unittest.TestCase):
         self.assertNotIn('created_by', result)
         self.assertNotIn('decision_history', result)
 
+    def test_partner_catalog_requires_an_active_contract_window(self):
+        current = datetime(2026, 10, 23, 12, tzinfo=timezone.utc)
+        self.assertTrue(partner_contract_is_current({
+            'status': 'active', 'contract_starts_at': '2026-10-01T00:00:00Z',
+            'contract_ends_at': '2026-11-01T00:00:00Z',
+        }, current))
+        self.assertFalse(partner_contract_is_current({'status': 'suspended'}, current))
+        self.assertFalse(partner_contract_is_current({
+            'status': 'active', 'contract_ends_at': '2026-10-23T12:00:00Z',
+        }, current))
+        self.assertFalse(partner_contract_is_current({
+            'status': 'active', 'contract_starts_at': '2026-10-23T12:00:00',
+        }, current))
+
+    def test_partner_catalog_projection_omits_internal_cost_and_disables_checkout(self):
+        product = {
+            'id': 'product-1', 'cost_price_minor': 2500, 'internal_supplier_notes': 'private',
+            'publication': {
+                'slug': 'diagnostic-tool', 'title': {'en': 'Diagnostic tool', 'el': 'Εργαλείο'},
+                'description': {'en': 'Approved product'}, 'image': '/media/tool.png',
+                'price_minor': 9900, 'currency': 'EUR', 'product_type': 'physical', 'sku': 'SKU-1',
+                'variants': [{'id': 'variant-1', 'sku': 'SKU-1-A', 'name': 'Variant A',
+                    'price_minor': 10900, 'cost_price_minor': 3000, 'status': 'active'}],
+            },
+        }
+        result = partner_catalog_product_view(product, {'unit_price_minor': 9500, 'currency': 'EUR'})
+        self.assertEqual(result['pricing'], {
+            'unit_price_minor': 9500, 'currency': 'EUR', 'tax_status': 'not_calculated', 'checkout_enabled': False,
+        })
+        self.assertEqual(result['variants'][0]['id'], 'variant-1')
+        self.assertNotIn('cost_price_minor', result)
+        self.assertNotIn('internal_supplier_notes', result)
+        self.assertNotIn('cost_price_minor', result['variants'][0])
+        self.assertNotIn('price_minor', result['variants'][0])
+
+    def test_partner_catalog_price_projection_does_not_claim_tax_or_payment(self):
+        result = partner_catalog_price_view({
+            'unit_price_minor': 12000, 'currency': 'EUR', 'tax_status': 'calculated', 'checkout_enabled': True,
+        })
+        self.assertEqual(result['tax_status'], 'not_calculated')
+        self.assertFalse(result['checkout_enabled'])
+
 
 if __name__ == '__main__':
     unittest.main()
-

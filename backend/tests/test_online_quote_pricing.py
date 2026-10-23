@@ -282,6 +282,88 @@ class OnlineQuotePricingTests(unittest.TestCase):
         self.assertEqual(result["rule_id"], "customer-rule")
         self.assertEqual(result["price_source"], "customer")
 
+    def test_shared_resolver_applies_the_active_partner_price_list(self):
+        rule = {
+            "id": "partner-tier-rule", "scope": "tier", "target_id": "tier-1", "unit_price_minor": 7600,
+            "status": "active", "approved_by": "manager-1", "starts_at": "2020-01-01T00:00:00+00:00",
+            "ends_at": "2030-01-01T00:00:00+00:00", "minimum_quantity": 1, "currency": "EUR",
+            "product_id": "product-1", "category_id": None,
+        }
+
+        class ShopSettings:
+            async def find_one(self, query, projection):
+                return {"currency": "EUR", "price_precedence": ["customer", "dealer", "tier", "quantity", "promotion", "retail"]}
+
+        class DealerTiers:
+            async def distinct(self, field, query):
+                return []
+
+            async def find_one(self, query, projection):
+                return {"id": "tier-1"} if query["id"] == "tier-1" and query["status"] == "active" else None
+
+        class PartnerProfiles:
+            async def find_one(self, query, projection):
+                return {"status": "active", "price_list_id": "tier-1", "contract_starts_at": "2020-01-01T00:00:00+00:00",
+                    "contract_ends_at": "2030-01-01T00:00:00+00:00"}
+
+        class PriceRules:
+            def find(self, query, projection):
+                return AsyncRows([rule])
+
+        with patch.object(shop_pricing, "db", SimpleNamespace(
+            shop_settings=ShopSettings(), dealer_price_tiers=DealerTiers(),
+            partner_profiles=PartnerProfiles(), price_rules=PriceRules(),
+        )):
+            result = run_immediate_coroutine(shop_pricing.resolve_price(
+                {"id": "product-1", "price_minor": 10000, "currency": "EUR", "category_ids": []},
+                None, 1, None, "dealer-1",
+            ))
+
+        self.assertEqual(result["unit_price_minor"], 7600)
+        self.assertEqual(result["price_source"], "tier")
+        self.assertEqual(result["rule_id"], "partner-tier-rule")
+
+    def test_inactive_partner_profile_cannot_use_dealer_or_tier_rules(self):
+        rules = []
+        for rule_id, scope, target in (("dealer-rule", "dealer", "dealer-1"), ("tier-rule", "tier", "tier-1")):
+            rules.append({
+                "id": rule_id, "scope": scope, "target_id": target, "unit_price_minor": 7000,
+                "status": "active", "approved_by": "manager-1", "starts_at": "2020-01-01T00:00:00+00:00",
+                "ends_at": "2030-01-01T00:00:00+00:00", "minimum_quantity": 1, "currency": "EUR",
+                "product_id": "product-1", "category_id": None,
+            })
+
+        class ShopSettings:
+            async def find_one(self, query, projection):
+                return {"currency": "EUR", "price_precedence": ["customer", "dealer", "tier", "quantity", "promotion", "retail"]}
+
+        class DealerTiers:
+            async def distinct(self, field, query):
+                return []
+
+            async def find_one(self, query, projection):
+                return {"id": query["id"]}
+
+        class PartnerProfiles:
+            async def find_one(self, query, projection):
+                return {"status": "suspended", "price_list_id": "tier-1"}
+
+        class PriceRules:
+            def find(self, query, projection):
+                return AsyncRows(rules)
+
+        with patch.object(shop_pricing, "db", SimpleNamespace(
+            shop_settings=ShopSettings(), dealer_price_tiers=DealerTiers(),
+            partner_profiles=PartnerProfiles(), price_rules=PriceRules(),
+        )):
+            result = run_immediate_coroutine(shop_pricing.resolve_price(
+                {"id": "product-1", "price_minor": 10000, "currency": "EUR", "category_ids": []},
+                None, 1, None, "dealer-1",
+            ))
+
+        self.assertEqual(result["unit_price_minor"], 10000)
+        self.assertEqual(result["price_source"], "retail")
+
 
 if __name__ == "__main__":
     unittest.main()

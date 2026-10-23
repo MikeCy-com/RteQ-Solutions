@@ -67,16 +67,49 @@ class PricePreview(Input):
     customer_id:str|None=None
     dealer_org_id:str|None=None
 
+
+def partner_contract_is_current(row, current_time=None):
+    if not row or row.get('status') != 'active':
+        return False
+    current_time = current_time or datetime.now(timezone.utc)
+    if current_time.tzinfo is None:
+        current_time = current_time.replace(tzinfo=timezone.utc)
+    else:
+        current_time = current_time.astimezone(timezone.utc)
+    try:
+        starts_at = datetime.fromisoformat(row['contract_starts_at'].replace('Z', '+00:00')) if row.get('contract_starts_at') else None
+        ends_at = datetime.fromisoformat(row['contract_ends_at'].replace('Z', '+00:00')) if row.get('contract_ends_at') else None
+    except (AttributeError, TypeError, ValueError):
+        return False
+    if starts_at and (starts_at.tzinfo is None or current_time < starts_at.astimezone(timezone.utc)):
+        return False
+    if ends_at and (ends_at.tzinfo is None or current_time >= ends_at.astimezone(timezone.utc)):
+        return False
+    return True
+
 async def resolve_price(product,variant,quantity,customer_id,dealer_org_id):
     cfg=await db.shop_settings.find_one({'id':'shop'},{'_id':0})
     retail=(variant or product).get('price_minor',0);currency=product.get('currency',cfg['currency'])
     matches=[]
-    tiers=await db.dealer_price_tiers.distinct('id',{'member_org_ids':dealer_org_id,'status':'active'}) if dealer_org_id else []
+    pricing_dealer_org_id=dealer_org_id
+    tiers=[]
+    partner_profiles=getattr(db,'partner_profiles',None)
+    if dealer_org_id and partner_profiles:
+        profile=await partner_profiles.find_one({'organization_id':dealer_org_id},{'_id':0,'status':1,'price_list_id':1,'contract_starts_at':1,'contract_ends_at':1})
+        if profile and not partner_contract_is_current(profile):
+            pricing_dealer_org_id=None
+        if pricing_dealer_org_id:
+            tiers=await db.dealer_price_tiers.distinct('id',{'member_org_ids':pricing_dealer_org_id,'status':'active'})
+        if profile and pricing_dealer_org_id and profile.get('price_list_id'):
+            assigned_tier=await db.dealer_price_tiers.find_one({'id':profile['price_list_id'],'status':'active'},{'_id':0,'id':1})
+            if assigned_tier and assigned_tier['id'] not in tiers:tiers.append(assigned_tier['id'])
+    elif dealer_org_id:
+        tiers=await db.dealer_price_tiers.distinct('id',{'member_org_ids':dealer_org_id,'status':'active'})
     async for rule in db.price_rules.find({'status':'active','approved_by':{'$type':'string'},'starts_at':{'$lte':now()},'ends_at':{'$gt':now()},'minimum_quantity':{'$lte':quantity},'currency':currency},{'_id':0}):
         if rule.get('product_id') and rule['product_id']!=product['id']:continue
         if rule.get('category_id') and rule['category_id'] not in product.get('category_ids',[]):continue
         if rule['scope']=='customer' and rule['target_id']!=customer_id:continue
-        if rule['scope']=='dealer' and rule['target_id']!=dealer_org_id:continue
+        if rule['scope']=='dealer' and rule['target_id']!=pricing_dealer_org_id:continue
         if rule['scope']=='tier' and rule['target_id'] not in tiers:continue
         matches.append(rule)
     matches.sort(key=lambda r:(cfg['price_precedence'].index(r['scope']),-bool(r.get('product_id')),-bool(r.get('category_id')),-r['minimum_quantity'],r['id']))

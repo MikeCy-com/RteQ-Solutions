@@ -1,12 +1,15 @@
 """Partner lifecycle profiles linked to the existing organization records."""
 from datetime import datetime
 from typing import Literal
+import re
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import Field, field_validator
 
 from auth import current_user
 from core import db, Input, Result, document, now, fail, require, audit
+from shop_policy import product_projection
+from shop_pricing import partner_contract_is_current, resolve_price
 
 
 router = APIRouter(prefix='/sales/partners')
@@ -100,6 +103,41 @@ def partner_view(row, organization_name=''):
     }
 
 
+def partner_catalog_price_view(price):
+    return {
+        'unit_price_minor': price['unit_price_minor'],
+        'currency': price['currency'],
+        'tax_status': 'not_calculated',
+        'checkout_enabled': False,
+    }
+
+
+def partner_catalog_product_view(row, base_price):
+    public = product_projection(row, public=True)
+    if not public:
+        return None
+    result = {key: public.get(key) for key in (
+        'id', 'title', 'slug', 'description', 'image', 'gallery', 'brand', 'category',
+        'product_type', 'sku', 'path',
+    )}
+    result['variants'] = [{key: variant.get(key) for key in ('id', 'sku', 'name', 'attributes')}
+        for variant in public.get('variants', [])]
+    result['pricing'] = partner_catalog_price_view(base_price)
+    return result
+
+
+async def active_partner_for_portal(user):
+    await require(user, 'partner.portal')
+    if 'dealer' not in user.get('roles', []) or not user.get('organization_id'):
+        fail(403, 'PARTNER_ORGANIZATION_REQUIRED', 'This account is not linked to a partner organization.')
+    row = await db.partner_profiles.find_one({'organization_id': user['organization_id']}, {'_id': 0})
+    if not row:
+        fail(404, 'PARTNER_PROFILE_NOT_FOUND', 'A partner profile has not been set up for this organization.')
+    if not partner_contract_is_current(row):
+        fail(403, 'PARTNER_ACCESS_INACTIVE', 'Partner catalog access requires an active, in-term partner profile.')
+    return row
+
+
 async def validate_profile_links(body, organization_id):
     organization = await db.organizations.find_one({'id': organization_id}, {'_id': 0, 'id': 1, 'name': 1, 'type': 1})
     if not organization or organization.get('type') == 'rteq':
@@ -115,6 +153,8 @@ async def validate_profile_links(body, organization_id):
         }, {'_id': 0, 'id': 1}).to_list(len(body.approved_product_ids))
         if {product['id'] for product in products} != set(body.approved_product_ids):
             fail(422, 'PARTNER_PRODUCT_NOT_ELIGIBLE', 'Only published products eligible for the dealer channel can be approved.')
+    if body.price_list_id and not await db.dealer_price_tiers.find_one({'id': body.price_list_id, 'status': 'active'}, {'_id': 0, 'id': 1}):
+        fail(422, 'PARTNER_PRICE_LIST_NOT_FOUND', 'Choose an active dealer price list.')
     if body.contract_starts_at and body.contract_ends_at:
         if datetime.fromisoformat(body.contract_ends_at) <= datetime.fromisoformat(body.contract_starts_at):
             fail(422, 'INVALID_CONTRACT_DATES', 'The contract end must be after the start.')
@@ -222,3 +262,55 @@ async def partner_portal(user=Depends(current_user)):
     organization = await db.organizations.find_one({'id': row['organization_id']}, {'_id': 0, 'name': 1})
     return partner_view(row, organization.get('name', '') if organization else '')
 
+
+@router.get('/portal/catalog', response_model=list[Result])
+async def partner_portal_catalog(q: str = Query('', max_length=100), user=Depends(current_user)):
+    profile = await active_partner_for_portal(user)
+    approved_ids = profile.get('approved_product_ids', [])
+    if not approved_ids:
+        return []
+    clauses = [
+        {'id': {'$in': approved_ids}},
+        {'status': 'published'},
+        {'publication': {'$type': 'object'}},
+        {'$or': [{'channels': 'dealer'}, {'channels': {'$exists': False}}]},
+    ]
+    term = q.strip()
+    if term:
+        expression = re.escape(term)
+        clauses.append({'$or': [
+            {'publication.title.en': {'$regex': expression, '$options': 'i'}},
+            {'publication.title.el': {'$regex': expression, '$options': 'i'}},
+            {'publication.sku': {'$regex': expression, '$options': 'i'}},
+            {'publication.brand': {'$regex': expression, '$options': 'i'}},
+        ]})
+    rows = await db.products.find({'$and': clauses}, {'_id': 0}).sort([('publication.title.en', 1), ('id', 1)]).limit(200).to_list(200)
+    catalog = []
+    for row in rows:
+        public = product_projection(row, public=True)
+        if not public:
+            continue
+        price = await resolve_price(public, None, 1, None, user['organization_id'])
+        catalog.append(partner_catalog_product_view(row, price))
+    return catalog
+
+
+@router.get('/portal/catalog/{product_id}/price', response_model=Result)
+async def partner_portal_product_price(product_id: str, variant_id: str | None = Query(None, max_length=100), user=Depends(current_user)):
+    profile = await active_partner_for_portal(user)
+    if product_id not in profile.get('approved_product_ids', []):
+        fail(404, 'PARTNER_PRODUCT_NOT_FOUND', 'This product is not approved for your organization.')
+    row = await db.products.find_one({
+        'id': product_id, 'status': 'published', 'publication': {'$type': 'object'},
+        '$or': [{'channels': 'dealer'}, {'channels': {'$exists': False}}],
+    }, {'_id': 0})
+    public = product_projection(row, public=True) if row else None
+    if not public:
+        fail(404, 'PARTNER_PRODUCT_NOT_FOUND', 'This product is not available in your approved catalog.')
+    variant = None
+    if variant_id:
+        variant = next((item for item in public.get('variants', []) if item.get('id') == variant_id and item.get('status', 'active') == 'active'), None)
+        if not variant:
+            fail(404, 'PARTNER_VARIANT_NOT_FOUND', 'This product variant is not available.')
+    price = await resolve_price(public, variant, 1, None, user['organization_id'])
+    return partner_catalog_price_view(price)
