@@ -17,9 +17,9 @@ import file_workflow
 from content_data import initial_config
 from core import permissions
 from tuning_catalog import CompatibilityRule, ControlUnit, Make, Variant, _key, choose_rule, vehicle_matches_catalog
-from file_workflow import CustomerRevisionRequest, QualityDecision, completed_customer_revision_requests, customer_revision_review_only, file_asset_matches_item, is_included_customer_revision, order_status_after_items, pending_refund_total, quality_approval_capture_plan, technician_tuning_order_query, tuning_order_summary, tuning_unassigned_summary, file_history_page, _tuning_queue_cursor_context, _encode_tuning_queue_cursor, _decode_tuning_queue_cursor, _after_tuning_queue_cursor, _file_history_cursor_context, _encode_file_history_cursor, _decode_file_history_cursor, _after_file_history_cursor
+from file_workflow import CustomerRevisionRequest, QualityDecision, completed_customer_revision_requests, customer_revision_review_only, file_asset_matches_item, is_included_customer_revision, order_status_after_items, pending_refund_total, quality_approval_capture_plan, order_skill_configuration_error, technician_tuning_order_query, tuning_order_summary, tuning_unassigned_summary, file_history_page, _tuning_queue_cursor_context, _encode_tuning_queue_cursor, _decode_tuning_queue_cursor, _after_tuning_queue_cursor, _file_history_cursor_context, _encode_file_history_cursor, _decode_file_history_cursor, _after_file_history_cursor
 import finance_files
-from finance_files import FileOrder, visible_file_order, visible_item_quality_reviews, _file_order_cursor_context, _encode_file_order_cursor, _decode_file_order_cursor, _after_file_order_cursor
+from finance_files import FileOrder, Service, visible_file_order, visible_item_quality_reviews, _file_order_cursor_context, _encode_file_order_cursor, _decode_file_order_cursor, _after_file_order_cursor
 
 
 def test_make_requires_a_vehicle_type_and_normalizes_duplicate_aliases():
@@ -337,12 +337,42 @@ def test_technician_unassigned_queue_preview_only_exposes_service_level_details(
     assert not {'token_price','answers','fitment'} & set(preview['items'][0])
 
 
-def test_technician_queue_query_includes_only_self_assigned_and_unassigned_claimable_orders():
+def test_technician_queue_query_only_includes_skill_qualified_unassigned_orders():
     assert technician_tuning_order_query('tech-1') == {'assigned_user_id':'tech-1'}
-    query=technician_tuning_order_query('tech-1',include_unassigned=True)
+    assert technician_tuning_order_query('tech-1',include_unassigned=True) == {'assigned_user_id':'tech-1'}
+    query=technician_tuning_order_query('tech-1',include_unassigned=True,technician_skills=['ECU calibration','bench work'])
     assert query['$or'][0] == {'assigned_user_id':'tech-1'}
-    assert query['$or'][1]['$and'][0]['status']['$in'] == ('submitted','working','revision_requested','partially_fulfilled')
-    assert query['$or'][1]['$and'][1]['$or'] == [{'assigned_user_id':None},{'assigned_user_id':{'$exists':False}}]
+    claimable=query['$or'][1]['$and']
+    assert claimable[0]['status']['$in'] == ('submitted','working','revision_requested','partially_fulfilled')
+    assert claimable[1]['$or'] == [{'assigned_user_id':None},{'assigned_user_id':{'$exists':False}}]
+    assert claimable[2] == {'technician_skills_configured':True}
+    assert claimable[3] == {'$expr':{'$cond':[{'$isArray':'$technician_skills'},
+        {'$and':[{'$gt':[{'$size':'$technician_skills'},0]},
+            {'$setIsSubset':['$technician_skills',['bench work','ecu calibration']]}]},False]}}
+
+
+def test_service_technician_skills_are_normalized_and_bounded():
+    base={'name':{'en':'Diagnostics','el':'Διαγνωστικά'},'description':{'en':'','el':''},'token_price':0,'category':'Diagnostics'}
+    assert Service(**base).technician_skills==[]
+    assert Service(**base,technician_skills=[' ECU calibration ','bench work','ECU CALIBRATION']).technician_skills==['bench work','ecu calibration']
+    with pytest.raises(ValidationError):Service(**base,technician_skills=['invalid; tag'])
+    with pytest.raises(ValidationError):Service(**base,technician_skills=[f'skill {index}' for index in range(31)])
+
+
+def test_only_configured_matching_technicians_can_self_claim():
+    order={'technician_skills':['ecu calibration','bench work'],'technician_skills_configured':True}
+    assert order_skill_configuration_error(order,{'technician_skills':['ECU calibration','bench work']}) is None
+    assert order_skill_configuration_error(order,{'technician_skills':['ecu calibration']})=='TECHNICIAN_SKILL_MISMATCH'
+    assert order_skill_configuration_error({'technician_skills_configured':False},{'technician_skills':['ecu calibration']})=='TECHNICIAN_SKILLS_UNCONFIGURED'
+
+
+def test_customer_file_order_hides_internal_technician_skill_metadata():
+    row={'id':'order-1','items':[{'id':'item-1','technician_skills':['ecu calibration']}],
+         'technician_skills':['ecu calibration'],'technician_skills_configured':True}
+    visible=visible_file_order(row,{'roles':['customer'],'permissions':['file.read']})
+    assert 'technician_skills' not in visible
+    assert 'technician_skills_configured' not in visible
+    assert 'technician_skills' not in visible['items'][0]
 
 
 def test_file_order_cursor_is_bound_to_user_scope_and_page_size():
@@ -387,6 +417,13 @@ def test_tuning_queue_cursor_is_bound_to_user_scope_and_claim_access():
     with pytest.raises(HTTPException) as access_error:
         _decode_tuning_queue_cursor(token, changed_access, user_id)
     assert access_error.value.status_code == 400
+
+    changed_skills = _tuning_queue_cursor_context(user_id, [], True, True, False, 50, ['ecu calibration'])
+    skills_token = _encode_tuning_queue_cursor(row, changed_skills, user_id)
+    changed_profile = _tuning_queue_cursor_context(user_id, [], True, True, False, 50, ['bench work'])
+    with pytest.raises(HTTPException) as skills_error:
+        _decode_tuning_queue_cursor(skills_token, changed_profile, user_id)
+    assert skills_error.value.status_code == 400
 
     with pytest.raises(HTTPException) as user_error:
         _decode_tuning_queue_cursor(token, context, 'technician-2')
