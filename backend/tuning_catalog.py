@@ -6,16 +6,16 @@ unreviewed variant is supported, and they contain no customer VIN or plate data.
 import re
 import json
 import unicodedata
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends
-from pydantic import Field, model_validator
+from pydantic import Field, ValidationError, model_validator
 from pymongo.errors import DuplicateKeyError
 
 from auth import current_user
-from core import db, Input, Result, document, now, fail, require, audit, staff
+from core import client, db, Input, Result, document, now, fail, require, audit, staff
 
 router = APIRouter(prefix='/tuning-catalog')
 
@@ -156,8 +156,29 @@ class CompatibilityRule(Versioned):
         return self
 
 
+class VehicleImportPreviewRequest(Input):
+    rows: list[dict[str, Any]] = Field(min_length=1, max_length=500)
+
+
+class VehicleImportCommitRequest(Input):
+    preview_id: str = Field(min_length=1, max_length=100)
+
+
 def variant_provider_id_keys(provider_ids: dict[str, str]) -> list[str]:
     return sorted(f'{provider}:{external_id.casefold()}' for provider, external_id in provider_ids.items())
+
+
+def normalize_vehicle_import_row(raw: dict) -> dict:
+    if (not isinstance(raw, dict) or set(raw) != {'make', 'model', 'variant'}
+            or not all(isinstance(raw[key], dict) for key in ('make', 'model', 'variant'))):
+        raise ValueError('Each row must contain make, model and variant objects only.')
+    make = Make.model_validate({**raw['make'], 'status': 'active'}).model_dump(exclude={'record_version'})
+    model = Model.model_validate({**raw['model'], 'make_id': 'pending-make', 'status': 'active'}).model_dump(
+        exclude={'record_version', 'make_id'})
+    variant = Variant.model_validate({
+        **raw['variant'], 'model_id': 'pending-model', 'verification_state': 'needs_review', 'status': 'active',
+    }).model_dump(exclude={'record_version', 'model_id'})
+    return {'make': make, 'model': model, 'variant': variant}
 
 
 STARTER_MAKES = (
@@ -289,9 +310,13 @@ async def quality_report(user=Depends(current_user)):
     return {'counts':counts,'generated_at':now(),'scope':'active catalogue records; no compatibility or lawful-service approval implied'}
 
 
-async def _history(entity_type, entity_id, actor_id, action, before=None, after=None):
-    await db.vehicle_catalog_history.insert_one(document(entity_type=entity_type, entity_id=entity_id,
-        action=action, actor_id=actor_id, before=before, after=after))
+async def _history(entity_type, entity_id, actor_id, action, before=None, after=None, session=None):
+    row = document(entity_type=entity_type, entity_id=entity_id,
+        action=action, actor_id=actor_id, before=before, after=after)
+    if session is None:
+        await db.vehicle_catalog_history.insert_one(row)
+    else:
+        await db.vehicle_catalog_history.insert_one(row, session=session)
 
 
 async def _unique(collection, field, value, record_id=None, code='DUPLICATE_RECORD', message='A matching record already exists.'):
@@ -312,6 +337,207 @@ def _raise_variant_duplicate(exc):
     if 'provider_id_keys' in key_pattern:
         fail(409,'DUPLICATE_PROVIDER_ID','This external provider ID is already mapped to another vehicle variant.')
     fail(409,'DUPLICATE_VARIANT','This vehicle variant already exists.')
+
+
+def _catalogue_import_error(exc):
+    if isinstance(exc, ValidationError):
+        return '; '.join(error['msg'] for error in exc.errors()[:3])
+    return str(exc)[:240]
+
+
+def _vehicle_import_label(row):
+    return ' '.join(row[key].get('name', '') for key in ('make', 'model', 'variant')).strip()
+
+
+@router.post('/vehicle-import/preview')
+async def preview_vehicle_import(body: VehicleImportPreviewRequest, user=Depends(current_user)):
+    await _access(user, True)
+    if len(json.dumps(body.rows, ensure_ascii=False).encode('utf-8')) > 1_000_000:
+        fail(413, 'IMPORT_TOO_LARGE', 'Catalogue import must be smaller than 1 MB.')
+    normalized, row_results = [], []
+    for row_number, raw in enumerate(body.rows, start=1):
+        try:
+            normalized.append({'row_number': row_number, **normalize_vehicle_import_row(raw)})
+        except (ValidationError, ValueError, TypeError) as exc:
+            label = ' '.join(str(raw.get(key, {}).get('name', '')) for key in ('make', 'model', 'variant')
+                if isinstance(raw, dict) and isinstance(raw.get(key), dict)).strip()
+            row_results.append({'row_number': row_number, 'vehicle': label, 'action': 'error',
+                'errors': [_catalogue_import_error(exc)]})
+    if row_results:
+        row_results.extend({'row_number': row['row_number'], 'vehicle': _vehicle_import_label(row), 'action': 'not_checked',
+            'errors': ['Fix invalid rows and preview the complete import again.']} for row in normalized)
+
+    make_docs, model_docs, variant_docs = [], [], []
+    ready_rows = []
+    if not row_results:
+        make_keys = sorted({row['make']['slug'].casefold() for row in normalized})
+        existing_makes = await db.vehicle_makes.find({'slug_key': {'$in': make_keys}}, {'_id': 0}).to_list(500)
+        make_by_key = {row['slug_key']: row for row in existing_makes}
+        imported_makes = {}
+        model_keys = set()
+        for row in normalized:
+            slug_key = row['make']['slug'].casefold()
+            current = make_by_key.get(slug_key) or imported_makes.get(slug_key)
+            if current:
+                if current.get('status') != 'active' or current.get('name', '').casefold() != row['make']['name'].casefold():
+                    row_results.append({'row_number': row['row_number'], 'vehicle': _vehicle_import_label(row), 'action': 'error',
+                        'errors': ['The make slug already exists with a different or inactive record.']})
+                    continue
+                row['make_id'] = current['id']
+            else:
+                current = document(**row['make'], slug_key=slug_key, created_by=user['id'], catalogue_only=False)
+                imported_makes[slug_key] = current
+                make_docs.append(current)
+                row['make_id'] = current['id']
+            row['model_key'] = _key(row['make_id'], row['model']['slug'])
+            model_keys.add(row['model_key'])
+
+        existing_models = await db.vehicle_models.find({'dedupe_key': {'$in': sorted(model_keys)}}, {'_id': 0}).to_list(500) if model_keys else []
+        model_by_key = {row['dedupe_key']: row for row in existing_models}
+        imported_models = {}
+        for row in normalized:
+            if 'model_key' not in row:
+                continue
+            current = model_by_key.get(row['model_key']) or imported_models.get(row['model_key'])
+            if current:
+                if current.get('status') != 'active' or current.get('name', '').casefold() != row['model']['name'].casefold():
+                    row_results.append({'row_number': row['row_number'], 'vehicle': _vehicle_import_label(row), 'action': 'error',
+                        'errors': ['The model slug already exists with a different or inactive record.']})
+                    continue
+                row['model_id'] = current['id']
+            else:
+                current = document(**row['model'], make_id=row['make_id'], slug_key=row['model']['slug'].casefold(),
+                    dedupe_key=row['model_key'], created_by=user['id'])
+                imported_models[row['model_key']] = current
+                model_docs.append(current)
+                row['model_id'] = current['id']
+            variant = row['variant']
+            row['variant_key'] = _key(row['model_id'], variant['generation'], variant['name'],
+                str(variant['model_year_start']), str(variant['model_year_end']), variant['market'], variant['engine_code'])
+
+        variant_keys = sorted({row['variant_key'] for row in normalized if 'variant_key' in row})
+        existing_variants = await db.vehicle_variants.find({'dedupe_key': {'$in': variant_keys}}, {'_id': 0}).to_list(500) if variant_keys else []
+        variant_by_key = {row['dedupe_key']: row for row in existing_variants}
+        provider_keys = sorted({key for row in normalized if 'variant_key' in row
+            for key in variant_provider_id_keys(row['variant']['provider_ids'])})
+        provider_owners = await db.vehicle_variants.find({'provider_id_keys': {'$in': provider_keys}},
+            {'_id': 0, 'id': 1, 'dedupe_key': 1, 'provider_id_keys': 1}).to_list(500) if provider_keys else []
+        owner_by_provider = {key: row for row in provider_owners for key in row.get('provider_id_keys', [])}
+        seen_variants, seen_provider_ids = set(), set()
+        for row in normalized:
+            if 'variant_key' not in row:
+                continue
+            existing = variant_by_key.get(row['variant_key'])
+            conflict = next((key for key in variant_provider_id_keys(row['variant']['provider_ids'])
+                if key in owner_by_provider and owner_by_provider[key].get('dedupe_key') != row['variant_key']), None)
+            provider_conflict = next((key for key in variant_provider_id_keys(row['variant']['provider_ids'])
+                if key in seen_provider_ids), None)
+            if conflict or provider_conflict:
+                key = conflict or provider_conflict
+                row_results.append({'row_number': row['row_number'], 'vehicle': _vehicle_import_label(row), 'action': 'error',
+                    'errors': [f'External provider ID {key} is already assigned to another variant in this catalogue import.']})
+                continue
+            if row['variant_key'] in seen_variants:
+                row_results.append({'row_number': row['row_number'], 'vehicle': _vehicle_import_label(row), 'action': 'error',
+                    'errors': ['This variant appears more than once in the import.']})
+                continue
+            seen_variants.add(row['variant_key'])
+            seen_provider_ids.update(variant_provider_id_keys(row['variant']['provider_ids']))
+            if existing:
+                if existing.get('status') != 'active':
+                    row_results.append({'row_number': row['row_number'], 'vehicle': _vehicle_import_label(row), 'action': 'error',
+                        'errors': ['This variant exists as inactive or archived. Review it in the catalogue before importing.']})
+                    continue
+                ready_rows.append({'row_number': row['row_number'], 'vehicle': _vehicle_import_label(row),
+                    'action': 'already_exists', 'record_id': existing['id']})
+                continue
+            variant = {**row['variant'], 'model_id': row['model_id']}
+            variant['dedupe_key'] = row['variant_key']
+            keys = variant_provider_id_keys(variant['provider_ids'])
+            variant['verified_by'] = None
+            if keys:
+                variant['provider_id_keys'] = keys
+            doc = document(**variant, created_by=user['id'])
+            variant_docs.append(doc)
+            ready_rows.append({'row_number': row['row_number'], 'vehicle': _vehicle_import_label(row),
+                'action': 'create', 'record_id': doc['id']})
+
+    all_rows = sorted([*row_results, *ready_rows], key=lambda row: row['row_number'])
+    has_errors = any(row['action'] == 'error' for row in all_rows)
+    summary = {
+        'rows': len(body.rows), 'makes_to_create': len(make_docs), 'models_to_create': len(model_docs),
+        'variants_to_create': len(variant_docs),
+        'variants_already_present': sum(row['action'] == 'already_exists' for row in all_rows),
+        'errors': sum(row['action'] == 'error' for row in all_rows), 'ready': not has_errors,
+    }
+    expires_at = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(minutes=20)
+    preview = document(created_by=user['id'], state='preview', expires_at=expires_at, ready=not has_errors,
+        summary=summary, rows=all_rows, make_docs=make_docs, model_docs=model_docs, variant_docs=variant_docs)
+    await db.vehicle_catalog_imports.insert_one(preview.copy())
+    return {'preview_id': preview['id'], 'expires_at': expires_at.isoformat(), 'summary': summary, 'rows': all_rows}
+
+
+@router.post('/vehicle-import/commit')
+async def commit_vehicle_import(body: VehicleImportCommitRequest, user=Depends(current_user)):
+    await _access(user, True)
+    preview = await db.vehicle_catalog_imports.find_one({'id': body.preview_id, 'created_by': user['id']}, {'_id': 0})
+    if not preview:
+        fail(404, 'IMPORT_PREVIEW_NOT_FOUND', 'Import preview not found or no longer available.')
+    if preview.get('state') == 'committed':
+        return preview.get('result', {})
+    if preview.get('expires_at') <= datetime.now(timezone.utc).replace(tzinfo=None):
+        fail(410, 'IMPORT_PREVIEW_EXPIRED', 'Import preview expired. Create a new preview.')
+    if not preview.get('ready'):
+        fail(422, 'IMPORT_HAS_ERRORS', 'Resolve all import validation errors and preview the file again.')
+
+    async def commit(session):
+        current = await db.vehicle_catalog_imports.find_one({'id': body.preview_id, 'created_by': user['id']}, {'_id': 0}, session=session)
+        if not current:
+            fail(404, 'IMPORT_PREVIEW_NOT_FOUND', 'Import preview not found or no longer available.')
+        if current.get('state') == 'committed':
+            return current.get('result', {})
+        if current.get('state') != 'preview' or current.get('expires_at') <= datetime.now(timezone.utc).replace(tzinfo=None):
+            fail(409, 'IMPORT_PREVIEW_EXPIRED', 'Import preview is no longer available. Create a new preview.')
+        if not current.get('ready'):
+            fail(422, 'IMPORT_HAS_ERRORS', 'Resolve all import validation errors and preview the file again.')
+
+        for collection, docs, field in (
+            ('vehicle_makes', current['make_docs'], 'slug_key'),
+            ('vehicle_models', current['model_docs'], 'dedupe_key'),
+            ('vehicle_variants', current['variant_docs'], 'dedupe_key'),
+        ):
+            values = [row[field] for row in docs]
+            if values and await db[collection].find_one({field: {'$in': values}}, {'_id': 0, 'id': 1}, session=session):
+                fail(409, 'IMPORT_PREVIEW_STALE', 'Catalogue data changed after preview. Create a new preview.')
+        provider_keys = [key for row in current['variant_docs'] for key in row.get('provider_id_keys', [])]
+        if provider_keys and await db.vehicle_variants.find_one({'provider_id_keys': {'$in': provider_keys}},
+                {'_id': 0, 'id': 1}, session=session):
+            fail(409, 'IMPORT_PREVIEW_STALE', 'External provider IDs changed after preview. Create a new preview.')
+
+        for collection, docs, entity_type in (
+            ('vehicle_makes', current['make_docs'], 'make'),
+            ('vehicle_models', current['model_docs'], 'model'),
+            ('vehicle_variants', current['variant_docs'], 'variant'),
+        ):
+            if docs:
+                await db[collection].insert_many(docs, ordered=True, session=session)
+                for row in docs:
+                    await _history(entity_type, row['id'], user['id'], 'imported', after=row, session=session)
+        result = {'import_id': current['id'], 'summary': current['summary'], 'rows': current['rows']}
+        await db.vehicle_catalog_imports.update_one({'id': current['id'], 'state': 'preview'},
+            {'$set': {'state': 'committed', 'committed_at': now(), 'result': result}}, session=session)
+        await audit(user, 'tuning.vehicle_catalog_imported', 'vehicle_catalog_import', current['id'],
+            after=current['summary'], session=session)
+        return result
+
+    hello = await client.admin.command('hello')
+    if not hello.get('setName') and hello.get('msg') != 'isdbgrid':
+        fail(503, 'TRANSACTIONS_REQUIRED', 'A transaction-capable database is required for catalogue imports.')
+    try:
+        async with await client.start_session() as session:
+            return await session.with_transaction(commit)
+    except DuplicateKeyError:
+        fail(409, 'IMPORT_PREVIEW_STALE', 'Catalogue data changed after preview. Create a new preview.')
 
 
 
