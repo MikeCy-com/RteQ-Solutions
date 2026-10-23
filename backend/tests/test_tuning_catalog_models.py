@@ -16,7 +16,7 @@ import tuning_catalog
 import file_workflow
 from content_data import initial_config
 from core import permissions
-from tuning_catalog import CompatibilityRule, ControlUnit, Make, Variant, _key, choose_rule, vehicle_matches_catalog, variant_provider_id_keys
+from tuning_catalog import CompatibilityRule, ControlUnit, Make, Variant, _key, choose_rule, normalize_vehicle_import_row, vehicle_matches_catalog, variant_provider_id_keys
 from file_workflow import CustomerRevisionRequest, QualityDecision, completed_customer_revision_requests, customer_revision_review_only, file_asset_matches_item, is_included_customer_revision, order_status_after_items, pending_refund_total, quality_approval_capture_plan, order_skill_configuration_error, technician_tuning_order_query, tuning_order_summary, tuning_unassigned_summary, file_history_page, _tuning_queue_cursor_context, _encode_tuning_queue_cursor, _decode_tuning_queue_cursor, _after_tuning_queue_cursor, _file_history_cursor_context, _encode_file_history_cursor, _decode_file_history_cursor, _after_file_history_cursor
 import finance_files
 from finance_files import FileOrder, Service, combine_control_unit_fitments, visible_file_order, visible_item_quality_reviews, _file_order_cursor_context, _encode_file_order_cursor, _decode_file_order_cursor, _after_file_order_cursor, customer_vehicle_technical_snapshot
@@ -133,6 +133,25 @@ def test_variant_data_provenance_and_external_provider_ids_are_validated_separat
     assert variant.verification_state=='confirmed'
     assert variant.provider_ids=={'example':'V-17'}
     assert variant_provider_id_keys(variant.provider_ids)==['example:v-17']
+
+
+def test_vehicle_catalogue_import_normalizes_hierarchy_and_never_imports_fitment_approval():
+    row=normalize_vehicle_import_row({
+        'make': {'name':'Example Motors','slug':'example-motors','vehicle_types':['car']},
+        'model': {'name':'Roadster','slug':'roadster'},
+        'variant': {'name':'2.0 Turbo','generation':'R1','engine_code':'EX20',
+            'verification_state':'confirmed','provider_ids':{' Example ':' P-100 '}},
+    })
+    assert row['make']['slug']=='example-motors'
+    assert row['model']['slug']=='roadster'
+    assert row['variant']['verification_state']=='needs_review'
+    assert row['variant']['provider_ids']=={'example':'P-100'}
+    with pytest.raises(ValidationError):
+        normalize_vehicle_import_row({
+            'make': {'name':'Example Motors','slug':'example-motors'},
+            'model': {'name':'Roadster','slug':'roadster'},
+            'variant': {'name':'2.0 Turbo','unsafe_field':'unexpected'},
+        })
 
 
 def test_confirmed_control_unit_requires_traceable_evidence():
