@@ -49,6 +49,24 @@ def customer_return_projection(row):
     }
 
 
+def customer_sales_order_projection(row):
+    """Expose only the accepted package and customer-safe status fields."""
+    return {
+        'id': row['id'], 'order_no': row['id'], 'created_at': row.get('accepted_at') or row.get('created_at'),
+        'items': [{key: line.get(source) for key, source in (
+            ('title', 'title'), ('quantity', 'quantity'),
+            ('unit_price_minor', 'unit_price_minor'), ('line_total_minor', 'subtotal_minor'),
+        ) if line.get(source) is not None} for line in row.get('lines', [])],
+        'currency': row.get('currency', 'EUR'), 'payment_status': row.get('payment_status', 'not_requested'),
+        'fulfilment_status': row.get('fulfillment_status', 'blocked_pending_tax_review'),
+        'status': row.get('status', 'pending_tax_review'), 'tax_status': row.get('tax_status', 'pending_review'),
+        'is_sales_order': True, 'sales_order_option_title': row.get('source_quote_option_title'),
+        'subtotal_minor': row.get('subtotal_minor', 0), 'discount_minor': row.get('discount_minor', 0),
+        'tax_minor': None, 'shipping_minor': None, 'total_minor': None,
+        'net_subtotal_minor': row.get('net_subtotal_minor', 0), 'return_request_eligible': False,
+    }
+
+
 def staff_return_projection(row, user):
     allowed = ('id', 'return_no', 'order_id', 'order_no', 'customer_id', 'customer_name', 'dealer_org_id',
                'currency', 'reason', 'status', 'decision_reason', 'created_at', 'updated_at', 'revision',
@@ -142,8 +160,19 @@ async def customer_shop_orders(user=Depends(current_user)):
     scope = await order_scope(user, 'shop.orders.view')
     rows = await db.checkout_orders.find(scope, {'_id': 0}).sort([('created_at', -1), ('id', -1)]).limit(200).to_list(200)
     from shop_policy import order_projection
-    return [{**order_projection(row, user), 'return_request_eligible': row.get('verified_source') == 'provider_api'
-             and row.get('payment_status') in ('paid', 'partially_refunded') and bool(row.get('items'))} for row in rows]
+    customer_rows = [{**order_projection(row, user), 'is_sales_order': False,
+        'return_request_eligible': row.get('verified_source') == 'provider_api'
+            and row.get('payment_status') in ('paid', 'partially_refunded') and bool(row.get('items'))}
+        for row in rows]
+    sales_rows = []
+    customer_ids = user.get('customer_ids') or []
+    if customer_ids and 'dealer' not in user.get('roles', []):
+        sales_orders = await db.sales_orders.find({'customer_id': {'$in': customer_ids}}, {'_id': 0}).sort(
+            [('created_at', -1), ('id', -1)]).limit(200).to_list(200)
+        sales_rows = [customer_sales_order_projection(row) for row in sales_orders]
+    combined = customer_rows + sales_rows
+    combined.sort(key=lambda row: (str(row.get('created_at') or ''), row.get('id', '')), reverse=True)
+    return combined[:200]
 
 
 @router.get('/customer/returns', response_model=list[Result])

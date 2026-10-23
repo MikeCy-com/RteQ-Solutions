@@ -1,5 +1,6 @@
 """Return request privacy and quantity rules remain separate from refunds and stock."""
 import os
+import asyncio
 
 os.environ.setdefault('MONGO_URL', 'mongodb://127.0.0.1:27017')
 os.environ.setdefault('DB_NAME', 'rteq_shop_returns_unit_tests')
@@ -41,6 +42,96 @@ def test_customer_projection_never_exposes_payment_or_idempotency_metadata():
     assert projected['id'] == 'return-1'
     assert projected['items'][0]['requested_quantity'] == 1
     assert not {'payment_intent', 'idempotency_key', 'request_hash', 'active_order_id', 'refund_event_id'} & set(projected)
+
+
+def test_customer_sales_order_projection_shows_selected_snapshot_and_keeps_internal_fields_private():
+    row = {
+        'id': 'sales-order-1', 'customer_id': 'customer-1', 'owner_user_id': 'staff-1',
+        'source_quote_id': 'private-quote-1', 'source_quote_option_title': 'Premium package',
+        'created_at': '2026-10-24T10:00:00+00:00', 'accepted_at': '2026-10-24T10:00:00+00:00',
+        'status': 'pending_tax_review', 'tax_status': 'pending_review', 'payment_status': 'not_requested',
+        'fulfillment_status': 'blocked_pending_tax_review', 'currency': 'EUR',
+        'subtotal_minor': 45000, 'discount_minor': 5000, 'net_subtotal_minor': 40000,
+        'internal_notes': 'staff only', 'commercial_terms': {'payment_terms': 'staff quote terms'},
+        'lines': [{'product_id': 'private-product-id', 'title': 'Premium tool', 'sku': 'PREMIUM',
+                   'quantity': 1, 'unit_price_minor': 45000, 'subtotal_minor': 45000}],
+    }
+
+    projected = shop_returns.customer_sales_order_projection(row)
+
+    assert projected['is_sales_order'] is True
+    assert projected['sales_order_option_title'] == 'Premium package'
+    assert projected['payment_status'] == 'not_requested'
+    assert projected['fulfilment_status'] == 'blocked_pending_tax_review'
+    assert projected['tax_minor'] is None and projected['total_minor'] is None
+    assert projected['net_subtotal_minor'] == 40000
+    assert projected['items'][0] == {
+        'title': 'Premium tool', 'quantity': 1,
+        'unit_price_minor': 45000, 'line_total_minor': 45000,
+    }
+    assert not {'customer_id', 'owner_user_id', 'source_quote_id', 'internal_notes',
+                'commercial_terms', 'lines'} & projected.keys()
+
+
+class FakeOrderCursor:
+    def __init__(self, rows):
+        self.rows = rows
+    def sort(self, *_args):
+        return self
+    def limit(self, count):
+        self.rows = self.rows[:count]
+        return self
+    async def to_list(self, count):
+        return self.rows[:count]
+
+
+class FakeOrders:
+    def __init__(self, rows=()):
+        self.rows = list(rows)
+        self.queries = []
+    def find(self, query, _projection=None):
+        self.queries.append(query)
+        return FakeOrderCursor(self.rows)
+
+
+def test_customer_order_list_includes_only_linked_direct_sales_orders(monkeypatch):
+    shop_orders = FakeOrders()
+    sales_orders = FakeOrders([{
+        'id': 'sales-order-1', 'customer_id': 'customer-1', 'created_at': '2026-10-24',
+        'status': 'pending_tax_review', 'lines': [], 'source_quote_id': 'private-quote',
+    }])
+    monkeypatch.setattr(shop_returns, 'db', type('Database', (), {
+        'checkout_orders': shop_orders, 'sales_orders': sales_orders,
+    })())
+    async def own_scope(_user, _permission):
+        return {'customer_id': {'$in': ['customer-1']}, 'dealer_org_id': None}
+    monkeypatch.setattr(shop_returns, 'order_scope', own_scope)
+
+    result = asyncio.run(shop_returns.customer_shop_orders(
+        {'id': 'user-1', 'roles': ['customer'], 'customer_ids': ['customer-1']}))
+
+    assert sales_orders.queries == [{'customer_id': {'$in': ['customer-1']}}]
+    assert len(result) == 1 and result[0]['id'] == 'sales-order-1'
+    assert result[0]['is_sales_order'] is True
+    assert 'source_quote_id' not in result[0]
+
+
+def test_dealer_portal_does_not_include_direct_customer_sales_orders(monkeypatch):
+    shop_orders = FakeOrders()
+    sales_orders = FakeOrders([{'id': 'sales-order-1', 'customer_id': 'customer-1'}])
+    monkeypatch.setattr(shop_returns, 'db', type('Database', (), {
+        'checkout_orders': shop_orders, 'sales_orders': sales_orders,
+    })())
+    async def own_scope(_user, _permission):
+        return {'dealer_org_id': 'dealer-1'}
+    monkeypatch.setattr(shop_returns, 'order_scope', own_scope)
+
+    result = asyncio.run(shop_returns.customer_shop_orders(
+        {'id': 'dealer-user', 'roles': ['dealer'], 'customer_ids': ['customer-1'],
+         'organization_id': 'dealer-1'}))
+
+    assert result == []
+    assert sales_orders.queries == []
 
 
 def test_staff_projection_hides_provider_identifiers_without_refund_permission():
