@@ -19,7 +19,7 @@ from core import permissions
 from tuning_catalog import (CompatibilityRule, ControlUnit, Make, Variant, _key, canonical_vehicle_variant_id,
     choose_rule, compatibility_rule_key, control_unit_dedupe_key, merge_aliases, normalize_vehicle_import_row,
     variant_dedupe_key, variant_identity_key, vehicle_matches_catalog, variant_provider_id_keys)
-from file_workflow import CustomerRevisionRequest, QualityDecision, completed_customer_revision_requests, customer_revision_review_only, file_asset_matches_item, is_included_customer_revision, order_status_after_items, pending_refund_total, quality_approval_capture_plan, order_skill_configuration_error, technician_tuning_order_query, tuning_order_summary, tuning_unassigned_summary, file_history_page, _tuning_queue_cursor_context, _encode_tuning_queue_cursor, _decode_tuning_queue_cursor, _after_tuning_queue_cursor, _file_history_cursor_context, _encode_file_history_cursor, _decode_file_history_cursor, _after_file_history_cursor
+from file_workflow import CustomerRevisionRequest, EscalationAction, EscalationResolution, HoldAction, ResumeAction, QualityDecision, completed_customer_revision_requests, customer_revision_review_only, file_asset_matches_item, is_included_customer_revision, order_status_after_items, pending_refund_total, quality_approval_capture_plan, order_skill_configuration_error, technician_tuning_order_query, tuning_order_summary, tuning_unassigned_summary, file_history_page, _tuning_queue_cursor_context, _encode_tuning_queue_cursor, _decode_tuning_queue_cursor, _after_tuning_queue_cursor, _file_history_cursor_context, _encode_file_history_cursor, _decode_file_history_cursor, _after_file_history_cursor
 import finance_files
 from finance_files import FileOrder, Service, combine_control_unit_fitments, visible_file_order, visible_item_quality_reviews, _file_order_cursor_context, _encode_file_order_cursor, _decode_file_order_cursor, _after_file_order_cursor, customer_vehicle_technical_snapshot
 from customer360_models import Vehicle
@@ -373,6 +373,10 @@ def test_order_status_tracks_quality_review_revision_and_partial_delivery():
     assert order_status_after_items([{'state': 'quality_review'}, {'state': 'working'}]) == 'quality_review'
     assert order_status_after_items([{'state': 'revision_requested'}]) == 'revision_requested'
     assert order_status_after_items([{'state': 'fulfilled'}, {'state': 'working'}]) == 'partially_fulfilled'
+    assert order_status_after_items([{'state': 'working'}], current_status='on_hold') == 'on_hold'
+    assert order_status_after_items([{'state': 'draft'}], current_status='submitted') == 'submitted'
+    assert order_status_after_items([{'state':'fulfilled','customer_revision_requests':[{'status':'pending'}]}],
+        current_status='working') == 'revision_requested'
 
 
 def test_customer_revision_request_moves_delivered_order_to_review_and_quote_does_not_start_work():
@@ -416,11 +420,39 @@ def test_customer_support_order_summary_omits_financial_vehicle_and_file_details
     row={'id':'order-1','order_no':'FS-1','customer_name':'Garage','status':'working','created_at':'now',
         'updated_at':'now','assigned_user_id':'tech-1','items':[{'id':'item-1','state':'working','token_price':400,
         'answers':{'vin':'private'},'review_asset_id':'asset-secret'}],'customer_id':'customer-1','vehicle':'private vehicle',
-        'ecu':'private ECU','token_total':400}
+        'ecu':'private ECU','token_total':400,'escalation_status':'open','escalation_reason':'Unexpected ECU response.'}
     summary=tuning_order_summary(row,{'tech-1':'Technician'},support_only=True)
     assert summary['assigned_user_name']=='Technician'
     assert summary['service_count']==1
+    assert summary['escalation_status']=='open'
+    assert 'escalation_reason' not in summary
     assert not {'customer_id','items','vehicle','ecu','token_total'} & summary.keys()
+
+
+def test_hold_and_escalation_reasons_are_internal_order_fields(monkeypatch):
+    row={'id':'order-1','status':'on_hold','held_from_status':'working','hold_reason':'Waiting for a safe test window.',
+        'held_by':'manager-1','held_at':'now','escalation_status':'open','escalation_reason':'Unexpected ECU response.',
+        'escalated_by':'tech-1','escalated_at':'now','escalation_history':[{'reason':'Unexpected ECU response.'}],
+        'escalation_resolution':'','escalation_resolved_by':'','escalation_resolved_at':''}
+    monkeypatch.setattr(finance_files,'staff',lambda user:False)
+    customer=visible_file_order(row,{'permissions':[],'roles':[]})
+    assert customer['status']=='on_hold'
+    assert not {'held_from_status','hold_reason','held_by','held_at','escalation_status','escalation_reason',
+        'escalated_by','escalated_at','escalation_history','escalation_resolution','escalation_resolved_by',
+        'escalation_resolved_at'} & set(customer)
+
+    monkeypatch.setattr(finance_files,'staff',lambda user:True)
+    restricted_staff=visible_file_order(row,{'permissions':[],'roles':['customer_support']})
+    assert restricted_staff['escalation_status']=='open'
+    assert 'hold_reason' not in restricted_staff and 'escalation_reason' not in restricted_staff
+    manager=visible_file_order(row,{'permissions':['tuning.orders.manage'],'roles':['tuning_manager']})
+    assert manager['hold_reason']=='Waiting for a safe test window.'
+    assert manager['escalation_reason']=='Unexpected ECU response.'
+
+
+def test_hold_and_escalation_actions_reject_whitespace_reasons():
+    for action in (HoldAction,ResumeAction,EscalationAction,EscalationResolution):
+        with pytest.raises(ValidationError):action(reason='     ')
 
 
 def test_technician_unassigned_queue_preview_only_exposes_service_level_details():
