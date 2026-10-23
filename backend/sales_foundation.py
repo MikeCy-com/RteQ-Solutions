@@ -5,12 +5,14 @@ from sales import DEFAULT_STAGE_DEFINITIONS
 SALES_MANAGER = {'sales.view','sales.reports.view','sales.targets.view','sales.targets.manage','sales.opportunities.view','sales.opportunities.create','sales.opportunities.edit','sales.leads.convert',
     'sales.opportunities.assign','sales.opportunities.close','sales.activities.view','sales.activities.create',
     'sales.tasks.view','sales.tasks.create','sales.tasks.update',
-    'sales.quotes.view','sales.quotes.create','sales.quotes.edit','sales.quotes.approve','sales.pipeline.manage'}
+    'sales.quotes.view','sales.quotes.create','sales.quotes.edit','sales.quotes.approve','sales.pipeline.manage','sales.partners.view','sales.partners.manage'}
 
 
 async def initialize_sales():
     PERMISSIONS['super_admin'].update(SALES_MANAGER)
     PERMISSIONS['admin'].update(SALES_MANAGER)
+    PERMISSIONS['sales_manager'].update({'sales.partners.view','sales.partners.manage'})
+    PERMISSIONS['dealer'].add('partner.portal')
     PERMISSIONS['finance'].update({'sales.view'})
     await db.sales_stage_settings.update_one({'id': 'sales_pipeline'}, {'$setOnInsert': {
         'id': 'sales_pipeline', 'revision': 1, 'stages': DEFAULT_STAGE_DEFINITIONS,
@@ -45,6 +47,8 @@ async def initialize_sales():
     await db.sales_quote_versions.create_index([('quote_id', 1), ('created_at', 1)])
     await db.sales_social_posts.create_index([('created_by', 1), ('scheduled_at', 1), ('id', 1)])
     await db.sales_social_posts.create_index([('status', 1), ('scheduled_at', 1), ('id', 1)])
+    await db.partner_profiles.create_index('organization_id', unique=True, name='partner_profile_by_organization')
+    await db.partner_profiles.create_index([('status', 1), ('updated_at', -1), ('id', 1)], name='partner_profiles_by_status')
     await db.settings.update_one({'id':'site','admin_nav.id':{'$ne':'sales'}}, {'$push': {'admin_nav': {'id':'sales','label_key':'sales_management','path':'/workspace/sales','icon':'chart','visible':True,'permission':'sales.opportunities.view'}}})
     await db.site_drafts.update_many({'data.admin_nav.id':{'$ne':'sales'},'data.admin_nav':{'$type':'array'}}, {'$push': {'data.admin_nav': {'id':'sales','label_key':'sales_management','path':'/workspace/sales','icon':'chart','visible':True,'permission':'sales.opportunities.view'}}})
     await db.settings.update_one({'id':'site','admin_nav.id':{'$ne':'sales_quotes'}}, {'$push': {'admin_nav': {'id':'sales_quotes','label_key':'sales_quotes','path':'/workspace/sales/quotes','icon':'receipt','visible':True,'permission':'sales.quotes.view'}}})
@@ -54,6 +58,7 @@ async def initialize_sales():
     labels={'labels.en.sales_management':'Sales','labels.el.sales_management':'Πωλήσεις',
         'labels.en.sales_quotes':'Sales quotes','labels.el.sales_quotes':'Προσφορές πωλήσεων',
         'labels.en.social_commerce':'Social Commerce','labels.el.social_commerce':'Κοινωνικό εμπόριο',
+        'labels.en.sales_partners':'Partners','labels.el.sales_partners':'Συνεργάτες',
         'labels.en.sales_access':'Sales access','labels.el.sales_access':'Πρόσβαση πωλήσεων'}
     await db.settings.update_one({'id':'site'}, {'$set':labels})
     await db.site_drafts.update_many({'data.labels':{'$exists':True}}, {'$set':{'data.'+k:v for k,v in labels.items()}})
