@@ -13,5 +13,10 @@ describe('tuning role view boundaries',()=>{
   expect(filterTuningOrders(rows,'all')).toEqual(rows);
   expect(filterTuningOrders(rows,'quality_review')).toEqual([rows[1]]);
   expect(filterTuningOrders(rows,'overdue')).toEqual([rows[0]]);
+  const escalated=[{id:'d',status:'working',escalation_status:'open'},{id:'e',status:'working',escalation_status:'resolved'}];
+  expect(filterTuningOrders(escalated,'escalated')).toEqual([escalated[0]]);
+  const held=[{id:'f',status:'on_hold'},{id:'g',status:'working'}];
+  expect(filterTuningOrders(held,'on_hold')).toEqual([held[0]]);
  });
 });
+
