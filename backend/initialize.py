@@ -108,7 +108,9 @@ async def initialize():
             'token_hash':{'bsonType':'string','minLength':64,'maxLength':64},'revoked':{'bsonType':'bool'}}},
         'audit_events': {'required':['id','created_at','action'], 'properties':{'action':{'bsonType':'string'}}},
         'file_assets': {'required':['id','customer_id','order_id','storage_path','sha256','status'], 'properties':{
-            'sha256':{'bsonType':'string','minLength':64,'maxLength':64},'status':{'enum':['quarantined','clean','rejected']}}},
+            'sha256':{'bsonType':'string','minLength':64,'maxLength':64},'status':{'enum':['quarantined','clean','rejected']},
+            'category':{'enum':['original','supporting_attachment','diagnostic_report','working_version','return_file']},
+            'content_type':{'bsonType':'string'}}},
         'appointments': {'required':['id','customer_id','assigned_technician_id','starts_at','ends_at','timezone','duration_minutes','purpose','status','record_version'], 'properties':{
             'customer_id':{'bsonType':'string'},'assigned_technician_id':{'bsonType':'string'},'starts_at':{'bsonType':'string'},'ends_at':{'bsonType':'string'},
             'timezone':{'bsonType':'string'},'duration_minutes':{'bsonType':['int','long'],'minimum':15,'maximum':480},
