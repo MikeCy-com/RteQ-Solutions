@@ -3,7 +3,7 @@ import {createRoot} from 'react-dom/client';
 import {api} from '../api';
 import Support from './Support';
 
-jest.mock('../api',()=>({api:jest.fn()}));
+jest.mock('../api',()=>({api:jest.fn(),uploadFile:jest.fn()}));
 jest.mock('../context',()=>({useApp:()=>({t:key=>key,error:jest.fn(),user:{id:'support-1',permissions:['support.read','support.write','support.assign']}})}));
 jest.mock('../hooks',()=>({useResourceEffect:(effect,deps)=>require('react').useEffect(effect,deps)}));
 jest.mock('react-router-dom',()=>{
@@ -45,6 +45,7 @@ test('staff ticket form loads only the selected customer vehicles and tools as o
  const customer=container.querySelector('[data-testid="ticket-customer"]');
  await act(async()=>{customer.value='customer-1';customer.dispatchEvent(new Event('change',{bubbles:true}));await Promise.resolve();await Promise.resolve();});
  expect(api).toHaveBeenCalledWith('/support/ticket-options?customer_id=customer-1');
+ expect(container.querySelector('[data-testid="ticket-attachments-input"]')?.getAttribute('accept')).toContain('.pdf');
  expect(container.querySelector('[data-testid="ticket-vehicle"] option[value="vehicle-1"]')?.textContent).toContain('BMW M3');
  expect(container.querySelector('[data-testid="ticket-tool"] option[value="tool-1"]')?.textContent).toContain('Bench tool');
  await act(async()=>root.unmount());

@@ -3,7 +3,7 @@ import {createRoot} from 'react-dom/client';
 import {api} from '../api';
 import SupportTicketDetail from './SupportTicketDetail';
 
-jest.mock('../api',()=>({api:jest.fn()}));
+jest.mock('../api',()=>({api:jest.fn(),download:jest.fn(),uploadFile:jest.fn()}));
 jest.mock('../context',()=>({useApp:()=>({t:key=>key,error:jest.fn(),language:'en',user:{id:'manager-1',roles:['customer_support'],permissions:['support.read','support.write','support.assign']}})}));
 jest.mock('../hooks',()=>({useResourceEffect:(effect,deps)=>require('react').useEffect(effect,deps)}));
 jest.mock('react-router-dom',()=>{
@@ -41,5 +41,24 @@ test('limits skill based ticket assignment options to technicians who match ever
  const selector=container.querySelector('[data-testid="ticket-technician"]');
  expect(selector.querySelector('option[value="tech-1"]')).not.toBeNull();
  expect(selector.querySelector('option[value="tech-2"]')).toBeNull();
+ await act(async()=>root.unmount());
+});
+test('shows ticket attachment status, gates downloads until clean, and accepts follow-up uploads',async()=>{
+ const ticket={id:'ticket-1',ticket_no:'RT-1',subject:'ECU calibration',description:'Please calibrate this ECU',customer_name:'Example customer',category:'technical',priority:'normal',status:'open',eligible:true,assigned_user_id:'tech-1',required_technician_skills:['ecu calibration'],messages:[],attachments:[
+  {id:'clean-file',original_filename:'photo.png',size:2048,status:'clean',created_at:'2026-10-23T10:00:00Z'},
+  {id:'scanning-file',original_filename:'trace.log',size:1024,status:'quarantined',created_at:'2026-10-23T10:01:00Z'},
+ ],created_at:'2026-10-23T10:00:00Z'};
+ api.mockImplementation(path=>{
+  if(path==='/support/tickets/ticket-1')return Promise.resolve(ticket);
+  if(path==='/support/technicians')return Promise.resolve({skill_options:[],technicians:[]});
+  return Promise.reject(new Error(`Unexpected request: ${path}`));
+ });
+ const container=document.createElement('div'),root=createRoot(container);
+ await act(async()=>{root.render(<SupportTicketDetail/>);await Promise.resolve();await Promise.resolve();});
+ expect(container.querySelector('[data-testid="support-attachment-clean-file"]')).not.toBeNull();
+ expect(container.querySelector('[data-testid="support-attachment-scanning-file"]')).not.toBeNull();
+ expect(container.querySelector('[data-testid="download-support-attachment-clean-file"]')).not.toBeNull();
+ expect(container.querySelector('[data-testid="download-support-attachment-scanning-file"]')).toBeNull();
+ expect(container.querySelector('[data-testid="support-attachment-upload"]')).not.toBeNull();
  await act(async()=>root.unmount());
 });

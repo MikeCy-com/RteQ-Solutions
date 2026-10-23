@@ -50,22 +50,23 @@ async def ensure_indexes():
     await db.file_scan_jobs.create_index([('state', 1), ('failed_at', -1)], name='file_scan_dead_letter_queue')
 
 
-async def enqueue_asset_scan(asset_id):
-    row = document(asset_id=asset_id, state='pending', attempts=0)
+async def enqueue_asset_scan(asset_id, asset_kind='file_asset'):
+    row = document(asset_id=asset_id, asset_kind=asset_kind, state='pending', attempts=0)
     await db.file_scan_jobs.update_one({'asset_id': asset_id}, {'$setOnInsert': row}, upsert=True)
 
 
 async def _enqueue_orphaned_quarantined_assets():
-    rows = await db.file_assets.aggregate([
-        {'$match': {'status': 'quarantined', '$or': [{'is_deleted': False}, {'is_deleted': {'$exists': False}}]}},
-        {'$lookup': {'from': 'file_scan_jobs', 'localField': 'id', 'foreignField': 'asset_id', 'as': 'scan_jobs'}},
-        {'$match': {'scan_jobs.0': {'$exists': False}}},
-        {'$sort': {'created_at': 1, 'id': 1}},
-        {'$limit': 100},
-        {'$project': {'_id': 0, 'id': 1}},
-    ]).to_list(100)
-    for row in rows:
-        await enqueue_asset_scan(row['id'])
+    for collection_name, asset_kind in (('file_assets', 'file_asset'), ('ticket_attachments', 'ticket_attachment')):
+        rows = await db[collection_name].aggregate([
+            {'$match': {'status': 'quarantined', '$or': [{'is_deleted': False}, {'is_deleted': {'$exists': False}}]}},
+            {'$lookup': {'from': 'file_scan_jobs', 'localField': 'id', 'foreignField': 'asset_id', 'as': 'scan_jobs'}},
+            {'$match': {'scan_jobs.0': {'$exists': False}}},
+            {'$sort': {'created_at': 1, 'id': 1}},
+            {'$limit': 100},
+            {'$project': {'_id': 0, 'id': 1}},
+        ]).to_list(100)
+        for row in rows:
+            await enqueue_asset_scan(row['id'], asset_kind=asset_kind)
 
 
 async def claim_scan_job(job_id=None):
@@ -112,7 +113,7 @@ async def _record_scan_result(job, asset, status):
         actor_user_id=None,
         actor_name='File Scan Worker',
         action='file.scan_result_detected',
-        entity_type='file_asset',
+        entity_type=job.get('asset_kind', 'file_asset'),
         entity_id=asset['id'],
         after={'scan_status': status, 'size': asset.get('size', 0)},
     )
@@ -121,8 +122,11 @@ async def _record_scan_result(job, asset, status):
 
 async def process_claimed_scan_job(job):
     asset_id = job.get('asset_id')
+    asset_kind = job.get('asset_kind', 'file_asset')
     try:
-        asset = await db.file_assets.find_one(
+        from support_attachments import scan_collection_for_kind
+        collection = db[scan_collection_for_kind(asset_kind)]
+        asset = await collection.find_one(
             {'id': asset_id, 'status': 'quarantined', 'is_deleted': {'$ne': True}},
             {'_id': 0, 'id': 1, 'storage_path': 1, 'sha256': 1, 'size': 1, 'status': 1},
         )
@@ -139,7 +143,7 @@ async def process_claimed_scan_job(job):
         if status not in ('clean', 'rejected'):
             raise RuntimeError('Scanner returned an unsupported result.')
         await _record_scan_result(job, asset, status)
-        changed = await db.file_assets.update_one(
+        changed = await collection.update_one(
             {'id': asset_id, 'status': 'quarantined', 'is_deleted': {'$ne': True}},
             {'$set': {'status': status, 'scanned_at': now()}, '$inc': {'record_version': 1}},
         )

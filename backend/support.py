@@ -304,7 +304,14 @@ async def ticket_detail(ticket_id:str,user=Depends(current_user)):
     eligible=await entitlement(ticket['customer_id'],ticket.get('tool_id'))
     if claimable:
         for field in ('customer_id','created_by','ai_request_key','ai_run_id','source'):ticket.pop(field,None)
-    return {**ticket_view(ticket,user),'customer_name':customer_name,'messages':messages,'eligible':eligible}
+    attachments=[]
+    if not claimable:
+        attachments=await db.ticket_attachments.find(
+            {'ticket_id':ticket_id,'customer_id':ticket['customer_id'],'is_deleted':{'$ne':True}},
+            {'_id':0,'id':1,'ticket_id':1,'original_filename':1,'content_type':1,'size':1,'status':1,'created_at':1},
+
+        ).sort([('created_at',1),('id',1)]).limit(100).to_list(100)
+    return {**ticket_view(ticket,user),'customer_name':customer_name,'messages':messages,'eligible':eligible,'attachments':attachments}
 
 @router.post('/support/tickets/{ticket_id}/messages',response_model=Result)
 async def ticket_message(ticket_id:str,body:Message,user=Depends(current_user)):
