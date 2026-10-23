@@ -31,7 +31,7 @@ const QuoteLineBuilder=({lines,setLines,products,productName,lineVariants,local,
 export default function SalesQuotes(){
  const{user,language,local,error}=useApp();
  const[rows,setRows]=useState<any[]>([]),[products,setProducts]=useState<any[]>([]),[customers,setCustomers]=useState<any[]>([]),[opportunities,setOpportunities]=useState<any[]>([]);
- const[query,setQuery]=useState(''),[status,setStatus]=useState(''),[responseStatus,setResponseStatus]=useState(''),[refresh,setRefresh]=useState(0),[editor,setEditor]=useState<any>(null),[selected,setSelected]=useState<any>(null),[versions,setVersions]=useState<any[]>([]),[decisionReason,setDecisionReason]=useState(''),[busy,setBusy]=useState(false);
+ const[query,setQuery]=useState(''),[status,setStatus]=useState(''),[responseStatus,setResponseStatus]=useState(()=>new URLSearchParams(window.location.search).get('response_status')||''),[refresh,setRefresh]=useState(0),[editor,setEditor]=useState<any>(null),[selected,setSelected]=useState<any>(null),[versions,setVersions]=useState<any[]>([]),[decisionReason,setDecisionReason]=useState(''),[busy,setBusy]=useState(false);
  const manager=user.roles.some((r:string)=>['super_admin','admin','sales_manager'].includes(r))||user.permissions.includes('sales.opportunities.assign');
  const t=(en:string,el:string)=>language==='el'?el:en;
  const reload=()=>setRefresh(v=>v+1);
