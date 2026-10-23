@@ -74,6 +74,8 @@ Frontend CSP restricts sources and rejects objects/base/form exfiltration. Devel
 
 - Per-order audit activity is restricted to staff with `file.read` and `audit.read` or `tuning.audit.read`. The order detail UI loads signed, order-bound keyset pages on demand; the legacy endpoint remains capped for compatibility.
 
+- File uploads now distinguish customer originals, supporting attachments, diagnostic reports, technician working versions and customer return files. Required-file submission needs a clean original; only clean return files can enter QA delivery, and customer order details hide internal working versions. Physical deletion remains gated pending a deletion-capable storage provider and approved retention periods.
+
 ## Explicitly NOT operational yet
 
 1. Card payments/checkout, legally finalized invoices/credit notes/expenses and full accounting reconciliation. Finance now has scoped ledgers, receivable and sales summaries, manual receipt review, and gated confirmation/allocation; statutory issue and expense posting remain blocked on approved tax/accounting rules.
