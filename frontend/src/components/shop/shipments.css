@@ -1,0 +1,13 @@
+.shop-shipment-panel{border-top:1px solid var(--line,#dbe3ea);margin-top:1.5rem;padding-top:1.2rem;display:grid;gap:1rem}
+.shop-shipment-heading,.shop-shipment-card-heading{display:flex;align-items:center;justify-content:space-between;gap:.75rem}
+.shop-shipment-heading h3,.shop-shipment-create h4{display:flex;align-items:center;gap:.5rem;margin:0}
+.shop-shipment-list{display:grid;gap:.85rem}
+.shop-shipment-card{border:1px solid var(--line,#dbe3ea);border-radius:12px;padding:1rem;display:grid;gap:.8rem;background:var(--surface,#fff)}
+.shop-shipment-card-heading>div{display:grid;gap:.2rem}.shop-shipment-card-heading small,.shop-shipment-facts dt,.shop-shipment-history small{color:var(--muted,#64748b);font-size:.82rem}
+.shop-shipment-facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.6rem;margin:0}.shop-shipment-facts div{display:grid;gap:.2rem}.shop-shipment-facts dd{margin:0;font-weight:600;overflow-wrap:anywhere}
+.shop-shipment-track-link{display:inline-flex;align-items:center;gap:.35rem;width:max-content;color:var(--accent,#0b6477);font-weight:600}
+.shop-shipment-lines{list-style:none;padding:0;margin:0;display:grid;gap:.35rem}.shop-shipment-lines li{display:flex;justify-content:space-between;gap:1rem}
+.shop-shipment-history{list-style:none;padding:0;margin:.2rem 0;display:grid;gap:.55rem}.shop-shipment-history li{display:grid;grid-template-columns:10px 1fr;gap:.55rem}.shop-shipment-history li>div{display:grid;gap:.15rem}.shop-shipment-history-dot{width:8px;height:8px;border-radius:50%;background:var(--accent,#0b6477);margin-top:.35rem}.shop-shipment-history p{margin:.15rem 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.shop-shipment-create{border:1px solid var(--line,#dbe3ea);border-radius:12px;padding:1rem;display:grid;gap:.8rem}.shop-shipment-create h4{font-size:1rem}.shop-shipment-create-form,.shop-shipment-update-form{display:grid;gap:.75rem}.shop-shipment-quantities{border:1px solid var(--line,#dbe3ea);border-radius:10px;padding:.75rem;display:grid;gap:.65rem}.shop-shipment-quantities legend{padding:0 .35rem;font-size:.88rem;font-weight:650}.shop-shipment-handover{display:flex;align-items:flex-start;gap:.55rem}.shop-shipment-handover input{margin-top:.2rem}.shop-shipment-actions{display:flex;justify-content:flex-end;gap:.6rem}.shop-shipment-gate{margin:0;color:var(--muted,#64748b);font-size:.9rem}
+@media(max-width:600px){.shop-shipment-facts{grid-template-columns:1fr}.shop-shipment-actions{flex-direction:column-reverse}.shop-shipment-actions button{width:100%}}
+

@@ -5,6 +5,28 @@ import pytest
 from pydantic import ValidationError
 
 from shop_management import OrderInternalNote, _add_dealer_revenue, _best_sellers_pipeline, _net_collected_minor, _order_query, _report_window, _taxonomy_sales_pipeline
+from shop_policy import order_projection
+
+
+def test_verified_checkout_shipping_address_is_visible_to_scoped_customer_and_staff_only():
+    row={
+        'id':'order-1','shipping_address':{'name':'Customer Name','line1':'1 Main Street','country_code':'CY'},
+        'shipping_address_verified':True,'shipping_address_issue':None,
+        'shipping_address_source':'stripe_checkout','shipping_address_countries':['CY'],
+        'internal_note':'staff-only',
+    }
+
+    customer=order_projection(row,{'roles':['customer'],'permissions':['shop.orders.view']})
+    staff=order_projection(row,{'roles':['admin'],'permissions':['shop.orders.view']})
+
+    assert customer['shipping_address']==row['shipping_address']
+    assert 'shipping_address_verified' not in customer
+    assert 'shipping_address_issue' not in customer
+    assert 'shipping_address_source' not in customer
+    assert 'shipping_address_countries' not in customer
+    assert 'internal_note' not in customer
+    assert staff['shipping_address_verified'] is True
+    assert staff['shipping_address_issue'] is None
 
 
 def test_shop_order_filters_keep_the_server_scope_and_use_escaped_search():

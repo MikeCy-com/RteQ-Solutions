@@ -1,4 +1,5 @@
-import os,asyncio,hashlib,json,logging
+import os,asyncio,hashlib,json,logging,re
+from collections.abc import Mapping
 from datetime import datetime,timezone,timedelta
 from typing import Literal
 from fastapi import APIRouter,Depends,Header,Request,Query,HTTPException
@@ -29,11 +30,60 @@ def line_taxonomy_snapshot(product):
         'category_ids':list(dict.fromkeys(value for value in category_ids if isinstance(value,str) and value)),
     }
 
+SHIPPABLE_PRODUCT_TYPES={'physical','accessory'}
+
+def checkout_shipping_countries(settings):
+    """Return enabled carrier destinations in Stripe's ISO country-code format."""
+    methods=settings.get('shipping_methods',[]) if isinstance(settings,dict) else []
+    countries={
+        str(country).strip().upper()
+        for method in methods if isinstance(method,dict) and method.get('enabled')
+        for country in method.get('countries',[])
+        if isinstance(country,str) and re.fullmatch(r'[A-Za-z]{2}',country.strip())
+    }
+    return sorted(countries)
+
+def verified_checkout_shipping_address(session,allowed_countries):
+    """Normalize only a provider-collected shipping address; never use billing data."""
+    def as_mapping(value):
+        if isinstance(value,Mapping):return value
+        converter=getattr(value,'to_dict_recursive',None)
+        if callable(converter):
+            try:value=converter()
+            except Exception:return None
+        return value if isinstance(value,Mapping) else None
+
+    session=as_mapping(session)
+    if session is None:return None
+    details=as_mapping(session.get('shipping_details'))
+    address=as_mapping(details.get('address')) if details is not None else None
+    if address is None:return None
+    country=str(address.get('country') or '').strip().upper()
+    allowed={str(value).strip().upper() for value in allowed_countries if isinstance(value,str)}
+    if not re.fullmatch(r'[A-Z]{2}',country) or country not in allowed:return None
+
+    def clean(value,limit):
+        if not isinstance(value,str):return ''
+        value=value.strip()
+        if any(ord(character)<32 and character not in '\t' for character in value):return ''
+        return value[:limit]
+
+    name=clean(details.get('name'),160)
+    line1=clean(address.get('line1'),200)
+    city=clean(address.get('city'),100)
+    postal_code=clean(address.get('postal_code'),32)
+    if not all((name,line1,city,postal_code)):return None
+    return {
+        'name':name,'line1':line1,'line2':clean(address.get('line2'),200),
+        'city':city,'region':clean(address.get('state'),100),'postal_code':postal_code,
+        'country':country,'country_code':country,
+    }
+
 async def quote_items(items,customer_id=None,dealer_org_id=None):
     if len({(x.product_id,x.variant_id) for x in items})!=len(items):fail(422,'DUPLICATE_ITEM','Each product configuration must appear only once.')
     lines=[]
     for item in items:
-        row=await db.products.find_one({'id':item.product_id,'publication':{'$type':'object'}},{'_id':0,'id':1,'publication':1,'brand_id':1,'category_ids':1})
+        row=await db.products.find_one({'id':item.product_id,'publication':{'$type':'object'}},{'_id':0,'id':1,'publication':1,'brand_id':1,'category_ids':1,'product_type':1})
         if not row:fail(409,'PRODUCT_UNAVAILABLE','A product is no longer published.')
         p=row['publication']
         variants=[v for v in p.get('variants',[]) if v.get('status','active')=='active']
@@ -45,6 +95,7 @@ async def quote_items(items,customer_id=None,dealer_org_id=None):
         pricing=await resolve_price({**p,'id':row['id'],'category_ids':row.get('category_ids',[])},variant,item.quantity,customer_id,dealer_org_id)
         if pricing['unit_price_minor']<=0:fail(409,'PRICE_UNAVAILABLE','This product configuration does not have an approved purchase price.')
         lines.append({'product_id':item.product_id,'title':p['title']['en'],'title_localized':p['title'],'quantity':item.quantity,
+            'product_type':row.get('product_type') or p.get('product_type') or 'unclassified',
             'price_minor':pricing['unit_price_minor'],'currency':pricing['currency'],'price_rule_id':pricing['rule_id'],'price_source':pricing['price_source'],
             **({'variant_id':variant['id'],'variant_sku':variant.get('sku'),'variant_name':variant.get('name',{}),'variant_attributes':variant.get('attributes',{})} if variant else {}),
             'image':p.get('image'),'sku':p.get('sku'),**line_taxonomy_snapshot({**p,'brand_id':row.get('brand_id',p.get('brand_id')),'category_ids':row.get('category_ids',p.get('category_ids',[]))})})
@@ -96,8 +147,15 @@ async def checkout(body:Cart,user=Depends(current_user),idempotency_key:str=Head
     campaign_session_id=None
     if body.campaign_session_id and body.campaign_consent is True and body.campaign_consent_version=='v2':
         campaign_session_id=str(body.campaign_session_id)
+    shipping_countries=[]
+    if any(line.get('product_type') in SHIPPABLE_PRODUCT_TYPES for line in lines):
+        shop_settings=await db.shop_settings.find_one({'id':'shop'},{'_id':0,'shipping_methods':1}) or {}
+        shipping_countries=checkout_shipping_countries(shop_settings)
+        if not shipping_countries:
+            fail(503,'SHIPPING_NOT_CONFIGURED','Physical product checkout requires an enabled shipping method with supported destinations.')
     order=document(customer_id=cid,created_by=user['id'],dealer_org_id=dealer_org_id,items=lines,subtotal_minor=sum(i['price_minor']*i['quantity'] for i in lines),currency=currency,
         provider=provider.id,status='initiated',payment_status='pending',idempotency_key=idempotency_key,request_hash=request_hash,tax_mode=settings['tax_mode'],livemode=is_live)
+    if shipping_countries:order['shipping_address_countries']=shipping_countries
     # Persist identity and immutable quote BEFORE the external provider call; SDK retries use this ID.
     await db.checkout_orders.insert_one(order.copy())
     if campaign_session_id:
@@ -134,9 +192,13 @@ async def record_verified_session(provider_id,session):
     if session.get('amount_subtotal')!=order['subtotal_minor']:fail(409,'PAYMENT_MISMATCH','The verified payment subtotal differs from the approved quote.')
     # Complete is not enough: asynchronous or unpaid sessions must not fulfill.
     if session.get('payment_status')=='paid':
-        await db.checkout_orders.update_one({'id':order['id'],'payment_status':'pending'},{'$set':{
-            'payment_status':'paid','status':'paid_awaiting_fulfilment','payment_intent':session.get('payment_intent'),'amount_total_minor':session.get('amount_total'),
-            'tax_minor':session.get('total_details',{}).get('amount_tax',0),'verified_at':now(),'verified_source':'provider_api'}})
+        update={'payment_status':'paid','status':'paid_awaiting_fulfilment','payment_intent':session.get('payment_intent'),'amount_total_minor':session.get('amount_total'),
+            'tax_minor':session.get('total_details',{}).get('amount_tax',0),'verified_at':now(),'verified_source':'provider_api'}
+        if order.get('shipping_address_countries'):
+            shipping_address=verified_checkout_shipping_address(session,order['shipping_address_countries'])
+            update.update({'shipping_address':shipping_address,'shipping_address_verified':shipping_address is not None,
+                'shipping_address_source':'stripe_checkout','shipping_address_issue':None if shipping_address else 'missing_or_unverified'})
+        await db.checkout_orders.update_one({'id':order['id'],'payment_status':'pending'},{'$set':update})
     elif session.get('status')=='expired':
         result=await db.checkout_orders.update_one({'id':order['id'],'payment_status':'pending'},{'$set':{'status':'expired','payment_status':'expired'}})
         if result.modified_count:await db.campaign_order_attributions.delete_one({'order_id':order['id']})

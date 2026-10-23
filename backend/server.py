@@ -11,7 +11,7 @@ import auth,cms,crm,support,finance_files,accounting,storage,admin,editorial,seo
 import customer360,customer360_records,customer360_finance,customer360_documents
 import customer360_notifications
 import customer360_review
-import shop_catalog,shop_taxonomy,shop_presentation,shop_pricing,shop_management,shop_inventory,shop_returns,operations
+import shop_catalog,shop_taxonomy,shop_presentation,shop_pricing,shop_management,shop_inventory,shop_returns,shop_fulfilment,operations
 import sales,sales_quotes,sales_social,campaign_tracking
 import pos
 import tuning_catalog
@@ -69,7 +69,8 @@ for module in (auth,cms,crm,support,finance_files,accounting,storage,admin,edito
 for module in (customer360,customer360_records,customer360_finance,customer360_documents):api.include_router(module.router)
 api.include_router(customer360_notifications.router)
 api.include_router(customer360_review.router)
-for module in (shop_catalog,shop_taxonomy,shop_presentation,shop_pricing,shop_management,shop_inventory,shop_returns,operations):api.include_router(module.router)
+for module in (shop_catalog,shop_taxonomy,shop_presentation,shop_pricing,shop_management,shop_inventory,shop_returns,shop_fulfilment,operations):api.include_router(module.router)
+api.include_router(shop_fulfilment.customer_router)
 api.include_router(sales.router)
 api.include_router(sales_quotes.router)
 api.include_router(sales_social.router)

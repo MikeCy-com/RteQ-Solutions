@@ -1,5 +1,5 @@
 import React,{useState} from 'react';
-import {Navigate} from 'react-router-dom';
+import {Navigate,useSearchParams} from 'react-router-dom';
 import {RotateCcw} from 'lucide-react';
 import {toast} from 'sonner';
 import {useApp} from '../context';
@@ -7,6 +7,7 @@ import {api} from '../api';
 import {useResourceEffect} from '../hooks';
 import {Badge,Button,DateText,Empty,Field,FormActions,Modal,PageHeading} from '../components/Elements';
 import {money} from '../components/customer360/FinancePanel';
+import ShipmentPanel from '../components/shop/ShipmentPanel';
 import {shopOrderAddressLines,shopOrderLineTotalMinor} from '../shop-order-details';
 import '../components/shop/returns.css';
 
@@ -15,13 +16,15 @@ const lineKey=(item:any)=>`${item.product_id||''}:${item.variant_id||''}`;
 
 export default function ShopCustomerOrders(){
  const{language,user,error}=useApp();
+ const[params,setParams]=useSearchParams();
  const[orders,setOrders]=useState<any[]>([]),[returns,setReturns]=useState<any[]>([]),[selected,setSelected]=useState<any>(null),[detail,setDetail]=useState<any>(null),[reason,setReason]=useState(''),[quantities,setQuantities]=useState<Record<string,number>>({}),[busy,setBusy]=useState(false);
  const L=(en:string,el:string)=>language==='el'?el:en;
- const load=async()=>{try{const[orderRows,returnRows]=await Promise.all([api('/shop/customer/orders'),api('/shop/customer/returns')]);setOrders(orderRows);setReturns(returnRows);}catch(e){error(e);}};
- useResourceEffect(()=>{void load();},[user.id]);
+ const load=async()=>{try{const[orderRows,returnRows]=await Promise.all([api('/shop/customer/orders'),api('/shop/customer/returns')]);setOrders(orderRows);setReturns(returnRows);const requestedOrderId=params.get('order_id');if(requestedOrderId)setDetail(orderRows.find((order:any)=>order.id===requestedOrderId)||null);}catch(e){error(e);}};
+ useResourceEffect(()=>{void load();},[user.id,params.get('order_id')]);
  const activeOrders=new Set(returns.filter(row=>ACTIVE_RETURN_STATES.has(row.status)).map(row=>row.order_id));
  const openReturn=(order:any)=>{setSelected(order);setReason('');setQuantities({});};
  const closeReturn=()=>{if(busy)return;setSelected(null);setReason('');setQuantities({});};
+ const closeDetails=()=>{setDetail(null);if(params.has('order_id'))setParams(previous=>{const next=new URLSearchParams(previous);next.delete('order_id');return next;},{replace:true});};
  const submitReturn=async(e:React.FormEvent)=>{e.preventDefault();if(!selected)return;const items=(selected.items||[]).filter((item:any)=>Number(quantities[lineKey(item)]||0)>0).map((item:any)=>({product_id:item.product_id,variant_id:item.variant_id||null,quantity:Number(quantities[lineKey(item)])}));if(!items.length){error(new Error(L('Choose at least one item and quantity.','Επιλέξτε τουλάχιστον ένα είδος και ποσότητα.')));return;}setBusy(true);try{await api('/shop/customer/returns','POST',{order_id:selected.id,reason:reason.trim(),items},{'Idempotency-Key':crypto.randomUUID()});toast.success(L('Return request sent for review.','Το αίτημα επιστροφής στάλθηκε για έλεγχο.'));setSelected(null);await load();}catch(e){error(e);}finally{setBusy(false);}};
  const eligibleItems=(order:any)=>(order.items||[]).filter((item:any)=>item.product_id&&Number(item.quantity)>0);
  if(!user.roles.length||user.roles.some((role:string)=>!['customer','dealer'].includes(role)))return <Navigate to="/workspace/shop/orders" replace/>;
@@ -43,7 +46,7 @@ export default function ShopCustomerOrders(){
     <FormActions busy={busy||!reason.trim()||!Object.values(quantities).some(value=>value>0)} onClose={closeReturn}/>
    </form>
   </Modal>
-  <Modal open={!!detail} onClose={()=>setDetail(null)} title={detail?.order_no||detail?.id} description={detail?new Date(detail.created_at).toLocaleString(language==='el'?'el-CY':'en-IE'):undefined}>
+  <Modal open={!!detail} onClose={closeDetails} title={detail?.order_no||detail?.id} description={detail?new Date(detail.created_at).toLocaleString(language==='el'?'el-CY':'en-IE'):undefined}>
    {detail&&<div className="shop-customer-order-detail" data-testid="shop-customer-order-detail">
     <div className="shop-customer-order-status"><div><small>{L('Payment','Πληρωμή')}</small><Badge value={detail.payment_status||'pending'}/></div><div><small>{L('Fulfilment','Εκτέλεση')}</small><Badge value={detail.fulfilment_status||'not_started'}/></div></div>
     <h3>{L('Order items','Είδη παραγγελίας')}</h3>
@@ -51,7 +54,9 @@ export default function ShopCustomerOrders(){
     <dl className="shop-customer-order-totals">{[['subtotal_minor',detail.subtotal_minor],['discount_minor',detail.discount_minor],['tax_minor',detail.tax_minor],['shipping_minor',detail.shipping_minor],['total_minor',detail.total_minor??detail.amount_total_minor],['refunded_minor',detail.refunded_minor]].filter(([,value]:any)=>typeof value==='number').map(([key,value]:any)=><div key={key}><dt>{L(({subtotal_minor:'Subtotal',discount_minor:'Discount',tax_minor:'Tax',shipping_minor:'Shipping',total_minor:'Total',refunded_minor:'Refunded'} as any)[key],({subtotal_minor:'Υποσύνολο',discount_minor:'Έκπτωση',tax_minor:'Φόρος',shipping_minor:'Αποστολή',total_minor:'Σύνολο',refunded_minor:'Επιστροφή'} as any)[key])}</dt><dd>{money(value,detail.currency||'EUR',language)}</dd></div>)}</dl>
     {detail.customer_note&&<p><strong>{L('Your note','Η σημείωσή σας')}:</strong> {detail.customer_note}</p>}
     {shopOrderAddressLines(detail.shipping_address).length>0&&<div className="shop-customer-order-address"><h3>{L('Shipping address','Διεύθυνση αποστολής')}</h3><address>{shopOrderAddressLines(detail.shipping_address).map((line:string,index:number)=><span key={`${line}-${index}`}>{line}</span>)}</address></div>}
+    <ShipmentPanel order={detail} customerMode/>
    </div>}
   </Modal>
  </>;
 }
+

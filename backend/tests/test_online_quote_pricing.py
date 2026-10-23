@@ -51,6 +51,53 @@ class AsyncRows:
 
 
 class OnlineQuotePricingTests(unittest.TestCase):
+    def test_physical_checkout_destinations_use_only_enabled_shipping_methods(self):
+        countries = payments.checkout_shipping_countries({'shipping_methods': [
+            {'enabled': False, 'countries': ['US']},
+            {'enabled': True, 'countries': ['cy', 'GR', 'CY', 'bad', 12]},
+            {'enabled': True, 'countries': ['GB']},
+        ]})
+
+        self.assertEqual(countries, ['CY', 'GB', 'GR'])
+
+    def test_checkout_shipping_address_requires_verified_shipping_details_and_allowed_country(self):
+        session = {'shipping_details': {'name': 'Customer Name', 'address': {
+            'line1': '1 Example Street', 'line2': 'Unit 4', 'city': 'Limassol', 'state': 'Limassol',
+            'postal_code': '3000', 'country': 'CY',
+        }}}
+
+        address = payments.verified_checkout_shipping_address(session, ['CY', 'GR'])
+
+        self.assertEqual(address, {
+            'name': 'Customer Name', 'line1': '1 Example Street', 'line2': 'Unit 4',
+            'city': 'Limassol', 'region': 'Limassol', 'postal_code': '3000',
+            'country': 'CY', 'country_code': 'CY',
+        })
+        self.assertIsNone(payments.verified_checkout_shipping_address({'customer_details': {
+            'address': {'line1': 'Billing only', 'city': 'Limassol', 'postal_code': '3000', 'country': 'CY'},
+        }}, ['CY']))
+        self.assertIsNone(payments.verified_checkout_shipping_address(
+            {'shipping_details': {'name': 'Customer Name', 'address': {**session['shipping_details']['address'], 'country': 'US'}}}, ['CY']))
+
+    def test_checkout_shipping_address_accepts_provider_objects(self):
+        class ProviderObject:
+            def __init__(self, values):
+                self.values = values
+
+            def to_dict_recursive(self):
+                return self.values
+
+        session = ProviderObject({'shipping_details': ProviderObject({
+            'name': 'Customer Name',
+            'address': ProviderObject({'line1': '1 Example Street', 'city': 'Limassol',
+                'postal_code': '3000', 'country': 'CY'}),
+        })})
+
+        address = payments.verified_checkout_shipping_address(session, ['CY'])
+
+        self.assertEqual(address['country_code'], 'CY')
+        self.assertEqual(address['line1'], '1 Example Street')
+
     def test_quote_uses_shared_price_resolver_and_snapshots_applied_rule(self):
         row = {
             "id": "product-1",

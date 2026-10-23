@@ -38,6 +38,9 @@ class StripeGateway(Gateway):
             'success_url':success_url,'cancel_url':cancel_url,'client_reference_id':order['id'],
             'metadata':{'rteq_order_id':order['id'],'customer_id':order['customer_id']},'idempotency_key':'checkout:'+order['id'],
             'billing_address_collection':'required'}
+        shipping_countries=order.get('shipping_address_countries') or []
+        if shipping_countries:
+            kwargs['shipping_address_collection']={'allowed_countries':shipping_countries}
         if tax_mode=='calc_only':kwargs['automatic_tax']={'enabled':True}
         elif tax_mode!='diy':fail(422,'TAX_MODE_UNSUPPORTED','The current physical-tool catalogue uses Stripe tax calculation.')
         s=await asyncio.to_thread(stripe.checkout.Session.create,**kwargs)

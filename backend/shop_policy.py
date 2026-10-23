@@ -65,11 +65,14 @@ def product_projection(row,user=None,public=False):
     return result
 
 def order_projection(row,user):
-    allowed={'id','order_no','customer_id','buyer_customer_id','beneficiary_customer_id','dealer_org_id','created_at','updated_at','items','currency','payment_status','fulfilment_status','status','assigned_user_id','invoice_id','payment_id','shipment_ids','customer_note','internal_note','note_revision','billing_address','shipping_address'}
+    allowed={'id','order_no','customer_id','buyer_customer_id','beneficiary_customer_id','dealer_org_id','created_at','updated_at','items','currency','payment_status','fulfilment_status','fulfilment_revision','verified_source','status','assigned_user_id','invoice_id','payment_id','shipment_ids','customer_note','internal_note','note_revision','billing_address','shipping_address','shipping_address_verified','shipping_address_issue'}
     financial={'subtotal_minor','discount_minor','tax_minor','shipping_minor','total_minor','amount_total_minor','refunded_minor'}
     out={k:v for k,v in row.items() if k in allowed|financial}
     if 'shop.pricing.view' not in permissions(user) and staff(user):
         for k in financial:out.pop(k,None)
         out['items']=[{k:v for k,v in i.items() if k not in ('price_minor','unit_price_minor','discount_minor','tax_minor','line_total_minor','pricing_trace')} for i in row.get('items',[])]
-    if not staff(user):out.pop('internal_note',None);out.pop('note_revision',None)
+    if not staff(user):
+        out.pop('internal_note',None);out.pop('note_revision',None)
+        out.pop('fulfilment_revision',None);out.pop('verified_source',None)
+        out.pop('shipping_address_verified',None);out.pop('shipping_address_issue',None)
     return out

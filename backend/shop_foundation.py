@@ -13,8 +13,11 @@ async def initialize_shop():
     PERMISSIONS['customer'].update({'shop.orders.view','shop.returns.create'})
     PERMISSIONS['dealer'].update({'shop.orders.view','shop.returns.create'})
     await db.migration_manifests.update_one({'id':'shop-foundation-v1'},{'$setOnInsert':{'id':'shop-foundation-v1','created_at':now(),'product_count':await db.products.count_documents({}),'brand_count':await db.brands.count_documents({})}},upsert=True)
-    for name in ('product_categories','product_collections','license_definitions','price_rules','dealer_price_tiers','shop_presentations','shop_presentation_history','shop_settings','product_revisions'):
+    for name in ('product_categories','product_collections','license_definitions','price_rules','dealer_price_tiers','shop_presentations','shop_presentation_history','shop_settings','product_revisions','shop_shipments'):
         await ensure_unique_sparse_id_index(db[name])
+    await db.shop_shipments.create_index('idempotency_key',unique=True,sparse=True,name='shop_shipment_idempotency')
+    await db.shop_shipments.create_index('shipment_no',unique=True,sparse=True,name='shop_shipment_number_unique')
+    await db.shop_shipments.create_index([('order_id',1),('created_at',1),('id',1)],name='shop_shipments_by_order')
     await db.shop_return_requests.create_index('active_order_id', unique=True, sparse=True, name='shop_return_one_open_per_order')
     await db.shop_return_requests.create_index([('customer_id',1),('created_at',-1),('id',-1)])
     await db.shop_return_requests.create_index([('status',1),('updated_at',-1),('id',-1)])
