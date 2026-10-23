@@ -326,6 +326,27 @@ async def update_service(service_id:str,body:Service,user=Depends(current_user))
     await audit(user,'file_service.updated','file_service',service_id)
     return await db.file_services.find_one({'id':service_id},{'_id':0})
 
+def customer_vehicle_technical_snapshot(vehicle):
+    if not vehicle:return None
+    fields=('make','model','year','engine','transmission','fuel_type','ecu_identifier','tcu_identifier',
+        'registration_country','mileage_km','modifications','technical_details')
+    snapshot={key:vehicle.get(key) for key in fields if vehicle.get(key) not in (None,'')}
+    raw_units=vehicle.get('technical_control_units')
+    if isinstance(raw_units,list):
+        saved_units=[]
+        for unit in raw_units[:20]:
+            if not isinstance(unit,dict):continue
+            saved={'unit_type':unit.get('unit_type') if unit.get('unit_type') in ('ecu','tcu','other') else 'other',
+                'manufacturer':unit.get('manufacturer','') if isinstance(unit.get('manufacturer',''),str) else '',
+                'model':unit.get('model','') if isinstance(unit.get('model',''),str) else ''}
+            for key in ('hardware_ids','software_ids','calibration_ids'):
+                values=unit.get(key,[])
+                saved[key]=[value.strip() for value in values[:20] if isinstance(value,str) and value.strip()] if isinstance(values,list) else []
+            saved_units.append(saved)
+        if saved_units:snapshot['technical_control_units']=saved_units
+    return snapshot or None
+
+
 class FileOrder(Input):
     customer_id:str|None=None
     vehicle_id:str|None=Field(default=None,max_length=100)
@@ -464,12 +485,7 @@ async def order_create(body:FileOrder,user=Depends(current_user)):
     row['control_unit_id']=control_unit_ids[0] if control_unit_ids else None
     row['control_unit_ids']=control_unit_ids
     row['control_units']=control_units
-    if customer_vehicle:
-        vehicle_fields=('make','model','year','engine','transmission','fuel_type','ecu_identifier','tcu_identifier',
-            'registration_country','mileage_km','modifications','technical_details')
-        vehicle_snapshot={key:customer_vehicle.get(key) for key in vehicle_fields if customer_vehicle.get(key) not in (None,'')}
-    else:
-        vehicle_snapshot=None
+    vehicle_snapshot=customer_vehicle_technical_snapshot(customer_vehicle)
     row['technical_intake']={'vehicle':vehicle_snapshot,'control_units':control_units,'catalog_variant_id':body.catalog_variant_id}
     row['fitment_by_service']=fitment_by_service
     await db.file_orders.insert_one(row.copy());await audit(user,'file_order.draft_created','file_order',row['id']);return row
