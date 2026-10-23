@@ -782,3 +782,34 @@ def test_file_order_vehicle_snapshot_keeps_customer_units_separate_from_catalog_
     assert 'vin' not in snapshot
     assert 'license_plate' not in snapshot
     assert customer_vehicle_technical_snapshot(None) is None
+
+
+def test_file_order_preserves_structured_customer_report_without_confusing_it_with_catalog_fitment():
+    order = FileOrder(service_ids=['service-1'], vehicle='Audi A4', technical_intake={
+        'vehicle': {
+            'vehicle_type': 'car', 'make': 'Audi', 'model': 'A4', 'generation': 'B9',
+            'model_year': 2020, 'production_year': 2019, 'market': 'EU', 'body_style': 'sedan',
+            'drivetrain': 'AWD', 'fuel_type': 'diesel', 'displacement_cc': 2967,
+            'engine_code': 'EA897', 'cylinders': 6, 'power_kw': 210, 'transmission': 'automatic',
+            'registration_country': 'CY', 'mileage_km': 85000, 'modifications': 'Upgraded intercooler',
+            'technical_notes': 'Customer reports bench read.',
+        },
+        'control_units': [{
+            'unit_type': 'ecu', 'manufacturer': 'Bosch', 'model': 'MD1',
+            'hardware_ids': [' HW-1 ', 'hw-1'], 'software_ids': ['SW-1'], 'calibration_ids': ['CAL-1'],
+        }, {'unit_type': 'tcu', 'manufacturer': 'ZF', 'model': '8HP'}],
+    })
+    report = order.technical_intake.model_dump(exclude_none=True)
+    assert report['vehicle']['engine_code'] == 'EA897'
+    assert report['vehicle']['power_kw'] == 210
+    assert report['control_units'][0]['unit_type'] == 'ecu'
+    assert report['control_units'][0]['hardware_ids'] == ['HW-1']
+    assert report['control_units'][1]['unit_type'] == 'tcu'
+    with pytest.raises(ValidationError):
+        FileOrder(service_ids=['service-1'], vehicle='Audi A4', technical_intake={
+            'vehicle': {'vin': 'WVWZZZ12345678901'},
+        })
+    with pytest.raises(ValidationError):
+        FileOrder(service_ids=['service-1'], vehicle='Audi A4', technical_intake={
+            'vehicle': {'vehicle_type': 'spaceship'},
+        })

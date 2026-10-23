@@ -67,3 +67,10 @@
 @media(max-width:620px){.catalog-fitment-selector,.file-order-fitment{padding:14px}.catalog-fitment-selector .form-grid{grid-template-columns:1fr}}
 .file-turnaround-target{display:block;margin:7px 0;color:var(--muted);line-height:1.5}
 .file-order-load-more{display:flex;justify-content:center;padding:20px 0 8px}
+
+.file-technical-intake{border-top:1px solid var(--border,#d9e1e8);margin:1.25rem 0;padding-top:1rem}
+.file-technical-intake>p{color:var(--muted,#667085);font-size:.9rem;margin:.35rem 0 1rem}
+.file-reported-control-units{display:grid;gap:.75rem;margin-top:1rem}
+.file-reported-control-units fieldset{border:1px solid var(--border,#d9e1e8);border-radius:.75rem;padding:1rem}
+.file-reported-control-units legend{font-weight:600;padding:0 .35rem}
+.file-order-customer-details h4{margin-top:0}

@@ -33,3 +33,25 @@ test('shows saved customer technical intake details on the order', async () => {
 
   await act(async () => root.unmount());
 });
+
+test('shows structured order-reported vehicle and ECU identifiers separately from catalogue fitment', async () => {
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  await act(async () => {
+    root.render(React.createElement(FileOrderFitment, {
+      items: [],
+      language: 'en',
+      customerReport: {
+        vehicle: {vehicle_type: 'car', make: 'Audi', model: 'A4', generation: 'B9', engine_code: 'EA897', market: 'EU'},
+        control_units: [{unit_type: 'ecu', manufacturer: 'Bosch', model: 'MD1', hardware_ids: ['HW-1'], software_ids: ['SW-1'], calibration_ids: ['CAL-1']}],
+      },
+    }));
+  });
+  expect(container.querySelector('[data-testid="file-order-reported-vehicle"]')).not.toBeNull();
+  expect(container.querySelector('[data-testid="file-order-reported-unit-0"]')).not.toBeNull();
+  expect(container.textContent).toContain('Additional customer-reported details');
+  expect(container.textContent).toContain('EA897');
+  expect(container.textContent).toContain('HW-1');
+  expect(container.textContent).not.toContain('Verification: confirmed');
+  await act(async () => root.unmount());
+});

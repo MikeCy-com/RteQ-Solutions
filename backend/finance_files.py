@@ -399,6 +399,57 @@ def customer_vehicle_technical_snapshot(vehicle):
     return snapshot or None
 
 
+class ReportedControlUnit(Input):
+    unit_type:Literal['ecu','tcu','other']='ecu'
+    manufacturer:str=Field(default='',max_length=120)
+    model:str=Field(default='',max_length=120)
+    hardware_ids:list[str]=Field(default_factory=list,max_length=20)
+    software_ids:list[str]=Field(default_factory=list,max_length=20)
+    calibration_ids:list[str]=Field(default_factory=list,max_length=20)
+
+    @field_validator('hardware_ids','software_ids','calibration_ids',mode='before')
+    @classmethod
+    def normalize_reported_identifiers(cls,value):
+        if value is None:return []
+        if not isinstance(value,list):raise ValueError('Reported identifiers must be provided as a list.')
+        cleaned=[];seen=set()
+        for identifier in value:
+            if not isinstance(identifier,str):raise ValueError('Reported identifiers must be text.')
+            identifier=identifier.strip()
+            if not identifier:continue
+            if len(identifier)>160:raise ValueError('Reported identifiers must be 160 characters or less.')
+            key=identifier.casefold()
+            if key not in seen:cleaned.append(identifier);seen.add(key)
+        return cleaned
+
+
+class ReportedVehicleIntake(Input):
+    vehicle_type:Literal['car','van','truck','bus','motorcycle','agricultural','marine','other']|None=None
+    make:str=Field(default='',max_length=100)
+    model:str=Field(default='',max_length=120)
+    generation:str=Field(default='',max_length=100)
+    model_year:int|None=Field(default=None,ge=1886,le=2100)
+    production_year:int|None=Field(default=None,ge=1886,le=2100)
+    market:str=Field(default='',max_length=80)
+    body_style:str=Field(default='',max_length=80)
+    drivetrain:str=Field(default='',max_length=80)
+    fuel_type:str=Field(default='',max_length=80)
+    displacement_cc:int|None=Field(default=None,ge=0,le=20000)
+    engine_code:str=Field(default='',max_length=100)
+    cylinders:int|None=Field(default=None,ge=0,le=32)
+    power_kw:int|None=Field(default=None,ge=0,le=5000)
+    transmission:str=Field(default='',max_length=100)
+    registration_country:str=Field(default='',max_length=2,pattern=r'^[A-Z]{0,2}$')
+    mileage_km:int|None=Field(default=None,ge=0,le=2000000)
+    modifications:str=Field(default='',max_length=2000)
+    technical_notes:str=Field(default='',max_length=2000)
+
+
+class CustomerReportedTechnicalIntake(Input):
+    vehicle:ReportedVehicleIntake=Field(default_factory=ReportedVehicleIntake)
+    control_units:list[ReportedControlUnit]=Field(default_factory=list,max_length=20)
+
+
 class FileOrder(Input):
     customer_id:str|None=None
     vehicle_id:str|None=Field(default=None,max_length=100)
@@ -410,6 +461,7 @@ class FileOrder(Input):
     ecu:str=Field(default='',max_length=120)
     notes:str=Field(default='',max_length=5000)
     answers:dict=Field(default_factory=dict,max_length=600)
+    technical_intake:CustomerReportedTechnicalIntake=Field(default_factory=CustomerReportedTechnicalIntake)
 
     @model_validator(mode='after')
     def control_unit_needs_variant(self):
@@ -553,6 +605,7 @@ async def order_create(body:FileOrder,user=Depends(current_user)):
     row['control_unit_ids']=control_unit_ids
     row['control_units']=control_units
     row['technical_intake']={'vehicle':customer_vehicle_technical_snapshot(customer_vehicle),
+        'customer_report':body.technical_intake.model_dump(exclude_none=True),
         'control_units':control_units,'catalog_variant_id':body.catalog_variant_id}
     row['fitment_by_service']=fitment_by_service
     await db.file_orders.insert_one(row.copy());await audit(user,'file_order.draft_created','file_order',row['id']);return row
