@@ -104,3 +104,90 @@ def sla_projection(ticket,at=None):
         'first_response_at':response,'resolved_at':resolved,
         'first_response_state':response_state,'resolution_state':resolution_state,
         'resolution_paused':bool(ticket.get('sla_resolution_paused_at'))}
+
+
+def sla_report(rows,at=None):
+    """Build a customer-free performance summary from SLA ticket projections."""
+    at=_utc(at or datetime.now(timezone.utc))
+    buckets={}
+
+    def new_metric():
+        return {'measured':0,'on_time':0,'breached':0,'currently_overdue':0,'_minutes':[]}
+
+    for ticket in rows:
+        snapshot=ticket.get('sla_snapshot')
+        if not isinstance(snapshot,dict):
+            continue
+        try:
+            timezone_name=snapshot['timezone'];business_hours=snapshot['business_hours'];holidays=snapshot.get('holidays',[])
+            # Validate once so malformed historical data cannot break the entire report.
+            _calendar(timezone_name,business_hours,holidays)
+            created=ticket['created_at']
+            _utc(created)
+        except (KeyError,TypeError,ValueError):
+            continue
+        key=(ticket.get('category','technical'),ticket.get('priority','normal'))
+        bucket=buckets.setdefault(key,{'first_response':new_metric(),'resolution':new_metric(),'tickets':0})
+        try:
+            projection=sla_projection(ticket,at)
+        except (TypeError,ValueError):
+            continue
+        bucket['tickets']+=1
+        response=bucket['first_response']
+        response_at=ticket.get('sla_first_response_at')
+        response_due=ticket.get('sla_first_response_due_at')
+        if response_at:
+            try:
+                on_time=not response_due or _utc(response_at)<=_utc(response_due)
+                minutes=business_minutes_between(created,response_at,timezone_name,business_hours,holidays)
+            except (TypeError,ValueError):
+                pass
+            else:
+                response['measured']+=1
+                response['on_time' if on_time else 'breached']+=1
+                response['_minutes'].append(minutes)
+        elif projection['first_response_state']=='breached':
+            response['currently_overdue']+=1
+
+        resolution=bucket['resolution']
+        resolved_at=ticket.get('sla_resolved_at')
+        resolution_due=ticket.get('sla_resolution_due_at')
+        if resolved_at:
+            try:
+                on_time=not resolution_due or _utc(resolved_at)<=_utc(resolution_due)
+                elapsed=business_minutes_between(created,resolved_at,timezone_name,business_hours,holidays)
+                paused=max(0,int(ticket.get('sla_resolution_pause_minutes_total',0) or 0))
+                if ticket.get('sla_resolution_paused_at'):
+                    paused+=business_minutes_between(ticket['sla_resolution_paused_at'],resolved_at,timezone_name,business_hours,holidays)
+            except (TypeError,ValueError):
+                pass
+            else:
+                resolution['measured']+=1
+                resolution['on_time' if on_time else 'breached']+=1
+                resolution['_minutes'].append(max(0,elapsed-paused))
+        elif projection['resolution_state']=='breached':
+            resolution['currently_overdue']+=1
+
+    def finish(metric):
+        minutes=metric.pop('_minutes')
+        return {**metric,'compliance_percent':round(100*metric['on_time']/metric['measured'],1) if metric['measured'] else None,
+            'average_business_minutes':round(sum(minutes)/len(minutes),1) if minutes else None}
+
+    items=[]
+    for (category,priority),bucket in sorted(buckets.items()):
+        items.append({'category':category,'priority':priority,'tickets':bucket['tickets'],
+            'first_response':finish({**bucket['first_response'],'_minutes':list(bucket['first_response']['_minutes'])}),
+            'resolution':finish({**bucket['resolution'],'_minutes':list(bucket['resolution']['_minutes'])})})
+    total_tickets=sum(item['tickets'] for item in items)
+
+    def combine(name):
+        merged=new_metric()
+        for bucket in buckets.values():
+            value=bucket[name]
+            for field in ('measured','on_time','breached','currently_overdue'):
+                merged[field]+=value[field]
+            merged['_minutes'].extend(value['_minutes'])
+        return finish(merged)
+
+    return {'tickets':total_tickets,'first_response':combine('first_response'),
+        'resolution':combine('resolution'),'by_category_priority':items}

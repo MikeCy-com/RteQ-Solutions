@@ -1,6 +1,6 @@
 from datetime import datetime,timezone
 
-from support_sla import add_business_minutes,business_minutes_between,deadlines_for_snapshot,sla_projection,snapshot_for_policy
+from support_sla import add_business_minutes,business_minutes_between,deadlines_for_snapshot,sla_projection,sla_report,snapshot_for_policy
 
 
 WEEKDAYS={day:{'start':'09:00','end':'17:00'} for day in ('mon','tue','wed','thu','fri')}
@@ -54,3 +54,30 @@ def test_customer_sla_projection_exposes_status_without_policy_internals():
 
 def test_sla_projection_is_unconfigured_for_legacy_tickets():
     assert sla_projection({'status':'open'})=={'configured':False}
+
+
+def test_sla_report_aggregates_only_metrics_and_subtracts_waiting_minutes():
+    snapshot={'policy_version':2,'timezone':'UTC','business_hours':WEEKDAYS,'holidays':[]}
+    rows=[
+        {'id':'private-ticket-1','customer_id':'private-customer','category':'technical','priority':'high','status':'resolved',
+         'created_at':dt('2026-10-05T09:00:00'),'sla_snapshot':snapshot,
+         'sla_first_response_due_at':dt('2026-10-05T10:00:00'),'sla_resolution_due_at':dt('2026-10-05T11:00:00'),
+         'sla_first_response_at':dt('2026-10-05T09:30:00'),'sla_resolved_at':dt('2026-10-05T10:00:00'),
+         'sla_resolution_pause_minutes_total':30},
+        {'id':'private-ticket-2','customer_id':'private-customer','category':'technical','priority':'high','status':'resolved',
+         'created_at':dt('2026-10-05T09:00:00'),'sla_snapshot':snapshot,
+         'sla_first_response_due_at':dt('2026-10-05T10:00:00'),'sla_resolution_due_at':dt('2026-10-05T11:00:00'),
+         'sla_first_response_at':dt('2026-10-05T10:30:00'),'sla_resolved_at':dt('2026-10-05T11:30:00'),
+         'sla_resolution_pause_minutes_total':0},
+        {'id':'private-ticket-3','customer_id':'private-customer','category':'sales','priority':'urgent','status':'open',
+         'created_at':dt('2026-10-05T09:00:00'),'sla_snapshot':snapshot,
+         'sla_first_response_due_at':dt('2026-10-05T10:00:00'),'sla_resolution_due_at':dt('2026-10-05T11:00:00')},
+    ]
+    report=sla_report(rows,dt('2026-10-05T12:00:00'))
+    assert report['tickets']==3
+    assert report['first_response']=={'measured':2,'on_time':1,'breached':1,'currently_overdue':1,
+        'compliance_percent':50.0,'average_business_minutes':60.0}
+    assert report['resolution']=={'measured':2,'on_time':1,'breached':1,'currently_overdue':1,
+        'compliance_percent':50.0,'average_business_minutes':90.0}
+    assert report['by_category_priority'][0]['category']=='sales'
+    assert 'customer_id' not in report and 'id' not in report

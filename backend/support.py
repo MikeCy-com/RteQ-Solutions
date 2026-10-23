@@ -1,5 +1,5 @@
 import re
-from datetime import date,time
+from datetime import date,datetime,time,timedelta,timezone
 from zoneinfo import ZoneInfo,ZoneInfoNotFoundError
 from typing import Literal
 from fastapi import APIRouter,Depends
@@ -11,7 +11,7 @@ from pymongo.errors import DuplicateKeyError
 from core import digest
 from tuning_skills import normalize_technician_skills,technician_is_qualified
 from support_routing import ticket_is_claimable,select_routing_policy,choose_qualified_technician
-from support_sla import snapshot_for_policy,deadlines_for_snapshot,business_minutes_between,add_business_minutes,sla_projection,DAY_KEYS
+from support_sla import snapshot_for_policy,deadlines_for_snapshot,business_minutes_between,add_business_minutes,sla_projection,sla_report,DAY_KEYS
 
 router=APIRouter()
 
@@ -268,6 +268,28 @@ async def save_support_sla_policy(body:SupportSLAPolicy,user=Depends(current_use
             'holidays':body.holidays,'targets':data['targets'],'pause_resolution_when_waiting':body.pause_resolution_when_waiting,
             'record_version':saved_version})
     return row
+
+@router.get('/support/sla-report',response_model=Result)
+async def support_sla_report(from_date:date|None=None,to_date:date|None=None,user=Depends(current_user)):
+    await require(user,'support.assign')
+    if from_date and to_date and from_date>to_date:
+        fail(422,'INVALID_REPORT_DATE_RANGE','The start date must be on or before the end date.')
+    query={'sla_snapshot':{'$exists':True}}
+    bounds={}
+    if from_date:
+        bounds['$gte']=datetime.combine(from_date,datetime.min.time(),tzinfo=timezone.utc).isoformat()
+    if to_date:
+        if to_date==date.max:fail(422,'INVALID_REPORT_DATE_RANGE','The end date must be before year 9999.')
+        bounds['$lt']=datetime.combine(to_date+timedelta(days=1),datetime.min.time(),tzinfo=timezone.utc).isoformat()
+    if bounds:query['created_at']=bounds
+    rows=await db.tickets.find(query,{'_id':0,'created_at':1,'category':1,'priority':1,'status':1,
+        'sla_snapshot':1,'sla_first_response_due_at':1,'sla_resolution_due_at':1,
+        'sla_first_response_at':1,'sla_resolved_at':1,'sla_resolution_paused_at':1,
+        'sla_resolution_pause_minutes_total':1}).sort([('created_at',1),('id',1)]).limit(10001).to_list(10001)
+    if len(rows)>10000:fail(413,'REPORT_TOO_LARGE','Narrow the reporting period to at most 10,000 support requests.')
+    report=sla_report(rows)
+    return {**report,'from_date':from_date.isoformat() if from_date else None,
+        'to_date':to_date.isoformat() if to_date else None}
 
 @router.post('/support/routing-policies',response_model=Result)
 async def create_support_routing_policy(body:SupportRoutingPolicy,user=Depends(current_user)):
