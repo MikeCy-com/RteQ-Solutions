@@ -21,7 +21,8 @@ from tuning_catalog import (CompatibilityRule, ControlUnit, Make, Variant, _key,
     variant_dedupe_key, variant_identity_key, vehicle_matches_catalog, variant_provider_id_keys)
 from file_workflow import CustomerRevisionRequest, EscalationAction, EscalationResolution, HoldAction, ResumeAction, QualityDecision, completed_customer_revision_requests, customer_revision_review_only, file_asset_matches_item, is_included_customer_revision, order_status_after_items, pending_refund_total, quality_approval_capture_plan, order_skill_configuration_error, technician_tuning_order_query, tuning_order_summary, tuning_unassigned_summary, file_history_page, _tuning_queue_cursor_context, _encode_tuning_queue_cursor, _decode_tuning_queue_cursor, _after_tuning_queue_cursor, _file_history_cursor_context, _encode_file_history_cursor, _decode_file_history_cursor, _after_file_history_cursor
 import finance_files
-from finance_files import FileOrder, Service, combine_control_unit_fitments, visible_file_order, visible_item_quality_reviews, _file_order_cursor_context, _encode_file_order_cursor, _decode_file_order_cursor, _after_file_order_cursor, customer_vehicle_technical_snapshot
+from finance_files import FileOrder, Service, combine_control_unit_fitments, visible_file_order, visible_item_quality_reviews, _file_order_cursor_context, _encode_file_order_cursor, _decode_file_order_cursor, _after_file_order_cursor, customer_vehicle_technical_snapshot, normalize_file_asset_category, file_asset_category, has_clean_original_upload, is_return_file_asset, visible_file_assets, can_access_internal_file_assets
+from storage import validated_content_type
 from customer360_models import Vehicle
 
 
@@ -269,6 +270,51 @@ def test_output_asset_must_match_item_and_legacy_unlinked_files_are_single_item_
     assert not file_asset_matches_item({'item_id': 'item-2'}, 'item-1', 3)
     assert file_asset_matches_item({}, 'item-1', 1)
     assert not file_asset_matches_item({}, 'item-1', 2)
+
+
+def test_file_asset_categories_keep_original_supporting_diagnostic_working_and_return_files_distinct():
+    assert normalize_file_asset_category('input')=='original'
+    assert normalize_file_asset_category('output')=='return_file'
+    assert normalize_file_asset_category('input','diagnostic_report')=='diagnostic_report'
+    assert normalize_file_asset_category('output','working_version')=='working_version'
+    with pytest.raises(ValueError):normalize_file_asset_category('input','return_file')
+    with pytest.raises(ValueError):normalize_file_asset_category('output','diagnostic_report')
+    with pytest.raises(ValueError):normalize_file_asset_category('input','unknown')
+    assert file_asset_category({'role':'input','category':'unknown'})=='other'
+    assert has_clean_original_upload([{'role':'input','category':'supporting_attachment','status':'clean'}]) is False
+    assert has_clean_original_upload([{'role':'input','category':'original','status':'quarantined'}]) is False
+    assert has_clean_original_upload([{'role':'input','category':'other','status':'clean'}]) is False
+    assert has_clean_original_upload([{'role':'input','status':'clean','is_deleted':True}]) is False
+    assert has_clean_original_upload([{'role':'input','status':'clean'}]) is True
+    assert is_return_file_asset({'role':'output','status':'clean'}) is True
+    assert is_return_file_asset({'role':'output','category':'working_version'}) is False
+
+
+def test_customer_file_order_response_hides_internal_working_files_but_keeps_deliveries():
+    assert can_access_internal_file_assets({'permissions':['tuning.files.work']})
+    assert can_access_internal_file_assets({'permissions':['tuning.quality.review']}) is True
+    assert can_access_internal_file_assets({'permissions':['file.read']}) is False
+
+    order={'items':[{'id':'item-1','state':'fulfilled','delivery_asset_id':'return-1'},
+        {'id':'item-2','state':'working'}]}
+    assets=[{'id':'original-1','role':'input','category':'original'},
+        {'id':'diagnostic-1','role':'input','category':'diagnostic_report'},
+        {'id':'working-1','role':'output','category':'working_version'},
+        {'id':'return-1','role':'output','category':'return_file'},
+        {'id':'other-return','role':'output','category':'return_file'}]
+    customer_assets=visible_file_assets(assets,order,{'permissions':['file.read'],'roles':['customer']})
+    assert [asset['id'] for asset in customer_assets]==['original-1','diagnostic-1','return-1']
+    technician_assets=visible_file_assets(assets,order,{'permissions':['file.read','tuning.files.work'],'roles':['technician']})
+    assert technician_assets==assets
+
+
+def test_upload_content_type_is_server_derived_and_text_files_are_validated():
+    assert validated_content_type('.pdf',b'%PDF-1.7')=='application/pdf'
+    assert validated_content_type('.png',b'\x89PNG\r\n\x1a\n')=='image/png'
+    assert validated_content_type('.csv',b'part,version\nA,1\n')=='text/csv'
+    assert validated_content_type('.bin',b'\x00\x01')=='application/octet-stream'
+    with pytest.raises(HTTPException):validated_content_type('.txt',b'\xff')
+    with pytest.raises(HTTPException):validated_content_type('.log',b'bad\x00data')
 
 
 def test_revision_request_requires_unique_guided_checklist_entries():
