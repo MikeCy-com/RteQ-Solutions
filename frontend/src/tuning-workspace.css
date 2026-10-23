@@ -6,3 +6,7 @@
 .tuning-order-actions{display:flex;align-items:center;gap:12px;white-space:nowrap}
 @media(max-width:720px){.tuning-queue-toolbar{align-items:flex-start;flex-direction:column}.tuning-order-actions{flex-direction:column;align-items:flex-start}}
 .tuning-overdue{color:#a12b1d;font-weight:700}.tuning-overdue .badge{margin-left:6px}
+
+.tuning-technician-roster{margin:18px 0 24px;padding:18px;border:1px solid var(--line);border-radius:16px;background:var(--surface,#fff)}
+.tuning-technician-roster header{margin-bottom:12px}.tuning-technician-roster h2{margin:0 0 4px;font-size:16px}.tuning-technician-roster p{margin:0;color:var(--muted);font-size:12px}
+.tuning-required-skills{display:block;margin-top:5px;color:var(--muted);font-size:11px}
