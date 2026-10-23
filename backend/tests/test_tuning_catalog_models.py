@@ -16,7 +16,9 @@ import tuning_catalog
 import file_workflow
 from content_data import initial_config
 from core import permissions
-from tuning_catalog import CompatibilityRule, ControlUnit, Make, Variant, _key, choose_rule, normalize_vehicle_import_row, vehicle_matches_catalog, variant_provider_id_keys
+from tuning_catalog import (CompatibilityRule, ControlUnit, Make, Variant, _key, canonical_vehicle_variant_id,
+    choose_rule, compatibility_rule_key, control_unit_dedupe_key, merge_aliases, normalize_vehicle_import_row,
+    variant_dedupe_key, variant_identity_key, vehicle_matches_catalog, variant_provider_id_keys)
 from file_workflow import CustomerRevisionRequest, QualityDecision, completed_customer_revision_requests, customer_revision_review_only, file_asset_matches_item, is_included_customer_revision, order_status_after_items, pending_refund_total, quality_approval_capture_plan, order_skill_configuration_error, technician_tuning_order_query, tuning_order_summary, tuning_unassigned_summary, file_history_page, _tuning_queue_cursor_context, _encode_tuning_queue_cursor, _decode_tuning_queue_cursor, _after_tuning_queue_cursor, _file_history_cursor_context, _encode_file_history_cursor, _decode_file_history_cursor, _after_file_history_cursor
 import finance_files
 from finance_files import FileOrder, Service, combine_control_unit_fitments, visible_file_order, visible_item_quality_reviews, _file_order_cursor_context, _encode_file_order_cursor, _decode_file_order_cursor, _after_file_order_cursor, customer_vehicle_technical_snapshot
@@ -133,6 +135,46 @@ def test_variant_data_provenance_and_external_provider_ids_are_validated_separat
     assert variant.verification_state=='confirmed'
     assert variant.provider_ids=={'example':'V-17'}
     assert variant_provider_id_keys(variant.provider_ids)==['example:v-17']
+
+
+def test_catalogue_merge_keys_preserve_natural_identity_and_control_unit_scope():
+    variant={'model_id':'model-a','generation':'B8','name':'2.0 TDI','model_year_start':2010,
+        'model_year_end':2015,'market':'EU','engine_code':'CGLC'}
+    assert variant_dedupe_key(variant)==_key('model-a','B8','2.0 TDI','2010','2015','EU','CGLC')
+    unit={'variant_id':'variant-a','unit_type':'ecu','manufacturer':'Bosch','model':'EDC17',
+        'hardware_ids':['HW-2','HW-1'],'software_ids':['SW-1'],'calibration_ids':['CAL-1']}
+    assert control_unit_dedupe_key(unit,'variant-b')==_key('variant-b','ecu','Bosch','EDC17',
+        'hw','HW-1','HW-2','sw','SW-1','cal','CAL-1')
+    rule={'service_id':'svc-1','variant_id':'variant-a','control_unit_id':None}
+    assert compatibility_rule_key(rule,'variant-b')==_key('svc-1','variant-b','*')
+    same_fitment_elsewhere={**variant,'model_id':'model-b'}
+    assert variant_identity_key(variant)==variant_identity_key(same_fitment_elsewhere)
+
+
+def test_catalogue_merge_aliases_keep_both_names_and_enforce_the_existing_limit():
+    aliases=merge_aliases('Volkswagen',['VW'],'Volkswagen AG','volkswagen-ag',['VAG','VW'])
+    assert aliases==['VW','Volkswagen AG','volkswagen-ag','VAG']
+    with pytest.raises(HTTPException) as exc:
+        merge_aliases('Target',[f'alias-{index}' for index in range(30)],'Source','source',[])
+    assert exc.value.status_code==409
+    assert exc.value.detail['code']=='MERGE_ALIAS_LIMIT'
+
+
+def test_merged_variant_ids_resolve_for_existing_order_fitment(monkeypatch):
+    records={
+        'old-variant':{'id':'old-variant','status':'archived','merged_into':'current-variant'},
+        'current-variant':{'id':'current-variant','status':'active'},
+        'archived-variant':{'id':'archived-variant','status':'archived'},
+    }
+
+    class Variants:
+        async def find_one(self, query, projection, session=None):
+            return records.get(query['id'])
+
+    monkeypatch.setattr(tuning_catalog,'db',SimpleNamespace(vehicle_variants=Variants()))
+    assert asyncio.run(canonical_vehicle_variant_id('old-variant'))=='current-variant'
+    assert asyncio.run(canonical_vehicle_variant_id('archived-variant')) is None
+    assert asyncio.run(canonical_vehicle_variant_id('missing')) is None
 
 
 def test_vehicle_catalogue_import_normalizes_hierarchy_and_never_imports_fitment_approval():
@@ -632,3 +674,4 @@ def test_file_order_vehicle_snapshot_keeps_customer_units_separate_from_catalog_
     assert 'vin' not in snapshot
     assert 'license_plate' not in snapshot
     assert customer_vehicle_technical_snapshot(None) is None
+
