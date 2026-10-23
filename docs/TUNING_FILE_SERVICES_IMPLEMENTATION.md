@@ -87,6 +87,16 @@ The catalogue currently contains starter make names only. Model, variant, contro
 
 Customer 360 vehicle records now have structured transmission, ECU/TCU identifiers, registration country, mileage and modifications alongside make/model/year/engine/fuel. VIN and plate handling follows the encrypted, masked, audited access path described in the Customer 360 notes. Staff can associate customer-visible vehicle photos and diagnostic reports with a customer-owned vehicle. These documents remain in private storage, are scanned on upload, and cannot be downloaded before a clean scan result. The association does not supply verified shared vehicle-catalogue data. Full technical intake and retention/deletion policy remain pending.
 
+## Technician skills and workload (implemented)
+
+- Catalogue Managers can configure up to 30 normalized skill tags per service. The skill list is internal and is omitted from the customer catalogue and customer order detail.
+- Submitted orders snapshot each service's required skills and whether every service had skills configured. Later catalogue edits do not change an existing order's requirements.
+- Technicians can self-claim only an unassigned order whose configured skill set is a subset of their own profile. The server applies this filter before pagination and rechecks eligibility when the claim is submitted. Orders with missing skill configuration stay visible to Tuning Managers for manual assignment with an audited reason.
+- Tuning Managers can review each active technician's skills and count of open orders, edit a profile with an optimistic revision check, and assign configured work only to a matching technician. Existing assignments are not silently changed when a profile changes.
+- Skill profile edits are audited. Customer Support's restricted queue remains free of technical and skill metadata.
+
+This provides the service eligibility and assignment foundation; the full verified compatibility catalogue and legal service approval remain separate gates.
+
 ## Later phases
 
 1. **Catalogue completion and customer vehicle matching:** add verified market-specific model, variant and control-unit data, source attribution and a review queue for uncertain matches. Customer VIN or plate data is never added to the shared catalogue.
