@@ -162,11 +162,21 @@ class CorrectionProposal(Input):
     customer_id:str|None=None
     reason:str=Field(min_length=5,max_length=500)
 
+def correction_scope(user,conversation,body):
+    if staff(user):return body.visibility,body.customer_id
+    customer_id=conversation.get('customer_id')
+    expected='customer_specific' if customer_id else 'customer'
+    if body.visibility!=expected or body.customer_id not in (None,customer_id):
+        fail(403,'CORRECTION_SCOPE_MISMATCH','Customer suggestions must stay within the audience of their conversation.')
+    return expected,customer_id
+
 @router.post('/conversations/{conversation_id}/messages/{message_id}/correction',response_model=Result)
 async def propose_correction(conversation_id:str,message_id:str,body:CorrectionProposal,user=Depends(current_user)):
-    if not staff(user):fail(403,'STAFF_REQUIRED','Only staff can propose knowledge corrections.')
-    await require(user,'knowledge.write')
+    if staff(user):await require(user,'knowledge.write')
+    else:await require(user,'ai.use')
     conversation=await own_conversation(user,conversation_id)
+    visibility,customer_id=correction_scope(user,conversation,body)
+    await rate_limit('ai-correction:'+user['id'],10,3600)
     message=await db.ai_messages.find_one({'id':message_id,'conversation_id':conversation_id,'user_id':user['id'],'role':'assistant','status':'complete'},{'_id':0})
     if not message:fail(404,'NOT_FOUND','Current assistant answer not found.')
     existing=await db.knowledge_articles.find_one({'correction_origin.message_id':message_id},{'_id':0,'id':1,'title':1,'status':1,'revision':1,'visibility':1,'customer_id':1})
@@ -177,10 +187,10 @@ async def propose_correction(conversation_id:str,message_id:str,body:CorrectionP
     current=await read_context(user,conversation.get('customer_id'),conversation.get('tool_id'))
     if message.get('context_hash')!=current['snapshot_hash'] or not await sources_current(user,conversation,message.get('sources',[])):
         fail(409,'AI_CONTEXT_CHANGED','This answer is stale. Ask again before proposing a correction.')
-    if body.visibility=='customer_specific' and conversation.get('customer_id') and body.customer_id!=conversation['customer_id']:
+    if visibility=='customer_specific' and conversation.get('customer_id') and customer_id!=conversation['customer_id']:
         fail(403,'CUSTOMER_SCOPE_MISMATCH','A correction from this customer conversation can only target the same customer account.')
     article=Article(title=body.title,category=body.category,content=body.content,tags=body.tags,language=body.language,
-        visibility=body.visibility,customer_id=body.customer_id)
+        visibility=visibility,customer_id=customer_id)
     await authorize_scope(user,article.customer_id,article.visibility)
     row=document();data=normalized_article(article.model_dump(exclude={'revision'}),row['id'])
     row.update(**data,body=article.content,status='draft',revision=1,created_by=user['id'],ai_approval=None,approved_snapshot=None,
