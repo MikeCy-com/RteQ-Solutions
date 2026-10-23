@@ -55,6 +55,31 @@ async def create_file_order_status_notice(order,previous_status,next_status,vers
     saved=await db.notifications.find_one({'dedupe_key':notice['dedupe_key']},{'_id':0},session=session)
     if email:await queue_customer_notice_email(saved,customer,session)
 
+
+def support_ticket_reply_notice_document(ticket,message,channel='in_app'):
+    key=f"support-ticket-reply:{ticket.get('id')}:{message.get('id')}"
+    return document(customer_id=ticket.get('customer_id'),kind='support_ticket_reply',
+        title=ticket.get('ticket_no') or ticket.get('id'),ticket_id=ticket.get('id'),
+        ticket_no=ticket.get('ticket_no'),subject=ticket.get('subject',''),channel=channel,
+        status='available',dedupe_key=key,read_by=[])
+
+
+async def create_support_ticket_reply_notice(ticket,message):
+    """Notify portal members after a public staff reply, respecting each delivery preference."""
+    customer_id=ticket.get('customer_id')
+    if not customer_id:return
+    customer=await db.customers.find_one({'id':customer_id,'status':'active'},
+        {'_id':0,'id':1,'portal_enabled':1,'notification_in_app':1,'notification_email':1})
+    if not customer or customer.get('portal_enabled') is False:return
+    in_app=customer.get('notification_in_app',True)
+    email=customer.get('notification_email',True)
+    if not in_app and not email:return
+    notice=support_ticket_reply_notice_document(ticket,message,'in_app' if in_app else 'email')
+    await db.notifications.update_one({'dedupe_key':notice['dedupe_key']},
+        {'$setOnInsert':notice},upsert=True)
+    saved=await db.notifications.find_one({'dedupe_key':notice['dedupe_key']},{'_id':0})
+    if email:await queue_customer_notice_email(saved,customer)
+
 async def create_shop_shipment_notice(order,shipment,revision,session=None):
     """Queue an idempotent customer notice for a carrier shipment update."""
     customer_id=order.get('buyer_customer_id') or order.get('customer_id')
@@ -159,7 +184,7 @@ async def portal_notifications(user=Depends(current_user)):
     scope=await customer_scope(user,'message.read')
     customer_ids=await db.customers.distinct('id',{'$and':[scope,{'status':'active'}]})
     if not customer_ids:return []
-    return await db.notifications.find({'customer_id':{'$in':customer_ids},'channel':'in_app','kind':{'$in':['file_order_status','file_order_question','license_expiry','shop_shipment_update']}},
+    return await db.notifications.find({'customer_id':{'$in':customer_ids},'channel':'in_app','kind':{'$in':['file_order_status','file_order_question','license_expiry','shop_shipment_update','support_ticket_reply']}},
         {'_id':0,'dedupe_key':0}).sort('created_at',-1).limit(100).to_list(100)
 
 @router.post('/customers/{cid}/360/notifications/{id}/read',response_model=Result)

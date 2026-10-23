@@ -8,6 +8,7 @@ import {useResourceEffect} from '../hooks';
 import SupportRoutingRules from '../components/SupportRoutingRules';
 import SupportSLAPolicy from '../components/SupportSLAPolicy';
 import SupportSLAReport from '../components/SupportSLAReport';
+import SupportTicketNotifications from '../components/SupportTicketNotifications';
 import {PageHeading,Button,Modal,Field,FormActions,Badge,Empty,SearchInput,DateText,Notice} from '../components/Elements';
 
 const newForm=()=>({customer_id:'',vehicle_id:'',tool_id:'',subject:'',description:'',category:'technical',priority:'normal'});
@@ -33,6 +34,7 @@ export default function Support(){
  const slaLabel=(state:string)=>language==='el'?({pending:'Σε αναμονή',met:'Εντός στόχου',breached:'Εκπρόθεσμη',paused:'Παύση'} as any)[state]||state:state;
  return <>
   <PageHeading title={t('support')} subtitle={t('support_subtitle')} action={<Button data-testid="new-ticket-button" onClick={beginCreate}><Plus size={17}/>{t('new_ticket')}</Button>}/>
+  {portal&&<SupportTicketNotifications/>}
   {visible.length?<><div className="table-toolbar"><SearchInput value={search} onChange={setSearch} placeholder={t('search')}/><span data-testid="ticket-count">{rows.length} {t('support')}</span></div><div className="table-wrap"><table><thead><tr>{['reference','subject','customer','priority','status','sla','date','actions'].map(k=><th key={k}>{k==='sla'?'SLA':t(k)}</th>)}</tr></thead><tbody>{visible.map(r=><tr key={r.id} data-testid={`ticket-row-${r.id}`}><td><span className="mono">{r.ticket_no}</span></td><td><Link data-testid={`open-ticket-${r.id}`} className="text-link" to={`${portal?'/portal':'/workspace'}/support/${r.id}`}>{r.subject}</Link></td><td>{r.customer_name}</td><td><span className={`priority priority-${r.priority}`}>{t(r.priority)}</span></td><td><Badge value={r.status}/></td><td>{r.sla?.configured?<span className={`support-sla-state support-sla-${r.sla.first_response_state}`} data-testid={`ticket-sla-${r.id}`}>{slaLabel(r.sla.first_response_state)} · {slaLabel(r.sla.resolution_state)}</span>:'—'}</td><td><DateText value={r.created_at}/></td><td><ArrowUpRight size={16}/></td></tr>)}</tbody></table></div></>:<Empty/>}
   {!portal&&user.permissions?.includes('support.assign')&&<><SupportSLAReport/><SupportRoutingRules/><SupportSLAPolicy/></>}
   <Modal open={open} onClose={()=>setOpen(false)} title={t('new_ticket')}>
