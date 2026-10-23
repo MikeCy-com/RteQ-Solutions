@@ -108,6 +108,14 @@ This provides the service eligibility and assignment foundation; the full verifi
 
 Physical retention and deletion remain pending. A deletion-capable storage provider and approved retention periods for original uploads, technician working files, delivered files, and diagnostic attachments have not been selected, so no deletion workflow is enabled.
 
+## Secure order file categories (implemented foundation)
+
+- Every upload creates a new private asset with a category: customer original, supporting attachment, diagnostic report, technician working version, or customer return file. Existing per-order/role/service-item counters remain atomic; originals are never overwritten.
+- A service that requires a file can be submitted only after a scanned, clean customer original is present. A supporting attachment or diagnostic report cannot satisfy that requirement.
+- Working versions remain internal and cannot be selected for QA release. Only a clean return file linked to the service item can pass the independent quality workflow and become downloadable by the customer. Legacy unclassified input/output records retain original/return-file compatibility defaults.
+- The server records category and server-derived content type alongside the existing hash, size, uploader, timestamp, scan status and version number. PDF/image signatures and UTF-8 text are checked, malware scanning stays in quarantine, and download events are audited.
+- Customer order details include their input attachments and delivered return files, but omit internal working versions. Retention eligibility and physical deletion remain gated until a deletion-capable storage provider and approved retention periods are selected.
+
 ## Later phases
 
 1. **Catalogue completion and customer vehicle matching:** add verified market-specific model, variant and control-unit data, source attribution and a review queue for uncertain matches. Customer VIN or plate data is never added to the shared catalogue.
@@ -122,6 +130,7 @@ Physical retention and deletion remain pending. A deletion-capable storage provi
 - Test catalogue merge transactions for alias retention, child reparenting, provider-ID and compatibility conflicts, stale versions, and preservation of existing order variant IDs.
 - Test the order lifecycle against the state-transition rules and existing secure-file quarantine/download checks, including hold/resume, escalation, optimistic conflicts and customer redaction.
 - Verify uploads, work submission and quality review are rejected while an order is held, and that held work is counted but cannot be claimed or assigned.
+- Verify supporting and diagnostic files cannot replace a required clean original, technician working versions cannot enter QA delivery, and customer order responses omit internal working files.
 - Test customer isolation, internal-note visibility, one-answer-per-question enforcement and portal notification routing for file-order messages.
 - Test customer revision requests on delivered items, duplicate/version conflicts, MFA-protected staff decisions, customer redaction, refund/revision mutual exclusion and zero additional wallet debits for an included revision; verify that quote-required revisions cannot be claimed or uploaded before the separate quote acceptance workflow exists.
 - Run the complete backend and frontend suites in the project test environment before calling the module production-ready.
