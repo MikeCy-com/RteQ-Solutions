@@ -331,6 +331,7 @@ class FileOrder(Input):
     vehicle_id:str|None=Field(default=None,max_length=100)
     catalog_variant_id:str|None=Field(default=None,max_length=100)
     control_unit_id:str|None=Field(default=None,max_length=100)
+    control_unit_ids:list[str]=Field(default_factory=list,max_length=20)
     service_ids:list[str]=Field(min_length=1,max_length=20)
     vehicle:str=Field(min_length=2,max_length=200)
     ecu:str=Field(default='',max_length=120)
@@ -339,9 +340,37 @@ class FileOrder(Input):
 
     @model_validator(mode='after')
     def control_unit_needs_variant(self):
-        if self.control_unit_id and not self.catalog_variant_id:
+        if self.control_unit_id and self.control_unit_id not in self.control_unit_ids:
+            self.control_unit_ids=[self.control_unit_id,*self.control_unit_ids]
+        self.control_unit_ids=list(dict.fromkeys(self.control_unit_ids))
+        if len(self.control_unit_ids)>20:
+            raise ValueError('Select no more than 20 control units.')
+        if self.control_unit_ids and not self.catalog_variant_id:
             raise ValueError('Select a catalogue vehicle variant before selecting a control unit.')
         return self
+
+def combine_control_unit_fitments(control_unit_ids,unit_results):
+    """A service is confirmed only when every selected control unit is confirmed."""
+    if not unit_results:return {}
+    service_ids=unit_results[0].keys()
+    rank={'confirmed':0,'needs_review':1,'unsupported':2,'restricted':3}
+    message={'needs_review':'Compatibility and lawful service availability are not fully confirmed.',
+        'unsupported':'This service is not supported for the selected vehicle fitment.',
+        'restricted':'This service is restricted for the selected vehicle fitment.'}
+    combined={}
+    for service_id in service_ids:
+        rows=[result.get(service_id,{'state':'needs_review'}) for result in unit_results]
+        states=[row.get('state') if row.get('state') in rank else 'needs_review' for row in rows]
+        state=max(states,key=lambda value:rank[value])
+        if all(value=='confirmed' for value in states):state='confirmed'
+        verified=[row.get('verified_on') for row in rows if row.get('verified_on')]
+        confidence=[row.get('confidence') for row in rows if row.get('confidence') is not None]
+        combined[service_id]={'state':state,'verified_on':min(verified) if state=='confirmed' and verified else None,
+            'confidence':min(confidence) if state=='confirmed' and confidence else None,'final_price_available':False,
+            'message':message.get(state),'control_units':[{'id':unit_id,'state':unit_state}
+                for unit_id,unit_state in zip(control_unit_ids,states)]}
+    return combined
+
 
 @router.get('/file-orders',response_model=list[Result])
 async def orders(user=Depends(current_user)):
@@ -390,8 +419,24 @@ async def order_create(body:FileOrder,user=Depends(current_user)):
     vehicle_fitment_matches=True
     if body.catalog_variant_id and customer_vehicle:
         vehicle_fitment_matches=await variant_matches_customer_vehicle(customer_vehicle,body.catalog_variant_id)
+    control_unit_ids=body.control_unit_ids
+    control_units=[]
+    if control_unit_ids:
+        control_unit_rows=await db.vehicle_control_units.find({'id':{'$in':control_unit_ids},
+            'variant_id':body.catalog_variant_id,'status':'active'},
+            {'_id':0,'id':1,'unit_type':1,'manufacturer':1,'model':1,'hardware_ids':1,'software_ids':1,
+                'calibration_ids':1,'read_methods':1,'write_methods':1,'verification_state':1}).to_list(len(control_unit_ids))
+        by_id={row['id']:row for row in control_unit_rows}
+        if len(by_id)!=len(control_unit_ids):fail(422,'INVALID_CONTROL_UNIT','A selected control unit is not active for this vehicle variant.')
+        control_units=[by_id[unit_id] for unit_id in control_unit_ids]
     if body.catalog_variant_id:
-        fitment_by_service=await resolve_compatibility_batch(body.service_ids,body.catalog_variant_id,body.control_unit_id)
+        if control_unit_ids:
+            per_unit=[]
+            for unit_id in control_unit_ids:
+                per_unit.append(await resolve_compatibility_batch(body.service_ids,body.catalog_variant_id,unit_id))
+            fitment_by_service=combine_control_unit_fitments(control_unit_ids,per_unit)
+        else:
+            fitment_by_service=await resolve_compatibility_batch(body.service_ids,body.catalog_variant_id)
         if not vehicle_fitment_matches:
             fitment_by_service={service_id:{**fitment,'state':'needs_review','verified_on':None,'confidence':None,
                 'message':'The selected catalogue fitment does not match the linked customer vehicle.'}
@@ -416,7 +461,16 @@ async def order_create(body:FileOrder,user=Depends(current_user)):
     row['order_no']='FS-'+row['id'][:8].upper()
     row['vehicle_id']=body.vehicle_id
     row['catalog_variant_id']=body.catalog_variant_id
-    row['control_unit_id']=body.control_unit_id
+    row['control_unit_id']=control_unit_ids[0] if control_unit_ids else None
+    row['control_unit_ids']=control_unit_ids
+    row['control_units']=control_units
+    if customer_vehicle:
+        vehicle_fields=('make','model','year','engine','transmission','fuel_type','ecu_identifier','tcu_identifier',
+            'registration_country','mileage_km','modifications','technical_details')
+        vehicle_snapshot={key:customer_vehicle.get(key) for key in vehicle_fields if customer_vehicle.get(key) not in (None,'')}
+    else:
+        vehicle_snapshot=None
+    row['technical_intake']={'vehicle':vehicle_snapshot,'control_units':control_units,'catalog_variant_id':body.catalog_variant_id}
     row['fitment_by_service']=fitment_by_service
     await db.file_orders.insert_one(row.copy());await audit(user,'file_order.draft_created','file_order',row['id']);return row
 
