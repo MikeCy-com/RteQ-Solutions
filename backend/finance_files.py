@@ -310,30 +310,39 @@ FILE_ASSET_CATEGORIES_BY_ROLE={
     'output':{'working_version','return_file'},
 }
 
+
 def normalize_file_asset_category(role,category=None):
     allowed=FILE_ASSET_CATEGORIES_BY_ROLE.get(role)
-    if not allowed:raise ValueError('Unsupported file asset role.')
-    if category in (None,''):return 'original' if role=='input' else 'return_file'
-    if category not in allowed:raise ValueError('Unsupported file asset category for this role.')
-    return category
+    if not allowed:raise ValueError('Invalid file role.')
+    default='original' if role=='input' else 'return_file'
+    normalized=category.strip().lower() if isinstance(category,str) else ''
+    normalized=normalized or default
+    if normalized not in allowed:raise ValueError('File category does not match the selected role.')
+    return normalized
+
 
 def file_asset_category(asset):
-    role=asset.get('role');category=asset.get('category')
+    role=asset.get('role')
+    category=asset.get('category')
     if category in FILE_ASSET_CATEGORIES_BY_ROLE.get(role,set()):return category
     if category not in (None,''):return 'other'
     return 'original' if role=='input' else 'return_file' if role=='output' else 'other'
+
 
 def has_clean_original_upload(assets):
     return any(asset.get('role')=='input' and asset.get('status')=='clean'
         and asset.get('is_deleted') is not True and file_asset_category(asset)=='original'
         for asset in assets or [])
 
+
 def is_return_file_asset(asset):
     return bool(asset and asset.get('role')=='output' and file_asset_category(asset)=='return_file')
+
 
 def can_access_internal_file_assets(user):
     internal_permissions={'tuning.quality.review','tuning.files.work','tuning.orders.manage','tuning.audit.read'}
     return bool(internal_permissions & set(user.get('permissions',[])))
+
 
 def visible_file_assets(assets,order,user):
     if can_access_internal_file_assets(user):return assets
@@ -413,6 +422,7 @@ class FileOrder(Input):
             raise ValueError('Select a catalogue vehicle variant before selecting a control unit.')
         return self
 
+
 def combine_control_unit_fitments(control_unit_ids,unit_results):
     """A service is confirmed only when every selected control unit is confirmed."""
     if not unit_results:return {}
@@ -425,16 +435,30 @@ def combine_control_unit_fitments(control_unit_ids,unit_results):
     for service_id in service_ids:
         rows=[result.get(service_id,{'state':'needs_review'}) for result in unit_results]
         states=[row.get('state') if row.get('state') in rank else 'needs_review' for row in rows]
-        state=max(states,key=lambda value:rank[value])
+        state=max(states,key=lambda value:rank.get(value,1))
         if all(value=='confirmed' for value in states):state='confirmed'
         verified=[row.get('verified_on') for row in rows if row.get('verified_on')]
         confidence=[row.get('confidence') for row in rows if row.get('confidence') is not None]
         combined[service_id]={'state':state,'verified_on':min(verified) if state=='confirmed' and verified else None,
             'confidence':min(confidence) if state=='confirmed' and confidence else None,'final_price_available':False,
-            'message':message.get(state),'control_units':[{'id':unit_id,'state':unit_state}
-                for unit_id,unit_state in zip(control_unit_ids,states)]}
+            'message':message.get(state),'control_units':[{'id':unit_id,'state':row.get('state','needs_review')}
+                for unit_id,row in zip(control_unit_ids,rows)]}
     return combined
 
+
+async def resolve_file_order_fitments(service_ids,variant_id,control_unit_ids=None,session=None):
+    """Recheck every selected control unit against the current catalogue before submission."""
+    unit_ids=list(dict.fromkeys(unit_id for unit_id in (control_unit_ids or []) if isinstance(unit_id,str) and unit_id))
+    if not unit_ids:
+        return await resolve_compatibility_batch(service_ids,variant_id,session=session)
+    rows=await db.vehicle_control_units.find({'id':{'$in':unit_ids},'variant_id':variant_id,'status':'active'},
+        {'_id':0,'id':1},session=session).to_list(len(unit_ids))
+    if len({row.get('id') for row in rows})!=len(unit_ids):
+        fail(409,'FITMENT_REVIEW_REQUIRED','A selected control unit is no longer active for this vehicle variant.')
+    unit_results=[]
+    for unit_id in unit_ids:
+        unit_results.append(await resolve_compatibility_batch(service_ids,variant_id,unit_id,session=session))
+    return combine_control_unit_fitments(unit_ids,unit_results)
 
 @router.get('/file-orders',response_model=list[Result])
 async def orders(user=Depends(current_user)):
@@ -528,8 +552,8 @@ async def order_create(body:FileOrder,user=Depends(current_user)):
     row['control_unit_id']=control_unit_ids[0] if control_unit_ids else None
     row['control_unit_ids']=control_unit_ids
     row['control_units']=control_units
-    vehicle_snapshot=customer_vehicle_technical_snapshot(customer_vehicle)
-    row['technical_intake']={'vehicle':vehicle_snapshot,'control_units':control_units,'catalog_variant_id':body.catalog_variant_id}
+    row['technical_intake']={'vehicle':customer_vehicle_technical_snapshot(customer_vehicle),
+        'control_units':control_units,'catalog_variant_id':body.catalog_variant_id}
     row['fitment_by_service']=fitment_by_service
     await db.file_orders.insert_one(row.copy());await audit(user,'file_order.draft_created','file_order',row['id']);return row
 
@@ -539,7 +563,7 @@ async def order_detail(order_id:str,user=Depends(current_user)):
     if not rows:fail(404,'NOT_FOUND','Order not found.')
     row=visible_file_order(rows[0],user)
     assets=await db.file_assets.find({'order_id':order_id,'is_deleted':{'$ne':True}},{'_id':0,'storage_path':0}).sort([('created_at',1),('id',1)]).to_list(1000)
-    assets=visible_file_assets(assets,row,user)
+    assets=visible_file_assets(assets,rows[0],user)
     return {**row,'assets':assets}
 
 @router.post('/file-orders/{order_id}/submit',response_model=Result)
@@ -564,8 +588,9 @@ async def submit_order(order_id:str,user=Depends(current_user)):
             if not linked_vehicle:fail(409,'FITMENT_REVIEW_REQUIRED','The linked customer vehicle is no longer available.')
             if not await variant_matches_customer_vehicle(linked_vehicle,variant_id,session=session):
                 fail(409,'FITMENT_REVIEW_REQUIRED','The selected catalogue fitment does not match the linked customer vehicle.')
-        current_fitments=await resolve_compatibility_batch([item['service_id'] for item in current['items']],variant_id,
-            current.get('control_unit_id'),session=session)
+        unit_ids=current.get('control_unit_ids') or ([current['control_unit_id']] if current.get('control_unit_id') else [])
+        current_fitments=await resolve_file_order_fitments(
+            [item['service_id'] for item in current['items']],variant_id,unit_ids,session=session)
         for fitment in current_fitments.values():
             if fitment.get('state')!='confirmed':
                 fail(409,'FITMENT_REVIEW_REQUIRED',fitment.get('message') or 'The selected service fitment requires review.')
