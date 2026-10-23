@@ -107,7 +107,7 @@ async def upload(order_id:str,file:UploadFile=File(...),role:str=Form('input'),c
     data=await file.read(20*1024*1024+1)
     if not data or len(data)>20*1024*1024:fail(422,'FILE_SIZE_REJECTED','Files must be between 1 byte and 20 MB.')
     if data.startswith((b'MZ',b'\x7fELF')):fail(422,'FILE_TYPE_REJECTED','Executable files are not permitted.')
-    magic={'.pdf':b'%PDF-','.png':b'\x89PNG\r\n\x1a\n','.jpg':b'\xff\xd8','.jpeg':b'\xff\xd8'}
+    magic={'.pdf':b'%PDF-','.png':b'\x89PNG\n\x1a\n','.jpg':b'\xff\xd8','.jpeg':b'\xff\xd8'}
     if ext in magic and not data.startswith(magic[ext]):fail(422,'FILE_TYPE_REJECTED','File contents do not match the extension.')
     content_type=validated_content_type(ext,data)
     path=f"{os.environ['STORAGE_APP_NAME']}/private/{order['customer_id']}/{secrets.token_hex(24)}{ext}"

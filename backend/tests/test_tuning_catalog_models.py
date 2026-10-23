@@ -524,7 +524,7 @@ def test_customer_file_order_response_hides_internal_working_files_but_keeps_del
 
 def test_upload_content_type_is_server_derived_and_text_files_are_validated():
     assert validated_content_type('.pdf',b'%PDF-1.7')=='application/pdf'
-    assert validated_content_type('.png',b'\x89PNG\r\n\x1a\n')=='image/png'
+    assert validated_content_type('.png',b'\x89PNG\n\x1a\n')=='image/png'
     assert validated_content_type('.csv',b'part,version\nA,1\n')=='text/csv'
     assert validated_content_type('.bin',b'\x00\x01')=='application/octet-stream'
     with pytest.raises(HTTPException):validated_content_type('.txt',b'\xff')

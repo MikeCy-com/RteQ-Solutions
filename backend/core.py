@@ -75,7 +75,7 @@ PERMISSIONS = {
  'technician': {'customer.read','support.read','support.write','file.read','file.write','tuning.catalog.read','message.read','message.write'},
  'finance_manager': {'customer.read','finance.read','finance.write','finance.approve','report.read','audit.read','tuning.wallet.read','tuning.wallet.manage','tuning.wallet.approve','tuning.reports.read','tuning.audit.read','pos.read','pos.report.read','payments.events.view','payments.events.retry'},
  'tuning_manager': {'customer.read','tools.read','file.read','file.write','catalog.write','tuning.catalog.read','tuning.catalog.manage','vehicles.sensitive.read','tuning.orders.read','tuning.orders.manage','tuning.orders.assign','tuning.quality.review','tuning.technicians.manage','tuning.pricing.manage','tuning.points.read','tuning.promotions.manage','tuning.reports.read','tuning.design.manage','tuning.audit.read','report.read','audit.read'},
- 'customer_support': {'customer.read','support.read','support.write','message.read','message.write','tuning.orders.read','tuning.audit.read'},
+ 'customer_support': {'customer.read','tools.read','support.read','support.write','message.read','message.write','tuning.orders.read','tuning.audit.read'},
  'catalogue_manager': {'catalog.write','tuning.catalog.read','tuning.catalog.manage'},
  'auditor': {'report.read','audit.read','tuning.reports.read','tuning.audit.read'},
  'marketing': {'cms.write','marketing.write','knowledge.write','sales.social.view','sales.social.create','sales.social.manage'},
@@ -137,7 +137,7 @@ async def customer_scope(user, permission='customer.read'):
         await require(user, permission)
         return {}
     if 'customer_support' in roles and permission in {
-        'customer.read','support.read','support.write','message.read','message.write',
+        'customer.read','tools.read','support.read','support.write','message.read','message.write',
         'tuning.orders.read','tuning.audit.read'
     }:
         await require(user, permission)

@@ -452,9 +452,9 @@ async def escalate(run_id:str,body:Escalation,user=Depends(current_user)):
     fingerprint=value_hash({'subject':redact(body.subject),'description':redact(body.description)})
     if run.get('ticket_id'):
         if run.get('escalation_hash')!=fingerprint:fail(409,'IDEMPOTENCY_CONFLICT','This answer already created a support request with different reviewed details.')
-        ticket=await db.tickets.find_one({'id':run['ticket_id'],'customer_id':c['customer_id'],'created_by':user['id']},{'_id':0,'id':1,'ticket_no':1})
+        ticket=await db.tickets.find_one({'id':run['ticket_id'],'customer_id':c['customer_id'],'created_by':user['id']},{'_id':0,'id':1,'ticket_no':1,'assigned_user_id':1})
         if not ticket:fail(404,'NOT_FOUND','Support request not found.')
-        return {'ticket_id':ticket['id'],'ticket_no':ticket['ticket_no'],'assignment':'unassigned','notification':'event_recorded_not_delivered'}
+        return {'ticket_id':ticket['id'],'ticket_no':ticket['ticket_no'],'assignment':'assigned' if ticket.get('assigned_user_id') else 'unassigned','notification':'event_recorded_not_delivered'}
     ctx=await read_context(user,c.get('customer_id'),c.get('tool_id'))
     if not ctx['can_escalate']:fail(409,'AI_ESCALATION_GATED','Verified customer/tool data and a verified active RTEQ support entitlement are required for this technical support request.')
     from support import Ticket,open_ticket
@@ -464,7 +464,7 @@ async def escalate(run_id:str,body:Escalation,user=Depends(current_user)):
     await db.ai_runs.update_one({'id':run_id,'user_id':user['id']},{'$set':{'ticket_id':ticket['id'],'escalation_hash':fingerprint}})
     await db.ai_messages.update_one({'run_id':run_id,'user_id':user['id'],'role':'assistant'},{'$set':{'ticket_id':ticket['id']}})
     await audit(user,'ai.escalation_confirmed','ticket',ticket['id'],after={'run_id':run_id,'customer_id':c['customer_id']})
-    return {'ticket_id':ticket['id'],'ticket_no':ticket['ticket_no'],'assignment':'unassigned','notification':'event_recorded_not_delivered'}
+    return {'ticket_id':ticket['id'],'ticket_no':ticket['ticket_no'],'assignment':'assigned' if ticket.get('assigned_user_id') else 'unassigned','notification':'event_recorded_not_delivered'}
 
 @router.get('/admin/activity',response_model=Result)
 async def activity(user=Depends(current_user)):

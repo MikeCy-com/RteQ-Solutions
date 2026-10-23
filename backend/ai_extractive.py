@@ -57,7 +57,7 @@ def grounded_extractive_answer(question, sources, language='en'):
     for source_index, source in enumerate(sources):
         source_text = unescape(re.sub(r'<[^>]*>', ' ', str(source.get('text') or '')))
         title_terms = _terms(source.get('title') or '')
-        sentences = re.split(r'(?<=[.!?;])\s+|[\r\n]+', source_text)
+        sentences = re.split(r'(?<=[.!?;])\s+|[\n]+', source_text)
         for sentence_index, sentence in enumerate(sentences):
             sentence = ' '.join(sentence.split()).strip(' •-*')
             if not sentence:

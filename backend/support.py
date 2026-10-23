@@ -1,17 +1,19 @@
+import re
 from typing import Literal
 from fastapi import APIRouter,Depends
-from pydantic import Field,field_validator
-from core import db,Input,Result,document,now,fail,audit,event,require,customer_record,scoped_rows,staff,permissions,rate_limit
+from pydantic import Field,field_validator,model_validator
+from core import db,Input,Result,document,now,fail,audit,event,require,customer_record,customer_scope,scoped_rows,staff,rate_limit
 from auth import current_user
 from crm import entitlement
 from pymongo.errors import DuplicateKeyError
 from core import digest
 from tuning_skills import normalize_technician_skills,technician_is_qualified
-from support_routing import ticket_is_claimable
+from support_routing import ticket_is_claimable,select_routing_policy,choose_qualified_technician
 
 router=APIRouter()
 
-_STAFF_TICKET_FIELDS={'required_technician_skills','technician_skills_configured','assignment_reason'}
+_STAFF_TICKET_FIELDS={'required_technician_skills','technician_skills_configured','assignment_reason',
+    'routing_policy_id','routing_context','routing_state'}
 
 def ticket_view(row,user):
     row.pop('_skill_claimable',None)
@@ -35,6 +37,37 @@ class Message(Input):
 class TicketChange(Input):
     status:Literal['open','working','waiting','resolved','closed']
     priority:Literal['normal','high','urgent']='normal'
+
+class SupportRoutingPolicy(Input):
+    name:str=Field(min_length=2,max_length=120)
+    category:Literal['technical','sales']
+    vehicle_make_id:str|None=Field(default=None,max_length=100)
+    product_id:str|None=Field(default=None,max_length=100)
+    required_technician_skills:list[str]=Field(min_length=1,max_length=30)
+    enabled:bool=True
+    record_version:int|None=Field(default=None,ge=1)
+
+    @field_validator('required_technician_skills')
+    @classmethod
+    def normalized_skills(cls,value):
+        try:return normalize_technician_skills(value)
+        except ValueError as exc:raise ValueError(str(exc)) from exc
+
+    @model_validator(mode='after')
+    def require_skills(self):
+        if not self.required_technician_skills:raise ValueError('Select at least one technician skill.')
+        return self
+
+class TechnicianSkillsUpdate(Input):
+    revision:int=Field(ge=1)
+    skills:list[str]=Field(default_factory=list,max_length=30)
+    reason:str=Field(min_length=3,max_length=1000)
+
+    @field_validator('skills')
+    @classmethod
+    def normalized_skills(cls,value):
+        try:return normalize_technician_skills(value)
+        except ValueError as exc:raise ValueError(str(exc)) from exc
 
 async def get_ticket(user,ticket_id):
     rows=await scoped_rows(user,'tickets','support.read',{'id':ticket_id},1)
@@ -67,9 +100,7 @@ async def tickets(user=Depends(current_user)):
             rows.append(ticket_view(candidate,user))
     return rows
 
-@router.get('/support/technicians',response_model=Result)
-async def support_technicians(user=Depends(current_user)):
-    await require(user,'support.assign')
+async def _support_technician_rows():
     rows=await db.users.find({'status':'active','roles':'technician'},
         {'_id':0,'id':1,'name':1,'job_title':1,'technician_skills':1,'technician_skills_revision':1}).sort('name',1).limit(200).to_list(200)
     ids=[row['id'] for row in rows]
@@ -84,11 +115,149 @@ async def support_technicians(user=Depends(current_user)):
         try:row['technician_skills']=normalize_technician_skills(row.get('technician_skills',[]))
         except (TypeError,ValueError):row['technician_skills']=[]
         row['workload_count']=workload.get(row['id'],0)
+    return rows
+
+def _routing_rule_key(category,vehicle_make_id,product_id):
+    return digest('|'.join((category,vehicle_make_id or '',product_id or '')))
+
+async def _validate_routing_refs(body):
+    if body.vehicle_make_id and not await db.vehicle_makes.find_one({'id':body.vehicle_make_id,'status':'active'},{'_id':0,'id':1}):
+        fail(422,'INVALID_VEHICLE_MAKE','Select an active vehicle make from the catalogue.')
+    if body.product_id and not await db.products.find_one({'id':body.product_id,'status':{'$nin':['archived','discontinued']}},{'_id':0,'id':1}):
+        fail(422,'INVALID_PRODUCT','Select an active product from the catalogue.')
+
+@router.get('/support/technicians',response_model=Result)
+async def support_technicians(user=Depends(current_user)):
+    await require(user,'support.assign')
+    rows=await _support_technician_rows()
     return {'technicians':rows,'skill_options':sorted({skill for row in rows for skill in row['technician_skills']})}
+
+@router.put('/support/technicians/{technician_user_id}/skills',response_model=Result)
+async def update_support_technician_skills(technician_user_id:str,body:TechnicianSkillsUpdate,user=Depends(current_user)):
+    await require(user,'support.assign')
+    target=await db.users.find_one({'id':technician_user_id,'status':'active','roles':'technician'},
+        {'_id':0,'id':1,'name':1,'technician_skills':1,'technician_skills_revision':1})
+    if not target:fail(404,'TECHNICIAN_NOT_FOUND','Active technician not found.')
+    revision=target.get('technician_skills_revision',1)
+    if body.revision!=revision:fail(409,'VERSION_CONFLICT','This technician profile changed. Reload before editing it.')
+    filter={'id':technician_user_id}
+    filter['technician_skills_revision']=revision if 'technician_skills_revision' in target else {'$exists':False}
+    next_revision=revision+1
+    result=await db.users.update_one(filter,{'$set':{'technician_skills':body.skills,
+        'technician_skills_revision':next_revision,'technician_skills_updated_at':now()}})
+    if not result.modified_count:fail(409,'VERSION_CONFLICT','This technician profile changed. Reload before editing it.')
+    await audit(user,'technician.skills_updated','user',technician_user_id,
+        before={'technician_skills':target.get('technician_skills',[]),'revision':revision},
+        after={'technician_skills':body.skills,'revision':next_revision,'reason':body.reason})
+    return {'ok':True,'id':technician_user_id,'technician_skills':body.skills,'technician_skills_revision':next_revision}
+
+@router.get('/support/routing',response_model=Result)
+async def support_routing_data(user=Depends(current_user)):
+    await require(user,'support.assign')
+    policies=await db.support_routing_policies.find({},{'_id':0}).sort([('category',1),('name',1)]).limit(500).to_list(500)
+    makes=await db.vehicle_makes.find({'status':'active'},{'_id':0,'id':1,'name':1}).sort('name',1).limit(500).to_list(500)
+    products=await db.products.find({'status':{'$nin':['archived','discontinued']}},
+        {'_id':0,'id':1,'title':1,'brand':1,'sku':1}).sort('title',1).limit(1000).to_list(1000)
+    technicians=await _support_technician_rows()
+    skills=sorted({skill for row in technicians for skill in row['technician_skills']})
+    return {'policies':policies,'vehicle_makes':makes,'products':products,
+        'technicians':technicians,'skill_options':skills}
+
+@router.post('/support/routing-policies',response_model=Result)
+async def create_support_routing_policy(body:SupportRoutingPolicy,user=Depends(current_user)):
+    await require(user,'support.assign')
+    await _validate_routing_refs(body)
+    data=body.model_dump(exclude={'record_version'})
+    rule_key=_routing_rule_key(body.category,body.vehicle_make_id,body.product_id)
+    if await db.support_routing_policies.find_one({'rule_key':rule_key},{'_id':0,'id':1}):
+        fail(409,'ROUTING_POLICY_EXISTS','A routing policy already uses this category, make and product combination.')
+    row=document(**data,rule_key=rule_key,created_by=user['id'])
+    try:await db.support_routing_policies.insert_one(row.copy())
+    except DuplicateKeyError:fail(409,'ROUTING_POLICY_EXISTS','A routing policy already uses this category, make and product combination.')
+    await audit(user,'support.routing_policy_created','support_routing_policy',row['id'],
+        after={'category':body.category,'vehicle_make_id':body.vehicle_make_id,'product_id':body.product_id,
+            'required_technician_skills':body.required_technician_skills})
+    return row
+
+@router.put('/support/routing-policies/{policy_id}',response_model=Result)
+async def update_support_routing_policy(policy_id:str,body:SupportRoutingPolicy,user=Depends(current_user)):
+    await require(user,'support.assign')
+    await _validate_routing_refs(body)
+    old=await db.support_routing_policies.find_one({'id':policy_id},{'_id':0})
+    if not old:fail(404,'ROUTING_POLICY_NOT_FOUND','Routing policy not found.')
+    revision=old.get('record_version',1)
+    if body.record_version!=revision:fail(409,'VERSION_CONFLICT','This routing policy changed. Reload before editing it.')
+    rule_key=_routing_rule_key(body.category,body.vehicle_make_id,body.product_id)
+    duplicate=await db.support_routing_policies.find_one({'rule_key':rule_key,'id':{'$ne':policy_id}},{'_id':0,'id':1})
+    if duplicate:fail(409,'ROUTING_POLICY_EXISTS','A routing policy already uses this category, make and product combination.')
+    data=body.model_dump(exclude={'record_version'})
+    filter={'id':policy_id}
+    filter['record_version']=revision if 'record_version' in old else {'$exists':False}
+    try:
+        result=await db.support_routing_policies.update_one(filter,
+            {'$set':{**data,'rule_key':rule_key,'updated_at':now()},'$inc':{'record_version':1}})
+    except DuplicateKeyError:fail(409,'ROUTING_POLICY_EXISTS','A routing policy already uses this category, make and product combination.')
+    if not result.modified_count:fail(409,'VERSION_CONFLICT','This routing policy changed. Reload before editing it.')
+    updated=await db.support_routing_policies.find_one({'id':policy_id},{'_id':0})
+    await audit(user,'support.routing_policy_updated','support_routing_policy',policy_id,
+        before={'category':old['category'],'vehicle_make_id':old.get('vehicle_make_id'),'product_id':old.get('product_id'),
+            'required_technician_skills':old.get('required_technician_skills',[]),'enabled':old.get('enabled',True)},
+        after={'category':body.category,'vehicle_make_id':body.vehicle_make_id,'product_id':body.product_id,
+            'required_technician_skills':body.required_technician_skills,'enabled':body.enabled})
+    return updated
+
+@router.get('/support/ticket-options',response_model=Result)
+async def support_ticket_options(customer_id:str|None=None,user=Depends(current_user)):
+    cid=customer_id or next(iter(user.get('customer_ids',[])),None)
+    if not cid:fail(422,'CUSTOMER_REQUIRED','Select a customer.')
+    await customer_record(user,cid,'support.write')
+    vehicles=[];tools=[]
+    if staff(user):
+        await require(user,'tools.read')
+        scope=await customer_scope(user,'tools.read')
+        visible_ids=await db.customers.distinct('id',scope)
+        if cid not in visible_ids:fail(404,'NOT_FOUND','Record not found.')
+    # Portal users can choose only records already scoped to their own customer account.
+    vehicles=await db.vehicles.find({'customer_id':cid},{'_id':0,'id':1,'make':1,'model':1,'year':1,'engine':1}).sort('created_at',-1).limit(200).to_list(200)
+    tools=await db.customer_tools.find({'customer_id':cid,'status':{'$nin':['retired','transferred']}},
+        {'_id':0,'id':1,'name':1,'brand':1,'product_id':1,'sku':1}).sort('created_at',-1).limit(200).to_list(200)
+    return {'vehicles':vehicles,'tools':tools}
+
+async def _resolve_vehicle_make_id(value):
+    text=str(value or '').strip()
+    if not text:return None
+    escaped=re.escape(text)
+    normalized=' '.join(text.replace('-',' ').split()).casefold().replace(' ','-')
+    rows=await db.vehicle_makes.find({'status':'active','$or':[
+        {'name':{'$regex':'^'+escaped+'$','$options':'i'}},
+        {'aliases':{'$regex':'^'+escaped+'$','$options':'i'}},
+        {'slug':{'$regex':'^'+escaped+'$','$options':'i'}},
+        {'slug_key':normalized},
+    ]},{'_id':0,'id':1}).limit(3).to_list(3)
+    return rows[0]['id'] if len(rows)==1 else None
+
+async def _route_support_ticket(cid,ticket_data):
+    vehicle=await db.vehicles.find_one({'id':ticket_data.get('vehicle_id'),'customer_id':cid},{'_id':0,'make':1}) if ticket_data.get('vehicle_id') else None
+    tool=await db.customer_tools.find_one({'id':ticket_data.get('tool_id'),'customer_id':cid},{'_id':0,'product_id':1}) if ticket_data.get('tool_id') else None
+    make_id=await _resolve_vehicle_make_id(vehicle.get('make')) if vehicle else None
+    product_id=tool.get('product_id') if tool else None
+    context={'category':ticket_data.get('category'),'vehicle_make_id':make_id,'product_id':product_id}
+    policies=await db.support_routing_policies.find({'category':ticket_data.get('category'),'enabled':True},{'_id':0}).limit(500).to_list(500)
+    policy=select_routing_policy(policies,context['category'],make_id,product_id)
+    if not policy:
+        return {'assigned_user_id':None,'required_technician_skills':[],'technician_skills_configured':False,
+            'routing_policy_id':None,'routing_context':context,'routing_state':'unmatched'}
+    required=normalize_technician_skills(policy.get('required_technician_skills',[]))
+    technician=choose_qualified_technician(required,await _support_technician_rows())
+    assigned=technician.get('id') if technician else None
+    return {'assigned_user_id':assigned,'required_technician_skills':required,'technician_skills_configured':bool(required),
+        'routing_policy_id':policy['id'],'routing_context':context,
+        'routing_state':'routed' if assigned else 'unassigned_fallback',
+        'assignment_reason':'Automatic assignment by configured support routing policy.' if assigned else None}
 
 @router.post('/support/tickets',response_model=Result)
 async def create_ticket(body:Ticket,user=Depends(current_user)):
-    return await open_ticket(body,user)
+    return ticket_view(await open_ticket(body,user),user)
 
 async def open_ticket(body:Ticket,user,idempotency_key=None,source='portal',ai_run_id=None):
     await rate_limit('ticket:'+user['id'],15,300)
@@ -102,20 +271,25 @@ async def open_ticket(body:Ticket,user,idempotency_key=None,source='portal',ai_r
     if body.category=='technical' and not await entitlement(cid,body.tool_id):
         fail(409,'ENTITLEMENT_REQUIRED','Active support entitlement required. Contact RTEQ for activation or renewal.')
     if customer['status']!='active':fail(403,'CUSTOMER_INACTIVE','This customer account is not active.')
-    data=body.model_dump(exclude={'customer_id'})
-    row=document(**data,customer_id=cid,status='open',assigned_user_id=None,created_by=user['id'])
+    idempotency_digest=None
     if idempotency_key:
-        key=digest(user['id']+':'+cid+':'+idempotency_key)
-        existing=await db.tickets.find_one({'ai_request_key':key,'customer_id':cid},{'_id':0})
+        idempotency_digest=digest(user['id']+':'+cid+':'+idempotency_key)
+        existing=await db.tickets.find_one({'ai_request_key':idempotency_digest,'customer_id':cid},{'_id':0})
         if existing:return existing
-        row.update(ai_request_key=key,source=source,ai_run_id=ai_run_id)
+    data=body.model_dump(exclude={'customer_id'})
+    route=await _route_support_ticket(cid,data)
+    row=document(**data,customer_id=cid,status='open',created_by=user['id'],**route)
+    if idempotency_key:
+        row.update(ai_request_key=idempotency_digest,source=source,ai_run_id=ai_run_id)
     row['ticket_no']='RT-'+row['id'][:8].upper()
     try:await db.tickets.insert_one(row.copy())
     except DuplicateKeyError:
         existing=await db.tickets.find_one({'ai_request_key':row.get('ai_request_key'),'customer_id':cid},{'_id':0})
         if existing:return existing
         raise
-    await audit(user,'support.ticket_created','ticket',row['id'],after={'customer_id':cid})
+    await audit(user,'support.ticket_created','ticket',row['id'],after={'customer_id':cid,
+        'routing_policy_id':row.get('routing_policy_id'),'assigned_user_id':row.get('assigned_user_id'),
+        'routing_state':row.get('routing_state')})
     await event('support.ticket.created',cid,row['id'])
     return row
 
@@ -163,6 +337,8 @@ async def claim(ticket_id:str,user=Depends(current_user)):
     await require(user,'support.write')
     if 'technician' not in user.get('roles',[]):fail(403,'TECHNICIAN_REQUIRED','Only an active technician can claim this request.')
     ticket=await get_ticket(user,ticket_id)
+    if ticket.get('status') not in ('open','working','waiting'):
+        fail(409,'TICKET_NOT_CLAIMABLE','Only active support requests can be claimed.')
     if ticket.get('assigned_user_id') not in (None,user['id']):fail(409,'ALREADY_ASSIGNED','This request is assigned to another technician.')
     required=ticket.get('required_technician_skills') or []
     profile=await db.users.find_one({'id':user['id'],'status':'active','roles':'technician'},{'_id':0,'technician_skills':1}) or {}
@@ -172,7 +348,8 @@ async def claim(ticket_id:str,user=Depends(current_user)):
     claim_filter={'id':ticket_id,'assigned_user_id':ticket.get('assigned_user_id')}
     claim_filter['record_version']=ticket['record_version'] if 'record_version' in ticket else {'$exists':False}
     result=await db.tickets.update_one(claim_filter,
-        {'$set':{'assigned_user_id':user['id'],'status':'working','updated_at':now()},'$inc':{'record_version':1}})
+        {'$set':{'assigned_user_id':user['id'],'status':'working','routing_state':'claimed',
+            'assignment_reason':'Claimed by qualified technician.','updated_at':now()},'$inc':{'record_version':1}})
     if result.modified_count!=1:
         fail(409,'TICKET_CHANGED','This request changed before it could be claimed. Reload the queue and try again.')
     await audit(user,'support.assigned','ticket',ticket_id)
@@ -207,7 +384,8 @@ async def assign_ticket(ticket_id:str,body:Assignment,user=Depends(current_user)
             fail(422,'TECHNICIAN_SKILL_MISMATCH','The selected technician does not have all required skills.')
         if not required and not body.reason.strip():fail(422,'ASSIGNMENT_REASON_REQUIRED','Explain the manual assignment when no skills are configured.')
     changes={'assigned_user_id':assigned_user_id,'required_technician_skills':required,
-        'technician_skills_configured':bool(required),'assignment_reason':body.reason.strip(),'updated_at':now()}
+        'technician_skills_configured':bool(required),'assignment_reason':body.reason.strip(),
+        'routing_state':'manual_assigned' if assigned_user_id else 'manual_unassigned','updated_at':now()}
     assignment_filter={'id':ticket_id}
     assignment_filter['record_version']=ticket['record_version'] if 'record_version' in ticket else {'$exists':False}
     result=await db.tickets.update_one(assignment_filter,
