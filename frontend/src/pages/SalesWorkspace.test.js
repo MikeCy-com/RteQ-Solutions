@@ -15,6 +15,7 @@ jest.mock('./SalesTasks',()=>()=>null);
 jest.mock('../components/sales/SalesTargetsPanel',()=>()=>null);
 jest.mock('../components/sales/OpportunityPaidOrders',()=>()=>null);
 jest.mock('../components/sales/SalesFollowUpReport',()=>()=>null);
+jest.mock('../components/sales/SalesProductPerformance',()=>()=>null);
 jest.mock('../components/sales/SalesClosedOutcomes',()=>()=>null);
 jest.mock('../components/sales/WebsiteLeadInbox',()=>()=>null);
 jest.mock('../components/Elements',()=>{

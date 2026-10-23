@@ -12,7 +12,7 @@ from pydantic import ValidationError
 from fastapi import HTTPException
 from core import PERMISSIONS
 
-from sales import OpportunityCreate, OpportunityUpdate, SalesOrderAttributionUpdate, SalesTargetUpdate, WebsiteLeadConversion, _sales_csv_cell, _sales_target_csv, _sales_target_order_query, opportunity_closed_at, opportunity_status, project, sales_customer_counts_pipeline, sales_month_bounds, summarize_closed_outcomes, summarize_pipeline, summarize_pipeline_sources, summarize_quote_outcomes, summarize_salesperson_shop_orders, summarize_verified_shop_orders, validate_active_stage, validate_order_attribution, validate_pipeline_stages, validate_stage_removal, validate_stage_transition, website_enquiry_opportunity_values
+from sales import OpportunityCreate, OpportunityUpdate, SalesOrderAttributionUpdate, SalesTargetUpdate, WebsiteLeadConversion, _sales_csv_cell, _sales_product_report_csv, _sales_target_csv, _sales_target_order_query, opportunity_closed_at, opportunity_status, project, sales_customer_counts_pipeline, sales_month_bounds, sales_product_performance_pipeline, summarize_closed_outcomes, summarize_pipeline, summarize_pipeline_sources, summarize_quote_outcomes, summarize_salesperson_shop_orders, summarize_verified_shop_orders, validate_active_stage, validate_order_attribution, validate_pipeline_stages, validate_stage_removal, validate_stage_transition, website_enquiry_opportunity_values
 
 
 def test_opportunity_create_defaults_and_values():
@@ -267,6 +267,43 @@ def test_sales_customer_count_pipeline_uses_verified_history_and_returns_only_ag
     assert {'$eq': ['$verified_source', 'provider_api']} in prior_match
     assert {'$in': ['$payment_status', ['paid', 'refunded', 'partially_refunded']]} in prior_match
     assert pipeline[-1] == {'$project': {'_id': 0, 'new_customer_count': 1, 'returning_customer_count': 1}}
+
+
+def test_product_performance_pipeline_uses_verified_shop_orders_and_aggregates_order_product_lines():
+    query = {
+        'verified_source': 'provider_api',
+        'verified_at': {'$gte': '2026-10-01T00:00:00+00:00', '$lt': '2026-11-01T00:00:00+00:00'},
+        'payment_status': {'$in': ['paid', 'refunded', 'partially_refunded']},
+    }
+    pipeline = sales_product_performance_pipeline(query, page=2, page_size=25)
+
+    assert pipeline[0] == {'$match': query}
+    assert pipeline[1] == {'$unwind': '$items'}
+    assert pipeline[2]['$match']['items.product_id'] == {'$type': 'string', '$ne': ''}
+    assert pipeline[3]['$group']['_id'] == {
+        'order_id': '$id', 'product_id': '$items.product_id',
+        'currency': {'$toUpper': {'$ifNull': ['$currency', 'EUR']}},
+    }
+    assert pipeline[3]['$group']['gross_merchandise_minor'] == {
+        '$sum': {'$multiply': ['$items.price_minor', '$items.quantity']},
+    }
+    assert pipeline[4]['$group']['verified_order_count'] == {'$sum': 1}
+    assert pipeline[5]['$facet']['items'][1:3] == [{'$skip': 25}, {'$limit': 25}]
+    assert 'customer_id' not in str(pipeline)
+    assert pipeline[-1]['$facet']['summary'] == [{'$count': 'total'}]
+
+
+def test_product_performance_csv_is_currency_separated_and_neutralizes_formulas():
+    csv_text = _sales_product_report_csv('2026-10', [{
+        'product_id': 'product-1', 'title': '=HYPERLINK("unsafe")', 'sku': 'TOOL-1',
+        'brand_id': 'brand-1', 'category_ids': ['category-a'], 'currency': 'EUR',
+        'verified_order_count': 2, 'units_sold': 3, 'gross_merchandise_minor': 12500,
+    }])
+    rows = list(csv.reader(io.StringIO(csv_text.lstrip('\ufeff'))))
+
+    assert rows[0][-3:] == ['Verified order count', 'Units sold', 'Original gross merchandise amount']
+    assert rows[1] == ['2026-10', 'product-1', "'=HYPERLINK(\"unsafe\")", 'TOOL-1', 'brand-1',
+        'category-a', 'EUR', '2', '3', '125.00']
 
 
 def test_actual_sales_report_permission_is_not_granted_to_sales_representatives():

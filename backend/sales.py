@@ -369,6 +369,76 @@ def sales_customer_counts_pipeline(report_order_query, period_start):
     ]
 
 
+def sales_product_performance_pipeline(report_order_query, page=1, page_size=20):
+    """Aggregate immutable product lines from provider-verified online Shop orders."""
+    offset = (max(1, int(page)) - 1) * max(1, int(page_size))
+    limit = max(1, int(page_size))
+    return [
+        {'$match': report_order_query},
+        {'$unwind': '$items'},
+        {'$match': {
+            'items.product_id': {'$type': 'string', '$ne': ''},
+            'items.quantity': {'$gt': 0},
+            'items.price_minor': {'$gte': 0},
+        }},
+        {'$group': {
+            '_id': {
+                'order_id': '$id',
+                'product_id': '$items.product_id',
+                'currency': {'$toUpper': {'$ifNull': ['$currency', 'EUR']}},
+            },
+            'title': {'$first': {'$ifNull': ['$items.title', ''] }},
+            'sku': {'$first': {'$ifNull': ['$items.sku', ''] }},
+            'brand_id': {'$first': {'$ifNull': ['$items.brand_id', ''] }},
+            'category_ids': {'$first': {'$ifNull': ['$items.category_ids', []] }},
+            'units_sold': {'$sum': '$items.quantity'},
+            'gross_merchandise_minor': {'$sum': {'$multiply': ['$items.price_minor', '$items.quantity']}},
+        }},
+        {'$group': {
+            '_id': {'product_id': '$_id.product_id', 'currency': '$_id.currency'},
+            'title': {'$first': '$title'},
+            'sku': {'$first': '$sku'},
+            'brand_id': {'$first': '$brand_id'},
+            'category_ids': {'$first': '$category_ids'},
+            'verified_order_count': {'$sum': 1},
+            'units_sold': {'$sum': '$units_sold'},
+            'gross_merchandise_minor': {'$sum': '$gross_merchandise_minor'},
+        }},
+        {'$facet': {
+            'items': [
+                {'$sort': {'_id.currency': 1, 'gross_merchandise_minor': -1, '_id.product_id': 1}},
+                {'$skip': offset},
+                {'$limit': limit},
+                {'$project': {
+                    '_id': 0, 'product_id': '$_id.product_id', 'currency': '$_id.currency',
+                    'title': 1, 'sku': 1, 'brand_id': 1, 'category_ids': 1,
+                    'verified_order_count': 1, 'units_sold': 1,
+                    'gross_merchandise_minor': 1,
+                }},
+            ],
+            'summary': [{'$count': 'total'}],
+        }},
+    ]
+
+
+def _sales_product_report_csv(month, rows):
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(['Period', 'Product ID', 'Product', 'SKU', 'Brand ID', 'Category IDs', 'Currency',
+        'Verified order count', 'Units sold', 'Original gross merchandise amount'])
+    for row in rows:
+        writer.writerow([
+            _sales_csv_cell(month), _sales_csv_cell(row.get('product_id')),
+            _sales_csv_cell(row.get('title')), _sales_csv_cell(row.get('sku')),
+            _sales_csv_cell(row.get('brand_id')),
+            _sales_csv_cell(' | '.join(str(value) for value in (row.get('category_ids') or [])
+                if isinstance(value, str) and value)),
+            _sales_csv_cell(row.get('currency')), row.get('verified_order_count', 0),
+            row.get('units_sold', 0), _sales_amount(row.get('gross_merchandise_minor', 0)),
+        ])
+    return '\ufeff' + output.getvalue()
+
+
 def _sales_target_csv(data):
     output=io.StringIO();writer=csv.writer(output)
     writer.writerow(['Period','Scope','Owner user ID','Currency','Target amount','Verified order count','Gross merchandise amount','Provider-confirmed refunds','Paid orders net of refunds','Attainment percent','Units on verified orders','Average gross merchandise per verified order','New customers','Returning customers'])
@@ -707,6 +777,58 @@ async def dashboard(user=Depends(current_user)):
         'Units sum immutable line quantities on provider-verified online Shop orders and are not adjusted for product returns. Average gross merchandise is the provider-verified order subtotal divided by order count, before tax, shipping and refunds. Currencies are separate; POS and direct/partner sales are excluded.'
     )
     return summary
+
+
+async def _sales_product_performance_data(month, page, page_size):
+    start, end = sales_month_bounds(month)
+    order_query = {
+        'verified_source': 'provider_api',
+        'verified_at': {'$gte': start, '$lt': end},
+        'payment_status': {'$in': ['paid', 'refunded', 'partially_refunded']},
+    }
+    result = await db.checkout_orders.aggregate(
+        sales_product_performance_pipeline(order_query, page, page_size), allowDiskUse=True,
+    ).to_list(1)
+    bucket = result[0] if result else {}
+    meta = bucket.get('summary') or []
+    return {
+        'period': month,
+        'items': bucket.get('items') or [],
+        'total': (meta[0].get('total') or 0) if meta else 0,
+        'page': page,
+        'page_size': page_size,
+        'definitions': {
+            'product_performance': 'Only provider-verified online Shop orders verified in the selected UTC month are included. Line amounts use the immutable pre-tax unit price multiplied by quantity and are shown as original gross merchandise before order-level refunds. Product-level refund allocation is unavailable; POS and direct/partner sales are excluded. Currencies are kept separate.',
+        },
+    }
+
+
+@router.get('/reports/products', response_model=Result)
+async def sales_product_performance(
+    month: str = Query(pattern=r'^\d{4}-(0[1-9]|1[0-2])$'),
+    page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100),
+    user=Depends(current_user),
+):
+    await require(user, 'sales.reports.view')
+    return await _sales_product_performance_data(month, page, page_size)
+
+
+@router.get('/reports/products.csv')
+async def export_sales_product_performance(
+    month: str = Query(pattern=r'^\d{4}-(0[1-9]|1[0-2])$'),
+    user=Depends(current_user),
+):
+    await require(user, 'sales.reports.view')
+    await rate_limit('sales-product-report-export:' + user['id'], 10, 60)
+    data = await _sales_product_performance_data(month, 1, 10001)
+    if data['total'] > 10000:
+        fail(413, 'SALES_REPORT_TOO_LARGE', 'Narrow the reporting period to export no more than 10,000 products.')
+    await audit(user, 'sales.product_performance_exported', 'sales_product_report', after={
+        'period': month, 'product_count': data['total'],
+    })
+    return Response(_sales_product_report_csv(month, data['items']), media_type='text/csv; charset=utf-8',
+        headers={'Content-Disposition': f'attachment; filename=rteq-sales-products-{month}.csv',
+            'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'})
 
 
 @router.get('/reports/closed-outcomes', response_model=Result)
