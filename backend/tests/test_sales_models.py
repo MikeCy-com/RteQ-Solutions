@@ -12,7 +12,7 @@ from pydantic import ValidationError
 from fastapi import HTTPException
 from core import PERMISSIONS
 
-from sales import OpportunityCreate, OpportunityUpdate, SalesOrderAttributionUpdate, SalesTargetUpdate, WebsiteLeadConversion, _sales_csv_cell, _sales_target_csv, _sales_target_order_query, opportunity_closed_at, opportunity_status, project, sales_customer_counts_pipeline, sales_month_bounds, summarize_closed_outcomes, summarize_pipeline, summarize_pipeline_sources, summarize_salesperson_shop_orders, summarize_verified_shop_orders, validate_active_stage, validate_order_attribution, validate_pipeline_stages, validate_stage_removal, validate_stage_transition, website_enquiry_opportunity_values
+from sales import OpportunityCreate, OpportunityUpdate, SalesOrderAttributionUpdate, SalesTargetUpdate, WebsiteLeadConversion, _sales_csv_cell, _sales_target_csv, _sales_target_order_query, opportunity_closed_at, opportunity_status, project, sales_customer_counts_pipeline, sales_month_bounds, summarize_closed_outcomes, summarize_pipeline, summarize_pipeline_sources, summarize_quote_outcomes, summarize_salesperson_shop_orders, summarize_verified_shop_orders, validate_active_stage, validate_order_attribution, validate_pipeline_stages, validate_stage_removal, validate_stage_transition, website_enquiry_opportunity_values
 
 
 def test_opportunity_create_defaults_and_values():
@@ -134,6 +134,30 @@ def test_pipeline_win_rate_is_none_until_an_opportunity_is_closed():
     ])
     assert summary['win_rate_percentage'] == 50.0
     assert summary['closed_opportunity_count'] == 2
+
+
+def test_quote_conversion_and_response_rates_use_sent_quote_versions():
+    summary = summarize_quote_outcomes(sent_count=16, accepted_count=1, declined_count=1)
+
+    assert summary == {
+        'sent_quote_count': 16,
+        'accepted_quote_count': 1,
+        'declined_quote_count': 1,
+        'pending_quote_response_count': 14,
+        'quote_conversion_rate_percentage': 6.3,
+        'quote_response_rate_percentage': 12.5,
+    }
+    empty = summarize_quote_outcomes(0, 0, 0)
+    assert empty['quote_conversion_rate_percentage'] is None
+    assert empty['quote_response_rate_percentage'] is None
+
+
+def test_quote_outcome_counts_are_clamped_to_sent_versions():
+    summary = summarize_quote_outcomes(sent_count=2, accepted_count=4, declined_count=3)
+    assert summary['accepted_quote_count'] == 2
+    assert summary['declined_quote_count'] == 0
+    assert summary['pending_quote_response_count'] == 0
+    assert summary['quote_conversion_rate_percentage'] == 100.0
 
 
 def test_pipeline_source_summary_separates_currency_and_closed_estimates_from_open_forecasts():

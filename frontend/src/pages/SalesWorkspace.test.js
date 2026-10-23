@@ -35,7 +35,7 @@ beforeEach(()=>{
  jest.clearAllMocks();
  api.mockImplementation(path=>{
   if(path==='/sales/opportunities?')return Promise.resolve([]);
-  if(path==='/sales/dashboard')return Promise.resolve({stages:{},pipeline_by_source:{}});
+  if(path==='/sales/dashboard')return Promise.resolve({stages:{},pipeline_by_source:{},quote_outcomes:{sent_quote_count:16,accepted_quote_count:1,declined_quote_count:1,pending_quote_response_count:14,quote_conversion_rate_percentage:6.3,quote_response_rate_percentage:12.5}});
   if(path==='/sales/products')return Promise.resolve([]);
   if(path==='/sales/stages')return Promise.resolve({stages:[
    {key:'new',label_en:'New',label_el:'Νέο',outcome:'open'},
@@ -58,6 +58,12 @@ test('Sales representative dashboard highlights and links to quotes awaiting a c
  expect(followUp.textContent).toContain('2');
  expect(followUp.querySelector('a').getAttribute('href')).toBe('/workspace/sales/quotes?response_status=pending');
  expect(api).toHaveBeenCalledWith('/sales/quotes?response_status=pending&page_size=1');
+
+ const outcomes=container.querySelector('[data-testid="sales-quote-conversion"]');
+ expect(outcomes).not.toBeNull();
+ expect(outcomes.textContent).toContain('6.3%');
+ expect(outcomes.textContent).toContain('12.5%');
+ expect(outcomes.textContent).toContain('14');
 
  await act(async()=>{root.unmount();});container.remove();
 });

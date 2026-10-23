@@ -588,6 +588,24 @@ def summarize_pipeline(rows, stage_definitions=None):
     }
 
 
+def summarize_quote_outcomes(sent_count, accepted_count, declined_count):
+    """Report all-time customer outcomes for individually emailed quote versions."""
+    sent = max(0, int(sent_count or 0))
+    accepted = min(sent, max(0, int(accepted_count or 0)))
+    declined = min(sent - accepted, max(0, int(declined_count or 0)))
+    decided = accepted + declined
+    def percentage(count):
+        return ((count * 1000 + sent // 2) // sent) / 10 if sent else None
+    return {
+        'sent_quote_count': sent,
+        'accepted_quote_count': accepted,
+        'declined_quote_count': declined,
+        'pending_quote_response_count': sent - decided,
+        'quote_conversion_rate_percentage': percentage(accepted),
+        'quote_response_rate_percentage': percentage(decided),
+    }
+
+
 def summarize_pipeline_sources(rows, stage_definitions=None):
     """Break opportunity estimates down by lead source without reporting them as actuals."""
     stage_outcomes = {stage['key']: stage.get('outcome', 'open') for stage in (stage_definitions or DEFAULT_STAGE_DEFINITIONS)}
@@ -651,6 +669,25 @@ async def dashboard(user=Depends(current_user)):
     )
     shop_config = await db.shop_settings.find_one({'id': 'shop'}, {'_id': 0, 'currency': 1})
     summary['currency'] = (shop_config or {}).get('currency', 'EUR')
+    if 'sales.quotes.view' in permissions(user):
+        quote_scope = {} if is_manager(user) else {'owner_user_id': user['id']}
+        sent_quotes = {**quote_scope, 'delivery_status': 'sent'}
+        sent_quote_count = await db.sales_quotes.count_documents(sent_quotes)
+        accepted_quote_count = await db.sales_quotes.count_documents({
+            **sent_quotes, 'customer_response_status': 'accepted',
+        })
+        declined_quote_count = await db.sales_quotes.count_documents({
+            **sent_quotes, 'customer_response_status': 'declined',
+        })
+        summary['quote_outcomes'] = summarize_quote_outcomes(
+            sent_quote_count, accepted_quote_count, declined_quote_count,
+        )
+        summary['definitions']['quote_outcomes'] = (
+            'All-time rates use individually emailed quote versions marked sent. Acceptance rate is accepted versions divided by sent versions; response rate is accepted plus declined divided by sent. Pending versions remain in the denominator. This is quote conversion, not paid sales revenue.'
+        )
+    else:
+        summary['quote_outcomes'] = {}
+        summary['definitions']['quote_outcomes'] = 'Quote response metrics are hidden without sales.quotes.view permission.'
     if 'sales.reports.view' in permissions(user):
         order_cursor = db.checkout_orders.find(
             {'verified_source': 'provider_api', 'payment_status': {'$in': ['paid', 'refunded', 'partially_refunded']}},
