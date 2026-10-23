@@ -32,3 +32,5 @@
 .shop-customer-order-totals dd{margin:4px 0 0;font-weight:600}
 .shop-customer-order-address address{display:grid;gap:3px;font-style:normal}
 @media(max-width:680px){.shop-returns-heading{flex-direction:column}.shop-returns-heading>select{width:100%}.shop-return-line-form{grid-template-columns:1fr}.shop-return-history>div{grid-template-columns:1fr}.shop-returns-panel,.shop-customer-orders,.shop-customer-returns{padding:14px}}
+
+.shop-return-stock-posted{display:block;margin-top:4px;color:#315f46;font-size:11px}
