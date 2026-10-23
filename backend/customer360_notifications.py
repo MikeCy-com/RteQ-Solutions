@@ -102,6 +102,24 @@ async def create_shop_shipment_notice(order,shipment,revision,session=None):
     saved=await db.notifications.find_one({'dedupe_key':key},{'_id':0},session=session)
     if email:await queue_customer_notice_email(saved,customer,session)
 
+
+def staff_support_reply_notice_document(ticket,message,recipient_user_id):
+    """Build a staff-safe notice without copying customer message content."""
+    key=f"support-customer-reply:{ticket.get('id')}:{message.get('id')}:{recipient_user_id}"
+    return document(recipient_user_id=recipient_user_id,customer_id=ticket.get('customer_id'),
+        kind='support_customer_reply',ticket_id=ticket.get('id'),message_id=message.get('id'),
+        channel='in_app',status='available',read_at=None,dedupe_key=key)
+
+
+async def create_staff_support_reply_notice(ticket,message):
+    """Notify the current ticket assignee after a customer sends a public reply."""
+    recipient=ticket.get('assigned_user_id')
+    customer_id=ticket.get('customer_id')
+    if not recipient or not customer_id:return
+    await db.staff_notifications.update_one(
+        {'dedupe_key':f"support-customer-reply:{ticket.get('id')}:{message.get('id')}:{recipient}"},
+        {'$setOnInsert':staff_support_reply_notice_document(ticket,message,recipient)},upsert=True)
+
 async def generate_expiry_alerts(run_id):
     try:
         await db.notifications.create_index('dedupe_key',unique=True,sparse=True)
@@ -225,4 +243,46 @@ async def staff_note_notification_read(id:str,user=Depends(current_user)):
     if not await db.customers.find_one({'$and':[scope,{'id':row['customer_id']}]},{'_id':0,'id':1}):fail(404,'NOT_FOUND','Notification not found.')
     if not await db.customer_notes.find_one({'id':row['note_id'],'customer_id':row['customer_id'],'deleted_at':{'$exists':False}},{'_id':0,'id':1}):fail(404,'NOT_FOUND','Notification not found.')
     await db.staff_notifications.update_one({'id':id,'recipient_user_id':user['id']},{'$set':{'read_at':now()}})
+    return {'ok':True}
+
+
+@router.get('/staff/support-notifications',response_model=list[Result])
+async def staff_support_notifications(user=Depends(current_user)):
+    if not staff(user):fail(403,'STAFF_ONLY','Staff notifications are available to staff accounts only.')
+    await require(user,'support.read')
+    scope=await customer_scope(user,'support.read')
+    customer_ids=await db.customers.distinct('id',scope)
+    if not customer_ids:return []
+    rows=await db.staff_notifications.find({'recipient_user_id':user['id'],'customer_id':{'$in':customer_ids},
+        'kind':'support_customer_reply','channel':'in_app'},
+        {'_id':0,'id':1,'kind':1,'customer_id':1,'ticket_id':1,'message_id':1,'created_at':1,'read_at':1})\
+        .sort('created_at',-1).limit(100).to_list(100)
+    result=[]
+    for row in rows:
+        ticket=await db.tickets.find_one({'id':row['ticket_id'],'customer_id':row['customer_id'],
+            'assigned_user_id':user['id']},{'_id':0,'id':1,'ticket_no':1,'subject':1})
+        if not ticket:continue
+        customer=await db.customers.find_one({'$and':[scope,{'id':row['customer_id']}]},
+            {'_id':0,'business_name':1,'name':1})
+        if not customer:continue
+        result.append({**row,'ticket_no':ticket.get('ticket_no') or ticket['id'],
+            'customer_name':customer.get('business_name') or customer.get('name') or 'Customer'})
+    return result
+
+
+@router.post('/staff/support-notifications/{id}/read',response_model=Result)
+async def staff_support_notification_read(id:str,user=Depends(current_user)):
+    if not staff(user):fail(403,'STAFF_ONLY','Staff notifications are available to staff accounts only.')
+    await require(user,'support.read')
+    row=await db.staff_notifications.find_one({'id':id,'recipient_user_id':user['id'],
+        'kind':'support_customer_reply','channel':'in_app'},{'_id':0,'customer_id':1,'ticket_id':1})
+    if not row:fail(404,'NOT_FOUND','Notification not found.')
+    scope=await customer_scope(user,'support.read')
+    if not await db.customers.find_one({'$and':[scope,{'id':row['customer_id']}]},{'_id':0,'id':1}):
+        fail(404,'NOT_FOUND','Notification not found.')
+    if not await db.tickets.find_one({'id':row['ticket_id'],'customer_id':row['customer_id'],
+        'assigned_user_id':user['id']},{'_id':0,'id':1}):
+        fail(404,'NOT_FOUND','Notification not found.')
+    await db.staff_notifications.update_one({'id':id,'recipient_user_id':user['id'],
+        'kind':'support_customer_reply'},{'$set':{'read_at':now()}})
     return {'ok':True}

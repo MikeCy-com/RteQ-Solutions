@@ -12,7 +12,7 @@ from core import digest
 from tuning_skills import normalize_technician_skills,technician_is_qualified
 from support_routing import ticket_is_claimable,select_routing_policy,choose_qualified_technician
 from support_sla import snapshot_for_policy,deadlines_for_snapshot,business_minutes_between,add_business_minutes,sla_projection,sla_report,DAY_KEYS
-from customer360_notifications import create_support_ticket_reply_notice
+from customer360_notifications import create_support_ticket_reply_notice,create_staff_support_reply_notice
 
 router=APIRouter()
 
@@ -467,6 +467,9 @@ async def ticket_message(ticket_id:str,body:Message,user=Depends(current_user)):
             {'$set':{'sla_first_response_at':row['created_at']},'$inc':{'record_version':1}})
         try:await create_support_ticket_reply_notice(ticket,row)
         except Exception as exc:logging.warning('support_reply_notice_enqueue_failed error_type=%s',type(exc).__name__)
+    elif not staff(user) and not body.internal:
+        try:await create_staff_support_reply_notice(ticket,row)
+        except Exception as exc:logging.warning('support_customer_reply_notice_enqueue_failed error_type=%s',type(exc).__name__)
     return row
 
 @router.patch('/support/tickets/{ticket_id}',response_model=Result)
