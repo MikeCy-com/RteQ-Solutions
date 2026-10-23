@@ -351,7 +351,8 @@ def test_customer_quote_acceptance_and_retry_are_idempotent(monkeypatch):
     monkeypatch.setattr(sales_quote_service, 'rate_limit', no_op)
     monkeypatch.setattr(sales_quote_service, 'audit', no_op)
     request = SimpleNamespace(client=SimpleNamespace(host='203.0.113.10'))
-    body = QuotePublicDecision(token=token, decision='accept', acknowledges_tax_pending=True)
+    body = QuotePublicDecision(token=token, decision='accept', selected_option_id='main',
+        acknowledges_tax_pending=True)
 
     first = asyncio.run(sales_quote_service.public_quote_respond(body, request))
     replay = asyncio.run(sales_quote_service.public_quote_respond(body, request))
