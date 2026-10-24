@@ -69,7 +69,7 @@ export default function Administration(){
  return <>
   <PageHeading title={language==='el'?'Διαχείριση':'Administration'} subtitle={t('settings_subtitle')}/>
   <Tabs items={tabs.map(key=>({id:key,label:tabLabel(key)}))} value={tab} onChange={value=>setParams(value==='integrations'?{tab:value,integration:'overview'}:{tab:value})}/>
-  {tab==='security'?<><div className="security-banner"><ShieldCheck size={36}/><div><h2 data-testid="mfa-security-title">{t('mfa_enabled')}</h2><p data-testid="security-owner">{user.email}</p></div><Check size={22}/></div><Sessions/><section className="detail-section"><h2>{t('launch_gates')}</h2><Notice>{t('financial_gate')}</Notice><Notice>{t('remote_unavailable')}</Notice><Notice>{t('email_gate')}</Notice></section></>:
+  {tab==='security'?<><div className="security-banner"><ShieldCheck size={36}/><div><h2 data-testid="mfa-security-title">{t('mfa_enabled')}</h2><p data-testid="security-owner">{user.email}</p></div><Check size={22}/></div>{canManagePrivilegedRoles&&<EmergencySessionRevocation/>}<Sessions/><section className="detail-section"><h2>{t('launch_gates')}</h2><Notice>{t('financial_gate')}</Notice><Notice>{t('remote_unavailable')}</Notice><Notice>{t('email_gate')}</Notice></section></>:
   tab==='integrations'?<><Tabs items={integrationTabs.map(key=>({id:key,label:integrationLabel(key)}))} value={selectedIntegrationTab} onChange={value=>setParams({tab:'integrations',integration:value})}/>
    {selectedIntegrationTab==='overview'?<div className="integration-grid">
     <article className="rteq-ai-integration" data-testid="integration-rteq-ai-assistant"><div className="integration-icon"><BrainCircuit size={25}/></div><h3>RTEQ AI Assistant</h3><Badge value={ai?.enabled?'active':'inactive'}/><p>{t('knowledge_review_note')}</p><div><Link className="btn secondary small" data-testid="integration-open-rteq-ai" to={AI_ADMIN_ROOT}>{t('ai_open_assistant')}<ArrowUpRight size={15}/></Link>{user.permissions.includes('ai.manage')&&<Link className="text-link" data-testid="integration-ai-provider-settings" to={AI_PROVIDER_SETTINGS}><Settings2 size={14}/>{t('ai_provider_settings')}</Link>}<Link className="text-link" data-testid="integration-ai-knowledge-base" to={KNOWLEDGE_BASE}><BookOpen size={14}/>{t('knowledge_open_library')}</Link></div></article>
@@ -78,6 +78,33 @@ export default function Administration(){
   </>:tab==='dealer_access'?(canManageDealerAccess?<DealerAccessAdmin/>:<Notice>{language==='el'?'Δεν επιτρέπεται η πρόσβαση.':'Access denied.'}</Notice>):tab==='role_capabilities'?(canManagePrivilegedRoles?<RoleCapabilityMatrix/>:<Notice>{language==='el'?'Δεν επιτρέπεται η πρόσβαση.':'Access denied.'}</Notice>):tab==='loyalty'?(user.permissions.includes('tuning.promotions.manage')?<LoyaltyProgramSettings/>:<Notice>{language==='el'?'Δεν επιτρέπεται η πρόσβαση.':'Access denied.'}</Notice>):rows.length?<div className="table-wrap"><table><thead><tr>{(tab==='users'?['name','email','role','sales_access','module_access','status','actions']:['date','name','activity','reference']).map(key=><th key={key}>{t(key)}</th>)}</tr></thead><tbody>{rows.map(row=><tr key={row.id} data-testid={tab+'-row-'+row.id}>{tab==='users'?<><td>{row.name}</td><td>{row.email}</td><td>{row.roles.join(', ')}</td><td><select aria-label={'Sales role for '+row.name} data-testid={'sales-role-'+row.id} value={row.roles.find((x:string)=>['sales_manager','sales_rep'].includes(x))||''} disabled={row.id===user.id||row.bootstrap_owner} onChange={e=>changeSalesRole(row,e.target.value)}><option value="">{t('none')}</option><option value="sales_manager">{t('sales_manager')}</option><option value="sales_rep">{t('sales_rep')}</option></select></td><td><div className="role-checks" aria-label={'Module roles for '+row.name}>{MODULE_ROLE_OPTIONS.map(({role,label})=><label key={role}><input type="checkbox" data-testid={'module-role-'+role+'-'+row.id} checked={row.roles.includes(role)} disabled={row.id===user.id||row.bootstrap_owner||(SUPER_ADMIN_CONTROLLED_ROLES.has(role)&&!canManagePrivilegedRoles)} onChange={e=>changeTuningRole(row,role,e.target.checked)}/>{t(label)}</label>)}</div></td><td><Badge value={row.status}/></td><td>{canManagePrivilegedRoles&&row.id!==user.id&&!row.bootstrap_owner&&<button className="text-link" data-testid={'user-permissions-'+row.id} onClick={()=>setPermissionTarget(row)}>{language==='el'?'Δικαιώματα':'Permissions'}</button>}{row.id!==user.id&&<button className="text-link" data-testid={'user-toggle-'+row.id} onClick={()=>setConfirm(row)}>{t(row.status==='active'?'revoke':'enabled')}</button>}</td></>:<><td><DateText value={row.created_at}/></td><td>{row.actor_name}</td><td>{row.action}</td><td className="mono">{row.entity_id?.slice(0,8)||'—'}</td></>}</tr>)}</tbody></table></div>:<Empty/>}
   <Modal open={!!confirm} onClose={()=>setConfirm(null)} title={t('confirm_action')} description={t('confirm_text')}><p data-testid="user-change-target">{confirm?.email}</p><div className="form-actions"><Button variant="secondary" data-testid="user-change-cancel" onClick={()=>setConfirm(null)}>{t('cancel')}</Button><Button data-testid="user-change-confirm" onClick={async()=>{try{await api('/admin/users/'+confirm.id,'PATCH',{status:confirm.status==='active'?'disabled':'active'});setConfirm(null);load();toast.success(t('saved'));}catch(e){error(e);}}}>{t('continue')}</Button></div></Modal>
  {permissionTarget&&<UserPermissionOverrides target={permissionTarget} onClose={()=>setPermissionTarget(null)} onSaved={load}/>}
+ </>;
+}
+
+function EmergencySessionRevocation(){
+ const{error,language,refreshUser}=useApp();
+ const[open,setOpen]=useState(false),[reason,setReason]=useState(''),[busy,setBusy]=useState(false);
+ const submit=async(event:React.FormEvent)=>{
+  event.preventDefault();setBusy(true);
+  try{
+   const result=await api('/admin/security/emergency-revoke-sessions','POST',{reason});
+   toast.success(language==='el'?`Ανακλήθηκαν ${result.revoked_sessions} ενεργές συνεδρίες. Συνδεθείτε ξανά.`:`Revoked ${result.revoked_sessions} active sessions. Sign in again.`);
+   setOpen(false);setReason('');await refreshUser();
+  }catch(exception){error(exception);}finally{setBusy(false);}
+ };
+ return <>
+  <section className="detail-section" data-testid="emergency-session-revocation">
+   <h2>{language==='el'?'Απόκριση περιστατικού':'Incident response'}</h2>
+   <p>{language==='el'?'Ανακαλεί αμέσως όλες τις ενεργές συνεδρίες προσωπικού, συνεργατών και πελατών, συμπεριλαμβανομένης της δικής σας.':'Immediately revokes all active staff, dealer, and customer sessions, including your own.'}</p>
+   <div className="form-actions"><Button type="button" variant="secondary small" data-testid="emergency-revoke-open" onClick={()=>setOpen(true)}>{language==='el'?'Ανάκληση όλων των ενεργών συνεδριών':'Revoke all active sessions'}</Button></div>
+  </section>
+  <Modal open={open} onClose={()=>!busy&&setOpen(false)} title={language==='el'?'Επιβεβαίωση ανάκλησης συνεδριών':'Confirm emergency session revocation'} description={language==='el'?'Όλοι οι χρήστες θα χρειαστεί να συνδεθούν ξανά.':'Every user will need to sign in again.'}>
+   <form onSubmit={submit}>
+    <p>{language==='el'?'Η ενέργεια θα ανακληθεί και η δική σας συνεδρία. Καταγράψτε τον λόγο ή τον αριθμό περιστατικού.':'This also revokes your current session. Enter the reason or incident reference for the audit record.'}</p>
+    <Field label={language==='el'?'Λόγος / αναφορά περιστατικού':'Reason / incident reference'}><textarea data-testid="emergency-revoke-reason" required minLength={5} maxLength={500} rows={3} value={reason} onChange={event=>setReason(event.target.value)}/></Field>
+    <div className="form-actions"><Button type="button" variant="secondary" disabled={busy} data-testid="emergency-revoke-cancel" onClick={()=>setOpen(false)}>{language==='el'?'Ακύρωση':'Cancel'}</Button><Button type="submit" variant="small" disabled={busy||reason.trim().length<5} data-testid="emergency-revoke-confirm">{busy?(language==='el'?'Σε εξέλιξη…':'Revoking…'):(language==='el'?'Ανάκληση συνεδριών':'Revoke sessions')}</Button></div>
+   </form>
+  </Modal>
  </>;
 }
 

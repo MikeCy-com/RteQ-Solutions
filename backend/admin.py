@@ -211,6 +211,25 @@ async def _require_super_admin_permission_management(user):
         fail(403, 'MFA_REQUIRED', 'A verified staff MFA session is required to change direct permissions.')
 
 
+class EmergencySessionRevocation(Input):
+    reason: str = Field(min_length=5, max_length=500)
+
+
+@router.post('/admin/security/emergency-revoke-sessions', response_model=Result)
+async def emergency_revoke_sessions(body: EmergencySessionRevocation, user=Depends(current_user)):
+    await _require_super_admin_permission_management(user)
+    timestamp = now()
+    result = await db.sessions.update_many(
+        {'revoked': {'$ne': True}, 'expires_at': {'$gt': timestamp}},
+        {'$set': {'revoked': True, 'revoked_at': timestamp}},
+    )
+    revoked_sessions = int(getattr(result, 'modified_count', 0) or 0)
+    await audit(user, 'security.emergency_sessions_revoked', 'session',
+        after={'reason': body.reason, 'revoked_sessions': revoked_sessions,
+            'scope': 'all_active_web_and_mobile_sessions'})
+    return {'ok': True, 'revoked_sessions': revoked_sessions, 'current_session_revoked': True}
+
+
 class PermissionOverridesChange(Input):
     security_version: int = Field(ge=0)
     grants: list[str] = Field(default_factory=list, max_length=200)
