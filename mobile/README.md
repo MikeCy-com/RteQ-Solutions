@@ -1,8 +1,8 @@
 # RTEQ Portal for Android
 
-The mobile app provides customer/dealer account access against the RTEQ API. It supports password sign-in, TOTP and recovery-code MFA, optional 30/60/90-day trusted-device opt-in, a safe account summary, and session/trusted-device revocation. Signed-in users can review support conversations, File Services orders and messages, portal notifications/preferences, scoped AI question-and-answer conversations, and read-only wallet history.
+The mobile app provides customer/dealer account access against the RTEQ API. It supports password sign-in, TOTP and recovery-code MFA, optional 30/60/90-day trusted-device opt-in, a safe account summary, and session/trusted-device revocation. Signed-in users can review support conversations, File Services orders and messages, portal notifications/preferences, scoped AI question-and-answer conversations, wallet history, and issued invoices with their payment status.
 
-The AI assistant answers from approved knowledge and authorized account evidence. Customer corrections become unpublished drafts for staff review. Support escalation is shown only when current account eligibility allows it, and the customer reviews and confirms the request before creation. The wallet screen reads ledger-derived totals and history; it cannot add tokens or mark a payment as received.
+The AI assistant answers from approved knowledge and authorized account evidence. Customer corrections become unpublished drafts for staff review. Support escalation is shown only when current account eligibility allows it, and the customer reviews and confirms the request before creation. Finance screens read only the scoped customer projection; they cannot add tokens, issue statutory documents, download invoices, or record online payment.
 
 The app stores the short-lived bearer token and an opted-in trusted-device token with Expo SecureStore. Passwords and MFA challenges remain in memory. It does not store refresh tokens. The backend expires bearer sessions after 30 minutes and rejects them after 15 minutes of inactivity.
 

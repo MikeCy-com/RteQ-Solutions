@@ -180,6 +180,7 @@ export default function WalletScreen() {
       ) : null}
 
       <View style={styles.bottomLink}>
+        <Link href="/invoices" asChild><Pressable accessibilityRole="button"><Text style={styles.homeLink}>{text(locale, 'invoices')}</Text></Pressable></Link>
         <Link href="/home" asChild><Pressable accessibilityRole="button"><Text style={styles.homeLink}>{text(locale, 'assistantBackHome')}</Text></Pressable></Link>
       </View>
     </AppScreen>

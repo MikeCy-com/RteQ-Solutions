@@ -89,6 +89,15 @@ export default function HomeScreen() {
             <Text style={styles.arrow}>›</Text>
           </Pressable>
         </Link>
+        <Link href="/invoices" asChild>
+          <Pressable accessibilityRole="button" style={styles.securityButton}>
+            <View>
+              <Text style={styles.securityTitle}>{text(locale, 'invoices')}</Text>
+              <Text style={styles.securityHint}>{text(locale, 'invoicesIntro')}</Text>
+            </View>
+            <Text style={styles.arrow}>›</Text>
+          </Pressable>
+        </Link>
         <Link href="/notifications" asChild>
           <Pressable accessibilityRole="button" style={styles.securityButton}>
             <View>

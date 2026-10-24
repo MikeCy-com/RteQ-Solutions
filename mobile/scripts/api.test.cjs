@@ -219,7 +219,14 @@ test('mobile wallet views use the finance-scoped account list and customer finan
     requests.push({ url, options });
     return jsonResponse(url.endsWith('/mobile/wallet-accounts')
       ? [{ id: 'customer-1', business_name: 'Workshop', status: 'active', wallet_enabled: true }]
-      : { wallet: { available: 12, reserved: 3, current_balance: 15, credited: 20, spent: 6, refunded: 1, reconciliation_required: false, conversion_rate: 1, currency: 'EUR', posting_enabled: false }, wallet_entries: [] });
+      : {
+        wallet: { available: 12, reserved: 3, current_balance: 15, credited: 20, spent: 6, refunded: 1, reconciliation_required: false, conversion_rate: 1, currency: 'EUR', posting_enabled: false },
+        wallet_entries: [],
+        invoices: [{ id: 'invoice-1', invoice_no: 'INV-2026-000001', status: 'issued', currency: 'EUR', amount_total_minor: 12500, lines: [] }],
+        credit_notes: [],
+        totals_by_currency: { EUR: { invoiced_minor: 12500, paid_minor: 0, outstanding_minor: 12500, overdue_minor: 0, credit_notes_minor: 0 } },
+        posting_enabled: false,
+      });
   };
 
   const accounts = await api.listMobileWalletAccounts('mobile-token');
@@ -227,6 +234,8 @@ test('mobile wallet views use the finance-scoped account list and customer finan
 
   assert.equal(accounts[0].id, 'customer-1');
   assert.equal(finance.wallet.available, 12);
+  assert.equal(finance.invoices[0].invoice_no, 'INV-2026-000001');
+  assert.equal(finance.totals_by_currency.EUR.outstanding_minor, 12500);
   assert.equal(requests[0].url, 'https://api.example.test/api/v1/mobile/wallet-accounts');
   assert.equal(requests[1].url, 'https://api.example.test/api/v1/customers/customer%2Fone/360/finance');
   assert.ok(requests.every(request => request.options.headers.Authorization === 'Bearer mobile-token'));

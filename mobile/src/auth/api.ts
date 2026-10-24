@@ -182,9 +182,55 @@ export type MobileWalletLedgerEntry = {
   created_at: string;
 };
 
+export type MobileInvoiceLine = {
+  description: string;
+  quantity: number;
+  unit_price_minor: number;
+  discount_minor?: number;
+  subtotal_minor?: number;
+  tax_minor?: number | null;
+  total_minor?: number | null;
+};
+
+export type MobileCustomerInvoice = {
+  id: string;
+  invoice_no?: string | null;
+  status: 'issued' | 'paid' | 'partially_paid' | 'overdue';
+  currency: string;
+  issued_at?: string | null;
+  due_date?: string | null;
+  subtotal_minor?: number | null;
+  amount_total_minor?: number | null;
+  total_minor?: number | null;
+  lines?: MobileInvoiceLine[];
+};
+
+export type MobileCreditNote = {
+  id: string;
+  credit_note_no?: string | null;
+  invoice_id: string;
+  invoice_no?: string | null;
+  status: 'issued';
+  currency: string;
+  amount_minor?: number | null;
+  amount_total_minor?: number | null;
+  issued_at?: string | null;
+};
+
+export type MobileFinanceTotals = {
+  invoiced_minor: number;
+  paid_minor: number;
+  outstanding_minor: number;
+  overdue_minor: number;
+  credit_notes_minor: number;
+};
+
 export type MobileWalletFinance = {
   wallet: MobileFinanceWallet;
   wallet_entries: MobileWalletLedgerEntry[];
+  invoices: MobileCustomerInvoice[];
+  credit_notes: MobileCreditNote[];
+  totals_by_currency: Record<string, MobileFinanceTotals>;
   posting_enabled: false;
 };
 
