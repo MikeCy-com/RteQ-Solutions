@@ -2,17 +2,19 @@ import React, {act} from 'react';
 import {createRoot} from 'react-dom/client';
 import {api} from '../api';
 import PublicLayoutV2 from '../components/PublicLayoutV2';
-import {EventDetailPage, EventsPage, LegalPage, PartnerCentresPage} from './PublicExpansion';
+import {ContactLandingPage, EventDetailPage, EventsPage, LegalPage, PartnerCentresPage} from './PublicExpansion';
 
 let mockLanguage = 'en';
 let mockLocation = {pathname: '/', search: ''};
 let mockParams = {};
+let mockStaticPages = {};
+let mockContactMethods = [];
 
 jest.mock('../context', () => ({useApp: () => ({
   config: {
     brand: {logo: '/brand/logo.svg', name: 'RTEQ'},
     public_nav: [],
-    composition: {contact: {address: ''}, footer: {
+    composition: {contact: {address: ''}, static_pages: {...mockStaticPages, contact:{contact_methods:mockContactMethods}}, footer: {
       description: {en: 'RTEQ', el: 'RTEQ'},
       columns: [], legal_links: [], socials: [],
       newsletter_title: {en: 'Newsletter', el: 'Ενημερώσεις'},
@@ -77,8 +79,11 @@ afterEach(() => {
   mockLanguage = 'en';
   mockLocation = {pathname: '/', search: ''};
   mockParams = {};
+  mockStaticPages = {};
+  mockContactMethods = [];
   api.mockReset();
   window.scrollTo = jest.fn();
+  jest.useRealTimers();
 });
 
 test('footer copyright uses the current year and links to the rights page', async () => {
@@ -89,6 +94,66 @@ test('footer copyright uses the current year and links to the rights page', asyn
     .toBe(`© Copyright 2012 – ${new Date().getFullYear()} | All Rights Reserved`);
   expect(container.querySelector('[data-testid="rights-reserved-link"]')?.getAttribute('href'))
     .toBe('/rights-reserved');
+
+  await act(async () => root.unmount());
+  container.remove();
+});
+
+test('footer copyright updates at the calendar year change while the page remains open', async () => {
+  jest.useFakeTimers();
+  jest.setSystemTime(new Date(2026, 11, 31, 23, 59, 30));
+  const {container, root} = await render(<PublicLayoutV2/>);
+
+  expect(container.querySelector('[data-testid="footer-copyright"]')?.textContent)
+    .toBe('© Copyright 2012 – 2026 | All Rights Reserved');
+
+  await act(async () => { jest.advanceTimersByTime(60_000); });
+  expect(container.querySelector('[data-testid="footer-copyright"]')?.textContent)
+    .toBe('© Copyright 2012 – 2027 | All Rights Reserved');
+
+  await act(async () => root.unmount());
+  container.remove();
+});
+
+test('Website CMS blocks render on the matching static public page', async () => {
+  mockLocation = {pathname: '/services/cars', search: ''};
+  mockStaticPages = {'service-cars': {
+    title: {en: 'Cars page update'}, description: {en: 'New vehicle information.'}, sections: [],
+  }};
+  const {container, root} = await render(<PublicLayoutV2/>);
+
+  expect(container.querySelector('[data-testid="static-page-content-service-cars"]')?.textContent)
+    .toContain('Cars page update');
+  expect(container.textContent).toContain('New vehicle information.');
+
+  await act(async () => root.unmount());
+  container.remove();
+});
+
+test.each(['/training', '/events', '/partner-centres'])('dedicated CMS route %s does not load duplicate Website Pages content', async path => {
+  mockLocation = {pathname: path, search: ''};
+  mockStaticPages = {[path.slice(1)]: {
+    title: {en: 'Duplicate route content'}, description: {en: 'This page has its own CMS editor.'}, sections: [],
+  }};
+  const {container, root} = await render(<PublicLayoutV2/>);
+
+  expect(container.querySelector('[data-testid^="static-page-content-"]')).toBeNull();
+  expect(container.textContent).not.toContain('Duplicate route content');
+
+  await act(async () => root.unmount());
+  container.remove();
+});
+
+test('contact details come from Website CMS and the old service quick links are gone', async () => {
+  mockContactMethods = [
+    {kind:'phone',label:{en:'Sales phone'},value:{en:'+357 22 000 111'},details:{en:'Weekdays'}} ,
+    {kind:'address',label:{en:'Office'},value:{en:'12 Workshop Road, Limassol'}},
+  ];
+  const {container, root} = await render(<ContactLandingPage/>);
+
+  expect(container.querySelector('.contact-quick-links')).toBeNull();
+  expect(container.querySelector('a[href="tel:+35722000111"]')).not.toBeNull();
+  expect(container.textContent).toContain('12 Workshop Road, Limassol');
 
   await act(async () => root.unmount());
   container.remove();
@@ -159,11 +224,26 @@ test('partner map pins show centre contact details and select the matching detai
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
 
   expect(api).toHaveBeenCalledWith('/public/partner-locations');
+  expect(container.querySelector('[data-testid="partner-map-outline"]')).not.toBeNull();
   expect(container.querySelector('button[aria-label="Nicosia Diagnostic Centre, Nicosia"]')).not.toBeNull();
   expect(container.textContent).toContain('Automotive diagnostics and ECU support.');
   expect(container.querySelector('a[href="tel:+35722000000"]')).not.toBeNull();
   expect(container.querySelector('a[href="mailto:service@example.cy"]')).not.toBeNull();
   expect(container.querySelector('a[href="https://example.cy"]')).not.toBeNull();
+
+  await act(async () => root.unmount());
+  container.remove();
+});
+
+test('partner network still shows Cyprus and useful copy when there are no pins', async () => {
+  api.mockResolvedValue([]);
+  const {container, root} = await render(<PartnerCentresPage/>);
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+
+  expect(container.querySelector('[data-testid="partner-map-outline"]')).not.toBeNull();
+  expect(container.textContent).toContain('Partner network');
+  expect(container.textContent).toContain('Partner locations are being added across Cyprus.');
+  expect(container.textContent).not.toContain('Coming soon');
 
   await act(async () => root.unmount());
   container.remove();

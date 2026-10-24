@@ -38,6 +38,39 @@ def composition():
       'contact':{'email':'','phone':'','address':tr('Limassol, Cyprus','Λεμεσός, Κύπρος')},
     }
 
+def static_page_defaults():
+    # Static public routes are editable through the Website Pages tab. The existing
+    # route content remains the starting point; these blocks let staff extend it.
+    page_ids=(
+        'services','service-cars','service-marine','service-motorcycles','service-trucks',
+        'service-agricultural','service-ecu-file-service','service-remote-technician-support',
+        'service-tools-software','support','company',
+        'contact','privacy-policy','terms-and-conditions','refund-returns','rights-reserved',
+    )
+    return {page_id:{'title':tr('',''),'description':tr('',''),'sections':[],
+                     'contact_methods':[]} for page_id in page_ids}
+
+async def migrate_static_pages():
+    migration_id='website-static-pages-v1'
+    if await db.schema_versions.find_one({'id':migration_id}): return
+    defaults=static_page_defaults()
+    cfg=await db.settings.find_one({'id':'site'},{'_id':0})
+    composition_data=(cfg or {}).get('composition') or {}
+    pages=composition_data.get('static_pages')
+    if not isinstance(pages,dict): pages={}
+    for page_id,default in defaults.items(): pages.setdefault(page_id,default)
+    await db.settings.update_one({'id':'site'},{'$set':{'composition.static_pages':pages}})
+    draft=await db.site_drafts.find_one({'id':'site'},{'_id':0})
+    if draft:
+        draft_data=draft.get('data',{})
+        draft_composition=draft_data.get('composition') or {}
+        draft_pages=draft_composition.get('static_pages')
+        if not isinstance(draft_pages,dict): draft_pages={}
+        for page_id,default in defaults.items(): draft_pages.setdefault(page_id,default)
+        await db.site_drafts.update_one({'id':'site','revision':draft['revision']},
+            {'$set':{'data.composition.static_pages':draft_pages},'$inc':{'revision':1}})
+    await db.schema_versions.insert_one({'id':migration_id,'applied_at':now()})
+
 async def migrate_site():
     if await db.schema_versions.find_one({'id':'public-expansion-v2'}): return
     cfg=await db.settings.find_one({'id':'site'},{'_id':0})

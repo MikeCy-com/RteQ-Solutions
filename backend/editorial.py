@@ -384,6 +384,21 @@ def validate_site(data):
         if s.get('kind') not in ('hero','featured','solutions','ecosystem','training','insights','brands','text'):fail(422,'INVALID_SECTION','Unsupported section type.')
         safe_url(s.get('image',''));safe_url(s.get('link',''),True)
     for social in data.get('composition',{}).get('footer',{}).get('socials',[]):safe_url(social.get('url',''))
+    static_pages=data.get('composition',{}).get('static_pages',{})
+    if not isinstance(static_pages,dict) or len(static_pages)>100:
+        fail(422,'INVALID_STATIC_PAGES','Website pages must be a page map with at most 100 entries.')
+    for page in static_pages.values():
+        if not isinstance(page,dict):fail(422,'INVALID_STATIC_PAGE','Each website page must be an object.')
+        validate_localized(page,('title','description'),False)
+        validate_page_sections(page.get('sections',[]),False)
+        methods=page.get('contact_methods',[])
+        if not isinstance(methods,list) or len(methods)>50:
+            fail(422,'INVALID_CONTACT_METHODS','A page can contain at most 50 contact methods.')
+        for method in methods:
+            if not isinstance(method,dict) or method.get('kind') not in ('phone','email','address','link','other'):
+                fail(422,'INVALID_CONTACT_METHOD','Choose a supported contact method type.')
+            validate_localized(method,('label','value','details'),False)
+            safe_url(method.get('url',''))
 
 @router.put('/cms/site',response_model=Result)
 async def save_site(body:SiteDraft,user=Depends(current_user)):

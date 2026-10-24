@@ -232,6 +232,8 @@ async def initialize():
     await db.organizations.update_one({'id':'rteq'},{'$setOnInsert':document(id='rteq',name='RTEQ Solutions',type='rteq')},upsert=True)
     from site_v2 import migrate_site
     await migrate_site()
+    from site_v2 import migrate_static_pages
+    await migrate_static_pages()
     from editorial import COLLECTIONS
     for name in COLLECTIONS.values():
         await db[name].create_index('publication.slug',unique=True,partialFilterExpression={'publication.slug':{'$type':'string'}})

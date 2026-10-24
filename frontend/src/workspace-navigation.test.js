@@ -9,7 +9,17 @@ test('reports and sales quotes and orders appear as Accounting children',()=>{
  ];
  const nav=buildWorkspaceNavigation(configured,['finance.read','report.read','sales.quotes.view']);
  expect(nav.items.map(item=>item.id)).toEqual(['accounting']);
- expect(nav.accountingChildren.map(item=>item.id)).toEqual(['reports','sales_quotes','sales_orders']);
+ expect(nav.accountingChildren.map(item=>item.id)).toEqual(['reports','sales','sales_quotes','sales_orders']);
+});
+
+test('the Sales workspace moves under Accounting even when saved as a root menu item',()=>{
+ const nav=buildWorkspaceNavigation([
+  {id:'accounting',label_key:'accounting',path:'/workspace/accounting',permission:'finance.read'},
+  {id:'sales',label_key:'sales_management',path:'/workspace/sales',permission:'sales.opportunities.view'},
+ ],['finance.read','sales.opportunities.view']);
+ expect(nav.items.map(item=>item.id)).toEqual(['accounting']);
+ expect(nav.accountingChildren.map(item=>item.id)).toContain('sales');
+ expect(nav.accountingChildren.find(item=>item.id==='sales').path).toBe('/workspace/sales');
 });
 
 test('POS and Dealer access do not remain flat Administration menu items',()=>{

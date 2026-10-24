@@ -1,5 +1,6 @@
 const ACCOUNTING_CHILDREN = [
   { id: 'reports', label_key: 'reports', path: '/workspace/reports', icon: 'chart', permission: 'report.read' },
+  { id: 'sales', label_key: 'sales_management', path: '/workspace/sales', icon: 'chart', permission: 'sales.opportunities.view' },
   { id: 'sales_quotes', label_key: 'sales_quotes', path: '/workspace/sales/quotes', icon: 'receipt', permission: 'sales.quotes.view' },
   { id: 'sales_orders', label_key: 'sales_orders', path: '/workspace/sales/orders', icon: 'receipt', permission: 'sales.quotes.view' },
 ];
@@ -30,7 +31,7 @@ export function buildWorkspaceNavigation(configured, permissions, portal = false
     id: 'accounting', label_key: 'accounting', path: '/workspace/accounting', icon: 'receipt',
   };
   const rootItems = source.filter(item =>
-    !['reports', 'sales_quotes', 'sales_orders', 'dealer_access', 'pos'].includes(item.id) &&
+    !['reports', 'sales', 'sales_quotes', 'sales_orders', 'dealer_access', 'pos'].includes(item.id) &&
     item.id !== 'accounting' && allowed(item, grants)
   );
   if (accountingRootAllowed || accountingChildren.length) {
