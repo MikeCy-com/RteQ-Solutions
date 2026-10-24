@@ -72,6 +72,18 @@ export type MobileSupportTicketDetail = MobileSupportTicket & {
   attachments?: { id: string; original_filename: string; status: string; created_at: string }[];
 };
 
+export type MobileSupportAccount = {
+  id: string;
+  business_name?: string;
+  name?: string;
+  status: string;
+};
+
+export type MobileSupportTicketOptions = {
+  vehicles: { id: string; make: string; model: string; year?: number | null; engine?: string | null }[];
+  tools: { id: string; name?: string; brand?: string; sku?: string; product_id?: string }[];
+};
+
 export type MobileFileOrderSummary = {
   id: string;
   order_no?: string;
@@ -551,6 +563,36 @@ export function revokeTrustedDevice(token: string, deviceId: string) {
 
 export function listSupportTickets(token: string) {
   return requestJson<MobileSupportTicket[]>('/support/tickets', { token });
+}
+
+export function listMobileSupportAccounts(token: string) {
+  return requestJson<MobileSupportAccount[]>('/mobile/support-accounts', { token });
+}
+
+export function getMobileSupportTicketOptions(token: string, customerId: string) {
+  const query = new URLSearchParams({ customer_id: customerId });
+  return requestJson<MobileSupportTicketOptions>(`/support/ticket-options?${query}`, { token });
+}
+
+export function createMobileSupportTicket(
+  token: string,
+  body: {
+    customer_id: string;
+    subject: string;
+    description: string;
+    category: 'technical' | 'sales';
+    priority: 'normal' | 'high' | 'urgent';
+    tool_id?: string | null;
+    vehicle_id?: string | null;
+  },
+  idempotencyKey: string,
+) {
+  return requestJson<MobileSupportTicket>('/support/tickets', {
+    method: 'POST',
+    body,
+    token,
+    idempotencyKey,
+  });
 }
 
 export function getSupportTicket(token: string, ticketId: string) {
