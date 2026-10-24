@@ -13,12 +13,34 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from pydantic import ValidationError
 from sales_partners import (
-    PartnerProfileInput, partner_catalog_price_view, partner_catalog_product_view, partner_order_view,
-    partner_contract_is_current, partner_transition, partner_view,
+    PartnerProfileInput, PartnerQuoteRequestCreate, partner_catalog_price_view, partner_catalog_product_view, partner_order_view,
+    partner_contract_is_current, partner_quote_request_transition, partner_quote_request_view, partner_transition, partner_view,
 )
 
 
 class PartnerLifecycleTests(unittest.TestCase):
+    def test_partner_quote_request_requires_distinct_product_variant_rows_and_safe_transitions(self):
+        with self.assertRaises(ValidationError):
+            PartnerQuoteRequestCreate(items=[
+                {'product_id': 'p-1', 'variant_id': 'v-1', 'quantity': 2},
+                {'product_id': 'p-1', 'variant_id': 'v-1', 'quantity': 4},
+            ])
+        self.assertEqual(partner_quote_request_transition('submitted', 'reviewing'), 'reviewing')
+        self.assertEqual(partner_quote_request_transition('reviewing', 'responded'), 'responded')
+        with self.assertRaises(ValueError):
+            partner_quote_request_transition('closed', 'reviewing')
+
+    def test_partner_quote_request_projection_marks_estimate_as_non_binding_and_hides_tenant_ids(self):
+        result = partner_quote_request_view({
+            'id': 'request-1', 'request_no': 'PQR-2026-ABCDEF12', 'organization_id': 'org-private',
+            'status': 'submitted', 'currency': 'EUR', 'subtotal_estimate_minor': 5000,
+            'items': [{'title': 'Tool', 'sku': 'SKU-1', 'quantity': 2, 'unit_price_minor': 2500,
+                'line_total_minor': 5000, 'product_id': 'product-private'}],
+        })
+        self.assertEqual(result['estimate_status'], 'indicative_pre_tax_not_a_quote')
+        self.assertNotIn('organization_id', result)
+        self.assertNotIn('product_id', result['items'][0])
+
     def test_application_requires_submission_and_independent_approval_transition(self):
         self.assertEqual(partner_transition('application', 'submit'), 'pending_approval')
         self.assertEqual(partner_transition('pending_approval', 'approve'), 'active')

@@ -26,6 +26,12 @@ jest.mock('../components/customer360/FinancePanel', () => ({
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
+function editInput(input,value){
+  Object.getOwnPropertyDescriptor(input.constructor.prototype,'value').set.call(input,value);
+  input.dispatchEvent(new Event('input',{bubbles:true}));
+  input.dispatchEvent(new Event('change',{bubbles:true}));
+}
+
 test('shows approved partner products and refreshes central price for a selected variant', async () => {
   api.mockImplementation((path) => {
     if (path === '/sales/partners/portal') {
@@ -40,6 +46,7 @@ test('shows approved partner products and refreshes central price for a selected
         total_minor: 12500, payment_status: 'paid', fulfilment_status: 'shipped', items: [{quantity: 2}],
       }]);
     }
+    if (path === '/sales/partners/portal/quote-requests') return Promise.resolve([]);
     if (path === '/sales/partners/portal/catalog') {
       return Promise.resolve([{
         id: 'product-1', title: {en: 'Diagnostic tool'}, description: {en: 'Approved workshop tool'},
@@ -114,5 +121,53 @@ test('active affiliate partners see a unique referral link and consented currenc
   expect(container.textContent).toContain('12');
   expect(container.textContent).toContain('210.00 EUR');
   expect(container.textContent).toContain('does not calculate commissions or payouts');
+  await act(async () => root.unmount());
+});
+
+test('partner submits a multi-item quote request without creating an order', async () => {
+  let submitted;
+  api.mockImplementation((path, method, body) => {
+    if (path === '/sales/partners/portal') return Promise.resolve({
+      id: 'partner-1', organization_id: 'org-1', organization_name: 'RTEQ Partner',
+      partner_type: 'reseller', status: 'active', approved_product_ids: ['product-1'],
+    });
+    if (path === '/sales/partners/portal/orders' || (path === '/sales/partners/portal/quote-requests' && method !== 'POST')) return Promise.resolve([]);
+    if (path === '/sales/partners/portal/catalog') return Promise.resolve([{
+      id: 'product-1', title: {en: 'Diagnostic tool'}, sku: 'TOOL-1',
+      pricing: {unit_price_minor: 9900, currency: 'EUR'}, variants: [],
+    }]);
+    if (path === '/sales/partners/portal/quote-requests' && method === 'POST') {
+      submitted = body;
+      return Promise.resolve({id: 'request-1', request_no: 'PQR-2026-ABCD1234', status: 'submitted', currency: 'EUR', subtotal_estimate_minor: 29700, items: [{title: 'Diagnostic tool', quantity: 3}]});
+    }
+    return Promise.reject(new Error(`Unexpected request: ${path} ${method||''}`));
+  });
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  await act(async () => {
+    root.render(<PartnerPortal/>);
+    await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
+  });
+  await act(async () => {
+    const quantity = container.querySelector('[data-testid="partner-quote-quantity-product-1"]');
+    editInput(quantity,'3');
+    container.querySelector('[data-testid="partner-quote-add-product-1"]').click();
+    await Promise.resolve();
+  });
+  expect(container.querySelector('[aria-label="Quantity Diagnostic tool"]').value).toBe('3');
+  await act(async () => {
+    const note = container.querySelector('[data-testid="partner-quote-request-note"]');
+    editInput(note,'Please confirm workshop delivery timing.');
+  });
+  await act(async () => {
+    container.querySelector('[data-testid="partner-quote-request-submit"]').click();
+    await Promise.resolve(); await Promise.resolve();
+  });
+  expect(api).toHaveBeenCalledWith('/sales/partners/portal/quote-requests', 'POST', {
+    items: [{product_id: 'product-1', variant_id: null, quantity: 3}],
+    note: 'Please confirm workshop delivery timing.',
+  });
+  expect(container.textContent).toContain('PQR-2026-ABCD1234');
+  expect(container.textContent).toContain('Your quote request was sent.');
   await act(async () => root.unmount());
 });

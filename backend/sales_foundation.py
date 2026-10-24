@@ -75,6 +75,9 @@ async def initialize_sales():
                 {'$set': {'referral_code': uuid4().hex}},
             )
     await db.partner_profiles.create_index('referral_code', unique=True, sparse=True, name='partner_profile_by_referral_code')
+    await db.sales_partner_quote_requests.create_index('request_no', unique=True, name='sales_partner_quote_request_by_number')
+    await db.sales_partner_quote_requests.create_index([('organization_id', 1), ('created_at', -1), ('id', -1)], name='sales_partner_quote_requests_by_org')
+    await db.sales_partner_quote_requests.create_index([('status', 1), ('created_at', -1), ('id', -1)], name='sales_partner_quote_requests_by_status')
     await db.settings.update_one({'id':'site','admin_nav.id':{'$ne':'sales'}}, {'$push': {'admin_nav': {'id':'sales','label_key':'sales_management','path':'/workspace/sales','icon':'chart','visible':True,'permission':'sales.opportunities.view'}}})
     await db.site_drafts.update_many({'data.admin_nav.id':{'$ne':'sales'},'data.admin_nav':{'$type':'array'}}, {'$push': {'data.admin_nav': {'id':'sales','label_key':'sales_management','path':'/workspace/sales','icon':'chart','visible':True,'permission':'sales.opportunities.view'}}})
     await db.settings.update_one({'id':'site','admin_nav.id':{'$ne':'sales_quotes'}}, {'$push': {'admin_nav': {'id':'sales_quotes','label_key':'sales_quotes','path':'/workspace/sales/quotes','icon':'receipt','visible':True,'permission':'sales.quotes.view'}}})

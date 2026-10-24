@@ -77,6 +77,31 @@ class PartnerDecision(Input):
     reason: str = Field(min_length=5, max_length=500)
 
 
+class PartnerQuoteRequestLine(Input):
+    product_id: str = Field(min_length=1, max_length=100)
+    variant_id: str | None = Field(default=None, max_length=100)
+    quantity: int = Field(ge=1, le=10000)
+
+
+class PartnerQuoteRequestCreate(Input):
+    items: list[PartnerQuoteRequestLine] = Field(min_length=1, max_length=100)
+    note: str = Field(default='', max_length=2000)
+
+    @field_validator('items')
+    @classmethod
+    def unique_requested_items(cls, values):
+        keys = [(item.product_id, item.variant_id) for item in values]
+        if len(keys) != len(set(keys)):
+            raise ValueError('Each product and variant can appear only once in a quote request.')
+        return values
+
+
+class PartnerQuoteRequestDecision(Input):
+    revision: int = Field(ge=1)
+    status: Literal['reviewing', 'responded', 'declined', 'closed']
+    response_note: str = Field(default='', max_length=2000)
+
+
 def partner_transition(current, action):
     transitions = {
         ('application', 'submit'): 'pending_approval',
@@ -145,6 +170,34 @@ def partner_order_view(row):
     }
 
 
+def partner_quote_request_transition(current, next_status):
+    transitions = {
+        ('submitted', 'reviewing'), ('submitted', 'declined'),
+        ('reviewing', 'responded'), ('reviewing', 'declined'), ('reviewing', 'closed'),
+        ('responded', 'closed'), ('declined', 'closed'),
+    }
+    if (current, next_status) not in transitions:
+        raise ValueError('This partner quote-request transition is not allowed.')
+    return next_status
+
+
+def partner_quote_request_view(row, organization_name=None):
+    result = {
+        key: row[key] for key in (
+            'id', 'request_no', 'status', 'created_at', 'updated_at', 'currency',
+            'subtotal_estimate_minor', 'note', 'response_note', 'revision',
+        ) if key in row
+    }
+    result['estimate_status'] = 'indicative_pre_tax_not_a_quote'
+    result['items'] = [{key: item.get(key) for key in (
+        'title', 'sku', 'variant_name', 'quantity', 'unit_price_minor', 'line_total_minor', 'currency',
+    ) if key in item} for item in row.get('items', [])]
+    if organization_name is not None:
+        result['organization_name'] = organization_name
+        result['organization_id'] = row.get('organization_id')
+    return result
+
+
 async def active_partner_for_portal(user):
     await require(user, 'partner.portal')
     if 'dealer' not in user.get('roles', []) or not user.get('organization_id'):
@@ -155,6 +208,43 @@ async def active_partner_for_portal(user):
     if not partner_contract_is_current(row):
         fail(403, 'PARTNER_ACCESS_INACTIVE', 'Partner catalog access requires an active, in-term partner profile.')
     return row
+
+
+async def partner_quote_request_items(body, profile, user):
+    items = []
+    currencies = set()
+    for requested in body.items:
+        if requested.product_id not in profile.get('approved_product_ids', []):
+            fail(404, 'PARTNER_PRODUCT_NOT_FOUND', 'A requested product is not approved for your organization.')
+        row = await db.products.find_one({
+            'id': requested.product_id, 'status': 'published', 'publication': {'$type': 'object'},
+            '$or': [{'channels': 'dealer'}, {'channels': {'$exists': False}}],
+        }, {'_id': 0})
+        public = product_projection(row, public=True) if row else None
+        if not public:
+            fail(404, 'PARTNER_PRODUCT_NOT_FOUND', 'A requested product is not available in your approved catalog.')
+        variant = None
+        if requested.variant_id:
+            variant = next((value for value in public.get('variants', []) if value.get('id') == requested.variant_id), None)
+            if not variant:
+                fail(404, 'PARTNER_VARIANT_NOT_FOUND', 'A requested product variant is not available.')
+        price = await resolve_price(public, variant, requested.quantity, None, user['organization_id'])
+        currency = price['currency']
+        currencies.add(currency)
+        title = public.get('title') or {}
+        if not isinstance(title, dict):
+            title = {'en': str(title)}
+        items.append({
+            'product_id': public['id'], 'variant_id': requested.variant_id,
+            'title': title.get('en') or title.get('el') or public.get('sku') or public['id'],
+            'sku': (variant or {}).get('sku') or public.get('sku') or '',
+            'variant_name': (variant or {}).get('name') or '',
+            'quantity': requested.quantity, 'unit_price_minor': price['unit_price_minor'],
+            'line_total_minor': price['subtotal_minor'], 'currency': currency,
+        })
+    if len(currencies) != 1:
+        fail(422, 'PARTNER_REQUEST_CURRENCY_MISMATCH', 'All products in one quote request must use the same currency.')
+    return items, next(iter(currencies)), sum(item['line_total_minor'] for item in items)
 
 
 async def validate_profile_links(body, organization_id):
@@ -347,6 +437,83 @@ async def partner_portal_product_price(product_id: str, variant_id: str | None =
             fail(404, 'PARTNER_VARIANT_NOT_FOUND', 'This product variant is not available.')
     price = await resolve_price(public, variant, 1, None, user['organization_id'])
     return partner_catalog_price_view(price)
+
+
+@router.post('/portal/quote-requests', response_model=Result)
+async def create_partner_quote_request(body: PartnerQuoteRequestCreate, user=Depends(current_user)):
+    profile = await active_partner_for_portal(user)
+    items, currency, subtotal = await partner_quote_request_items(body, profile, user)
+    timestamp = now()
+    request_id = str(uuid4())
+    row = document(
+        id=request_id, request_no=f'PQR-{datetime.now(timezone.utc).year}-{request_id[:8].upper()}',
+        partner_profile_id=profile['id'], organization_id=user['organization_id'],
+        requested_by_user_id=user['id'], status='submitted', items=items, currency=currency,
+        subtotal_estimate_minor=subtotal, note=body.note.strip(), response_note='', revision=1,
+        created_at=timestamp, updated_at=timestamp,
+    )
+    await db.sales_partner_quote_requests.insert_one(row.copy())
+    await audit(user, 'sales.partner_quote_request_submitted', 'partner_quote_request', row['id'],
+        after={'status': row['status'], 'item_count': len(items), 'currency': currency})
+    return partner_quote_request_view(row)
+
+
+@router.get('/portal/quote-requests', response_model=list[Result])
+async def partner_portal_quote_requests(user=Depends(current_user)):
+    await require(user, 'partner.portal')
+    if 'dealer' not in user.get('roles', []) or not user.get('organization_id'):
+        fail(403, 'PARTNER_ORGANIZATION_REQUIRED', 'This account is not linked to a partner organization.')
+    profile = await db.partner_profiles.find_one({'organization_id': user['organization_id']}, {'_id': 0, 'id': 1})
+    if not profile:
+        fail(404, 'PARTNER_PROFILE_NOT_FOUND', 'A partner profile has not been set up for this organization.')
+    rows = await db.sales_partner_quote_requests.find(
+        {'organization_id': user['organization_id']}, {'_id': 0},
+    ).sort([('created_at', -1), ('id', -1)]).limit(200).to_list(200)
+    return [partner_quote_request_view(row) for row in rows]
+
+
+@router.get('/requests', response_model=list[Result])
+async def list_partner_quote_requests(status: str = '', user=Depends(current_user)):
+    await require(user, 'sales.partners.view')
+    statuses = {'submitted', 'reviewing', 'responded', 'declined', 'closed'}
+    if status and status not in statuses:
+        fail(422, 'INVALID_PARTNER_REQUEST_STATUS', 'Choose a valid quote-request status.')
+    query = {'status': status} if status else {}
+    rows = await db.sales_partner_quote_requests.find(query, {'_id': 0}) \
+        .sort([('created_at', -1), ('id', -1)]).limit(500).to_list(500)
+    organizations = await db.organizations.find(
+        {'id': {'$in': list({row['organization_id'] for row in rows})}}, {'_id': 0, 'id': 1, 'name': 1},
+    ).to_list(500) if rows else []
+    names = {organization['id']: organization.get('name', '') for organization in organizations}
+    return [partner_quote_request_view(row, names.get(row['organization_id'], '')) for row in rows]
+
+
+@router.post('/requests/{request_id}/decision', response_model=Result)
+async def decide_partner_quote_request(request_id: str, body: PartnerQuoteRequestDecision, user=Depends(current_user)):
+    await require(user, 'sales.partners.manage')
+    row = await db.sales_partner_quote_requests.find_one({'id': request_id}, {'_id': 0})
+    if not row:
+        fail(404, 'PARTNER_QUOTE_REQUEST_NOT_FOUND', 'Partner quote request not found.')
+    try:
+        partner_quote_request_transition(row['status'], body.status)
+    except ValueError as exc:
+        fail(409, 'PARTNER_QUOTE_REQUEST_TRANSITION_NOT_ALLOWED', str(exc))
+    response_note = body.response_note.strip()
+    if body.status in {'responded', 'declined'} and len(response_note) < 5:
+        fail(422, 'PARTNER_RESPONSE_REQUIRED', 'Add a response of at least five characters before responding or declining.')
+    update = {'status': body.status, 'updated_at': now(), 'updated_by': user['id']}
+    if body.status in {'responded', 'declined'}:
+        update['response_note'] = response_note
+    result = await db.sales_partner_quote_requests.update_one(
+        {'id': request_id, 'revision': body.revision}, {'$set': update, '$inc': {'revision': 1}},
+    )
+    if not result.modified_count:
+        fail(409, 'VERSION_CONFLICT', 'Partner quote request changed. Reload before saving.')
+    await audit(user, 'sales.partner_quote_request_updated', 'partner_quote_request', request_id,
+        before={'status': row['status']}, after={'status': body.status, 'response_recorded': body.status in {'responded', 'declined'}})
+    refreshed = await db.sales_partner_quote_requests.find_one({'id': request_id}, {'_id': 0})
+    organization = await db.organizations.find_one({'id': row['organization_id']}, {'_id': 0, 'name': 1})
+    return partner_quote_request_view(refreshed, organization.get('name', '') if organization else '')
 
 
 @router.get('/portal/referrals', response_model=Result)
