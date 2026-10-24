@@ -15,3 +15,4 @@
 .product-variant-selector>select{width:100%;min-height:43px;padding:9px 12px;border:1px solid #cbd5d3;background:#fff;color:#233034;font:inherit;font-size:12px}
 .product-selected-variant{color:#5b696d;font-size:10px;line-height:1.6}
 .cart-item small[data-testid^="cart-variant-"]{display:block;margin-top:3px;color:#8a561f;font-size:10px;line-height:1.5}
+.cart-coupon{display:grid;gap:6px;margin:10px 0}.cart-coupon-actions{display:flex;justify-content:flex-end}.cart-coupon-actions .ref-button{min-height:38px;padding:8px 13px;font-size:11px}.cart-summary [data-testid="cart-discount"]{color:#1f7049;font-weight:650}.cart-item small[data-testid^="cart-line-discount-"]{display:block;color:#1f7049;font-size:11px;margin-top:3px}

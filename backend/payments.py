@@ -11,6 +11,7 @@ from auth import current_user
 from core import db,Input,Result,document,now,fail,require,audit,customer_record,scoped_rows,ORIGIN,transaction,rate_limit,permissions,staff
 from payment_gateway import gateway,GATEWAYS
 from shop_pricing import resolve_price
+from shop_promotions import apply_coupon, reserve_coupon, set_claim_status, release_expired_claims
 
 router=APIRouter();webhook_router=APIRouter()
 class CartItem(Input):
@@ -19,6 +20,7 @@ class CartItem(Input):
     quantity:int=Field(ge=1,le=20)
 class Cart(Input):
     items:list[CartItem]=Field(min_length=1,max_length=30)
+    coupon_code:str|None=Field(default=None,min_length=3,max_length=40,pattern=r'^[A-Za-z0-9_-]+$')
     campaign_session_id:UUID|None=None
     campaign_consent:Literal[True]|None=None
     campaign_consent_version:Literal['v2']|None=None
@@ -97,29 +99,62 @@ async def quote_items(items,customer_id=None,dealer_org_id=None):
         lines.append({'product_id':item.product_id,'title':p['title']['en'],'title_localized':p['title'],'quantity':item.quantity,
             'product_type':row.get('product_type') or p.get('product_type') or 'unclassified',
             'price_minor':pricing['unit_price_minor'],'currency':pricing['currency'],'price_rule_id':pricing['rule_id'],'price_source':pricing['price_source'],
+            'featured':bool(p.get('featured')),
             **({'variant_id':variant['id'],'variant_sku':variant.get('sku'),'variant_name':variant.get('name',{}),'variant_attributes':variant.get('attributes',{})} if variant else {}),
             'image':p.get('image'),'sku':p.get('sku'),**line_taxonomy_snapshot({**p,'brand_id':row.get('brand_id',p.get('brand_id')),'category_ids':row.get('category_ids',p.get('category_ids',[]))})})
     return lines
 
 @router.post('/shop/quote',response_model=Result)
 async def quote(body:Cart):
+    if body.coupon_code:
+        fail(401,'CUSTOMER_ACCOUNT_REQUIRED','Sign in to apply a coupon.')
     lines=await quote_items(body.items)
+    lines,promotion=await apply_coupon(lines,None)
+    return quote_projection(lines,promotion)
+
+def quote_projection(lines,promotion):
     # Pricing rule identifiers are retained only on the eventual order snapshot.
-    public_lines=[{key:value for key,value in line.items() if key not in ('price_rule_id','price_source')} for line in lines]
+    public_lines=[{key:value for key,value in line.items() if key not in ('price_rule_id','price_source','featured')} for line in lines]
     currency=lines[0]['currency'] if lines else 'EUR'
     if any(line['currency']!=currency for line in lines):fail(409,'MIXED_CURRENCY_CART','A cart must use one currency.')
-    return {'items':public_lines,'subtotal_minor':sum(i['price_minor']*i['quantity'] for i in lines),'currency':currency,'tax_calculated_at_checkout':True}
+    subtotal=sum(i['price_minor']*i['quantity'] for i in lines)
+    discount=promotion.get('discount_minor',0)
+    return {'items':public_lines,'subtotal_minor':subtotal,'discount_minor':discount,
+        'payable_subtotal_minor':subtotal-discount,'promotion':promotion.get('promotion'),
+        'currency':currency,'tax_calculated_at_checkout':True}
+
+async def checkout_customer_context(user):
+    cid=next(iter(user.get('customer_ids',[])),None)
+    if not cid:fail(403,'CUSTOMER_ACCOUNT_REQUIRED','Use a customer account to place an order.')
+    customer=await customer_record(user,cid,'self.write')
+    if customer['status']!='active':fail(403,'CUSTOMER_INACTIVE','Your customer account is inactive.')
+    dealer_org_id=None
+    if 'dealer' in user.get('roles',[]):
+        dealer_org_id=user.get('organization_id')
+        if not dealer_org_id or not await db.organizations.find_one({'id':dealer_org_id,'type':{'$in':['dealer','reseller']}},{'_id':0,'id':1}):
+            fail(403,'DEALER_NOT_CONFIGURED','The dealer organization must be verified before checkout.')
+    elif customer.get('owner_org_id') not in (None,'rteq'):
+        dealer=await db.organizations.find_one({'id':customer['owner_org_id'],'type':{'$in':['dealer','reseller']}},{'_id':0,'id':1})
+        if not dealer:fail(409,'DEALER_NOT_FOUND','The customer dealer relationship must be reviewed before checkout.')
+        dealer_org_id=dealer['id']
+    customer_type='dealer' if dealer_org_id else customer.get('customer_type')
+    return cid,customer,dealer_org_id,customer_type
+
+@router.post('/payments/quote',response_model=Result)
+async def customer_quote(body:Cart,user=Depends(current_user)):
+    await rate_limit('shop-coupon-quote:'+user['id'],20,300)
+    cid,customer,dealer_org_id,customer_type=await checkout_customer_context(user)
+    lines=await quote_items(body.items,cid,dealer_org_id)
+    lines,promotion=await apply_coupon(lines,body.coupon_code,cid,customer_type,dealer_org_id)
+    return quote_projection(lines,promotion)
 
 @router.post('/payments/checkout',response_model=Result)
 async def checkout(body:Cart,user=Depends(current_user),idempotency_key:str=Header(...,alias='Idempotency-Key')):
     if len(idempotency_key)<8 or len(idempotency_key)>120:fail(422,'INVALID_IDEMPOTENCY_KEY','Invalid checkout request identifier.')
     await rate_limit('checkout:'+user['id'],10,300)
-    cid=next(iter(user.get('customer_ids',[])),None)
-    if not cid:fail(403,'CUSTOMER_ACCOUNT_REQUIRED','Use a customer account to place an order.')
-    customer=await customer_record(user,cid,'self.write')
-    if customer['status']!='active':fail(403,'CUSTOMER_INACTIVE','Your customer account is inactive.')
+    cid,customer,dealer_org_id,customer_type=await checkout_customer_context(user)
     # Campaign attribution is optional analytics metadata and must not change cart idempotency.
-    request_hash=hashlib.sha256(json.dumps(body.model_dump(include={'items'}),sort_keys=True).encode()).hexdigest()
+    request_hash=hashlib.sha256(json.dumps(body.model_dump(include={'items','coupon_code'}),sort_keys=True).encode()).hexdigest()
     previous=await db.checkout_orders.find_one({'customer_id':cid,'idempotency_key':idempotency_key},{'_id':0})
     if previous:
         if previous['request_hash']!=request_hash:fail(409,'IDEMPOTENCY_CONFLICT','This checkout identifier belongs to a different cart.')
@@ -132,16 +167,8 @@ async def checkout(body:Cart,user=Depends(current_user),idempotency_key:str=Head
     if is_live:
         approvals=await db.launch_approvals.distinct('gate',{'status':'approved','evidence_reference':{'$type':'string','$ne':''}})
         if not {'tax_policy','lawful_catalog','payments'}.issubset(set(approvals)):fail(503,'LIVE_PAYMENTS_GATED','Live payments await the required approvals.')
-    dealer_org_id=None
-    if 'dealer' in user.get('roles',[]):
-        dealer_org_id=user.get('organization_id')
-        if not dealer_org_id or not await db.organizations.find_one({'id':dealer_org_id,'type':{'$in':['dealer','reseller']}},{'_id':0,'id':1}):
-            fail(403,'DEALER_NOT_CONFIGURED','The dealer organization must be verified before checkout.')
-    elif customer.get('owner_org_id') not in (None,'rteq'):
-        dealer=await db.organizations.find_one({'id':customer['owner_org_id'],'type':{'$in':['dealer','reseller']}},{'_id':0,'id':1})
-        if not dealer:fail(409,'DEALER_NOT_FOUND','The customer dealer relationship must be reviewed before checkout.')
-        dealer_org_id=dealer['id']
     lines=await quote_items(body.items,cid,dealer_org_id)
+    lines,promotion=await apply_coupon(lines,body.coupon_code,cid,customer_type,dealer_org_id)
     currency=lines[0]['currency'].lower()
     if any(line['currency'].lower()!=currency for line in lines):fail(409,'MIXED_CURRENCY_CART','A cart must use one currency.')
     campaign_session_id=None
@@ -153,11 +180,22 @@ async def checkout(body:Cart,user=Depends(current_user),idempotency_key:str=Head
         shipping_countries=checkout_shipping_countries(shop_settings)
         if not shipping_countries:
             fail(503,'SHIPPING_NOT_CONFIGURED','Physical product checkout requires an enabled shipping method with supported destinations.')
-    order=document(customer_id=cid,created_by=user['id'],dealer_org_id=dealer_org_id,items=lines,subtotal_minor=sum(i['price_minor']*i['quantity'] for i in lines),currency=currency,
+    subtotal=sum(i['price_minor']*i['quantity'] for i in lines)
+    discount=promotion.get('discount_minor',0)
+    order=document(customer_id=cid,created_by=user['id'],dealer_org_id=dealer_org_id,items=lines,subtotal_minor=subtotal,
+        discount_minor=discount,checkout_subtotal_minor=subtotal-discount,
+        promotion_id=(promotion.get('promotion') or {}).get('id'),promotion_code=(promotion.get('promotion') or {}).get('code'),
+        promotion_name=(promotion.get('promotion') or {}).get('name'),promotion_snapshot=promotion.get('promotion_snapshot'),currency=currency,
         provider=provider.id,status='initiated',payment_status='pending',idempotency_key=idempotency_key,request_hash=request_hash,tax_mode=settings['tax_mode'],livemode=is_live)
     if shipping_countries:order['shipping_address_countries']=shipping_countries
     # Persist identity and immutable quote BEFORE the external provider call; SDK retries use this ID.
     await db.checkout_orders.insert_one(order.copy())
+    if order.get('promotion_id'):
+        try:
+            await reserve_coupon(order['promotion_id'], cid, order['id'])
+        except Exception:
+            await db.checkout_orders.delete_one({'id':order['id'],'status':'initiated','payment_status':'pending'})
+            raise
     if campaign_session_id:
         try:
             consented_session=await db.campaign_sessions.find_one({
@@ -179,6 +217,7 @@ async def checkout(body:Cart,user=Depends(current_user),idempotency_key:str=Head
         if campaign_session_id:
             await db.campaign_order_attributions.delete_one({'order_id':order['id']})
         await db.checkout_orders.update_one({'id':order['id']},{'$set':{'status':'setup_required','provider_error_code':getattr(exc,'code',None)}})
+        await set_claim_status(order['id'],'released')
         fail(503,'PAYMENT_SETUP_REQUIRED','Payment provider setup is incomplete. Check the tax settings and account configuration.')
     await db.checkout_orders.update_one({'id':order['id']},{'$set':{**session,'provider_session_id':session['session_id']}})
     await audit(user,'checkout.created','checkout_order',order['id'])
@@ -189,7 +228,8 @@ async def record_verified_session(provider_id,session):
     if not order:return
     if session.get('client_reference_id')!=order['id'] or session.get('metadata',{}).get('customer_id')!=order['customer_id'] or session.get('currency')!=order['currency'] or bool(session.get('livemode'))!=order['livemode']:
         fail(409,'PAYMENT_MISMATCH','Payment does not match the order.')
-    if session.get('amount_subtotal')!=order['subtotal_minor']:fail(409,'PAYMENT_MISMATCH','The verified payment subtotal differs from the approved quote.')
+    expected_subtotal=order.get('checkout_subtotal_minor',order['subtotal_minor'])
+    if session.get('amount_subtotal')!=expected_subtotal:fail(409,'PAYMENT_MISMATCH','The verified payment subtotal differs from the approved quote.')
     # Complete is not enough: asynchronous or unpaid sessions must not fulfill.
     if session.get('payment_status')=='paid':
         update={'payment_status':'paid','status':'paid_awaiting_fulfilment','payment_intent':session.get('payment_intent'),'amount_total_minor':session.get('amount_total'),
@@ -198,10 +238,13 @@ async def record_verified_session(provider_id,session):
             shipping_address=verified_checkout_shipping_address(session,order['shipping_address_countries'])
             update.update({'shipping_address':shipping_address,'shipping_address_verified':shipping_address is not None,
                 'shipping_address_source':'stripe_checkout','shipping_address_issue':None if shipping_address else 'missing_or_unverified'})
+        await set_claim_status(order['id'],'redeemed')
         await db.checkout_orders.update_one({'id':order['id'],'payment_status':'pending'},{'$set':update})
     elif session.get('status')=='expired':
         result=await db.checkout_orders.update_one({'id':order['id'],'payment_status':'pending'},{'$set':{'status':'expired','payment_status':'expired'}})
-        if result.modified_count:await db.campaign_order_attributions.delete_one({'order_id':order['id']})
+        if result.modified_count:
+            await db.campaign_order_attributions.delete_one({'order_id':order['id']})
+            await set_claim_status(order['id'],'released')
 
 @router.get('/payments/status/{session_id}',response_model=Result)
 async def payment_status(session_id:str):
@@ -322,8 +365,13 @@ async def run_payment_event(event):
 
 async def payment_event_worker():
     """Process persisted events; the database claim is safe across app replicas."""
+    last_promotion_claim_sweep=0.0
     while True:
         try:
+            current_time=asyncio.get_running_loop().time()
+            if current_time-last_promotion_claim_sweep>=60:
+                await release_expired_claims()
+                last_promotion_claim_sweep=current_time
             stamp=now()
             stale_before=(datetime.now(timezone.utc)-STALE_PROCESSING_AFTER).isoformat()
             rows=await db.payment_events.find({

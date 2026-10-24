@@ -33,7 +33,16 @@ class StripeGateway(Gateway):
     async def checkout(self,order,success_url,cancel_url,tax_mode):
         self.is_live()
         # Stripe SDK amounts use integer currency minor units. No client price is trusted.
-        lines=[{'price_data':{'currency':'eur','unit_amount':i['price_minor'],'product_data':{'name':i['title'],'tax_code':'txcd_99999999'},'tax_behavior':'exclusive'},'quantity':i['quantity']} for i in order['items']]
+        lines=[]
+        for item in order['items']:
+            discount=item.get('discount_minor',0)
+            if discount:
+                # Keep each immutable product line visible while charging its discounted total.
+                net_minor=item['price_minor']*item['quantity']-discount
+                title=item['title']+(f" · {item['quantity']} units" if item['quantity']>1 else '')
+                lines.append({'price_data':{'currency':'eur','unit_amount':net_minor,'product_data':{'name':title,'tax_code':'txcd_99999999'},'tax_behavior':'exclusive'},'quantity':1})
+            else:
+                lines.append({'price_data':{'currency':'eur','unit_amount':item['price_minor'],'product_data':{'name':item['title'],'tax_code':'txcd_99999999'},'tax_behavior':'exclusive'},'quantity':item['quantity']})
         kwargs={'api_key':self.key(),'line_items':lines,'mode':'payment','payment_method_types':['card'],
             'success_url':success_url,'cancel_url':cancel_url,'client_reference_id':order['id'],
             'metadata':{'rteq_order_id':order['id'],'customer_id':order['customer_id']},'idempotency_key':'checkout:'+order['id'],

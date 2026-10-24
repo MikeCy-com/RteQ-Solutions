@@ -72,6 +72,7 @@ jobs:
           tests/test_id_index_migration.py
           tests/test_inventory_location_migration.py
           tests/test_shop_inventory.py
+          tests/test_shop_promotions.py
           tests/test_shop_returns.py
           tests/test_pos_models.py
           tests/test_accountant_access.py
