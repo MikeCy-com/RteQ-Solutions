@@ -1,0 +1,28 @@
+# RTEQ Portal for Android
+
+The mobile app currently delivers customer/dealer account access against the RTEQ API. It supports password sign-in, TOTP and recovery-code MFA, optional 30/60/90-day trusted-device opt-in, a safe account summary, and session/trusted-device revocation.
+
+The app stores the short-lived bearer token and an opted-in trusted-device token with Expo SecureStore. Passwords and MFA challenges remain in memory. It does not store refresh tokens. The backend expires bearer sessions after 30 minutes and rejects them after 15 minutes of inactivity.
+
+## Configure the API
+
+Copy `.env.example` to `.env` and set `EXPO_PUBLIC_API_BASE_URL` to the HTTPS API origin (or an HTTPS path ending in `/api/v1`). Do not add credentials to this value. Do not commit `.env`.
+
+```powershell
+Copy-Item .env.example .env
+```
+
+## Run and validate
+
+Use Node.js 22.13 or later for the Expo SDK 58 / React Native 0.88 toolchain.
+
+```powershell
+npm ci
+npm test
+npm run typecheck
+npm run lint
+npm run export:android
+npx expo start --android
+```
+
+For an installable development build, follow Expo's development-build or EAS Build workflow. A production signing key, Play Console listing, and the production API origin must be configured before distributing a signed release. No signing key or backend credential belongs in this repository.
