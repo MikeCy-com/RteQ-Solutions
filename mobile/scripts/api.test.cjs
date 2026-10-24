@@ -145,3 +145,44 @@ test('support replies are public customer messages with a retry key', async () =
   assert.equal(request.options.headers['Idempotency-Key'], 'mobile-message-001');
   assert.deepEqual(JSON.parse(request.options.body), { body: 'Please check this.', internal: false });
 });
+
+test('File Services order reads use the scoped bearer session and signed pagination cursor', async () => {
+  process.env.EXPO_PUBLIC_API_BASE_URL = 'https://api.example.test';
+  const requests = [];
+  global.fetch = async (url, options) => {
+    requests.push({ url, options });
+    return jsonResponse({ items: [], next_cursor: null });
+  };
+
+  await api.listMobileFileOrders('mobile-token', 'cursor+/=');
+  await api.getMobileFileOrder('mobile-token', 'order/with spaces');
+  await api.listMobileFileOrderMessages('mobile-token', 'order-1');
+
+  assert.equal(requests[0].url, 'https://api.example.test/api/v1/file-orders/page?limit=50&cursor=cursor%2B%2F%3D');
+  assert.equal(requests[1].url, 'https://api.example.test/api/v1/file-orders/order%2Fwith%20spaces');
+  assert.equal(requests[2].url, 'https://api.example.test/api/v1/file-orders/order-1/messages');
+  assert.ok(requests.every(request => request.options.headers.Authorization === 'Bearer mobile-token'));
+  assert.equal(api.mobileFileAssetDownloadUrl('asset/with spaces'), 'https://api.example.test/api/v1/files/asset%2Fwith%20spaces/download');
+});
+
+test('File Services messages send a stable retry key and only customer-visible message kinds', async () => {
+  process.env.EXPO_PUBLIC_API_BASE_URL = 'https://api.example.test';
+  const requests = [];
+  global.fetch = async (url, options) => {
+    requests.push({ url, options });
+    return jsonResponse({ id: 'message-1' });
+  };
+
+  await api.sendMobileFileOrderMessage('mobile-token', 'order-1', 'Please update me.', 'mobile-file-message-001');
+  await api.sendMobileFileOrderMessage('mobile-token', 'order-1', 'Here is the information.', 'mobile-file-message-002', 'question-1');
+
+  assert.equal(requests[0].url, 'https://api.example.test/api/v1/file-orders/order-1/messages');
+  assert.equal(requests[0].options.method, 'POST');
+  assert.equal(requests[0].options.headers.Authorization, 'Bearer mobile-token');
+  assert.equal(requests[0].options.headers['Idempotency-Key'], 'mobile-file-message-001');
+  assert.deepEqual(JSON.parse(requests[0].options.body), { body: 'Please update me.', kind: 'message' });
+  assert.equal(requests[1].options.headers['Idempotency-Key'], 'mobile-file-message-002');
+  assert.deepEqual(JSON.parse(requests[1].options.body), {
+    body: 'Here is the information.', kind: 'reply', reply_to_id: 'question-1',
+  });
+});

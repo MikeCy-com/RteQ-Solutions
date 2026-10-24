@@ -3,12 +3,13 @@ import hashlib
 import hmac
 import json
 import os
-from fastapi import APIRouter,Depends,Query
+from fastapi import APIRouter,Depends,Header,Query
 from pydantic import Field,field_validator,model_validator
 from typing import Literal
 from datetime import datetime,timezone
-from core import db,Input,Result,document,now,fail,require,audit,event,transaction,scoped_rows,staff,customer_record,customer_scope,permissions
+from core import db,Input,Result,document,now,fail,require,audit,event,transaction,scoped_rows,staff,customer_record,customer_scope,permissions,digest
 from auth import current_user
+from pymongo.errors import DuplicateKeyError
 from finance_files import order_detail,order_status_history_push,is_return_file_asset
 from customer360_notifications import create_file_order_status_notice
 from tuning_skills import normalize_technician_skills,order_skill_configuration_error,required_order_skills,technician_is_qualified
@@ -401,7 +402,7 @@ async def file_order_messages(id:str,user=Depends(current_user)):
     order=await order_detail(id,user)
     query={'order_id':id}
     if not staff(user):query['customer_visible']=True
-    messages=await db.file_order_messages.find(query,{'_id':0}).sort([('created_at',1),('id',1)]).limit(500).to_list(500)
+    messages=await db.file_order_messages.find(query,{'_id':0,'request_key':0,'request_hash':0}).sort([('created_at',1),('id',1)]).limit(500).to_list(500)
     answered={row.get('reply_to_id') for row in messages if row.get('kind')=='reply' and row.get('reply_to_id')}
     for message in messages:
         if message.get('kind')=='information_request':message['answered']=message['id'] in answered
@@ -409,7 +410,9 @@ async def file_order_messages(id:str,user=Depends(current_user)):
 
 
 @router.post('/file-orders/{id}/messages',response_model=Result)
-async def create_file_order_message(id:str,body:FileOrderMessage,user=Depends(current_user)):
+async def create_file_order_message(id:str,body:FileOrderMessage,user=Depends(current_user),
+                                    idempotency_key:str|None=Header(default=None,alias='Idempotency-Key')):
+    if not isinstance(idempotency_key,str):idempotency_key=None
     order=await order_detail(id,user)
     is_staff=staff(user)
     if is_staff:
@@ -426,16 +429,39 @@ async def create_file_order_message(id:str,body:FileOrderMessage,user=Depends(cu
             question=await db.file_order_messages.find_one({'id':body.reply_to_id,'order_id':id,
                 'kind':'information_request','customer_visible':True},{'_id':0,'id':1})
             if not question:fail(404,'NOT_FOUND','Information request not found.')
-            if await db.file_order_messages.find_one({'reply_to_id':body.reply_to_id},{'_id':0,'id':1}):
-                fail(409,'REQUEST_ALREADY_ANSWERED','This information request already has a reply.')
             message_kind='reply'
         else:
             if body.kind=='reply':fail(422,'INVALID_MESSAGE','Choose the information request you are answering.')
             message_kind='message'
         customer_visible=True
+    request_filter=None
+    request_hash=None
+    if idempotency_key is not None:
+        if not 8<=len(idempotency_key)<=120:fail(422,'IDEMPOTENCY_REQUIRED','A valid request identifier is required.')
+        request_filter={'request_key':digest(user['id']+':file-order-message:'+id+':'+idempotency_key)}
+        request_hash=digest(f'{id}\0{message_kind}\0{body.body}\0{body.reply_to_id or ""}')
+        existing=await db.file_order_messages.find_one(request_filter,{'_id':0,'id':1,'order_id':1,'customer_id':1,
+            'author_id':1,'author_name':1,'kind':1,'body':1,'reply_to_id':1,'customer_visible':1,'created_at':1,'request_hash':1})
+        if existing:
+            if (existing.get('order_id')!=id or existing.get('customer_id')!=order['customer_id']
+                    or existing.get('author_id')!=user['id'] or existing.get('request_hash')!=request_hash):
+                fail(409,'REQUEST_CONFLICT','This request identifier was used for a different message.')
+            return {key:value for key,value in existing.items() if key not in {'request_key','request_hash'}}
+    if not is_staff and body.reply_to_id:
+        if await db.file_order_messages.find_one({'reply_to_id':body.reply_to_id},{'_id':0,'id':1}):
+            fail(409,'REQUEST_ALREADY_ANSWERED','This information request already has a reply.')
     row=document(order_id=id,customer_id=order['customer_id'],kind=message_kind,body=body.body.strip(),
         reply_to_id=body.reply_to_id or None,customer_visible=customer_visible,author_id=user['id'],author_name=user.get('name',''))
-    await db.file_order_messages.insert_one(row.copy())
+    if request_filter:row.update(request_key=request_filter['request_key'],request_hash=request_hash)
+    try:await db.file_order_messages.insert_one(row.copy())
+    except DuplicateKeyError:
+        if not request_filter:raise
+        existing=await db.file_order_messages.find_one(request_filter,{'_id':0,'id':1,'order_id':1,'customer_id':1,
+            'author_id':1,'author_name':1,'kind':1,'body':1,'reply_to_id':1,'customer_visible':1,'created_at':1,'request_hash':1})
+        if (not existing or existing.get('order_id')!=id or existing.get('customer_id')!=order['customer_id']
+                or existing.get('author_id')!=user['id'] or existing.get('request_hash')!=request_hash):
+            fail(409,'REQUEST_CONFLICT','This request identifier was used for a different message.')
+        return {key:value for key,value in existing.items() if key not in {'request_key','request_hash'}}
     await db.file_orders.update_one({'id':id},{'$set':{'updated_at':row['created_at']},'$inc':{'record_version':1}})
     if message_kind=='information_request':
         customer=await db.customers.find_one({'id':order['customer_id'],'status':'active','notification_in_app':{'$ne':False}},
@@ -446,7 +472,7 @@ async def create_file_order_message(id:str,body:FileOrderMessage,user=Depends(cu
                 channel='in_app',status='available',dedupe_key=f"file-order-question:{id}:{row['id']}",read_by=[])
             await db.notifications.update_one({'dedupe_key':notice['dedupe_key']},{'$setOnInsert':notice},upsert=True)
     await audit(user,'file_order.message_created','file_order',id,after={'message_id':row['id'],'kind':message_kind})
-    return row
+    return {key:value for key,value in row.items() if key not in {'request_key','request_hash'}}
 
 @router.post('/file-orders/{id}/claim',response_model=Result)
 async def claim(id:str,user=Depends(current_user)):

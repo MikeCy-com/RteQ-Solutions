@@ -73,6 +73,7 @@ async def initialize():
     for name in ('tickets','file_orders'):
         await db[name].create_index([('assigned_user_id',1),('status',1)])
     await db.file_order_messages.create_index([('order_id',1),('created_at',1),('id',1)])
+    await db.file_order_messages.create_index('request_key',unique=True,partialFilterExpression={'request_key':{'$type':'string'}},name='file_order_message_idempotency')
     await db.audit_events.create_index([('entity_id',1),('created_at',-1),('id',-1)])
     await db.file_order_messages.create_index('reply_to_id',unique=True,partialFilterExpression={'reply_to_id':{'$type':'string'}})
     await db.file_asset_sequences.create_index([('order_id',1),('role',1),('item_id',1)],unique=True)

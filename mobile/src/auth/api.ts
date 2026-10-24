@@ -72,6 +72,58 @@ export type MobileSupportTicketDetail = MobileSupportTicket & {
   attachments?: { id: string; original_filename: string; status: string; created_at: string }[];
 };
 
+export type MobileFileOrderSummary = {
+  id: string;
+  order_no?: string;
+  status: string;
+  created_at: string;
+  updated_at?: string;
+  vehicle?: string;
+  ecu?: string;
+  items?: MobileFileOrderItem[];
+};
+
+export type MobileFileOrderItem = {
+  id: string;
+  name?: string | Record<string, string>;
+  state?: string;
+  service_id?: string;
+  delivery_asset_id?: string;
+  fitment?: { state?: string; message?: string };
+  customer_revision_requests?: { id?: string; status?: string; reason?: string; requested_at?: string }[];
+};
+
+export type MobileFileAsset = {
+  id: string;
+  original_filename: string;
+  role: string;
+  category?: string;
+  status: string;
+  content_type?: string;
+  size?: number;
+  created_at?: string;
+  version_no?: number;
+};
+
+export type MobileFileOrderDetail = MobileFileOrderSummary & {
+  token_total?: number;
+  notes?: string;
+  items: MobileFileOrderItem[];
+  assets: MobileFileAsset[];
+  status_history?: { id?: string; from_status?: string; to_status: string; occurred_at: string; customer_message?: string }[];
+};
+
+export type MobileFileOrderMessage = {
+  id: string;
+  kind: 'message' | 'information_request' | 'internal_note' | 'reply';
+  body: string;
+  reply_to_id?: string | null;
+  answered?: boolean;
+  author_id?: string;
+  author_name: string;
+  created_at: string;
+};
+
 export class MobileApiError extends Error {
   constructor(
     message: string,
@@ -208,6 +260,41 @@ export function replyToSupportTicket(token: string, ticketId: string, body: stri
   return requestJson<MobileTicketMessage>(`/support/tickets/${encodeURIComponent(ticketId)}/messages`, {
     method: 'POST',
     body: { body, internal: false },
+    token,
+    idempotencyKey,
+  });
+}
+
+export function listMobileFileOrders(token: string, cursor?: string | null) {
+  const query = new URLSearchParams({ limit: '50' });
+  if (cursor) query.set('cursor', cursor);
+  return requestJson<{ items: MobileFileOrderSummary[]; next_cursor: string | null }>(`/file-orders/page?${query}`, { token });
+}
+
+export function getMobileFileOrder(token: string, orderId: string) {
+  return requestJson<MobileFileOrderDetail>(`/file-orders/${encodeURIComponent(orderId)}`, { token });
+}
+
+export function mobileFileAssetDownloadUrl(fileId: string) {
+  return `${apiRoot()}/files/${encodeURIComponent(fileId)}/download`;
+}
+
+export function listMobileFileOrderMessages(token: string, orderId: string) {
+  return requestJson<{ messages: MobileFileOrderMessage[]; action_required: number }>(
+    `/file-orders/${encodeURIComponent(orderId)}/messages`, { token },
+  );
+}
+
+export function sendMobileFileOrderMessage(
+  token: string,
+  orderId: string,
+  body: string,
+  idempotencyKey: string,
+  replyToId?: string | null,
+) {
+  return requestJson<MobileFileOrderMessage>(`/file-orders/${encodeURIComponent(orderId)}/messages`, {
+    method: 'POST',
+    body: { body, kind: replyToId ? 'reply' : 'message', ...(replyToId ? { reply_to_id: replyToId } : {}) },
     token,
     idempotencyKey,
   });
