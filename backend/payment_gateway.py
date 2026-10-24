@@ -1,6 +1,7 @@
 """Provider-neutral contract; adding a provider never changes wallet business commands."""
 import os,asyncio
 from abc import ABC,abstractmethod
+from datetime import datetime,timezone
 import stripe
 from core import fail
 
@@ -12,6 +13,8 @@ class Gateway(ABC):
     async def checkout(self,order,success_url,cancel_url,tax_mode): ...
     @abstractmethod
     async def retrieve(self,session_id): ...
+    @abstractmethod
+    async def expire(self,session_id): ...
     @abstractmethod
     def verify_event(self,payload,signature): ...
 
@@ -57,6 +60,34 @@ class StripeGateway(Gateway):
     async def retrieve(self,session_id):
         s=await asyncio.to_thread(stripe.checkout.Session.retrieve,session_id,api_key=self.key())
         return s.to_dict_recursive()
+    async def expire(self,session_id):
+        self.is_live()
+        s=await asyncio.to_thread(stripe.checkout.Session.expire,session_id,api_key=self.key())
+        return s.to_dict_recursive()
+    async def checkout_payment_request(self,request,success_url,cancel_url):
+        """Create a one-use hosted session for an already issued invoice balance."""
+        self.is_live()
+        expiry=datetime.fromisoformat(request['expires_at'])
+        if expiry.tzinfo is None or expiry.utcoffset() is None:
+            fail(422,'INVALID_EXPIRY','Payment link expiry must include a timezone.')
+        title=('Payment for invoice '+request['invoice_no'])[:120]
+        kwargs={
+            'api_key':self.key(),
+            'mode':'payment',
+            'payment_method_types':['card'],
+            'line_items':[{'price_data':{'currency':request['currency'].lower(),'unit_amount':request['amount_minor'],
+                'product_data':{'name':title}},'quantity':1}],
+            'success_url':success_url,
+            'cancel_url':cancel_url,
+            'client_reference_id':request['id'],
+            'metadata':{'rteq_payment_link_id':request['id'],'invoice_id':request['invoice_id'],'customer_id':request['customer_id']},
+            'expires_at':int(expiry.astimezone(timezone.utc).timestamp()),
+            'billing_address_collection':'required',
+            'idempotency_key':'payment-link:'+request['id'],
+        }
+        session=await asyncio.to_thread(stripe.checkout.Session.create,**kwargs)
+        return {'session_id':session.id,'checkout_url':session.url,'livemode':session.livemode,
+            'expires_at':datetime.fromtimestamp(session.expires_at,tz=timezone.utc).isoformat()}
     def verify_event(self,payload,signature):
         secret=os.environ.get('STRIPE_WEBHOOK_SECRET')
         if not secret:fail(503,'WEBHOOK_NOT_CONFIGURED','Payment verification is unavailable.')

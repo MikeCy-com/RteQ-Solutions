@@ -867,7 +867,7 @@ async def accounting_payment_details(
              'allocated_minor': 1, 'currency': 1, 'status': 1, 'payment_date': 1, 'method': 1,
              'reference': 1, 'invoice_id': 1, 'created_at': 1, 'verified_at': 1, 'verified_by': 1,
              'verified_source': 1, 'provider': 1, 'provider_reference': 1, 'provider_payment_id': 1,
-             'payment_intent': 1, 'provider_session_id': 1},
+             'payment_intent': 1, 'provider_session_id': 1, 'payment_link_id': 1, 'review_reason': 1},
         )
         if not payment:
             fail(404, 'PAYMENT_NOT_FOUND', 'Payment record not found.')
@@ -890,6 +890,7 @@ async def accounting_payment_details(
             'payment_date': payment.get('payment_date'), 'created_at': payment.get('created_at'),
             'verified_at': payment.get('verified_at'), 'verified_source': payment.get('verified_source'),
             'allocated_minor': payment.get('allocated_minor', 0),
+            'payment_link_id': payment.get('payment_link_id'), 'review_reason': payment.get('review_reason'),
             'provider': provider_id, 'provider_reference': payment.get('provider_reference')
                 or payment.get('provider_payment_id') or payment_intent or provider_session_id,
         }

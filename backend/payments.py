@@ -5,10 +5,11 @@ from typing import Literal
 from fastapi import APIRouter,Depends,Header,Request,Query,HTTPException
 from pydantic import Field
 from uuid import UUID
+from urllib.parse import urlsplit
 import stripe
 from pymongo.errors import DuplicateKeyError
 from auth import current_user
-from core import db,Input,Result,document,now,fail,require,audit,customer_record,scoped_rows,ORIGIN,transaction,rate_limit,permissions,staff
+from core import db,Input,Result,document,now,fail,require,audit,customer_record,customer_scope,scoped_rows,ORIGIN,transaction,rate_limit,permissions,staff
 from payment_gateway import gateway,GATEWAYS
 from shop_pricing import resolve_price
 from shop_promotions import apply_coupon, reserve_coupon, set_claim_status, release_expired_claims
@@ -24,6 +25,10 @@ class Cart(Input):
     campaign_session_id:UUID|None=None
     campaign_consent:Literal[True]|None=None
     campaign_consent_version:Literal['v2']|None=None
+
+class InvoicePaymentLinkCreate(Input):
+    amount_minor:int|None=Field(default=None,ge=1,le=10000000000)
+    expires_at:datetime|None=None
 
 def line_taxonomy_snapshot(product):
     category_ids=product.get('category_ids') or []
@@ -223,7 +228,361 @@ async def checkout(body:Cart,user=Depends(current_user),idempotency_key:str=Head
     await audit(user,'checkout.created','checkout_order',order['id'])
     return {**session,'order_id':order['id']}
 
+def _payment_link_public(row):
+    return {key:row.get(key) for key in ('id','invoice_id','invoice_no','customer_id','customer_name','amount_minor',
+        'currency','status','expires_at','provider','created_at','created_by','verified_at','review_code') if row.get(key) is not None}
+
+def _verified_checkout_url(value):
+    try:
+        parsed=urlsplit(value or '')
+        port=parsed.port
+    except (TypeError,ValueError):return None
+    if parsed.scheme!='https' or parsed.hostname!='checkout.stripe.com' or parsed.username or parsed.password or port not in (None,443):
+        return None
+    return value
+
+def _payment_link_expiry(value):
+    current=datetime.now(timezone.utc)
+    expiry=value or current+timedelta(hours=24)
+    if expiry.tzinfo is None or expiry.utcoffset() is None:
+        fail(422,'INVALID_EXPIRY','Payment link expiry must include a timezone.')
+    expiry=expiry.astimezone(timezone.utc)
+    if expiry<current+timedelta(minutes=30) or expiry>current+timedelta(hours=24):
+        fail(422,'INVALID_EXPIRY','Payment link expiry must be between 30 minutes and 24 hours from now.')
+    return expiry.isoformat()
+
+async def _invoice_outstanding(invoice,session=None):
+    allocations=await db.payment_allocations.aggregate([
+        {'$match':{'invoice_id':invoice['id'],'customer_id':invoice['customer_id'],'status':{'$in':['confirmed','posted']}}},
+        {'$group':{'_id':None,'total':{'$sum':'$amount_minor'}}}],session=session).to_list(1)
+    credits=await db.credit_notes.aggregate([
+        {'$match':{'invoice_id':invoice['id'],'customer_id':invoice['customer_id'],'status':'issued'}},
+        {'$group':{'_id':None,'total':{'$sum':'$amount_total_minor'}}}],session=session).to_list(1)
+    total=invoice.get('amount_total_minor') or invoice.get('total_minor')
+    if isinstance(total,bool) or not isinstance(total,int) or total<=0:
+        fail(409,'INVOICE_TOTAL_UNAVAILABLE','The invoice total must be verified before requesting payment.')
+    paid=max(allocations[0]['total'] if allocations else 0,invoice.get('paid_minor',0) or 0)
+    credited=credits[0]['total'] if credits else 0
+    return max(0,total-paid-credited)
+
+def _invoice_payment_revision_filter(invoice):
+    revision=invoice.get('revision') or 1
+    query={'id':invoice['id'],'status':invoice['status']}
+    query['$or']=[{'revision':revision},{'revision':{'$exists':False}}] if revision==1 else [{'revision':revision}]
+    return query,revision
+
+async def _payment_link_settings():
+    settings=await db.payment_settings.find_one({'id':'gateways'},{'_id':0})
+    if not settings or not settings.get('enabled'):
+        fail(503,'PAYMENT_LINKS_NOT_ENABLED','Payment links await approved payment and tax setup.')
+    if settings.get('active_provider')!='stripe':
+        fail(503,'PROVIDER_UNAVAILABLE','This payment provider does not have a verified invoice-link adapter.')
+    provider=gateway(settings['active_provider'])
+    live=provider.is_live()
+    if live:
+        approvals=await db.launch_approvals.distinct('gate',{'status':'approved','evidence_reference':{'$type':'string','$ne':''}})
+        if not {'wallet_policy','tax_policy','lawful_catalog','payments'}.issubset(set(approvals)):
+            fail(503,'LIVE_PAYMENTS_GATED','Live payment links await the required approvals.')
+    return settings,provider,live
+
+async def _create_payment_link_session(row,provider,actor):
+    try:
+        session=await provider.checkout_payment_request(row,
+            ORIGIN+'/payment/success?session_id={CHECKOUT_SESSION_ID}',
+            ORIGIN+'/workspace/accounting?payment_cancelled=1')
+        checkout_url=_verified_checkout_url(session.get('checkout_url'))
+        if (not isinstance(session.get('session_id'),str) or not session['session_id'].startswith('cs_')
+                or bool(session.get('livemode'))!=bool(row.get('provider_livemode'))
+                or not checkout_url):
+            await db.payment_links.update_one({'id':row['id'],'status':'creating'},{'$set':{'status':'review_required','review_code':'PROVIDER_URL_INVALID','updated_at':now()},'$unset':{'active_invoice_id':''}})
+            fail(503,'PAYMENT_LINK_UNAVAILABLE','The payment provider returned an invalid hosted checkout URL.')
+        await db.payment_links.update_one({'id':row['id'],'status':{'$in':['creating','setup_required']}},{'$set':{
+            'status':'open','provider_session_id':session['session_id'],'provider_livemode':bool(session['livemode']),
+            'provider_expires_at':session['expires_at'],'updated_at':now()},'$unset':{'review_code':''}})
+        await audit(actor,'payment_link.created','payment_link',row['id'],after={
+            'invoice_id':row['invoice_id'],'amount_minor':row['amount_minor'],'currency':row['currency'],'expires_at':row['expires_at']})
+        return {'payment_link':_payment_link_public(await db.payment_links.find_one({'id':row['id']},{'_id':0})),
+            'checkout_url':session['checkout_url']}
+    except HTTPException:
+        raise
+    except stripe.StripeError as exc:
+        await db.payment_links.update_one({'id':row['id'],'status':'creating'},{'$set':{'status':'setup_required','updated_at':now()}})
+        logging.warning('payment_link_provider_request_failed link_id=%s provider_code=%s',row['id'],getattr(exc,'code',None))
+        fail(503,'PAYMENT_LINK_SETUP_REQUIRED','The payment provider could not prepare this link. Retry the same request or review provider settings.')
+
+@router.post('/finance/accounting/invoices/{invoice_id}/payment-links',response_model=Result)
+async def create_invoice_payment_link(invoice_id:str,body:InvoicePaymentLinkCreate,
+        idempotency_key:str|None=Header(default=None,alias='Idempotency-Key'),user=Depends(current_user)):
+    await require(user,'finance.write')
+    if not user.get('_session',{}).get('mfa_verified'):
+        fail(403,'MFA_REQUIRED','MFA is required to create a payment link.')
+    if not idempotency_key or not 8<=len(idempotency_key)<=120:
+        fail(422,'IDEMPOTENCY_REQUIRED','A valid request identifier is required.')
+    await rate_limit('invoice-payment-link:'+user['id'],10,300)
+    customer_filter=await customer_scope(user,'finance.read')
+    customer_ids=await db.customers.distinct('id',customer_filter)
+    invoice=await db.invoices.find_one({'id':invoice_id,'customer_id':{'$in':customer_ids}},{'_id':0})
+    if not invoice:fail(404,'INVOICE_NOT_FOUND','Invoice not found.')
+    if invoice.get('status') not in ('issued','partially_paid','overdue') or not invoice.get('invoice_no'):
+        fail(409,'INVOICE_NOT_PAYABLE','A payment link can only be made for a legally issued invoice.')
+    request_key=digest(user['id']+':invoice-payment-link:'+idempotency_key)
+    request_hash=hashlib.sha256(json.dumps({'invoice_id':invoice_id,**body.model_dump(mode='json')},sort_keys=True).encode()).hexdigest()
+    existing=await db.payment_links.find_one({'request_key':request_key},{'_id':0})
+    if existing:
+        if existing.get('request_hash')!=request_hash or existing.get('created_by')!=user['id']:
+            fail(409,'REQUEST_CONFLICT','This request identifier was used for different payment-link details.')
+        if existing.get('status') in ('creating','setup_required'):
+            _,provider,_=await _payment_link_settings()
+            return await _create_payment_link_session(existing,provider,user)
+        if existing.get('status')=='open' and existing.get('provider_session_id'):
+            _,provider,_=await _payment_link_settings()
+            session=await provider.retrieve(existing['provider_session_id'])
+            await record_verified_session(existing['provider'],session)
+            refreshed=await db.payment_links.find_one({'id':existing['id']},{'_id':0})
+            checkout_url=_verified_checkout_url(session.get('url'))
+            if refreshed.get('status')=='open' and session.get('status')=='open' and checkout_url:
+                return {'payment_link':_payment_link_public(refreshed),'checkout_url':checkout_url}
+            return {'payment_link':_payment_link_public(refreshed or existing),'checkout_url':None}
+        return {'payment_link':_payment_link_public(existing),'checkout_url':None}
+    settings,provider,live=await _payment_link_settings()
+    total=await _invoice_outstanding(invoice)
+    amount=body.amount_minor if body.amount_minor is not None else total
+    if total<=0:fail(409,'INVOICE_NO_BALANCE','This invoice has no remaining balance to collect.')
+    if amount>total:fail(409,'PAYMENT_EXCEEDS_BALANCE','The requested amount exceeds the invoice balance.')
+    currency=str(invoice.get('currency') or 'EUR').upper()
+    if not re.fullmatch(r'[A-Z]{3}',currency):fail(409,'INVOICE_CURRENCY_INVALID','The invoice currency is not valid for a payment link.')
+    expiry=_payment_link_expiry(body.expires_at)
+    row=document(invoice_id=invoice['id'],invoice_no=invoice['invoice_no'],customer_id=invoice['customer_id'],
+        customer_name=invoice.get('customer_name',''),amount_minor=amount,currency=currency,
+        expires_at=expiry,provider=provider.id,provider_livemode=live,status='creating',created_by=user['id'],
+        request_key=request_key,request_hash=request_hash,active_invoice_id=invoice['id'])
+    try:
+        await db.payment_links.insert_one(row.copy())
+    except DuplicateKeyError:
+        old=await db.payment_links.find_one({'request_key':request_key},{'_id':0})
+        if old:
+            if old.get('request_hash')!=request_hash:fail(409,'REQUEST_CONFLICT','This request identifier was used for different payment-link details.')
+            if old.get('status') in ('creating','setup_required'):
+                return await _create_payment_link_session(old,provider,user)
+            return {'payment_link':_payment_link_public(old),'checkout_url':None}
+        fail(409,'PAYMENT_LINK_ACTIVE','This invoice already has an active payment link. Expire or cancel it before creating another.')
+    return await _create_payment_link_session(row,provider,user)
+
+@router.get('/finance/accounting/invoices/{invoice_id}/payment-links',response_model=list[Result])
+async def invoice_payment_links(invoice_id:str,user=Depends(current_user)):
+    await require(user,'finance.read')
+    scope=await customer_scope(user,'finance.read')
+    customer_ids=await db.customers.distinct('id',scope)
+    if not await db.invoices.find_one({'id':invoice_id,'customer_id':{'$in':customer_ids}},{'_id':0,'id':1}):
+        fail(404,'INVOICE_NOT_FOUND','Invoice not found.')
+    rows=await db.payment_links.find({'invoice_id':invoice_id},{'_id':0}).sort('created_at',-1).limit(50).to_list(50)
+    return [_payment_link_public(row) for row in rows]
+
+@router.post('/finance/payment-links/{link_id}/retry',response_model=Result)
+async def retry_invoice_payment_link(link_id:str,user=Depends(current_user)):
+    await require(user,'finance.write')
+    if not user.get('_session',{}).get('mfa_verified'):fail(403,'MFA_REQUIRED','MFA is required to retry payment setup.')
+    scope=await customer_scope(user,'finance.read');customer_ids=await db.customers.distinct('id',scope)
+    row=await db.payment_links.find_one({'id':link_id,'customer_id':{'$in':customer_ids}},{'_id':0})
+    if not row:fail(404,'PAYMENT_LINK_NOT_FOUND','Payment link not found.')
+    if row.get('status')!='setup_required':fail(409,'PAYMENT_LINK_NOT_RETRYABLE','Only a payment link with failed provider setup can be retried.')
+    _,provider,live=await _payment_link_settings()
+    if provider.id!=row.get('provider') or live!=bool(row.get('provider_livemode')):
+        fail(409,'PAYMENT_CONFIGURATION_CHANGED','The payment provider mode changed. Cancel this link before creating another.')
+    return await _create_payment_link_session(row,provider,user)
+
+@router.get('/finance/payment-links/{link_id}/url',response_model=Result)
+async def invoice_payment_link_url(link_id:str,user=Depends(current_user)):
+    await require(user,'finance.write')
+    if not user.get('_session',{}).get('mfa_verified'):fail(403,'MFA_REQUIRED','MFA is required to retrieve a payment link.')
+    scope=await customer_scope(user,'finance.read');customer_ids=await db.customers.distinct('id',scope)
+    row=await db.payment_links.find_one({'id':link_id,'customer_id':{'$in':customer_ids}},{'_id':0})
+    if not row:fail(404,'PAYMENT_LINK_NOT_FOUND','Payment link not found.')
+    if row.get('status')!='open' or not row.get('provider_session_id'):
+        fail(409,'PAYMENT_LINK_NOT_OPEN','This payment link is no longer open.')
+    provider=gateway(row['provider']);session=await provider.retrieve(row['provider_session_id'])
+    await record_verified_session(row['provider'],session)
+    row=await db.payment_links.find_one({'id':link_id},{'_id':0})
+    if row.get('status')!='open' or session.get('status')!='open':fail(409,'PAYMENT_LINK_NOT_OPEN','This payment link is no longer open.')
+    checkout_url=_verified_checkout_url(session.get('url'))
+    if not checkout_url:fail(503,'PAYMENT_LINK_UNAVAILABLE','The provider payment link could not be verified.')
+    return {'payment_link':_payment_link_public(row),'checkout_url':checkout_url}
+
+@router.post('/finance/payment-links/{link_id}/cancel',response_model=Result)
+async def cancel_invoice_payment_link(link_id:str,user=Depends(current_user)):
+    await require(user,'finance.write')
+    if not user.get('_session',{}).get('mfa_verified'):fail(403,'MFA_REQUIRED','MFA is required to cancel a payment link.')
+    scope=await customer_scope(user,'finance.read');customer_ids=await db.customers.distinct('id',scope)
+    row=await db.payment_links.find_one({'id':link_id,'customer_id':{'$in':customer_ids}},{'_id':0})
+    if not row:fail(404,'PAYMENT_LINK_NOT_FOUND','Payment link not found.')
+    if row.get('status')!='open' or not row.get('provider_session_id'):fail(409,'PAYMENT_LINK_NOT_OPEN','This payment link is no longer open.')
+    provider=gateway(row['provider'])
+    try:session=await provider.expire(row['provider_session_id'])
+    except stripe.StripeError:
+        session=await provider.retrieve(row['provider_session_id'])
+        if session.get('status')=='complete':
+            await record_verified_session(row['provider'],session)
+            fail(409,'PAYMENT_LINK_ALREADY_USED','The payment completed before the link could be cancelled.')
+        if session.get('status')!='expired':raise
+    await record_verified_session(row['provider'],session)
+    latest=await db.payment_links.find_one({'id':link_id},{'_id':0})
+    if latest and latest.get('status') in ('open','expired'):
+        await db.payment_links.update_one({'id':link_id,'status':{'$in':['open','expired']}},{'$set':{
+            'status':'cancelled','cancelled_at':now(),'cancelled_by':user['id'],'updated_at':now()},'$unset':{'active_invoice_id':''}})
+    await audit(user,'payment_link.cancelled','payment_link',link_id,after={'invoice_id':row['invoice_id']})
+    return _payment_link_public(await db.payment_links.find_one({'id':link_id},{'_id':0}))
+
+async def _record_unallocated_payment_link_payment(row,session,reason_code):
+    """Retain verified funds for Finance review when the invoice cannot be safely updated."""
+    amount=session.get('amount_total')
+    currency=str(session.get('currency') or '').upper()
+    if isinstance(amount,bool) or not isinstance(amount,int) or amount<=0 or not re.fullmatch(r'[A-Z]{3}',currency):
+        await db.financial_exceptions.update_one({'payment_link_id':row['id']},{'$setOnInsert':document(
+            provider='stripe',provider_ref=row.get('provider_session_id'),payment_link_id=row['id'],invoice_id=row['invoice_id'],
+            kind='invoice_payment_link',status='review_required',reason_code=reason_code,
+            expected_amount_minor=row['amount_minor'],expected_currency=row['currency'])},upsert=True)
+        await db.payment_links.update_one({'id':row['id'],'status':{'$in':['open','creating','setup_required','review_required']}},{'$set':{
+            'status':'review_required','payment_status':'paid','review_code':reason_code,'verified_at':now(),'updated_at':now()},
+            '$unset':{'active_invoice_id':''}})
+        return
+    payment_intent=session.get('payment_intent')
+    payment=document(customer_id=row['customer_id'],customer_name=row.get('customer_name',''),
+        amount_minor=amount,allocated_minor=0,currency=currency,status='confirmed',
+        payment_date=now(),method='online',reference=row['invoice_no'],verified_by='stripe',verified_at=now(),
+        provider='stripe',provider_session_id=row['provider_session_id'],payment_intent=payment_intent,
+        payment_link_id=row['id'],review_reason=reason_code)
+    await db.payments.update_one({'payment_link_id':row['id']},{'$setOnInsert':payment},upsert=True)
+    await db.financial_exceptions.update_one({'payment_link_id':row['id']},{'$setOnInsert':document(
+        provider='stripe',provider_ref=row['provider_session_id'],payment_link_id=row['id'],invoice_id=row['invoice_id'],
+        kind='invoice_payment_link',status='review_required',reason_code=reason_code,amount_minor=amount,currency=currency,
+        expected_amount_minor=row['amount_minor'],expected_currency=row['currency'])},upsert=True)
+    await db.payment_links.update_one({'id':row['id'],'status':{'$in':['open','creating','setup_required','review_required']}},{'$set':{
+        'status':'review_required','payment_status':'paid','review_code':reason_code,'payment_intent':payment_intent,
+        'verified_at':now(),'updated_at':now()},'$unset':{'active_invoice_id':''}})
+
+def payment_link_session_matches(row,session):
+    metadata=session.get('metadata') or {}
+    return (session.get('client_reference_id')==row.get('id')
+        and metadata.get('rteq_payment_link_id')==row.get('id')
+        and metadata.get('invoice_id')==row.get('invoice_id')
+        and metadata.get('customer_id')==row.get('customer_id')
+        and session.get('mode')=='payment'
+        and str(session.get('currency','')).upper()==row.get('currency')
+        and bool(session.get('livemode'))==bool(row.get('provider_livemode'))
+        and session.get('amount_subtotal')==row.get('amount_minor')
+        and session.get('amount_total')==row.get('amount_minor'))
+
+async def _record_verified_payment_link_session(provider_id,session,row):
+    if provider_id!=row.get('provider') or session.get('id')!=row.get('provider_session_id'):
+        fail(409,'PAYMENT_MISMATCH','Payment does not match the payment link.')
+    if not payment_link_session_matches(row,session):
+        await _record_unallocated_payment_link_payment(row,session,'PROVIDER_PAYMENT_MISMATCH') if session.get('payment_status')=='paid' else None
+        if session.get('payment_status')!='paid':
+            await db.financial_exceptions.update_one({'payment_link_id':row['id']},{'$setOnInsert':document(
+                provider='stripe',provider_ref=row.get('provider_session_id'),payment_link_id=row['id'],invoice_id=row['invoice_id'],
+                kind='invoice_payment_link',status='review_required',reason_code='PROVIDER_PAYMENT_MISMATCH')},upsert=True)
+            await db.payment_links.update_one({'id':row['id'],'status':{'$in':['open','creating','setup_required']}},{'$set':{
+                'status':'review_required','review_code':'PROVIDER_PAYMENT_MISMATCH','updated_at':now()},'$unset':{'active_invoice_id':''}})
+        return
+    if row.get('status')=='review_required' and row.get('review_code')!='FINANCE_REVIEW_REQUIRED':return
+    if session.get('status')=='expired':
+        await db.payment_links.update_one({'id':row['id'],'status':{'$in':['open','creating','setup_required']}},{'$set':{
+            'status':'expired','updated_at':now()},'$unset':{'active_invoice_id':''}})
+        return
+    if session.get('payment_status')!='paid':return
+    payment_intent=session.get('payment_intent')
+    if not isinstance(payment_intent,str) or not payment_intent.startswith('pi_'):
+        await _record_unallocated_payment_link_payment(row,session,'PROVIDER_PAYMENT_REFERENCE_MISSING')
+        return
+    invoice=await db.invoices.find_one({'id':row['invoice_id'],'customer_id':row['customer_id']},{'_id':0})
+    if not invoice or invoice.get('status') not in ('issued','partially_paid','overdue'):
+        await _record_unallocated_payment_link_payment(row,session,'INVOICE_NO_LONGER_PAYABLE')
+        return
+
+    async def commit(tx):
+        current=await db.payment_links.find_one({'id':row['id']},{'_id':0},session=tx)
+        if not current:return {'status':'missing'}
+        if current.get('status') in ('paid','expired','cancelled') or (current.get('status')=='review_required' and current.get('review_code')!='FINANCE_REVIEW_REQUIRED'):
+            return {'status':current['status']}
+        fresh=await db.invoices.find_one({'id':row['invoice_id'],'customer_id':row['customer_id']},{'_id':0},session=tx)
+        if not fresh or fresh.get('status') not in ('issued','partially_paid','overdue'):
+            await db.payments.update_one({'payment_link_id':row['id']},{'$setOnInsert':{
+                **document(customer_id=row['customer_id'],customer_name=row.get('customer_name',''),amount_minor=row['amount_minor'],
+                allocated_minor=0,currency=row['currency'],status='confirmed',payment_date=now(),method='online',reference=row['invoice_no'],
+                verified_by='stripe',verified_at=now(),provider='stripe',provider_session_id=row['provider_session_id'],payment_intent=payment_intent,
+                payment_link_id=row['id'],review_reason='INVOICE_NO_LONGER_PAYABLE')}},upsert=True,session=tx)
+            await db.financial_exceptions.update_one({'payment_link_id':row['id']},{'$setOnInsert':document(
+                provider='stripe',provider_ref=row['provider_session_id'],payment_link_id=row['id'],invoice_id=row['invoice_id'],
+                kind='invoice_payment_link',status='review_required',reason_code='INVOICE_NO_LONGER_PAYABLE',
+                amount_minor=row['amount_minor'],currency=row['currency'])},upsert=True,session=tx)
+            await db.payment_links.update_one({'id':row['id']},{'$set':{'status':'review_required','payment_status':'paid',
+                'review_code':'INVOICE_NO_LONGER_PAYABLE','payment_intent':payment_intent,'verified_at':now(),'updated_at':now()},
+                '$unset':{'active_invoice_id':''}},session=tx)
+            return {'status':'review_required'}
+        outstanding=await _invoice_outstanding(fresh,session=tx)
+        review_code='INVOICE_BALANCE_CHANGED' if row['amount_minor']>outstanding else None
+        payment=document(customer_id=row['customer_id'],customer_name=row.get('customer_name',''),
+            amount_minor=row['amount_minor'],allocated_minor=0 if review_code else row['amount_minor'],currency=row['currency'],
+            status='confirmed',payment_date=now(),method='online',reference=row['invoice_no'],
+            invoice_id=None if review_code else row['invoice_id'],verified_by='stripe',verified_at=now(),provider='stripe',
+            provider_session_id=row['provider_session_id'],payment_intent=payment_intent,payment_link_id=row['id'],
+            **({'review_reason':review_code} if review_code else {}))
+        payment_fields={key:value for key,value in payment.items() if key not in ('id','created_at')}
+        payment_update={'$set':payment_fields,'$setOnInsert':{'id':payment['id'],'created_at':payment['created_at']}}
+        if current.get('review_code')=='FINANCE_REVIEW_REQUIRED':payment_update['$unset']={'review_reason':''}
+        await db.payments.update_one({'payment_link_id':row['id']},payment_update,upsert=True,session=tx)
+        if review_code:
+            await db.financial_exceptions.update_one({'payment_link_id':row['id']},{'$setOnInsert':document(
+                provider='stripe',provider_ref=row['provider_session_id'],payment_link_id=row['id'],invoice_id=row['invoice_id'],
+                kind='invoice_payment_link',status='review_required',reason_code=review_code,amount_minor=row['amount_minor'],currency=row['currency'])},upsert=True,session=tx)
+            await db.payment_links.update_one({'id':row['id']},{'$set':{'status':'review_required','payment_status':'paid',
+                'review_code':review_code,'payment_intent':payment_intent,'verified_at':now(),'updated_at':now()},
+                '$unset':{'active_invoice_id':''}},session=tx)
+            return {'status':'review_required'}
+        credits=await db.credit_notes.aggregate([
+            {'$match':{'invoice_id':fresh['id'],'customer_id':fresh['customer_id'],'status':'issued'}},
+            {'$group':{'_id':None,'total':{'$sum':'$amount_total_minor'}}}],session=tx).to_list(1)
+        credit_total=credits[0]['total'] if credits else 0
+        prior_paid=fresh.get('paid_minor',0) or 0
+        prior_allocations=await db.payment_allocations.aggregate([
+            {'$match':{'invoice_id':fresh['id'],'customer_id':fresh['customer_id'],'status':{'$in':['confirmed','posted']},'payment_link_id':{'$ne':row['id']}}},
+            {'$group':{'_id':None,'total':{'$sum':'$amount_minor'}}}],session=tx).to_list(1)
+        prior_paid=max(prior_paid,prior_allocations[0]['total'] if prior_allocations else 0)
+        total=fresh.get('amount_total_minor') or fresh.get('total_minor')
+        invoice_paid=prior_paid+row['amount_minor']
+        new_status='paid' if invoice_paid>=max(0,total-credit_total) else 'partially_paid'
+        invoice_filter,revision=_invoice_payment_revision_filter(fresh)
+        updated=await db.invoices.update_one(invoice_filter,
+            {'$set':{'paid_minor':invoice_paid,'status':new_status,'updated_at':now(),'revision':revision+1}},session=tx)
+        if not updated.modified_count:fail(409,'INVOICE_CHANGED','The invoice changed while recording this payment. The provider event will be retried.')
+        allocation=document(customer_id=row['customer_id'],customer_name=row.get('customer_name',''),payment_id=(await db.payments.find_one({'payment_link_id':row['id']},{'_id':0,'id':1},session=tx))['id'],
+            invoice_id=row['invoice_id'],amount_minor=row['amount_minor'],currency=row['currency'],status='confirmed',
+            reference='Stripe Checkout '+row['provider_session_id'],source='stripe_payment_link',payment_link_id=row['id'],
+            request_key='stripe-payment-link:'+row['id'],created_by='system:stripe')
+        await db.payment_allocations.update_one({'request_key':allocation['request_key']},{'$setOnInsert':allocation},upsert=True,session=tx)
+        await db.payment_links.update_one({'id':row['id']},{'$set':{'status':'paid','payment_status':'paid','payment_intent':payment_intent,
+            'verified_at':now(),'updated_at':now()},'$unset':{'active_invoice_id':''}},session=tx)
+        await db.financial_exceptions.update_one({'payment_link_id':row['id'],'status':'review_required'},
+            {'$set':{'status':'resolved','resolution_code':'payment_posted','resolved_at':now(),'resolved_by':'system:stripe','updated_at':now()}},session=tx)
+        await audit({'id':'system:stripe','name':'Stripe payment processor'},'payment_link.paid','payment_link',row['id'],
+            after={'invoice_id':row['invoice_id'],'amount_minor':row['amount_minor'],'currency':row['currency']},session=tx)
+        return {'status':'paid'}
+    try:
+        await transaction(commit)
+    except HTTPException as exc:
+        detail=exc.detail if isinstance(exc.detail,dict) else {}
+        if detail.get('code') not in ('FINANCE_APPROVAL_REQUIRED','TRANSACTIONS_REQUIRED'):
+            raise
+        await _record_unallocated_payment_link_payment(row,session,'FINANCE_REVIEW_REQUIRED')
+
+async def _record_payment_link_session_if_present(provider_id,session):
+    row=await db.payment_links.find_one({'provider':provider_id,'provider_session_id':session.get('id')},{'_id':0})
+    if not row:return False
+    await _record_verified_payment_link_session(provider_id,session,row)
+    return True
+
 async def record_verified_session(provider_id,session):
+    if await _record_payment_link_session_if_present(provider_id,session):return
     order=await db.checkout_orders.find_one({'provider':provider_id,'provider_session_id':session['id']},{'_id':0})
     if not order:return
     if session.get('client_reference_id')!=order['id'] or session.get('metadata',{}).get('customer_id')!=order['customer_id'] or session.get('currency')!=order['currency'] or bool(session.get('livemode'))!=order['livemode']:
@@ -249,6 +608,14 @@ async def record_verified_session(provider_id,session):
 @router.get('/payments/status/{session_id}',response_model=Result)
 async def payment_status(session_id:str):
     # Opaque session IDs reveal only these three non-personal status fields.
+    link=await db.payment_links.find_one({'provider_session_id':session_id},{'_id':0})
+    if link:
+        if link.get('status') in ('open','creating','setup_required'):
+            try:await record_verified_session(link['provider'],await gateway(link['provider']).retrieve(session_id))
+            except stripe.StripeError:pass
+            link=await db.payment_links.find_one({'id':link['id']},{'_id':0})
+        payment_status=link.get('payment_status') or ('paid' if link.get('status')=='paid' else 'pending')
+        return {'session_id':session_id,'status':link.get('status'),'payment_status':payment_status}
     order=await db.checkout_orders.find_one({'provider_session_id':session_id},{'_id':0})
     if not order:fail(404,'NOT_FOUND','Payment session not found.')
     if order['payment_status']=='pending':
