@@ -266,10 +266,8 @@ def test_expense_summary_only_aggregates_internal_approved_expenses(monkeypatch)
 def test_expense_payload_trims_text_and_rejects_whitespace_only_required_fields():
     row = ExpenseDraft(vendor_name=' Supplier ', category=' Parts ', description=' Sensor replacement ', amount_minor=200, expense_date='2026-10-21')
     assert _expense_payload(row)['vendor_name'] == 'Supplier'
-    invalid = ExpenseDraft(vendor_name='  ', category='Parts', description='Sensor replacement', amount_minor=200, expense_date='2026-10-21')
-    with pytest.raises(HTTPException) as error:
-        _expense_payload(invalid)
-    assert error.value.status_code == 422
+    with pytest.raises(ValidationError):
+        ExpenseDraft(vendor_name='  ', category='Parts', description='Sensor replacement', amount_minor=200, expense_date='2026-10-21')
 
 
 def test_invoice_draft_line_math_stays_tax_pending_and_rejects_over_discount():
@@ -306,10 +304,8 @@ def test_credit_note_draft_requires_source_invoice_amount_and_reason():
         AccountingCreditNoteDraft(customer_id='customer-1', invoice_id='invoice-1', amount_minor=0, reason='Returned part')
     with pytest.raises(ValidationError):
         AccountingCreditNoteDraft(customer_id='customer-1', invoice_id='invoice-1', amount_minor=100, reason='No')
-    whitespace = AccountingCreditNoteDraft(customer_id='customer-1', invoice_id='invoice-1', amount_minor=100, reason='     ')
-    with pytest.raises(HTTPException) as error:
-        _credit_note_payload(whitespace)
-    assert error.value.status_code == 422
+    with pytest.raises(ValidationError):
+        AccountingCreditNoteDraft(customer_id='customer-1', invoice_id='invoice-1', amount_minor=100, reason='     ')
 
 
 def test_credit_note_draft_edits_and_voids_use_revision_checks():
