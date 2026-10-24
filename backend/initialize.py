@@ -3,7 +3,7 @@ from content_data import initial_config
 from id_index_migration import ensure_unique_sparse_id_index
 
 # V3 entity names retained, translated to MongoDB collections; no client database access.
-DOMAIN_COLLECTIONS='organizations users roles permissions user_roles role_permissions user_permission_overrides customers customer_contacts customer_consents customer_status_history customer_relationship_history customer_notes customer_documents customer_migration_review dealer_contracts dealer_grants update_licenses subscriptions vehicles vehicle_makes vehicle_models vehicle_variants vehicle_control_units file_service_compatibility vehicle_catalog_history vehicle_catalog_imports products brands product_categories product_collections license_definitions price_rules dealer_price_tiers shop_presentations shop_presentation_history shop_settings shop_promotions shop_promotion_claims product_revisions shop_migration_snapshots shop_return_requests shop_shipments customer_tools devices tool_devices entitlements entitlement_events tickets ticket_messages ticket_attachments support_routing_policies support_sla_policies remote_sessions remote_session_events service_categories file_services service_fields file_orders file_order_messages file_order_items file_assets file_asset_sequences file_scan_jobs wallets wallet_entries loyalty_accounts loyalty_entries loyalty_programs loyalty_rewards invoices invoice_lines invoice_sequences payments payment_allocations credit_notes expenses refund_requests conversations communications conversation_reads appointments notifications staff_notifications notification_deliveries cron_runs cms_pages blog_posts blog_categories seo_metadata redirects campaigns campaign_recipients marketing_consents campaign_sessions campaign_order_attributions audit_events trusted_devices security_events sessions auth_challenges outbox_events account_email_outbox funding_requests knowledge_articles ai_settings ai_provider_configs ai_runs ai_messages ai_conversations ai_knowledge_chunks ai_context_versions contact_enquiries vies_checks report_exports sales_opportunities sales_activities sales_tasks sales_quotes sales_quote_versions sales_orders sales_stage_settings sales_targets sales_order_attributions sales_social_posts partner_profiles sales_partner_quote_requests pos_terminals pos_shifts pos_cash_movements pos_carts pos_transactions pos_receipts inventory_accounts inventory_movements inventory_locations inventory_transfers inventory_receipts'.split()
+DOMAIN_COLLECTIONS='organizations users roles permissions user_roles role_permissions user_permission_overrides customers customer_contacts customer_consents customer_status_history customer_relationship_history customer_notes customer_documents customer_migration_review dealer_contracts dealer_grants update_licenses subscriptions vehicles vehicle_makes vehicle_models vehicle_variants vehicle_control_units file_service_compatibility vehicle_catalog_history vehicle_catalog_imports products brands product_categories product_collections license_definitions price_rules dealer_price_tiers shop_presentations shop_presentation_history shop_settings shop_promotions shop_promotion_claims product_revisions shop_migration_snapshots shop_return_requests shop_shipments customer_tools devices tool_devices entitlements entitlement_events tickets ticket_messages ticket_attachments support_routing_policies support_sla_policies remote_sessions remote_session_events service_categories file_services service_fields file_orders file_order_messages file_order_items file_assets file_asset_sequences file_scan_jobs wallets wallet_entries loyalty_accounts loyalty_entries loyalty_programs loyalty_rewards invoices invoice_lines invoice_sequences payments payment_allocations credit_notes expenses refund_requests conversations communications conversation_reads appointments notifications staff_notifications notification_deliveries cron_runs cms_pages blog_posts blog_categories seo_metadata redirects campaigns campaign_recipients marketing_consents campaign_sessions campaign_order_attributions audit_events trusted_devices security_events sessions auth_challenges outbox_events account_email_outbox funding_requests knowledge_articles ai_settings ai_provider_configs ai_runs ai_messages ai_conversations ai_knowledge_chunks ai_context_versions contact_enquiries vies_checks report_exports sales_opportunities sales_activities sales_tasks sales_quotes sales_quote_versions sales_orders sales_stage_settings sales_targets sales_order_attributions sales_social_posts partner_profiles sales_partner_quote_requests pos_terminals pos_shifts pos_cash_movements pos_carts pos_transactions pos_receipts inventory_accounts inventory_movements inventory_locations inventory_transfers inventory_receipts events partner_locations'.split()
 
 async def initialize():
     existing=await db.list_collection_names()
@@ -220,7 +220,9 @@ async def initialize():
         'labels.en.loyalty':'Loyalty points','labels.el.loyalty':'Πόντοι επιβράβευσης',
         'labels.en.vehicle_database':'Vehicle database','labels.el.vehicle_database':'Βάση οχημάτων',
         'labels.en.request_file_service':'Request file service','labels.el.request_file_service':'Αίτημα υπηρεσίας αρχείων',
-        'labels.en.new_service':'Add catalogue service','labels.el.new_service':'Προσθήκη υπηρεσίας στον κατάλογο'}})
+        'labels.en.new_service':'Add catalogue service','labels.el.new_service':'Προσθήκη υπηρεσίας στον κατάλογο',
+        'labels.en.events':'Events','labels.el.events':'Εκδηλώσεις',
+        'labels.en.partner_centres':'Partner centres','labels.el.partner_centres':'Κέντρα συνεργατών'}})
     from tuning_catalog import init_catalog
     await init_catalog()
     from profile_migration import migrate_profile
@@ -233,6 +235,7 @@ async def initialize():
     from editorial import COLLECTIONS
     for name in COLLECTIONS.values():
         await db[name].create_index('publication.slug',unique=True,partialFilterExpression={'publication.slug':{'$type':'string'}})
+    await db.partner_locations.create_index('slug',unique=True,name='partner_location_slug_unique')
     from blog_foundation import initialize_blog
     await initialize_blog()
     for name in ('site_drafts','media_assets','payment_settings','checkout_orders','remote_authorizations','refund_requests'):
@@ -421,3 +424,5 @@ async def initialize():
     await initialize_shop()
     from sales_foundation import initialize_sales
     await initialize_sales()
+    from event_archive_migration import import_event_archive
+    await import_event_archive()

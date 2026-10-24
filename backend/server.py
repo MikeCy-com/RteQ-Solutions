@@ -24,6 +24,7 @@ import file_scan_worker
 import file_scan_admin
 import file_retention_admin
 import loyalty
+import partner_locations
 
 @asynccontextmanager
 async def lifespan(app):
@@ -92,6 +93,7 @@ api.include_router(sales_social.router)
 api.include_router(sales_partners.router)
 api.include_router(campaign_tracking.router)
 api.include_router(pos.router)
+api.include_router(partner_locations.router)
 app.include_router(api)
 app.include_router(payments.webhook_router)
 

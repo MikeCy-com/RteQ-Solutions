@@ -1,5 +1,6 @@
 """Drafts are never public. Publication is an explicit, audited, revision-checked action."""
 import re, copy, io, asyncio
+from datetime import datetime
 from typing import Literal
 from urllib.parse import urlsplit
 from fastapi import APIRouter, Depends, Query, UploadFile, File, Response
@@ -10,9 +11,9 @@ from core import db, Input, Result, document, now, fail, require, audit, permiss
 from cms import validate_text_tree, validate_localized
 
 router=APIRouter()
-COLLECTIONS={'pages':'cms_pages','products':'products','articles':'articles','training':'training','brands':'brands','categories':'content_categories','blog_posts':'blog_posts','blog_categories':'blog_categories'}
-PREFIX={'pages':'/pages/','products':'/products/','articles':'/knowledge/','training':'/training/','brands':'/brands/','categories':'/knowledge/category/','blog_posts':'/blog/','blog_categories':'/blog/category/'}
-EDITABLE=('title','slug','description','body','sections','image','alt','seo_title','seo_description','noindex','category','category_id','source_url','price_minor','sku','brand','purchase_mode','order','tags')
+COLLECTIONS={'pages':'cms_pages','products':'products','articles':'articles','training':'training','events':'events','brands':'brands','categories':'content_categories','blog_posts':'blog_posts','blog_categories':'blog_categories'}
+PREFIX={'pages':'/pages/','products':'/products/','articles':'/knowledge/','training':'/training/','events':'/events/','brands':'/brands/','categories':'/knowledge/category/','blog_posts':'/blog/','blog_categories':'/blog/category/'}
+EDITABLE=('title','slug','description','body','sections','image','alt','seo_title','seo_description','noindex','category','category_id','source_url','price_minor','sku','brand','purchase_mode','order','tags','event_starts_at','event_ends_at','venue','event_organizer','registration_url','event_status')
 PAGE_SECTION_KINDS={'text','image','feature_grid','call_to_action','faq'}
 PAGE_SECTION_KEYS={'id','kind','title','body','image','alt','button','link','features','items'}
 PAGE_SECTION_FIELDS={
@@ -43,6 +44,12 @@ class Entry(Input):
     purchase_mode:Literal['enquiry','purchase']='enquiry'
     order:int=Field(default=0,ge=0,le=10000)
     tags:list[str]=Field(default_factory=list,max_length=20)
+    event_starts_at:str=Field(default='',max_length=40)
+    event_ends_at:str=Field(default='',max_length=40)
+    venue:dict=Field(default_factory=dict)
+    event_organizer:dict=Field(default_factory=dict)
+    registration_url:str=Field(default='',max_length=1000)
+    event_status:Literal['scheduled','postponed','cancelled','completed']='scheduled'
     revision:int=Field(default=1,ge=1)
 
 def collection(kind):
@@ -59,8 +66,9 @@ def safe_url(value,internal_only=False):
 
 def validate_entry(data,publishing=False):
     validate_text_tree(data)
-    validate_localized(data,('title','description','body','alt','seo_title','seo_description'),False)
+    validate_localized(data,('title','description','body','alt','seo_title','seo_description','venue','event_organizer'),False)
     for key in ('image','source_url'):safe_url(data.get(key,''))
+    safe_url(data.get('registration_url',''))
     if publishing:
         if any(not data.get('title',{}).get(l,'').strip() for l in ('en','el')):fail(422,'TRANSLATIONS_REQUIRED','English and Greek titles are required.')
         if any(not (data.get('description',{}).get(l) or data.get('body',{}).get(l)) for l in ('en','el')):fail(422,'TRANSLATIONS_REQUIRED','English and Greek content is required.')
@@ -70,6 +78,23 @@ def validate_entry(data,publishing=False):
         validate_page_sections(data.get('sections',[]),publishing)
     elif data.get('sections'):
         fail(422,'PAGE_SECTIONS_UNSUPPORTED','Structured page sections are available only for website pages.')
+    if data.get('kind')=='events' and publishing:
+        start=data.get('event_starts_at','')
+        end=data.get('event_ends_at','')
+        try:
+            starts=datetime.fromisoformat(start.replace('Z','+00:00'))
+            if starts.tzinfo is None or starts.utcoffset() is None:raise ValueError()
+        except (AttributeError,TypeError,ValueError):
+            fail(422,'EVENT_START_REQUIRED','Set the event start date and time with a timezone before publishing.')
+        if end:
+            try:
+                ends=datetime.fromisoformat(end.replace('Z','+00:00'))
+                if ends.tzinfo is None or ends.utcoffset() is None or ends<=starts:raise ValueError()
+            except (AttributeError,TypeError,ValueError):
+                fail(422,'EVENT_END_INVALID','The event end must include a timezone and be after the start.')
+        validate_localized({'venue':data.get('venue',{})},('venue',),True)
+        if any(not data.get('venue',{}).get(lang,'').strip() for lang in ('en','el')):
+            fail(422,'EVENT_VENUE_REQUIRED','Add the event venue in English and Greek before publishing.')
 
 
 def _require_section_translation(section,key,publishing=False):
