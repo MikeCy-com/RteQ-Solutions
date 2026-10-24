@@ -55,6 +55,7 @@ jobs:
           python -m pytest -c tests/pytest_ai.ini
           tests/test_loyalty_models.py
           tests/test_file_reservation_ledger.py
+          tests/test_file_revision_policy.py
           tests/test_file_retention_admin.py
           tests/test_file_service_fields.py
           tests/test_file_scan_admin.py

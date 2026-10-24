@@ -13,6 +13,7 @@ from finance_files import order_detail,order_status_history_push,is_return_file_
 from customer360_notifications import create_file_order_status_notice
 from tuning_skills import normalize_technician_skills,order_skill_configuration_error,required_order_skills,technician_is_qualified
 from file_reservations import cancel_file_order_item,outstanding_reserved_tokens
+from file_revision_policy import customer_revision_request_is_open,quote_version_matches
 
 router=APIRouter()
 
@@ -736,7 +737,15 @@ class CustomerRevisionQuote(Input):
 
 class CustomerRevisionQuoteResponse(Input):
     request_id:str=Field(min_length=1,max_length=100)
+    quote_version:int=Field(ge=1)
     action:Literal['accept_quote','decline_quote']
+
+    @field_validator('quote_version',mode='before')
+    @classmethod
+    def require_integer_quote_version(cls,value):
+        if isinstance(value,bool) or not isinstance(value,int):
+            raise ValueError('Quote version must be an integer.')
+        return value
 
 
 @router.post('/file-orders/{id}/items/{item_id}/revision-requests',response_model=Result)
@@ -751,8 +760,7 @@ async def request_customer_revision(id:str,item_id:str,body:CustomerRevisionRequ
         fail(409,'NOT_DELIVERED','Only delivered service items can be revised.')
     requests=item.get('customer_revision_requests',[])
     if not isinstance(requests,list):requests=[]
-    current=latest_customer_revision_request(item)
-    if current.get('status') in ('pending','approved','awaiting_quote'):
+    if customer_revision_request_is_open(item):
         fail(409,'REVISION_REQUEST_OPEN','This service item already has an open revision request.')
     pending_refund=await db.refund_requests.find_one({'order_id':id,'item_id':item_id,
         'status':{'$in':['pending','pending_approval']}},{'_id':0,'id':1})
@@ -878,6 +886,8 @@ async def respond_to_customer_revision_quote(id:str,item_id:str,body:CustomerRev
     if not item:fail(404,'NOT_FOUND','Order item not found.')
     latest=latest_customer_revision_request(item)
     if latest.get('id')!=body.request_id:fail(409,'REVISION_REQUEST_CHANGED','This revision quote is no longer current.')
+    if not quote_version_matches(latest,body.quote_version):
+        fail(409,'REVISION_QUOTE_CHANGED','This quote was updated. Reload the order before responding.')
     if body.action=='decline_quote':
         if latest.get('status')=='declined' and latest.get('billing_status')=='quote_declined':
             return {'ok':True,'already_declined':True,'status':'declined'}
@@ -905,6 +915,8 @@ async def respond_to_customer_revision_quote(id:str,item_id:str,body:CustomerRev
         if not current_item:fail(404,'NOT_FOUND','Order item not found.')
         request=latest_customer_revision_request(current_item)
         if request.get('id')!=body.request_id:fail(409,'REVISION_REQUEST_CHANGED','This revision quote is no longer current.')
+        if not quote_version_matches(request,body.quote_version):
+            fail(409,'REVISION_QUOTE_CHANGED','This quote was updated. Reload the order before responding.')
         if request.get('status')=='accepted' and request.get('billing_status')=='reserved':
             return {'ok':True,'already_accepted':True,'status':'accepted','amount_tokens':request.get('quote_amount_tokens')}
         if request.get('status')!='quote_issued' or request.get('billing_status')!='quote_offered':

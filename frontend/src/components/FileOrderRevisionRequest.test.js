@@ -2,6 +2,7 @@ import React,{act} from 'react';
 import {createRoot} from 'react-dom/client';
 import FileOrderRevisionRequest from './FileOrderRevisionRequest';
 import {useApp} from '../context';
+import {api} from '../api';
 
 jest.mock('../context',()=>({useApp:jest.fn()}));
 jest.mock('../api',()=>({api:jest.fn()}));
@@ -34,6 +35,21 @@ test('customer revision quote details use Greek copy, not Hebrew',async()=>{
  }]});
  expect(container.textContent).toContain('Προσφορά: 250 tokens');
  expect(container.textContent).not.toMatch(/[\u0590-\u05ff]/);
+ await act(async()=>root.unmount());
+});
+
+test('customer quote responses include the displayed version',async()=>{
+ const {container,root}=await render({id:'item-1',state:'fulfilled',customer_revision_requests:[{
+  id:'request-1',status:'quote_issued',quote_version:4,quote_amount_tokens:250,
+  reason:'Please correct this item',quote_reason:'Additional diagnostics and calibration',
+ }]});
+ const confirm=jest.spyOn(window,'confirm').mockReturnValue(true);
+ api.mockResolvedValue({ok:true});
+ await act(async()=>{container.querySelector('[data-testid="accept-revision-quote-item-1"]').click();await Promise.resolve();await Promise.resolve();});
+ expect(api).toHaveBeenCalledWith('/file-orders/order-1/items/item-1/revision-requests/response','POST',{
+  request_id:'request-1',quote_version:4,action:'accept_quote'
+ });
+ confirm.mockRestore();
  await act(async()=>root.unmount());
 });
 

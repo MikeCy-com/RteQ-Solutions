@@ -27,7 +27,9 @@ export default function FileOrderRevisionRequest({orderId,item,language,canReque
   if(action==='accept_quote'&&!window.confirm(greek?`Να αποδεχτείτε ${latest.quote_amount_tokens} tokens και να δεσμευτούν για αυτή την εργασία;`:`Accept ${latest.quote_amount_tokens} tokens and reserve them for this work?`))return;
   setBusy(true);
   try{
-   await api(`/file-orders/${orderId}/items/${item.id}/revision-requests/response`,'POST',{request_id:latest.id,action});
+   await api(`/file-orders/${orderId}/items/${item.id}/revision-requests/response`,'POST',{
+    request_id:latest.id,quote_version:latest.quote_version,action
+   });
    await onChanged();toast.success(greek?'Αποθηκεύτηκε':'Saved');
   }catch(e){error(e);}finally{setBusy(false);}
  };
