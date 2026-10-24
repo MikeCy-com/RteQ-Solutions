@@ -1,0 +1,119 @@
+"""Shop view of the authoritative Customer 360 license records."""
+import re
+from typing import Literal
+
+from fastapi import APIRouter, Depends, Query
+
+from auth import current_user
+from core import Result, customer_scope, db, now
+from shop_policy import action
+
+router = APIRouter(prefix='/shop/management')
+
+LICENSE_COLLECTIONS = {
+    'updates': 'update_licenses',
+    'support-licenses': 'entitlements',
+    'subscriptions': 'subscriptions',
+}
+LICENSE_FIELDS = {
+    '_id': 0,
+    'id': 1,
+    'customer_id': 1,
+    'name': 1,
+    'license_type': 1,
+    'tool_id': 1,
+    'starts_at': 1,
+    'ends_at': 1,
+    'status': 1,
+    'purchase_reference': 1,
+    'created_at': 1,
+}
+
+
+def _record_query(customer_ids, kind, status, search, at):
+    clauses = [{'customer_id': {'$in': customer_ids}}]
+    if kind == 'support-licenses':
+        clauses.extend(({'type': {'$in': ['support', 'Support']}}, {'migrated_to': {'$exists': False}}))
+    if status == 'active':
+        clauses.extend(({'status': 'active'}, {'starts_at': {'$lte': at}}, {'ends_at': {'$gt': at}}))
+    elif status == 'scheduled':
+        clauses.extend(({'status': 'active'}, {'starts_at': {'$gt': at}}))
+    elif status == 'expired':
+        clauses.append({'$or': [{'status': 'expired'}, {'status': 'active', 'ends_at': {'$lte': at}}]})
+    elif status in ('suspended', 'cancelled'):
+        clauses.append({'status': status})
+    if search:
+        expression = re.compile(re.escape(search), re.IGNORECASE)
+        clauses.append({'$or': [
+            {'name': expression}, {'purchase_reference': expression},
+            {'customer_id': expression}, {'id': expression},
+        ]})
+    return {'$and': clauses}
+
+
+def _effective_status(row, at):
+    if row.get('status') == 'active':
+        if row.get('starts_at', '') > at:
+            return 'scheduled'
+        if row.get('ends_at', '9999') <= at:
+            return 'expired'
+    return row.get('status', 'active')
+
+
+@router.get('/licenses', response_model=Result)
+async def shop_license_records(
+    kind: Literal['all', 'updates', 'support-licenses', 'subscriptions'] = 'all',
+    status: Literal['', 'active', 'scheduled', 'expired', 'suspended', 'cancelled'] = '',
+    q: str = Query(default='', max_length=100),
+    skip: int = Query(default=0, ge=0, le=2000),
+    limit: int = Query(default=50, ge=1, le=100),
+    user=Depends(current_user),
+):
+    """Return a minimal cross-customer projection within existing license access scope."""
+    await action(user, 'shop.licenses.view')
+    customer_query = await customer_scope(user, 'licenses.read')
+    customer_filter = {'$and': [customer_query, {'onboarding_state': {'$ne': 'pending'}}]}
+    customer_ids = await db.customers.distinct('id', customer_filter)
+    if not customer_ids:
+        return {'items': [], 'total': 0, 'skip': skip, 'limit': limit, 'has_more': False}
+
+    search = q.strip()
+    matching_customer_ids = []
+    if search:
+        expression = re.compile(re.escape(search), re.IGNORECASE)
+        matching_customer_ids = await db.customers.distinct('id', {'$and': [customer_filter, {'$or': [
+            {'id': expression}, {'business_name': expression}, {'full_name': expression}, {'name': expression},
+        ]}]})
+
+    at = now()
+    kinds = [kind] if kind != 'all' else list(LICENSE_COLLECTIONS)
+    rows = []
+    total = 0
+    fetch_count = skip + limit
+    for record_kind in kinds:
+        query = _record_query(customer_ids, record_kind, status, '', at)
+        if search:
+            expression = re.compile(re.escape(search), re.IGNORECASE)
+            query['$and'].append({'$or': [
+                {'name': expression}, {'purchase_reference': expression},
+                {'customer_id': expression}, {'id': expression},
+                {'customer_id': {'$in': matching_customer_ids}},
+            ]})
+        collection = db[LICENSE_COLLECTIONS[record_kind]]
+        total += await collection.count_documents(query)
+        found = await collection.find(query, LICENSE_FIELDS).sort([('created_at', -1), ('id', -1)]).limit(fetch_count).to_list(fetch_count)
+        for row in found:
+            row['kind'] = record_kind
+            row['effective_status'] = _effective_status(row, at)
+            rows.append(row)
+
+    rows.sort(key=lambda row: (row.get('created_at', ''), row['kind'], row['id']), reverse=True)
+    page = rows[skip:skip + limit]
+    customer_names = await db.customers.find(
+        {'id': {'$in': list({row['customer_id'] for row in page})}},
+        {'_id': 0, 'id': 1, 'business_name': 1, 'full_name': 1, 'name': 1},
+    ).to_list(len(page)) if page else []
+    names = {row['id']: row.get('business_name') or row.get('full_name') or row.get('name') or row['id'] for row in customer_names}
+    for row in page:
+        row['customer_name'] = names.get(row['customer_id'], row['customer_id'])
+    return {'items': page, 'total': total, 'skip': skip, 'limit': limit, 'has_more': skip + len(page) < total}

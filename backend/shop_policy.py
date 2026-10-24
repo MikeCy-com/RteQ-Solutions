@@ -13,7 +13,7 @@ PROFILES={
  'shop_manager':SHOP_PERMISSIONS-{'shop.permissions.manage','shop.refunds.approve','shop.pricing.override','shop.cost.view'},
  'catalog_manager':{'shop.view','shop.products.view','shop.products.create','shop.products.edit','shop.products.publish','shop.presentation.edit','shop.audit.view'},
  'sales_support':{'shop.view','shop.products.view','shop.pricing.view','shop.orders.view','shop.orders.place','shop.orders.manage','shop.returns.view','shop.licenses.view'},
- 'license_operator':{'shop.view','shop.products.view','shop.orders.view','shop.licenses.view','shop.licenses.assign'},
+ 'license_operator':{'shop.view','shop.products.view','shop.orders.view','shop.licenses.view','shop.licenses.assign','licenses.read','licenses.write'},
  'finance':{'shop.view','shop.products.view','shop.pricing.view','shop.cost.view','shop.orders.view','shop.returns.view','shop.refunds.view','shop.refunds.create','shop.refunds.approve','shop.reports.view','shop.audit.view'},
  'cms_editor':{'shop.presentation.edit'},
  'auditor':{'shop.view','shop.products.view','shop.pricing.view','shop.inventory.view','shop.orders.view','shop.refunds.view','shop.licenses.view','shop.reports.view','shop.audit.view'},
