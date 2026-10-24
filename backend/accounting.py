@@ -12,6 +12,7 @@ import json
 import os
 import re
 from datetime import datetime, timedelta
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, Header, Response
 from pydantic import Field
@@ -848,6 +849,112 @@ async def accounting_summary(user=Depends(current_user)):
     }
     return {'currency_totals': totals, 'expense_totals': await _approved_expense_totals(user), 'invoice_numbering': await _invoice_numbering_state(), 'exceptions': exceptions, 'posting_enabled': False,
         'gate': 'Invoice issue, tax calculation and financial posting still require approved policy and transaction-capable infrastructure.'}
+
+
+@router.get('/finance/accounting/payment-details/{record_id}', response_model=Result)
+async def accounting_payment_details(
+    record_id: str,
+    source: Literal['manual', 'shop'] = Query('manual'),
+    user=Depends(current_user),
+):
+    """Read-only detail for Finance payments, with scoped provider-event and audit context."""
+    await require(user, 'finance.read')
+    customer_ids = await _customer_ids(user)
+    if source == 'manual':
+        payment = await db.payments.find_one(
+            {'id': record_id, 'customer_id': {'$in': customer_ids}},
+            {'_id': 0, 'id': 1, 'customer_id': 1, 'customer_name': 1, 'amount_minor': 1,
+             'allocated_minor': 1, 'currency': 1, 'status': 1, 'payment_date': 1, 'method': 1,
+             'reference': 1, 'invoice_id': 1, 'created_at': 1, 'verified_at': 1, 'verified_by': 1,
+             'verified_source': 1, 'provider': 1, 'provider_reference': 1, 'provider_payment_id': 1,
+             'payment_intent': 1, 'provider_session_id': 1},
+        )
+        if not payment:
+            fail(404, 'PAYMENT_NOT_FOUND', 'Payment record not found.')
+        allocations = await db.payment_allocations.find(
+            {'payment_id': record_id, 'customer_id': payment['customer_id']},
+            {'_id': 0, 'id': 1, 'invoice_id': 1, 'amount_minor': 1, 'currency': 1,
+             'status': 1, 'reference': 1, 'created_at': 1},
+        ).sort([('created_at', 1), ('id', 1)]).limit(100).to_list(100)
+        provider_id = payment.get('provider')
+        provider_session_id = payment.get('provider_session_id')
+        payment_intent = payment.get('payment_intent')
+        audit_entity_ids = [record_id, *(row['id'] for row in allocations)]
+        audit_entity_types = ['payment', 'payment_allocation', 'payment_event']
+        view = {
+            'id': payment['id'], 'customer_id': payment['customer_id'],
+            'customer_name': payment.get('customer_name', ''), 'amount_minor': payment.get('amount_minor'),
+            'currency': payment.get('currency', 'EUR'), 'status': payment.get('status'),
+            'method': payment.get('method'), 'reference': payment.get('reference'),
+            'invoice_id': payment.get('invoice_id'),
+            'payment_date': payment.get('payment_date'), 'created_at': payment.get('created_at'),
+            'verified_at': payment.get('verified_at'), 'verified_source': payment.get('verified_source'),
+            'allocated_minor': payment.get('allocated_minor', 0),
+            'provider': provider_id, 'provider_reference': payment.get('provider_reference')
+                or payment.get('provider_payment_id') or payment_intent or provider_session_id,
+        }
+    else:
+        order = await db.checkout_orders.find_one(
+            {'id': record_id, 'customer_id': {'$in': customer_ids}},
+            {'_id': 0, 'id': 1, 'customer_id': 1, 'customer_name': 1, 'provider': 1,
+             'provider_session_id': 1, 'payment_intent': 1, 'amount_total_minor': 1,
+             'checkout_subtotal_minor': 1, 'subtotal_minor': 1, 'currency': 1,
+             'payment_status': 1, 'status': 1, 'refunded_minor': 1, 'verified_at': 1,
+             'verified_source': 1, 'livemode': 1, 'created_at': 1},
+        )
+        if not order:
+            fail(404, 'PAYMENT_NOT_FOUND', 'Payment record not found.')
+        provider_id = order.get('provider')
+        provider_session_id = order.get('provider_session_id')
+        payment_intent = order.get('payment_intent')
+        allocations = []
+        audit_entity_ids = [record_id]
+        audit_entity_types = ['checkout_order', 'payment_event']
+        view = {
+            'id': order['id'], 'customer_id': order['customer_id'],
+            'customer_name': order.get('customer_name', ''),
+            'amount_minor': order.get('amount_total_minor') or order.get('checkout_subtotal_minor') or order.get('subtotal_minor'),
+            'currency': order.get('currency', 'EUR'), 'status': order.get('payment_status'),
+            'order_status': order.get('status'), 'method': provider_id,
+            'reference': provider_session_id,
+            'payment_date': order.get('verified_at'), 'created_at': order.get('created_at'),
+            'verified_at': order.get('verified_at'), 'verified_source': order.get('verified_source'),
+            'allocated_minor': 0, 'refunded_minor': order.get('refunded_minor', 0),
+            'provider': provider_id,
+            'provider_reference': payment_intent or provider_session_id,
+            'livemode': order.get('livemode'),
+        }
+
+    event_clauses = []
+    if provider_id == 'stripe':
+        if provider_session_id:
+            event_clauses.append({'event_data.object_id': provider_session_id})
+        if payment_intent:
+            event_clauses.append({'event_data.payment_intent': payment_intent})
+    events = []
+    if event_clauses:
+        events = await db.payment_events.find(
+            {'provider': provider_id, '$or': event_clauses},
+            {'_id': 0, 'event_id': 1, 'event_type': 1, 'status': 1, 'attempt_count': 1,
+             'created_at': 1, 'processed_at': 1, 'failed_at': 1, 'last_error_code': 1,
+             'manual_retry_required': 1},
+        ).sort([('created_at', 1), ('event_id', 1)]).limit(50).to_list(50)
+    audit_entity_ids.extend(row['event_id'] for row in events)
+    audit_rows = await db.audit_events.find(
+        {'entity_id': {'$in': list(dict.fromkeys(audit_entity_ids))},
+         'entity_type': {'$in': audit_entity_types}},
+        {'_id': 0, 'id': 1, 'entity_id': 1, 'action': 1, 'actor_user_id': 1,
+         'actor_name': 1, 'created_at': 1},
+    ).sort([('created_at', 1), ('id', 1)]).limit(100).to_list(100)
+    return {
+        'source': source,
+        'payment': view,
+        'allocations': allocations,
+        'webhook_status': ('not_applicable' if source == 'manual' and provider_id != 'stripe'
+                           else events[-1].get('status', 'not_received') if events else 'not_received'),
+        'webhook_events': events,
+        'audit_trail': audit_rows,
+    }
 
 
 @router.get('/finance/accounting/{kind}', response_model=Result)

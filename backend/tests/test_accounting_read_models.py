@@ -49,6 +49,93 @@ def test_finance_csv_export_serializes_structured_values_without_exposing_object
     assert _accounting_csv_value(-1250) == '-1250'
 
 
+def test_payment_detail_is_customer_scoped_and_returns_only_safe_event_and_audit_fields(monkeypatch):
+    class Cursor:
+        def __init__(self, rows):
+            self.rows = rows
+
+        def sort(self, _value):
+            return self
+
+        def limit(self, _value):
+            return self
+
+        async def to_list(self, _limit):
+            return self.rows
+
+    class Collection:
+        def __init__(self, one=None, many=None):
+            self.one = one
+            self.many = many or []
+            self.find_one_query = None
+            self.find_query = None
+            self.find_projection = None
+
+        async def find_one(self, query, _projection):
+            self.find_one_query = query
+            return self.one
+
+        def find(self, query, projection):
+            self.find_query = query
+            self.find_projection = projection
+            selected = [
+                {key: value for key, value in row.items() if projection.get(key)}
+                for row in self.many
+            ]
+            return Cursor(selected)
+
+    payment = Collection(one={
+        'id': 'payment-1', 'customer_id': 'customer-1', 'customer_name': 'Customer One',
+        'amount_minor': 12000, 'allocated_minor': 4000, 'currency': 'EUR', 'status': 'confirmed',
+        'method': 'card', 'reference': 'Receipt 12', 'provider': 'stripe',
+        'provider_session_id': 'cs_session1', 'payment_intent': 'pi_intent1',
+        'created_at': '2026-10-20T12:00:00+00:00',
+    })
+    allocations = Collection(many=[{
+        'id': 'allocation-1', 'invoice_id': 'invoice-1', 'amount_minor': 4000,
+        'currency': 'EUR', 'status': 'posted', 'created_at': '2026-10-20T12:01:00+00:00',
+    }])
+    events = Collection(many=[{
+        'event_id': 'evt_session1', 'event_type': 'checkout.session.completed',
+        'status': 'processed', 'attempt_count': 1, 'created_at': '2026-10-20T12:02:00+00:00',
+        'processed_at': '2026-10-20T12:02:01+00:00', 'event_data': {'secret': 'must not be selected'},
+    }])
+    audit_events = Collection(many=[{
+        'id': 'audit-1', 'entity_id': 'payment-1', 'action': 'payment.verified',
+        'actor_user_id': 'staff-1', 'actor_name': 'Finance Staff', 'created_at': '2026-10-20T12:03:00+00:00',
+        'before': {'private': 'must not be selected'}, 'after': {'private': 'must not be selected'},
+    }])
+    database = SimpleNamespace(payments=payment, payment_allocations=allocations,
+                               payment_events=events, audit_events=audit_events)
+
+    async def allow(_user, _permission):
+        return None
+
+    async def scoped_customer_ids(_user):
+        return ['customer-1']
+
+    monkeypatch.setattr(accounting, 'db', database)
+    monkeypatch.setattr(accounting, 'require', allow)
+    monkeypatch.setattr(accounting, '_customer_ids', scoped_customer_ids)
+
+    result = asyncio.run(accounting.accounting_payment_details(
+        'payment-1', 'manual', {'id': 'finance-1', 'roles': ['finance']}))
+
+    assert payment.find_one_query == {'id': 'payment-1', 'customer_id': {'$in': ['customer-1']}}
+    assert result['payment']['provider_reference'] == 'pi_intent1'
+    assert 'payment_intent' not in result['payment']
+    assert result['allocations'][0]['invoice_id'] == 'invoice-1'
+    assert result['webhook_status'] == 'processed'
+    assert events.find_query == {'provider': 'stripe', '$or': [
+        {'event_data.object_id': 'cs_session1'}, {'event_data.payment_intent': 'pi_intent1'}]}
+    assert audit_events.find_query['entity_type'] == {
+        '$in': ['payment', 'payment_allocation', 'payment_event']}
+    assert 'event_data' not in result['webhook_events'][0]
+    assert 'event_data' not in events.find_projection
+    assert 'before' not in audit_events.find_projection and 'after' not in audit_events.find_projection
+    assert 'before' not in result['audit_trail'][0] and 'after' not in result['audit_trail'][0]
+
+
 def test_finance_csv_export_is_scoped_filtered_audited_and_private(monkeypatch):
     class Cursor:
         def sort(self, value):
