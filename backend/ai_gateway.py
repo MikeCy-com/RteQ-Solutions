@@ -389,7 +389,7 @@ async def ask(id:str,body:Question,request:Request,user=Depends(current_user)):
                 await db.ai_messages.insert_one(message.copy())
                 await db.ai_runs.update_one({'id':run['id']},{'$set':{'status':'complete','usage':None,
                     'elapsed_ms':round((time.monotonic()-started)*1000),'completed_at':now(),'message_id':message['id']}})
-                await audit(user,'ai.answer_completed','ai_run',run['id],
+                await audit(user,'ai.answer_completed','ai_run',run['id'],
                     after={'customer_id':c.get('customer_id'),'source_ids':answer.source_ids,'mode':'knowledge_only'})
                 for start in range(0,len(answer.answer),90):yield sse('delta',{'text':answer.answer[start:start+90]})
                 yield sse('done',{'message':message,'can_escalate':current['can_escalate'],'escalation_reason':current['escalation_reason']})
