@@ -90,6 +90,7 @@ jobs:
           tests/test_support_message_idempotency.py
           tests/test_file_order_message_idempotency.py
           tests/test_mobile_notifications.py
+          tests/test_mobile_wallet_accounts.py
           tests/test_accounting_read_models.py
           tests/test_tuning_catalog_models.py
           tests/test_tuning_skills.py
@@ -109,3 +110,4 @@ jobs:
           tests/test_sales_tasks.py
           tests/test_email_security.py
         working-directory: backend
+

@@ -60,6 +60,16 @@ async def wallet(customer_id:str,user=Depends(current_user)):
     funding=await db.funding_requests.find({'customer_id':customer_id},{'_id':0}).sort('created_at',-1).to_list(200)
     return {**row,'entries':entries,'funding_requests':funding}
 
+@router.get('/mobile/wallet-accounts',response_model=list[Result])
+async def mobile_wallet_accounts(user=Depends(current_user)):
+    if user.get('_session',{}).get('client_type')!='mobile':
+        fail(401,'AUTH_REQUIRED','Please sign in to continue.')
+    scope=await customer_scope(user,'finance.read')
+    query={'$and':[scope,{'onboarding_state':{'$ne':'pending'}},{'portal_enabled':{'$ne':False}}]}
+    rows=await db.customers.find(query,{'_id':0,'id':1,'business_name':1,'name':1,'status':1,'wallet_enabled':1})\
+        .sort([('business_name',1),('id',1)]).limit(1000).to_list(1000)
+    return rows
+
 @router.post('/funding',response_model=Result)
 async def funding(body:Funding,user=Depends(current_user)):
     cid=body.customer_id or next(iter(user.get('customer_ids',[])),None)

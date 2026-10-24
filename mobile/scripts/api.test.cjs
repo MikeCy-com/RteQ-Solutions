@@ -212,6 +212,26 @@ test('mobile notifications and delivery preferences use the signed-in portal API
   assert.deepEqual(JSON.parse(requests[1].options.body), { in_app: false });
 });
 
+test('mobile wallet views use the finance-scoped account list and customer finance projection', async () => {
+  process.env.EXPO_PUBLIC_API_BASE_URL = 'https://api.example.test';
+  const requests = [];
+  global.fetch = async (url, options) => {
+    requests.push({ url, options });
+    return jsonResponse(url.endsWith('/mobile/wallet-accounts')
+      ? [{ id: 'customer-1', business_name: 'Workshop', status: 'active', wallet_enabled: true }]
+      : { wallet: { available: 12, reserved: 3, current_balance: 15, credited: 20, spent: 6, refunded: 1, reconciliation_required: false, conversion_rate: 1, currency: 'EUR', posting_enabled: false }, wallet_entries: [] });
+  };
+
+  const accounts = await api.listMobileWalletAccounts('mobile-token');
+  const finance = await api.getMobileWalletFinance('mobile-token', 'customer/one');
+
+  assert.equal(accounts[0].id, 'customer-1');
+  assert.equal(finance.wallet.available, 12);
+  assert.equal(requests[0].url, 'https://api.example.test/api/v1/mobile/wallet-accounts');
+  assert.equal(requests[1].url, 'https://api.example.test/api/v1/customers/customer%2Fone/360/finance');
+  assert.ok(requests.every(request => request.options.headers.Authorization === 'Bearer mobile-token'));
+});
+
 test('mobile AI uses scoped conversations, parses completed SSE answers, and submits customer corrections', async () => {
   process.env.EXPO_PUBLIC_API_BASE_URL = 'https://api.example.test';
   const requests = [];

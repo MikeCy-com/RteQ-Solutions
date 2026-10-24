@@ -153,6 +153,41 @@ export type MobilePortalNotification = {
   subject?: string;
 };
 
+export type MobileWalletAccount = {
+  id: string;
+  business_name?: string;
+  name?: string;
+  status: string;
+  wallet_enabled?: boolean;
+};
+
+export type MobileFinanceWallet = {
+  available: number | null;
+  reserved: number;
+  current_balance: number | null;
+  credited: number;
+  spent: number;
+  refunded: number;
+  reconciliation_required: boolean;
+  conversion_rate: number;
+  currency: string;
+  posting_enabled: false;
+};
+
+export type MobileWalletLedgerEntry = {
+  id: string;
+  type: string;
+  amount_tokens: number;
+  reference_id?: string | null;
+  created_at: string;
+};
+
+export type MobileWalletFinance = {
+  wallet: MobileFinanceWallet;
+  wallet_entries: MobileWalletLedgerEntry[];
+  posting_enabled: false;
+};
+
 export type MobileAiCustomer = { id: string; name?: string; business_name?: string };
 
 export type MobileAiStatus = {
@@ -496,6 +531,14 @@ export function markMobileNotificationRead(token: string, notificationId: string
   return requestJson<{ ok: true }>(`/mobile/notifications/${encodeURIComponent(notificationId)}/read`, {
     method: 'POST', token,
   });
+}
+
+export function listMobileWalletAccounts(token: string) {
+  return requestJson<MobileWalletAccount[]>('/mobile/wallet-accounts', { token });
+}
+
+export function getMobileWalletFinance(token: string, customerId: string) {
+  return requestJson<MobileWalletFinance>(`/customers/${encodeURIComponent(customerId)}/360/finance`, { token });
 }
 
 export function newMobileRequestKey() {
