@@ -203,16 +203,20 @@ async def create_grant(body:GrantCreate,user=Depends(current_user)):
     if customer.get('status') in ('blocked','archived'):fail(409,'CUSTOMER_UNAVAILABLE','Access cannot be granted to a blocked or archived customer.')
     grant_key={'dealer_org_id':contract['dealer_org_id'],'contract_id':contract['id'],'customer_id':body.customer_id,'permissions':body.permission}
     active=await db.dealer_grants.find_one({**grant_key,'active':True},{'_id':0})
-    if active:fail(409,'GRANT_EXISTS','An active grant already covers this customer and permission.')
+    current_time=datetime.now(timezone.utc)
+    try:active_is_current=bool(active and parse_instant(active.get('ends_at'))>current_time)
+    except ValueError:active_is_current=False
+    if active_is_current:fail(409,'GRANT_EXISTS','An active grant already covers this customer and permission.')
     # Serialize grant creation against contract suspension/termination.
     await lock_effective_contract(contract)
-    existing=await db.dealer_grants.find_one(grant_key,{'_id':0})
+    existing=active or await db.dealer_grants.find_one(grant_key,{'_id':0})
     if existing:
-        saved=await db.dealer_grants.update_one({'id':existing['id'],'record_version':existing.get('record_version',1),'active':False},
-            {'$set':{'active':True,'ends_at':body.ends_at,'evidence_reference':body.evidence_reference.strip(),'last_decision_by':user['id'],'reason':body.reason.strip(),'updated_at':now()},'$inc':{'record_version':1},'$unset':{'revoked_at':'','revoked_reason':''},'$push':{'history':{'at':now(),'actor_id':user['id'],'actor_name':user.get('name','Staff'),'action':'reactivated','reason':body.reason.strip()}}})
+        was_active=bool(existing.get('active'))
+        saved=await db.dealer_grants.update_one({'id':existing['id'],'record_version':existing.get('record_version',1),'active':was_active},
+            {'$set':{'active':True,'ends_at':body.ends_at,'evidence_reference':body.evidence_reference.strip(),'last_decision_by':user['id'],'reason':body.reason.strip(),'updated_at':now()},'$inc':{'record_version':1},'$unset':{'revoked_at':'','revoked_reason':''},'$push':{'history':{'at':now(),'actor_id':user['id'],'actor_name':user.get('name','Staff'),'action':'renewed' if was_active else 'reactivated','reason':body.reason.strip()}}})
         if not saved.modified_count:fail(409,'VERSION_CONFLICT','The prior grant changed. Refresh and retry.')
         row=await db.dealer_grants.find_one({'id':existing['id']},{'_id':0})
-        action='reactivated'
+        action='renewed' if was_active else 'reactivated'
     else:
         row=document(dealer_org_id=contract['dealer_org_id'],contract_id=contract['id'],customer_id=body.customer_id,
             permissions=body.permission,active=True,ends_at=body.ends_at,evidence_reference=body.evidence_reference.strip(),

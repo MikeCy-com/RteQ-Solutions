@@ -183,3 +183,27 @@ def test_grant_insert_is_revoked_if_contract_closes_during_save(monkeypatch):
     assert rejected.value.status_code==409
     assert grants.rows[0]['active'] is False
     assert grants.rows[0]['history'][-1]['action']=='contract_changed'
+
+
+def test_expired_active_grant_can_be_renewed_with_new_evidence(monkeypatch):
+    end='2099-12-31T23:59:59+00:00'
+    contracts=Collection([{'id':'contract-1','dealer_org_id':'dealer-1','status':'active','starts_at':'2020-01-01T00:00:00+00:00',
+        'ends_at':end,'record_version':3}])
+    grants=Collection([{'id':'grant-1','dealer_org_id':'dealer-1','contract_id':'contract-1','customer_id':'customer-1',
+        'permissions':'support.read','active':True,'ends_at':'2020-01-01T00:00:00+00:00','evidence_reference':'old-consent',
+        'record_version':2,'history':[]}])
+    customers=Collection([{'id':'customer-1','status':'active'}])
+    monkeypatch.setattr(dealer,'db',SimpleNamespace(dealer_contracts=contracts,dealer_grants=grants,customers=customers))
+    monkeypatch.setattr(dealer,'require',no_error)
+    monkeypatch.setattr(dealer,'active_dealer',_active_dealer)
+    async def audit(*_args,**_kwargs):return None
+    monkeypatch.setattr(dealer,'audit',audit)
+    body=dealer.GrantCreate(contract_id='contract-1',customer_id='customer-1',permission='support.read',
+        ends_at='2099-06-01T00:00:00Z',evidence_reference='renewed-consent-2026',reason='Renew partner support access')
+
+    result=asyncio.run(dealer.create_grant(body,{'id':'admin','name':'Admin'}))
+
+    assert result['active'] is True
+    assert grants.rows[0]['ends_at']=='2099-06-01T00:00:00+00:00'
+    assert grants.rows[0]['evidence_reference']=='renewed-consent-2026'
+    assert grants.rows[0]['history'][-1]['action']=='renewed'
