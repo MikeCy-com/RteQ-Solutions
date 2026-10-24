@@ -51,5 +51,8 @@ jobs:
           tests/test_tuning_catalog_models.py
           tests/test_sales_models.py
           tests/test_sales_quotes.py
+          tests/test_sales_partners.py
+          tests/test_sales_social.py
+          tests/test_sales_tasks.py
           tests/test_email_security.py
         working-directory: backend
