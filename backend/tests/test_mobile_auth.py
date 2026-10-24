@@ -95,7 +95,12 @@ class LoginUserCollection:
         self.user = user
 
     async def find_one(self, query, projection=None):
-        if query.get('email') == self.user.get('email'):
+        if query.get('email') == self.user.get('email') or query.get('id') == self.user.get('id'):
+            status = query.get('status')
+            if isinstance(status, dict) and self.user.get('status') not in status.get('$in', []):
+                return None
+            if isinstance(status, str) and status != self.user.get('status'):
+                return None
             return dict(self.user)
         return None
 
@@ -177,6 +182,18 @@ def test_mobile_bearer_cannot_authenticate_staff(fake_auth_db):
     assert rejected.value.status_code == 401
 
 
+def test_mobile_session_mint_rechecks_live_portal_roles(fake_auth_db):
+    user, sessions, _ = fake_auth_db
+    stale_portal_user = dict(user)
+    user['roles'] = ['customer', 'admin']
+
+    with pytest.raises(HTTPException) as rejected:
+        asyncio.run(auth.issue_mobile_session(stale_portal_user))
+
+    assert rejected.value.status_code == 401
+    assert sessions.row is None
+
+
 def test_mobile_mfa_challenges_are_tagged_and_cannot_be_completed_as_web(fake_auth_db, monkeypatch):
     user, _, challenges = fake_auth_db
     user['mfa_secret'] = 'encrypted-test-secret'
@@ -245,3 +262,4 @@ def test_mobile_mfa_challenge_is_consumed_if_user_role_changes(fake_auth_db, mon
 
     assert rejected.value.status_code == 401
     assert challenges.row['used'] is True
+
