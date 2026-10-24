@@ -7,10 +7,14 @@ os.environ.setdefault('APP_ORIGIN', 'http://localhost')
 os.environ.setdefault('ENCRYPTION_KEY', 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')
 
 import pytest
+from fastapi import HTTPException
 from pydantic import ValidationError
 
 from finance_files import FILE_ASSET_CATEGORIES_BY_ROLE, retention_metadata_for_file_asset
-from file_retention_admin import RetentionReview, retention_review_query, retention_review_row
+from file_retention_admin import (
+    RetentionReview, decode_retention_cursor, encode_retention_cursor, retention_after_query,
+    retention_cursor_context, retention_review_query, retention_review_row,
+)
 
 
 def test_file_service_categories_default_to_manual_review_without_deletion():
@@ -29,6 +33,31 @@ def test_manual_review_queue_selects_pending_and_legacy_unreviewed_files():
     assert query['is_deleted'] == {'$ne': True}
     assert {'retention_review_status': 'pending'} in query['$or']
     assert {'retention_review_status': {'$exists': False}} in query['$or']
+
+
+def test_retention_cursor_is_signed_bound_to_user_and_page_context():
+    row = {'id': 'asset-2', 'asset_kind': 'file_asset', 'created_at': '2026-10-23T10:00:00+00:00'}
+    context = retention_cursor_context(50, 'reviewer-1')
+    token = encode_retention_cursor(row, context, 'reviewer-1')
+    assert decode_retention_cursor(token, context, 'reviewer-1')['id'] == 'asset-2'
+    with pytest.raises(HTTPException) as wrong_user:
+        decode_retention_cursor(token, context, 'reviewer-2')
+    assert wrong_user.value.status_code == 400
+    with pytest.raises(HTTPException) as wrong_context:
+        decode_retention_cursor(token, retention_cursor_context(100, 'reviewer-1'), 'reviewer-1')
+    assert wrong_context.value.status_code == 400
+    middle = len(token) // 2
+    tampered = token[:middle] + ('A' if token[middle] != 'A' else 'B') + token[middle + 1:]
+    with pytest.raises(HTTPException):
+        decode_retention_cursor(tampered, context, 'reviewer-1')
+
+
+def test_retention_keyset_query_orders_ties_across_asset_collections():
+    after = {'created_at': '2026-10-23T10:00:00+00:00', 'asset_kind': 'file_asset', 'id': 'asset-2'}
+    same_collection = retention_after_query(after, 'file_asset')
+    assert {'created_at': after['created_at'], 'id': {'$gt': 'asset-2'}} in same_collection['$or']
+    later_collection = retention_after_query(after, 'ticket_attachment')
+    assert {'created_at': after['created_at']} in later_collection['$or']
 
 
 def test_retention_review_rows_exclude_private_storage_and_customer_identifiers():
@@ -90,3 +119,33 @@ def test_review_records_retain_decision_without_deleting_private_asset(monkeypat
     assert collection.update['$inc'] == {'record_version': 1}
     assert '$unset' not in collection.update and '$pull' not in collection.update
     assert audits[0][0][1] == 'file.retention_reviewed'
+
+
+def test_retention_review_pages_cover_both_collections_without_skipping_timestamp_ties(monkeypatch):
+    import asyncio
+    import file_retention_admin
+
+    rows = [
+        {'id': 'asset-1', 'asset_kind': 'file_asset', 'created_at': '2026-10-23T10:00:00+00:00'},
+        {'id': 'asset-2', 'asset_kind': 'file_asset', 'created_at': '2026-10-23T10:00:00+00:00'},
+        {'id': 'ticket-1', 'asset_kind': 'ticket_attachment', 'created_at': '2026-10-23T10:00:00+00:00'},
+        {'id': 'ticket-2', 'asset_kind': 'ticket_attachment', 'created_at': '2026-10-24T10:00:00+00:00'},
+    ]
+
+    async def fake_rows(limit, after=None):
+        ordered = sorted(rows, key=lambda row: (row['created_at'], row['asset_kind'], row['id']))
+        if after:
+            cursor_key = (after['created_at'], after['asset_kind'], after['id'])
+            ordered = [row for row in ordered if (row['created_at'], row['asset_kind'], row['id']) > cursor_key]
+        return ordered
+
+    async def no_op(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(file_retention_admin, '_retention_rows', fake_rows)
+    monkeypatch.setattr(file_retention_admin, 'require', no_op)
+    first = asyncio.run(file_retention_admin.pending_file_retention_review_page(2, None, {'id': 'reviewer-1'}))
+    second = asyncio.run(file_retention_admin.pending_file_retention_review_page(2, first['next_cursor'], {'id': 'reviewer-1'}))
+    assert [row['id'] for row in first['items']] == ['asset-1', 'asset-2']
+    assert [row['id'] for row in second['items']] == ['ticket-1', 'ticket-2']
+    assert first['next_cursor'] and second['next_cursor'] is None

@@ -1,4 +1,9 @@
 """Manual retention review for private file-service and support attachments."""
+import base64
+import hashlib
+import hmac
+import json
+import os
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query
@@ -22,6 +27,52 @@ def retention_review_query():
     ]}
 
 
+def retention_cursor_context(limit, user_id):
+    raw = json.dumps(['file_retention_review_v1', limit, user_id], separators=(',', ':'))
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def _retention_cursor_key():
+    return hmac.new(os.environ['ENCRYPTION_KEY'].encode(), b'rteq-file-retention-cursor-v1', hashlib.sha256).digest()
+
+
+def encode_retention_cursor(row, context, user_id):
+    payload = json.dumps({
+        'v': 1, 'user_id': user_id, 'context': context,
+        'created_at': row.get('created_at', ''), 'asset_kind': row['asset_kind'], 'id': row['id'],
+    }, separators=(',', ':')).encode()
+    signature = hmac.new(_retention_cursor_key(), payload, hashlib.sha256).hexdigest().encode()
+    return base64.urlsafe_b64encode(payload + b'.' + signature).decode().rstrip('=')
+
+
+def decode_retention_cursor(token, context, user_id):
+    try:
+        raw = base64.urlsafe_b64decode(token + '=' * (-len(token) % 4))
+        payload, signature = raw.rsplit(b'.', 1)
+        data = json.loads(payload)
+        expected = hmac.new(_retention_cursor_key(), payload, hashlib.sha256).hexdigest().encode()
+    except Exception:
+        fail(400, 'INVALID_CURSOR', 'This retention cursor is invalid. Restart the list.')
+    if (not hmac.compare_digest(signature, expected) or data.get('v') != 1
+            or data.get('user_id') != user_id or data.get('context') != context
+            or not isinstance(data.get('created_at'), str) or data.get('asset_kind') not in _ASSET_COLLECTIONS
+            or not isinstance(data.get('id'), str)):
+        fail(400, 'INVALID_CURSOR', 'This retention cursor does not match the current list. Restart the list.')
+    return data
+
+
+def retention_after_query(after, asset_kind):
+    date = after['created_at']
+    if asset_kind < after['asset_kind']:
+        return {'created_at': {'$gt': date}}
+    if asset_kind > after['asset_kind']:
+        return {'$or': [{'created_at': {'$gt': date}}, {'created_at': date}]}
+    return {'$or': [
+        {'created_at': {'$gt': date}},
+        {'created_at': date, 'id': {'$gt': after['id']}},
+    ]}
+
+
 def retention_review_row(row, asset_kind):
     fields = ('id', 'original_filename', 'content_type', 'size', 'status', 'created_at', 'retention_policy')
     result = {key: row[key] for key in fields if key in row}
@@ -36,20 +87,43 @@ def retention_review_row(row, asset_kind):
     return result
 
 
-@router.get('/admin/file-retention/review', response_model=list[Result])
-async def pending_file_retention_reviews(limit: int = Query(default=100, ge=1, le=100), user=Depends(current_user)):
-    await require(user, 'settings.write')
+async def _retention_rows(limit, after=None):
     rows = []
     projection = {'_id': 0, 'id': 1, 'original_filename': 1, 'content_type': 1, 'size': 1,
                   'status': 1, 'created_at': 1, 'retention_policy': 1, 'order_id': 1,
                   'ticket_id': 1, 'category': 1, 'role': 1}
     for asset_kind, collection_name in _ASSET_COLLECTIONS.items():
-        found = await db[collection_name].find(retention_review_query(), projection).sort(
+        parts = [retention_review_query()]
+        if after:
+            parts.append(retention_after_query(after, asset_kind))
+        found = await db[collection_name].find({'$and': parts}, projection).sort(
             [('created_at', 1), ('id', 1)]
-        ).limit(limit).to_list(limit)
+        ).limit(limit + 1).to_list(limit + 1)
         rows.extend(retention_review_row(row, asset_kind) for row in found)
-    rows.sort(key=lambda row: (row.get('created_at') or '', row['id']))
-    return rows[:limit]
+    rows.sort(key=lambda row: (row.get('created_at') or '', row['asset_kind'], row['id']))
+    return rows
+
+
+@router.get('/admin/file-retention/review/page', response_model=Result)
+async def pending_file_retention_review_page(
+    limit: int = Query(default=100, ge=1, le=250),
+    cursor: str | None = Query(None, max_length=1200),
+    user=Depends(current_user),
+):
+    await require(user, 'settings.write')
+    context = retention_cursor_context(limit, user['id'])
+    after = decode_retention_cursor(cursor, context, user['id']) if cursor else None
+    rows = await _retention_rows(limit, after)
+    has_more = len(rows) > limit
+    items = rows[:limit]
+    next_cursor = encode_retention_cursor(items[-1], context, user['id']) if has_more and items else None
+    return {'items': items, 'next_cursor': next_cursor}
+
+
+@router.get('/admin/file-retention/review', response_model=list[Result])
+async def pending_file_retention_reviews(limit: int = Query(default=100, ge=1, le=100), user=Depends(current_user)):
+    await require(user, 'settings.write')
+    return (await _retention_rows(limit))[:limit]
 
 
 @router.post('/admin/file-retention/{asset_kind}/{asset_id}/review', response_model=Result)

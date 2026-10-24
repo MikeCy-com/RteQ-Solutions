@@ -78,10 +78,12 @@ async def initialize():
     await db.file_asset_sequences.create_index([('order_id',1),('role',1),('item_id',1)],unique=True)
     await db.file_assets.create_index([('order_id',1),('created_at',1),('id',1)])
     await db.file_assets.create_index([('retention_review_status',1),('created_at',1)],name='file_asset_retention_review')
+    await db.file_assets.create_index([('retention_review_status',1),('created_at',1),('id',1)],name='file_asset_retention_review_cursor')
     for collection in (db.file_assets,db.ticket_attachments):
         await collection.update_many({'retention_policy':{'$exists':False},'is_deleted':{'$ne':True}},{'$set':{'retention_policy':'retain_until_manual_review'}})
         await collection.update_many({'retention_review_status':{'$exists':False},'is_deleted':{'$ne':True}},{'$set':{'retention_review_status':'pending'}})
     await db.ticket_attachments.create_index([('retention_review_status',1),('created_at',1)],name='support_attachment_retention_review')
+    await db.ticket_attachments.create_index([('retention_review_status',1),('created_at',1),('id',1)],name='support_attachment_retention_review_cursor')
     await db.customers.create_index([('owner_org_id',1),('status',1)])
     await db.customers.create_index([('created_at',-1),('id',-1)])
     for field in ('email','vat_number','phone_normalized','assigned_technician_id'):

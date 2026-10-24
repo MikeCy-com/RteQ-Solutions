@@ -27,9 +27,12 @@ globalThis.IS_REACT_ACT_ENVIRONMENT=true;
 
 test('lists pending files, links to their record, and records retain-only review',async()=>{
  api.mockImplementation((path,method)=>{
-  if(path==='/admin/file-retention/review?limit=100')return Promise.resolve([
+  if(path==='/admin/file-retention/review/page?limit=100')return Promise.resolve({items:[
    {id:'asset-1',asset_kind:'file_asset',order_id:'order-1',original_filename:'working.bin',category:'working_version',status:'clean',size:4096,created_at:'2026-10-23T10:00:00Z'},
-  ]);
+  ],next_cursor:'cursor-2'});
+  if(path==='/admin/file-retention/review/page?limit=100&cursor=cursor-2')return Promise.resolve({items:[
+   {id:'attachment-2',asset_kind:'ticket_attachment',ticket_id:'ticket-2',original_filename:'diagnostic.pdf',category:'support_attachment',status:'quarantined',size:8192,created_at:'2026-10-24T10:00:00Z'},
+  ],next_cursor:null});
   if(path==='/admin/file-retention/file_asset/asset-1/review'&&method==='POST')return Promise.resolve({ok:true,retention_review_decision:'retain'});
   return Promise.reject(new Error(`Unexpected request: ${path} ${method}`));
  });
@@ -38,6 +41,9 @@ test('lists pending files, links to their record, and records retain-only review
  expect(container.querySelector('[data-testid="retention-row-asset-1"]')).not.toBeNull();
  expect(container.querySelector('a[href="/workspace/files/order-1"]')).not.toBeNull();
  expect(container.textContent).toContain('No automatic deletion runs');
+ await act(async()=>{container.querySelector('[data-testid="file-retention-load-more"]').click();await Promise.resolve();await Promise.resolve();});
+ expect(container.querySelector('[data-testid="retention-row-attachment-2"]')).not.toBeNull();
+ expect(api).toHaveBeenCalledWith('/admin/file-retention/review/page?limit=100&cursor=cursor-2');
  await act(async()=>{container.querySelector('[data-testid="retention-review-asset-1"]').click();await Promise.resolve();});
  expect(container.querySelector('[data-testid="retention-review-reason"]')).not.toBeNull();
  await act(async()=>root.unmount());
