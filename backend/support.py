@@ -27,6 +27,7 @@ def ticket_view(row,user):
         row.pop(field,None)
     if not staff(user):
         for field in _STAFF_TICKET_FIELDS:row.pop(field,None)
+        for field in ('ai_request_key','ai_request_hash','ai_run_id','source'):row.pop(field,None)
     return row
 
 class Ticket(Input):
@@ -339,7 +340,8 @@ async def update_support_routing_policy(policy_id:str,body:SupportRoutingPolicy,
 async def support_ticket_options(customer_id:str|None=None,user=Depends(current_user)):
     cid=customer_id or next(iter(user.get('customer_ids',[])),None)
     if not cid:fail(422,'CUSTOMER_REQUIRED','Select a customer.')
-    await customer_record(user,cid,'support.write')
+    customer=await customer_record(user,cid,'support.write')
+    if customer.get('support_enabled') is False:fail(403,'SUPPORT_DISABLED','Support access is disabled for this customer.')
     vehicles=[];tools=[]
     if staff(user):
         await require(user,'tools.read')
@@ -385,8 +387,11 @@ async def _route_support_ticket(cid,ticket_data):
         'assignment_reason':'Automatic assignment by configured support routing policy.' if assigned else None}
 
 @router.post('/support/tickets',response_model=Result)
-async def create_ticket(body:Ticket,user=Depends(current_user)):
-    return ticket_view(await open_ticket(body,user),user)
+async def create_ticket(body:Ticket,user=Depends(current_user),
+                        idempotency_key:str|None=Header(default=None,alias='Idempotency-Key')):
+    if idempotency_key is not None and not 8<=len(idempotency_key)<=120:
+        fail(422,'IDEMPOTENCY_REQUIRED','A valid request identifier is required.')
+    return ticket_view(await open_ticket(body,user,idempotency_key=idempotency_key),user)
 
 async def open_ticket(body:Ticket,user,idempotency_key=None,source='portal',ai_run_id=None):
     await rate_limit('ticket:'+user['id'],15,300)
@@ -400,12 +405,19 @@ async def open_ticket(body:Ticket,user,idempotency_key=None,source='portal',ai_r
     if body.category=='technical' and not await entitlement(cid,body.tool_id):
         fail(409,'ENTITLEMENT_REQUIRED','Active support entitlement required. Contact RTEQ for activation or renewal.')
     if customer['status']!='active':fail(403,'CUSTOMER_INACTIVE','This customer account is not active.')
+    data=body.model_dump(exclude={'customer_id'})
     idempotency_digest=None
+    request_hash=None
     if idempotency_key:
         idempotency_digest=digest(user['id']+':'+cid+':'+idempotency_key)
+        request_hash=digest(repr((cid,body.subject,body.description,body.category,body.priority,body.tool_id,body.vehicle_id)))
         existing=await db.tickets.find_one({'ai_request_key':idempotency_digest,'customer_id':cid},{'_id':0})
-        if existing:return existing
-    data=body.model_dump(exclude={'customer_id'})
+        if existing:
+            saved_hash=existing.get('ai_request_hash')
+            legacy_ai_replay=not saved_hash and source=='ai_confirmed' and existing.get('source')=='ai_confirmed'
+            if saved_hash!=request_hash and not legacy_ai_replay:
+                fail(409,'REQUEST_CONFLICT','This request identifier was used for different support details.')
+            return existing
     route=await _route_support_ticket(cid,data)
     row=document(**data,customer_id=cid,status='open',created_by=user['id'],**route)
     policy=await db.support_sla_policies.find_one({'id':'support-default','enabled':True},{'_id':0})
@@ -414,12 +426,18 @@ async def open_ticket(body:Ticket,user,idempotency_key=None,source='portal',ai_r
         row['sla_snapshot']=snapshot
         row.update(deadlines_for_snapshot(row['created_at'],snapshot))
     if idempotency_key:
-        row.update(ai_request_key=idempotency_digest,source=source,ai_run_id=ai_run_id)
+        row.update(ai_request_key=idempotency_digest,ai_request_hash=request_hash,source=source,ai_run_id=ai_run_id)
     row['ticket_no']='RT-'+row['id'][:8].upper()
     try:await db.tickets.insert_one(row.copy())
     except DuplicateKeyError:
+        if not idempotency_digest:raise
         existing=await db.tickets.find_one({'ai_request_key':row.get('ai_request_key'),'customer_id':cid},{'_id':0})
-        if existing:return existing
+        if existing:
+            saved_hash=existing.get('ai_request_hash')
+            legacy_ai_replay=not saved_hash and source=='ai_confirmed' and existing.get('source')=='ai_confirmed'
+            if saved_hash!=request_hash and not legacy_ai_replay:
+                fail(409,'REQUEST_CONFLICT','This request identifier was used for different support details.')
+            return existing
         raise
     await audit(user,'support.ticket_created','ticket',row['id'],after={'customer_id':cid,
         'routing_policy_id':row.get('routing_policy_id'),'assigned_user_id':row.get('assigned_user_id'),
