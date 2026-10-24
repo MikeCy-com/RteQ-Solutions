@@ -211,3 +211,70 @@ test('mobile notifications and delivery preferences use the signed-in portal API
   assert.ok(requests.every(request => request.options.headers.Authorization === 'Bearer mobile-token'));
   assert.deepEqual(JSON.parse(requests[1].options.body), { in_app: false });
 });
+
+test('mobile AI uses scoped conversations, parses completed SSE answers, and submits customer corrections', async () => {
+  process.env.EXPO_PUBLIC_API_BASE_URL = 'https://api.example.test';
+  const requests = [];
+  const assistantMessage = {
+    id: 'answer-1', role: 'assistant', body: 'Use the approved guide.', status: 'complete', run_id: 'run-1',
+    answer: { answer: 'Use the approved guide.', steps: [], missing_information: [] },
+    sources: [{ id: 'kb:guide-1', kind: 'knowledge', title: 'Approved guide', text: 'Read the guide.' }],
+  };
+  global.fetch = async (url, options) => {
+    requests.push({ url, options });
+    if (url.endsWith('/ask')) {
+      return new Response(`event: context\ndata: {}\n\nevent: done\ndata: ${JSON.stringify({ message: assistantMessage, can_escalate: false })}\n\n`, {
+        status: 200, headers: { 'Content-Type': 'text/event-stream' },
+      });
+    }
+    if (url.endsWith('/ai/status')) return jsonResponse({ enabled: true, mode: 'knowledge_only' });
+    if (url.endsWith('/ai/customers')) return jsonResponse([{ id: 'customer-1', name: 'Workshop' }]);
+    if (url.endsWith('/ai/conversations')) return jsonResponse({ id: 'conversation-1' });
+    return jsonResponse({ id: 'draft-1', status: 'draft' });
+  };
+
+  const status = await api.getMobileAiStatus('mobile-token');
+  const customers = await api.listMobileAiCustomers('mobile-token');
+  const conversation = await api.createMobileAiConversation('mobile-token', customers[0].id, 'en');
+  const answer = await api.askMobileAiConversation('mobile-token', 'conversation/one', 'How do I start?', 'en');
+  await api.proposeMobileAiCorrection('mobile-token', 'conversation/one', 'answer/one', {
+    title: 'Corrected approved guide', category: 'support', content: 'Use the updated approved guide.',
+    language: 'en', reason: 'The answer points to an outdated procedure.', customer_id: 'customer-1',
+  });
+
+  assert.equal(status.mode, 'knowledge_only');
+  assert.equal(conversation.id, 'conversation-1');
+  assert.equal(answer.message.id, 'answer-1');
+  assert.equal(requests[3].url, 'https://api.example.test/api/v1/ai/conversations/conversation%2Fone/ask');
+  assert.equal(requests[3].options.headers.Accept, 'text/event-stream');
+  assert.equal(requests[3].options.headers.Authorization, 'Bearer mobile-token');
+  assert.deepEqual(JSON.parse(requests[3].options.body).question, 'How do I start?');
+  assert.equal(requests[4].url, 'https://api.example.test/api/v1/ai/conversations/conversation%2Fone/messages/answer%2Fone/correction');
+  assert.equal(requests[4].options.headers.Authorization, 'Bearer mobile-token');
+  assert.deepEqual(JSON.parse(requests[4].options.body), {
+    title: 'Corrected approved guide', category: 'support', content: 'Use the updated approved guide.',
+    language: 'en', reason: 'The answer points to an outdated procedure.', customer_id: 'customer-1',
+    visibility: 'customer_specific',
+  });
+});
+
+test('mobile AI escalation is an explicit confirmed request with reviewed fields', async () => {
+  process.env.EXPO_PUBLIC_API_BASE_URL = 'https://api.example.test';
+  let request;
+  global.fetch = async (url, options) => {
+    request = { url, options };
+    return jsonResponse({ ticket_id: 'ticket-1', ticket_no: 'SUP-1', assignment: 'assigned' });
+  };
+
+  const result = await api.escalateMobileAiAnswer('mobile-token', 'run/one', {
+    subject: 'Need technical help', description: 'Please review this issue.',
+  });
+
+  assert.equal(result.ticket_id, 'ticket-1');
+  assert.equal(request.url, 'https://api.example.test/api/v1/ai/runs/run%2Fone/escalate');
+  assert.equal(request.options.headers.Authorization, 'Bearer mobile-token');
+  assert.deepEqual(JSON.parse(request.options.body), {
+    confirmed: true, subject: 'Need technical help', description: 'Please review this issue.',
+  });
+});
+

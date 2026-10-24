@@ -153,6 +153,52 @@ export type MobilePortalNotification = {
   subject?: string;
 };
 
+export type MobileAiCustomer = { id: string; name?: string; business_name?: string };
+
+export type MobileAiStatus = {
+  enabled: boolean;
+  mode: 'provider' | 'knowledge_only' | 'disabled';
+  generation_enabled: boolean;
+  knowledge_only_enabled: boolean;
+};
+
+export type MobileAiSource = {
+  id: string;
+  kind: string;
+  title: string;
+  text: string;
+  path?: string;
+  language?: 'en' | 'el';
+};
+
+export type MobileAiMessage = {
+  id: string;
+  role: 'user' | 'assistant';
+  body: string;
+  status: 'complete' | 'stale' | 'running' | 'failed';
+  run_id?: string;
+  language?: 'en' | 'el';
+  answer?: { answer: string; steps: string[]; missing_information: string[]; needs_human?: boolean };
+  sources?: MobileAiSource[];
+  can_escalate?: boolean;
+  ticket_id?: string;
+  ticket_no?: string;
+  correction_article_id?: string;
+};
+
+export type MobileAiConversationSummary = {
+  id: string;
+  customer_id?: string | null;
+  title?: string;
+  language: 'en' | 'el';
+  updated_at?: string;
+};
+
+export type MobileAiConversation = MobileAiConversationSummary & {
+  tool_id?: string | null;
+  messages: MobileAiMessage[];
+};
+
 export class MobileApiError extends Error {
   constructor(
     message: string,
@@ -218,6 +264,109 @@ async function requestJson<T>(
     throw new MobileApiError(message, response.status, detail?.code);
   }
   return payload as T;
+}
+
+async function requestEventResult<T>(path: string, body: unknown, token: string): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(`${apiRoot()}${path}`, {
+      method: 'POST',
+      headers: {
+        Accept: 'text/event-stream',
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw new MobileApiError('Unable to reach RTEQ. Check your connection and try again.', 0, 'NETWORK_ERROR');
+  }
+
+  const payload = await response.text();
+  if (!response.ok) {
+    let detail: any = {};
+    try { detail = JSON.parse(payload)?.detail ?? {}; } catch { /* Use the safe fallback below. */ }
+    throw new MobileApiError(
+      detail?.message ?? 'The request could not be completed.',
+      response.status,
+      detail?.code,
+    );
+  }
+
+  for (const block of payload.split(/\r?\n\r?\n/)) {
+    let event = '';
+    const data: string[] = [];
+    for (const line of block.split(/\r?\n/)) {
+      if (line.startsWith('event:')) event = line.slice(6).trim();
+      else if (line.startsWith('data:')) data.push(line.slice(5).trimStart());
+    }
+    if (!data.length) continue;
+    let value: any;
+    try { value = JSON.parse(data.join('\n')); } catch { continue; }
+    if (event === 'error') {
+      throw new MobileApiError(value.message ?? 'RTEQ AI could not produce a verified answer.', 502, value.code);
+    }
+    if (event === 'done') return value as T;
+  }
+  throw new MobileApiError('RTEQ AI did not return a completed answer. Try again.', 502, 'AI_STREAM_INCOMPLETE');
+}
+
+export function getMobileAiStatus(token: string) {
+  return requestJson<MobileAiStatus>('/ai/status', { token });
+}
+
+export function listMobileAiCustomers(token: string) {
+  return requestJson<MobileAiCustomer[]>('/ai/customers', { token });
+}
+
+export function listMobileAiConversations(token: string) {
+  return requestJson<MobileAiConversationSummary[]>('/ai/conversations', { token });
+}
+
+export function getMobileAiConversation(token: string, conversationId: string) {
+  return requestJson<MobileAiConversation>(`/ai/conversations/${encodeURIComponent(conversationId)}`, { token });
+}
+
+export function createMobileAiConversation(token: string, customerId: string | null, language: 'en' | 'el') {
+  return requestJson<MobileAiConversationSummary>('/ai/conversations', {
+    method: 'POST', body: { customer_id: customerId, tool_id: null, language }, token,
+  });
+}
+
+export function askMobileAiConversation(
+  token: string,
+  conversationId: string,
+  question: string,
+  language: 'en' | 'el',
+) {
+  return requestEventResult<{ message: MobileAiMessage; can_escalate: boolean; escalation_reason?: string }>(
+    `/ai/conversations/${encodeURIComponent(conversationId)}/ask`,
+    { question: question.trim(), request_id: newMobileRequestKey(), language },
+    token,
+  );
+}
+
+export function proposeMobileAiCorrection(
+  token: string,
+  conversationId: string,
+  messageId: string,
+  correction: { title: string; category: string; content: string; language: 'en' | 'el'; reason: string; customer_id?: string | null },
+) {
+  return requestJson<{ id: string; title: string; status: string; customer_id?: string | null }>(
+    `/ai/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/correction`,
+    { method: 'POST', body: { ...correction, visibility: correction.customer_id ? 'customer_specific' : 'customer' }, token },
+  );
+}
+
+export function escalateMobileAiAnswer(
+  token: string,
+  runId: string,
+  details: { subject: string; description: string },
+) {
+  return requestJson<{ ticket_id: string; ticket_no: string; assignment: string }>(
+    `/ai/runs/${encodeURIComponent(runId)}/escalate`,
+    { method: 'POST', body: { confirmed: true, ...details }, token },
+  );
 }
 
 export function signIn(email: string, password: string, trustedDeviceToken?: string | null) {
@@ -352,3 +501,4 @@ export function markMobileNotificationRead(token: string, notificationId: string
 export function newMobileRequestKey() {
   return `mobile-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
 }
+

@@ -71,6 +71,15 @@ export default function HomeScreen() {
       </Card>
 
       <View style={styles.actionStack}>
+        <Link href="/assistant" asChild>
+          <Pressable accessibilityRole="button" style={styles.securityButton}>
+            <View>
+              <Text style={styles.securityTitle}>{text(locale, 'assistant')}</Text>
+              <Text style={styles.securityHint}>{text(locale, 'assistantIntro')}</Text>
+            </View>
+            <Text style={styles.arrow}>›</Text>
+          </Pressable>
+        </Link>
         <Link href="/notifications" asChild>
           <Pressable accessibilityRole="button" style={styles.securityButton}>
             <View>
@@ -153,3 +162,4 @@ const styles = StyleSheet.create({
   footerRule: { height: 1, backgroundColor: '#26332C', marginTop: 35, marginBottom: 15 },
   footer: { color: '#758279', fontSize: 9, fontWeight: '700', letterSpacing: 1.8, textAlign: 'center' },
 });
+
