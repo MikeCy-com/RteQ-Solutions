@@ -5,7 +5,7 @@ import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from campaign_tracking import CampaignSessionEvent, CampaignSessionStart, campaign_order_attribution_stages, campaign_session_path, campaign_session_window
+from campaign_tracking import CampaignSessionEvent, CampaignSessionReferral, CampaignSessionStart, campaign_order_attribution_stages, campaign_session_path, campaign_session_window
 
 
 def test_campaign_session_requires_explicit_true_consent():
@@ -38,6 +38,16 @@ def test_campaign_utm_values_match_known_non_personal_tags():
         CampaignSessionStart(**{**base, 'utm_campaign': 'alice_smith'})
 
 
+def test_campaign_referral_code_accepts_only_random_public_tokens():
+    base = {'session_id': str(uuid4()), 'consent': True, 'path': '/', 'partner_referral_code': '0123456789abcdef0123456789abcdef'}
+    assert CampaignSessionStart(**base).partner_referral_code == base['partner_referral_code']
+    with pytest.raises(ValidationError):
+        CampaignSessionStart(**{**base, 'partner_referral_code': 'malin@example.com'})
+    with pytest.raises(ValidationError):
+        CampaignSessionReferral(session_id=str(uuid4()), consent=False, partner_referral_code=base['partner_referral_code'])
+    assert CampaignSessionReferral(session_id=str(uuid4()), consent=True, partner_referral_code=base['partner_referral_code']).consent
+
+
 @pytest.mark.parametrize('path', ['https://outside.example', '//outside.example/path', '/products/x?q=email', '/products/x#details', r'/products\\x', '/workspace', '/portal/support', '/el/login'])
 def test_campaign_session_rejects_non_path_or_query_data(path):
     with pytest.raises(HTTPException):
@@ -64,3 +74,4 @@ def test_campaign_order_attribution_joins_only_verified_paid_orders_and_nets_ref
     assert lookup['$lookup']['pipeline'][3]['$match']['order.verified_source'] == 'provider_api'
     assert 'eligible_orders' in enrich['$addFields']
     assert 'refunded_minor' in enrich['$addFields']
+    assert lookup['$lookup']['pipeline'][4]['$project']['currency'] == '$order.currency'

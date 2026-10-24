@@ -1,4 +1,6 @@
 """Additive Sales foundation; opportunities link to existing customer/product records."""
+from uuid import uuid4
+
 from core import db, now, PERMISSIONS
 from sales import DEFAULT_STAGE_DEFINITIONS
 
@@ -61,6 +63,18 @@ async def initialize_sales():
     await db.sales_social_posts.create_index([('status', 1), ('scheduled_at', 1), ('id', 1)])
     await db.partner_profiles.create_index('organization_id', unique=True, name='partner_profile_by_organization')
     await db.partner_profiles.create_index([('status', 1), ('updated_at', -1), ('id', 1)], name='partner_profiles_by_status')
+    while True:
+        missing_referral_codes = await db.partner_profiles.find(
+            {'referral_code': {'$exists': False}}, {'_id': 0, 'id': 1},
+        ).limit(500).to_list(500)
+        if not missing_referral_codes:
+            break
+        for profile in missing_referral_codes:
+            await db.partner_profiles.update_one(
+                {'id': profile['id'], 'referral_code': {'$exists': False}},
+                {'$set': {'referral_code': uuid4().hex}},
+            )
+    await db.partner_profiles.create_index('referral_code', unique=True, sparse=True, name='partner_profile_by_referral_code')
     await db.settings.update_one({'id':'site','admin_nav.id':{'$ne':'sales'}}, {'$push': {'admin_nav': {'id':'sales','label_key':'sales_management','path':'/workspace/sales','icon':'chart','visible':True,'permission':'sales.opportunities.view'}}})
     await db.site_drafts.update_many({'data.admin_nav.id':{'$ne':'sales'},'data.admin_nav':{'$type':'array'}}, {'$push': {'data.admin_nav': {'id':'sales','label_key':'sales_management','path':'/workspace/sales','icon':'chart','visible':True,'permission':'sales.opportunities.view'}}})
     await db.settings.update_one({'id':'site','admin_nav.id':{'$ne':'sales_quotes'}}, {'$push': {'admin_nav': {'id':'sales_quotes','label_key':'sales_quotes','path':'/workspace/sales/quotes','icon':'receipt','visible':True,'permission':'sales.quotes.view'}}})

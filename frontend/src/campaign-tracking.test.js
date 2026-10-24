@@ -1,7 +1,7 @@
 jest.mock('./api',()=>({publicApi:jest.fn()}));
 
 import {publicApi} from './api';
-import {CAMPAIGN_CONSENT_KEY,CAMPAIGN_SESSION_KEY,LEGACY_CAMPAIGN_SESSION_KEY,campaignCheckoutAttribution,campaignEventPayload,clearLegacyCampaignSession,readCampaignConsent,recordCampaignEvent,registerCampaignSessionStart,saveCampaignConsent,saveCampaignSession} from './campaign-tracking';
+import {CAMPAIGN_CONSENT_KEY,CAMPAIGN_SESSION_KEY,LEGACY_CAMPAIGN_SESSION_KEY,campaignCheckoutAttribution,campaignEventPayload,campaignReferralPayload,clearLegacyCampaignSession,readCampaignConsent,recordCampaignEvent,registerCampaignSessionStart,saveCampaignConsent,saveCampaignSession} from './campaign-tracking';
 
 beforeEach(()=>{
  localStorage.clear();sessionStorage.clear();jest.clearAllMocks();
@@ -23,6 +23,15 @@ test('checkout carries only the active opt-in session and event payload is scope
  saveCampaignSession(sessionId);
  expect(campaignCheckoutAttribution()).toEqual({campaign_session_id:sessionId,campaign_consent:true,campaign_consent_version:'v2'});
  expect(campaignEventPayload(sessionId,'add_to_cart','/products/phoenix?private=value')).toEqual({session_id:sessionId,consent:true,consent_version:'v2',event:'add_to_cart',path:'/products/phoenix'});
+});
+
+test('partner referral attribution payload requires opt-in and validates the opaque code',()=>{
+ const sessionId='5ed9c9da-fbfc-4e1d-8e65-daf54c2c295a';
+ const code='0123456789abcdef0123456789abcdef';
+ expect(campaignReferralPayload(sessionId,`?rteq_ref=${code}`)).toBeNull();
+ saveCampaignConsent('allowed');
+ expect(campaignReferralPayload(sessionId,`?rteq_ref=${code}`)).toEqual({session_id:sessionId,consent:true,consent_version:'v2',partner_referral_code:code});
+ expect(campaignReferralPayload(sessionId,'?rteq_ref=customer@example.com')).toBeNull();
 });
 
 test('event tracking sends nothing until the visitor opts in',async()=>{

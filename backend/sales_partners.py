@@ -1,15 +1,18 @@
 """Partner lifecycle profiles linked to the existing organization records."""
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Literal
 import re
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import Field, field_validator
 
 from auth import current_user
-from core import db, Input, Result, document, now, fail, require, audit
+from core import ORIGIN, db, Input, Result, document, now, fail, require, audit
+from email_delivery import public_app_url
 from shop_policy import product_projection
 from shop_pricing import partner_contract_is_current, resolve_price
+from campaign_tracking import RETENTION_DAYS, campaign_order_attribution_stages
 
 
 router = APIRouter(prefix='/sales/partners')
@@ -207,6 +210,7 @@ async def create_partner(body: PartnerCreate, user=Depends(current_user)):
     if await db.partner_profiles.find_one({'organization_id': organization['id']}, {'_id': 0, 'id': 1}):
         fail(409, 'PARTNER_PROFILE_EXISTS', 'This organization already has a partner profile.')
     row = document(**body.model_dump(exclude={'organization_id'}), organization_id=organization['id'], status='application', revision=1,
+        referral_code=uuid4().hex,
         created_by=user['id'], submitted_by=None, decision_history=[])
     await db.partner_profiles.insert_one(row.copy())
     await audit(user, 'sales.partner_application_created', 'partner_profile', row['id'], after={'organization_id': organization['id'], 'partner_type': body.partner_type})
@@ -343,3 +347,49 @@ async def partner_portal_product_price(product_id: str, variant_id: str | None =
             fail(404, 'PARTNER_VARIANT_NOT_FOUND', 'This product variant is not available.')
     price = await resolve_price(public, variant, 1, None, user['organization_id'])
     return partner_catalog_price_view(price)
+
+
+@router.get('/portal/referrals', response_model=Result)
+async def partner_portal_referrals(user=Depends(current_user)):
+    profile = await active_partner_for_portal(user)
+    if profile.get('partner_type') != 'affiliate':
+        fail(403, 'AFFILIATE_REFERRALS_NOT_AVAILABLE', 'Referral links are available to approved affiliate partners.')
+    current = datetime.now(timezone.utc)
+    cutoff = (current - timedelta(days=RETENTION_DAYS)).isoformat()
+    session_match = {
+        'partner_id': profile['id'], 'consent_version': 'v2',
+        'created_at': {'$gte': cutoff}, 'expires_at': {'$gt': current},
+    }
+    session_totals = await db.campaign_sessions.aggregate([
+        {'$match': session_match},
+        {'$group': {'_id': None, 'sessions': {'$sum': 1}, 'page_views': {'$sum': '$page_view_count'}}},
+    ]).to_list(1)
+    paid_orders = await db.campaign_sessions.aggregate([
+        {'$match': session_match}, *campaign_order_attribution_stages(current),
+        {'$unwind': '$attributed_orders'},
+        {'$group': {
+            '_id': '$attributed_orders.currency',
+            'eligible_orders': {'$sum': {'$cond': [
+                {'$in': ['$attributed_orders.payment_status', ['paid', 'partially_refunded']]}, 1, 0,
+            ]}},
+            'collected_minor': {'$sum': '$attributed_orders.amount_total_minor'},
+            'refunded_minor': {'$sum': '$attributed_orders.refunded_minor'},
+        }},
+        {'$sort': {'_id': 1}},
+        {'$project': {
+            '_id': 0, 'currency': '$_id', 'eligible_orders': 1,
+            'collected_minor': 1, 'refunded_minor': 1,
+            'net_collected_minor': {'$max': [0, {'$subtract': ['$collected_minor', '$refunded_minor']}]},
+        }},
+    ]).to_list(50)
+    code = profile.get('referral_code')
+    if not isinstance(code, str) or not re.fullmatch(r'[0-9a-f]{32}', code):
+        fail(503, 'REFERRAL_LINK_UNAVAILABLE', 'The affiliate referral link has not been configured.')
+    return {
+        'referral_code': code, 'referral_url': f'{(public_app_url() or ORIGIN)}/?rteq_ref={code}',
+        'window_days': RETENTION_DAYS,
+        'sessions': session_totals[0]['sessions'] if session_totals else 0,
+        'page_views': session_totals[0]['page_views'] if session_totals else 0,
+        'currencies': paid_orders,
+        'definitions': 'Counts only public-site sessions started after explicit v2 measurement opt-in. Paid-order totals include provider-verified Shop payments less provider-confirmed refunds, grouped by currency. Sessions and order links expire after 30 days; withdrawing consent deletes the session and removes its order links. Tracking does not calculate or promise commissions or payouts.',
+    }

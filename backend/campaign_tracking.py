@@ -8,6 +8,7 @@ from pydantic import Field
 
 from auth import current_user
 from core import ALLOWED_ORIGINS, Input, Result, db, fail, rate_limit, require
+from shop_pricing import partner_contract_is_current
 
 router = APIRouter()
 RETENTION_DAYS = 30
@@ -26,11 +27,19 @@ class CampaignSessionStart(Input):
     utm_medium: str | None = Field(default=None, max_length=32, pattern=UTM_MEDIUM_PATTERN)
     utm_campaign: str | None = Field(default=None, max_length=120, pattern=UTM_CAMPAIGN_PATTERN)
     utm_content: str | None = Field(default=None, max_length=100, pattern=r'^[A-Za-z0-9][A-Za-z0-9-]{0,99}$')
+    partner_referral_code: str | None = Field(default=None, min_length=32, max_length=32, pattern=r'^[0-9a-f]{32}$')
 
 
 class CampaignSessionPage(Input):
     session_id: UUID
     path: str = Field(min_length=1, max_length=300)
+
+
+class CampaignSessionReferral(Input):
+    session_id: UUID
+    consent: Literal[True]
+    consent_version: Literal['v2'] = 'v2'
+    partner_referral_code: str = Field(min_length=32, max_length=32, pattern=r'^[0-9a-f]{32}$')
 
 
 class CampaignSessionRevoke(Input):
@@ -78,7 +87,7 @@ def campaign_order_attribution_stages(current):
                 {'$lookup': {'from': 'checkout_orders', 'localField': 'order_id', 'foreignField': 'id', 'as': 'order'}},
                 {'$unwind': '$order'},
                 {'$match': {'order.verified_source': 'provider_api', 'order.payment_status': {'$in': ['paid', 'partially_refunded', 'refunded']}}},
-                {'$project': {'_id': 0, 'payment_status': '$order.payment_status', 'amount_total_minor': '$order.amount_total_minor', 'refunded_minor': '$order.refunded_minor'}},
+                {'$project': {'_id': 0, 'payment_status': '$order.payment_status', 'amount_total_minor': '$order.amount_total_minor', 'refunded_minor': '$order.refunded_minor', 'currency': '$order.currency'}},
             ], 'as': 'attributed_orders',
         }},
         {'$addFields': {
@@ -106,6 +115,13 @@ async def _limit_public_request(request, action, limit):
     await rate_limit(f'campaign-session:{action}:{address}', limit, 60)
 
 
+async def partner_id_for_referral_code(code, current):
+    partner = await db.partner_profiles.find_one({
+        'referral_code': code, 'partner_type': 'affiliate',
+    }, {'_id': 0, 'id': 1, 'status': 1, 'contract_starts_at': 1, 'contract_ends_at': 1})
+    return partner['id'] if partner_contract_is_current(partner, current) else None
+
+
 @router.post('/public/campaign-sessions/start', response_model=Result)
 async def start_campaign_session(body: CampaignSessionStart, request: Request):
     _require_public_origin(request)
@@ -123,6 +139,10 @@ async def start_campaign_session(body: CampaignSessionStart, request: Request):
         'utm_source': body.utm_source, 'utm_medium': body.utm_medium,
         'utm_campaign': body.utm_campaign, 'utm_content': body.utm_content,
     }.items() if value is not None})
+    if body.partner_referral_code:
+        partner_id = await partner_id_for_referral_code(body.partner_referral_code, current)
+        if partner_id:
+            row['partner_id'] = partner_id
     await db.campaign_sessions.update_one({'id': row['id']}, {'$setOnInsert': row}, upsert=True)
     return {'started': True, 'retention_days': RETENTION_DAYS}
 
@@ -139,6 +159,22 @@ async def record_campaign_page_view(body: CampaignSessionPage, request: Request)
          '$inc': {'page_view_count': 1}, '$push': {'page_paths': {'$each': [path], '$slice': -PAGE_PATH_LIMIT}}},
     )
     return {'recorded': bool(result.matched_count)}
+
+
+@router.post('/public/campaign-sessions/referral', response_model=Result)
+async def attach_campaign_referral(body: CampaignSessionReferral, request: Request):
+    _require_public_origin(request)
+    await _limit_public_request(request, 'referral', 60)
+    current = datetime.now(timezone.utc)
+    partner_id = await partner_id_for_referral_code(body.partner_referral_code, current)
+    if not partner_id:
+        return {'recorded': False}
+    result = await db.campaign_sessions.update_one(
+        {'id': str(body.session_id), 'consent_version': body.consent_version,
+         'expires_at': {'$gt': current}, 'partner_id': {'$exists': False}},
+        {'$set': {'partner_id': partner_id, 'last_seen_at': current.isoformat()}},
+    )
+    return {'recorded': bool(result.modified_count)}
 
 
 @router.post('/public/campaign-sessions/event', response_model=Result)

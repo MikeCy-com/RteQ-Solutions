@@ -161,7 +161,8 @@ async def initialize():
             'page_view_count':{'bsonType':['int','long'],'minimum':1},'page_paths':{'bsonType':'array','maxItems':100,'items':{'bsonType':'string','maxLength':300}},
             'event_counts':{'bsonType':'object','properties':{key:{'bsonType':['int','long'],'minimum':0} for key in ('share_copy','share_email','share_whatsapp','share_facebook','share_linkedin','share_native','add_to_cart','checkout_started')}},
             'utm_source':{'bsonType':'string','maxLength':32},'utm_medium':{'bsonType':'string','maxLength':32},
-            'utm_campaign':{'bsonType':'string','maxLength':120},'utm_content':{'bsonType':'string','maxLength':100}}},
+            'utm_campaign':{'bsonType':'string','maxLength':120},'utm_content':{'bsonType':'string','maxLength':100},
+            'partner_id':{'bsonType':'string'}}},
         'campaign_order_attributions': {'required':['id','session_id','order_id','created_at','expires_at'], 'properties':{
             'id':{'bsonType':'string'},'session_id':{'bsonType':'string','pattern':'^[0-9a-fA-F-]{36}$'},
             'order_id':{'bsonType':'string'},'created_at':{'bsonType':'string'},'expires_at':{'bsonType':'date'}}},
@@ -197,6 +198,7 @@ async def initialize():
     await db.report_exports.create_index('expires_at',expireAfterSeconds=0,name='report_exports_expiry')
     await db.campaign_sessions.create_index([('created_at',-1),('expires_at',1)],name='campaign_sessions_by_age')
     await db.campaign_sessions.create_index([('utm_campaign',1),('created_at',-1)],name='campaign_sessions_by_campaign')
+    await db.campaign_sessions.create_index([('partner_id',1),('created_at',-1),('expires_at',1)],name='campaign_sessions_by_partner')
     await db.campaign_sessions.create_index('expires_at',expireAfterSeconds=0,name='campaign_sessions_expiry')
     await db.campaign_order_attributions.create_index('order_id',unique=True,name='campaign_order_attributions_by_order')
     await db.campaign_order_attributions.create_index([('session_id',1),('expires_at',1)],name='campaign_order_attributions_by_session')

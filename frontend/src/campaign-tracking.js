@@ -62,11 +62,19 @@ export function campaignSessionStartPayload(sessionId,path,search=''){
   const value=(params.get(key)||'').trim().toLowerCase();
   if(value&&value.length<=120&&UTM_PATTERNS[key].test(value))payload[key]=value;
  });
+ const referralCode=(params.get('rteq_ref')||'').trim().toLowerCase();
+ if(/^[0-9a-f]{32}$/.test(referralCode))payload.partner_referral_code=referralCode;
  return payload;
 }
 
 export function campaignSessionVisitPayload(sessionId,path){
  return {session_id:sessionId,path:publicPath(path)};
+}
+
+export function campaignReferralPayload(sessionId,search=''){
+ if(readCampaignConsent()!=='allowed')return null;
+ const referralCode=(new URLSearchParams(search).get('rteq_ref')||'').trim().toLowerCase();
+ return /^[0-9a-f]{32}$/.test(referralCode)?{session_id:sessionId,consent:true,consent_version:CAMPAIGN_CONSENT_VERSION,partner_referral_code:referralCode}:null;
 }
 
 export function campaignEventPayload(sessionId,event,path){
