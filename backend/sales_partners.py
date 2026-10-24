@@ -3,14 +3,15 @@ import asyncio
 import io
 import json
 import zipfile
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Literal
 import re
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import Field, field_validator
+from pymongo.errors import DuplicateKeyError
 
 from auth import current_user
 from core import ORIGIN, db, Input, Result, document, now, fail, require, audit
@@ -105,6 +106,10 @@ class PartnerQuoteRequestDecision(Input):
     revision: int = Field(ge=1)
     status: Literal['reviewing', 'responded', 'declined', 'closed']
     response_note: str = Field(default='', max_length=2000)
+
+
+class PartnerQuoteCreate(Input):
+    revision: int = Field(ge=1)
 
 
 def partner_transition(current, action):
@@ -241,6 +246,23 @@ def partner_order_view(row):
     }
 
 
+def partner_sales_order_view(row):
+    return {
+        'id': row.get('id'),
+        'order_no': row.get('order_no') or f"SO-{str(row.get('id', ''))[:8].upper()}",
+        'source': 'sales_quote',
+        'created_at': row.get('created_at'),
+        'status': row.get('status', 'pending_tax_review'),
+        'payment_status': row.get('payment_status', 'not_requested'),
+        'fulfilment_status': row.get('fulfillment_status', 'blocked_pending_tax_review'),
+        'tax_status': row.get('tax_status', 'pending_review'),
+        'currency': row.get('currency', 'EUR'),
+        'subtotal_minor': row.get('net_subtotal_minor', 0),
+        'items': [{key: item.get(key) for key in (
+            'title', 'sku', 'quantity', 'unit_price_minor', 'subtotal_minor',
+        ) if key in item} for item in row.get('lines', [])],
+    }
+
 def partner_quote_request_transition(current, next_status):
     transitions = {
         ('submitted', 'reviewing'), ('submitted', 'declined'),
@@ -252,7 +274,23 @@ def partner_quote_request_transition(current, next_status):
     return next_status
 
 
-def partner_quote_request_view(row, organization_name=None):
+def partner_quote_summary(quote):
+    if not quote:
+        return None
+    return {
+        'reference': quote.get('quote_no') or quote.get('id'),
+        'title': quote.get('title', ''),
+        'status': quote.get('status', 'draft'),
+        'response_status': quote.get('customer_response_status'),
+        'valid_until': quote.get('valid_until'),
+        'currency': quote.get('currency', 'EUR'),
+        'net_subtotal_minor': quote.get('net_subtotal_minor', 0),
+        'order_status': quote.get('sales_order_status'),
+        'tax_status': quote.get('sales_order_tax_status', quote.get('tax_status', 'pending_review')),
+    }
+
+
+def partner_quote_request_view(row, organization_name=None, formal_quote=None):
     result = {
         key: row[key] for key in (
             'id', 'request_no', 'status', 'created_at', 'updated_at', 'currency',
@@ -266,8 +304,42 @@ def partner_quote_request_view(row, organization_name=None):
     if organization_name is not None:
         result['organization_name'] = organization_name
         result['organization_id'] = row.get('organization_id')
+    if formal_quote:
+        result['formal_quote'] = partner_quote_summary(formal_quote)
+    elif row.get('formal_quote_id'):
+        result['formal_quote_pending'] = True
     return result
 
+
+async def formal_quotes_by_request(requests, organization_id=None):
+    request_ids = [row.get('formal_quote_id') for row in requests if row.get('formal_quote_id')]
+    if not request_ids:
+        return {}
+    root_query = {'id': {'$in': request_ids}}
+    if organization_id:
+        root_query['partner_organization_id'] = organization_id
+    roots = await db.sales_quotes.find(root_query, {
+        '_id': 0, 'id': 1, 'quote_family_id': 1, 'source_partner_request_id': 1,
+    }).to_list(len(request_ids))
+    family_to_request = {quote.get('quote_family_id', quote['id']): quote.get('source_partner_request_id') for quote in roots}
+    family_to_request = {family: request_id for family, request_id in family_to_request.items() if request_id}
+    if not family_to_request:
+        return {}
+    latest_query = {'quote_family_id': {'$in': list(family_to_request)}}
+    if organization_id:
+        latest_query['partner_organization_id'] = organization_id
+    projection = {'_id': 0, 'id': 1, 'quote_no': 1, 'quote_family_id': 1, 'title': 1,
+        'status': 1, 'customer_response_status': 1, 'valid_until': 1, 'currency': 1,
+        'net_subtotal_minor': 1, 'sales_order_status': 1, 'sales_order_tax_status': 1,
+        'tax_status': 1, 'version': 1}
+    quotes = await db.sales_quotes.find(latest_query, projection).sort(
+        [('version', -1), ('updated_at', -1)]).to_list(1000)
+    result = {}
+    for quote in quotes:
+        request_id = family_to_request.get(quote.get('quote_family_id'))
+        if request_id and request_id not in result:
+            result[request_id] = quote
+    return result
 
 async def active_partner_for_portal(user):
     await require(user, 'partner.portal')
@@ -539,8 +611,13 @@ async def partner_portal_orders(user=Depends(current_user)):
         fail(404, 'PARTNER_PROFILE_NOT_FOUND', 'A partner profile has not been set up for this organization.')
     rows = await db.checkout_orders.find({'dealer_org_id': user['organization_id']}, {'_id': 0}) \
         .sort([('created_at', -1), ('id', -1)]).limit(200).to_list(200)
-    return [partner_order_view(row) for row in rows]
-
+    sales_rows = await db.sales_orders.find(
+        {'partner_organization_id': user['organization_id']}, {'_id': 0},
+    ).sort([('created_at', -1), ('id', -1)]).limit(200).to_list(200)
+    combined = [partner_order_view(row) for row in rows]
+    combined.extend(partner_sales_order_view(row) for row in sales_rows)
+    combined.sort(key=lambda row: (row.get('created_at') or '', row.get('id') or ''), reverse=True)
+    return combined[:200]
 
 @router.get('/portal/catalog/{product_id}/price', response_model=Result)
 async def partner_portal_product_price(product_id: str, variant_id: str | None = Query(None, max_length=100), user=Depends(current_user)):
@@ -593,8 +670,8 @@ async def partner_portal_quote_requests(user=Depends(current_user)):
     rows = await db.sales_partner_quote_requests.find(
         {'organization_id': user['organization_id']}, {'_id': 0},
     ).sort([('created_at', -1), ('id', -1)]).limit(200).to_list(200)
-    return [partner_quote_request_view(row) for row in rows]
-
+    formal_quotes = await formal_quotes_by_request(rows, user['organization_id'])
+    return [partner_quote_request_view(row, formal_quote=formal_quotes.get(row['id'])) for row in rows]
 
 @router.get('/requests', response_model=list[Result])
 async def list_partner_quote_requests(status: str = '', user=Depends(current_user)):
@@ -609,8 +686,105 @@ async def list_partner_quote_requests(status: str = '', user=Depends(current_use
         {'id': {'$in': list({row['organization_id'] for row in rows})}}, {'_id': 0, 'id': 1, 'name': 1},
     ).to_list(500) if rows else []
     names = {organization['id']: organization.get('name', '') for organization in organizations}
-    return [partner_quote_request_view(row, names.get(row['organization_id'], '')) for row in rows]
+    formal_quotes = await formal_quotes_by_request(rows)
+    return [partner_quote_request_view(row, names.get(row['organization_id'], ''), formal_quotes.get(row['id'])) for row in rows]
 
+@router.post('/requests/{request_id}/create-quote', response_model=Result)
+async def create_partner_quote(request_id: str, body: PartnerQuoteCreate, user=Depends(current_user)):
+    await require(user, 'sales.partners.manage')
+    request_row = await db.sales_partner_quote_requests.find_one({'id': request_id}, {'_id': 0})
+    if not request_row:
+        fail(404, 'PARTNER_QUOTE_REQUEST_NOT_FOUND', 'Partner quote request not found.')
+
+    quote_id = request_row.get('formal_quote_id') or uuid5(
+        NAMESPACE_URL, f'rteq:partner-quote:{request_id}',
+    ).hex
+    existing = await db.sales_quotes.find_one({'id': quote_id}, {'_id': 0})
+    if existing:
+        organization = await db.organizations.find_one(
+            {'id': request_row['organization_id']}, {'_id': 0, 'name': 1},
+        )
+        return {'quote': existing, 'request': partner_quote_request_view(
+            request_row, organization.get('name', '') if organization else '', existing,
+        )}
+    if request_row.get('formal_quote_id') and request_row['formal_quote_id'] != quote_id:
+        fail(409, 'PARTNER_QUOTE_LINK_CONFLICT', 'This request is already linked to another quote.')
+    reserved = request_row.get('formal_quote_id') == quote_id
+    if not reserved and request_row['status'] != 'reviewing':
+        fail(409, 'PARTNER_REQUEST_NOT_REVIEWING', 'Mark the request as reviewing before preparing a formal quote.')
+    if not reserved and request_row.get('revision') != body.revision:
+        fail(409, 'VERSION_CONFLICT', 'Partner quote request changed. Reload before creating the quote.')
+
+    from sales_quotes import QuoteInput, QuoteLine, prepare_quote, save_version
+
+    items = request_row.get('items', [])
+    contact = await db.users.find_one({
+        'id': request_row.get('requested_by_user_id'), 'organization_id': request_row['organization_id'],
+        'status': 'active', 'roles': 'dealer',
+    }, {'_id': 0, 'name': 1, 'email': 1, 'language': 1})
+    lines = [QuoteLine(
+        product_id=item['product_id'], variant_id=item.get('variant_id'),
+        quantity=item['quantity'],
+        unit_price_minor=item.get('unit_price_minor') if item.get('unit_price_minor', 0) > 0 else None,
+    ) for item in items]
+    quote_body = QuoteInput(
+        partner_organization_id=request_row['organization_id'],
+        title=f"Partner quote {request_row['request_no']}",
+        contact_name=(contact or {}).get('name', ''), contact_email=(contact or {}).get('email', ''),
+        contact_language=(contact or {}).get('language') if (contact or {}).get('language') in {'en', 'el'} else 'en',
+        valid_until=datetime.now(timezone.utc).date() + timedelta(days=30),
+        internal_notes=f"Created from partner quote request {request_row['request_no']}.",
+        lines=lines,
+    )
+    data = await prepare_quote(user, quote_body)
+    quote_no = f"PQ-{datetime.now(timezone.utc).year}-{quote_id[:8].upper()}"
+
+    if not request_row.get('formal_quote_id'):
+        linked = await db.sales_partner_quote_requests.update_one({
+            'id': request_id, 'revision': body.revision, 'status': 'reviewing',
+            'formal_quote_id': {'$exists': False},
+        }, {'$set': {
+            'formal_quote_id': quote_id, 'status': 'responded',
+            'response_note': f"Formal quote {quote_no} has been prepared for review and will be sent separately.",
+            'updated_at': now(), 'updated_by': user['id'],
+        }, '$inc': {'revision': 1}})
+        if not linked.modified_count:
+            current = await db.sales_partner_quote_requests.find_one({'id': request_id}, {'_id': 0})
+            if current.get('formal_quote_id') != quote_id:
+                fail(409, 'VERSION_CONFLICT', 'Partner quote request changed. Reload before creating the quote.')
+            request_row = current
+    else:
+        request_row = await db.sales_partner_quote_requests.find_one({'id': request_id}, {'_id': 0})
+
+    quote_row = document(**data, id=quote_id, quote_no=quote_no,
+        source_partner_request_id=request_id, quote_family_id=quote_id,
+        supersedes_quote_id=None, version=1, revision=1,
+        created_by=user['id'], updated_by=user['id'], decided_by=None, decision_reason='')
+    try:
+        inserted = await db.sales_quotes.update_one(
+            {'id': quote_id}, {'$setOnInsert': quote_row}, upsert=True,
+        )
+    except DuplicateKeyError:
+        inserted = None
+    quote = await db.sales_quotes.find_one({'id': quote_id}, {'_id': 0})
+    if not quote:
+        quote = await db.sales_quotes.find_one({'source_partner_request_id': request_id}, {'_id': 0})
+    if not quote:
+        fail(503, 'PARTNER_QUOTE_CREATE_FAILED', 'The formal quote could not be recovered. Retry from this request.')
+    if inserted and inserted.upserted_id:
+        await save_version(quote, user['id'], 'created_from_partner_request')
+        await audit(user, 'sales.partner_quote_created', 'sales_quote', quote['id'],
+            after={'request_id': request_id, 'partner_organization_id': quote['partner_organization_id'],
+                   'status': quote['status'], 'currency': quote['currency']})
+    await audit(user, 'sales.partner_quote_request_converted', 'partner_quote_request', request_id,
+        after={'quote_id': quote['id'], 'quote_no': quote.get('quote_no'), 'status': 'responded'})
+    request_row = await db.sales_partner_quote_requests.find_one({'id': request_id}, {'_id': 0})
+    organization = await db.organizations.find_one(
+        {'id': request_row['organization_id']}, {'_id': 0, 'name': 1},
+    )
+    return {'quote': quote, 'request': partner_quote_request_view(
+        request_row, organization.get('name', '') if organization else '', quote,
+    )}
 
 @router.post('/requests/{request_id}/decision', response_model=Result)
 async def decide_partner_quote_request(request_id: str, body: PartnerQuoteRequestDecision, user=Depends(current_user)):
