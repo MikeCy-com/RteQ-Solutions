@@ -170,7 +170,7 @@ async def public_product_entries(rows):
         for variant in publication.get('variants',[]):
             if variant.get('status','active')=='active' and variant.get('stock_tracking'):
                 keys.add(stock_key(row['id'],variant.get('id')))
-    accounts=await db.inventory_accounts.find({'stock_key':{'$in':list(keys)}},{'_id':0,'stock_key':1,'on_hand':1,'reserved':1}).to_list(len(keys)) if keys else []
+    accounts=await db.inventory_accounts.find({'stock_key':{'$in':list(keys)},'location_id':'main'},{'_id':0,'stock_key':1,'on_hand':1,'reserved':1}).to_list(len(keys)) if keys else []
     indexed={item['stock_key']:item for item in accounts}
     output=[]
     for row in rows:

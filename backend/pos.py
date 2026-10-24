@@ -22,12 +22,14 @@ class TerminalCreate(Input):
     timezone: Literal['Europe/Nicosia'] = 'Europe/Nicosia'
     receipt_printer_name: str = Field(default='', max_length=160)
     receipt_width_mm: Literal[58, 80] = 80
+    inventory_location_id: str = Field(default='main', min_length=1, max_length=100)
 
 
 class TerminalStatus(Input):
     status: Literal['active', 'disabled']
     revision: int = Field(ge=1)
     reason: str = Field(min_length=3, max_length=500)
+    inventory_location_id: str | None = Field(default=None, min_length=1, max_length=100)
 
 
 class ShiftOpen(Input):
@@ -180,7 +182,7 @@ async def bootstrap(terminal_id: str = '', user=Depends(current_user)):
     if terminal:
         shift = await db.pos_shifts.find_one({'terminal_id': terminal['id'], 'cashier_user_id': user['id'], 'status': 'open'}, {'_id': 0})
     if 'pos.sell' in user.get('permissions', []):
-        available = await db.pos_terminals.find({'status': 'active'}, {'_id': 0, 'id': 1, 'name': 1, 'location_name': 1, 'location_country': 1, 'timezone': 1, 'receipt_width_mm': 1}).sort('location_name', 1).limit(100).to_list(100)
+        available = await db.pos_terminals.find({'status': 'active'}, {'_id': 0, 'id': 1, 'name': 1, 'location_name': 1, 'location_country': 1, 'timezone': 1, 'receipt_width_mm': 1, 'inventory_location_id': 1}).sort('location_name', 1).limit(100).to_list(100)
     return {
         'country': 'CY', 'timezone': 'Europe/Nicosia', 'currency': 'EUR',
         'terminal': terminal, 'available_terminals': available, 'shift': shift, 'gates': await release_gates(),
@@ -195,9 +197,18 @@ async def terminals(user=Depends(current_user)):
     return await db.pos_terminals.find({}, {'_id': 0}).sort('created_at', -1).limit(200).to_list(200)
 
 
+@router.get('/inventory-locations', response_model=list[Result])
+async def pos_inventory_locations(user=Depends(current_user)):
+    await authorize(user, 'pos.manage')
+    return await db.inventory_locations.find({'status': 'active'}, {'_id': 0, 'id': 1, 'name': 1, 'code': 1, 'is_default': 1}).sort([('is_default', -1), ('name', 1)]).limit(200).to_list(200)
+
+
 @router.post('/terminals', response_model=Result)
 async def register_terminal(body: TerminalCreate, user=Depends(current_user)):
     await authorize(user, 'pos.manage')
+    inventory_location = await db.inventory_locations.find_one({'id': body.inventory_location_id, 'status': 'active'}, {'_id': 0, 'id': 1})
+    if not inventory_location:
+        fail(422, 'INVENTORY_LOCATION_INACTIVE', 'Choose an active inventory location for this terminal.')
     name = body.name.strip()
     location_name = body.location_name.strip()
     duplicate = await db.pos_terminals.find_one({'name_key': name.casefold(), 'location_name_key': location_name.casefold(), 'status': 'active'}, {'_id': 0, 'id': 1})
@@ -207,7 +218,7 @@ async def register_terminal(body: TerminalCreate, user=Depends(current_user)):
         name=name, name_key=name.casefold(), location_name=location_name,
         location_name_key=location_name.casefold(), location_country='CY',
         timezone='Europe/Nicosia', receipt_printer_name=body.receipt_printer_name.strip(),
-        receipt_width_mm=body.receipt_width_mm, scanner_mode='keyboard_wedge',
+        receipt_width_mm=body.receipt_width_mm, inventory_location_id=body.inventory_location_id, scanner_mode='keyboard_wedge',
         status='active', last_seen_at=None, app_version=None, last_user_id=None,
         created_by=user['id'], revision=1,
     )
@@ -224,13 +235,20 @@ async def change_terminal(terminal_id: str, body: TerminalStatus, user=Depends(c
     blocker = terminal_status_blocker(body.status, bool(open_shift))
     if blocker:
         fail(409, 'POS_TERMINAL_SHIFT_OPEN', blocker)
+    location_id = body.inventory_location_id or old.get('inventory_location_id', 'main')
+    inventory_location = await db.inventory_locations.find_one({'id': location_id, 'status': 'active'}, {'_id': 0, 'id': 1})
+    if not inventory_location:
+        fail(422, 'INVENTORY_LOCATION_INACTIVE', 'Choose an active inventory location for this terminal.')
+    if location_id != old.get('inventory_location_id', 'main'):
+        if open_shift:
+            fail(409, 'POS_TERMINAL_SHIFT_OPEN', 'Close the active cashier shift before changing its inventory location.')
     result = await db.pos_terminals.update_one(
         {'id': terminal_id, 'revision': body.revision},
-        {'$set': {'status': body.status, 'updated_at': now(), 'updated_by': user['id'], 'status_reason': body.reason}, '$inc': {'revision': 1}},
+        {'$set': {'status': body.status, 'inventory_location_id': location_id, 'updated_at': now(), 'updated_by': user['id'], 'status_reason': body.reason}, '$inc': {'revision': 1}},
     )
     if not result.modified_count:
         fail(409, 'VERSION_CONFLICT', 'Terminal changed. Reload before updating it.')
-    await audit(user, 'pos.terminal_status_changed', 'pos_terminal', terminal_id, before={'status': old['status']}, after={'status': body.status, 'reason': body.reason})
+    await audit(user, 'pos.terminal_status_changed', 'pos_terminal', terminal_id, before={'status': old['status'], 'inventory_location_id': old.get('inventory_location_id', 'main')}, after={'status': body.status, 'inventory_location_id': location_id, 'reason': body.reason})
     return await get_terminal(terminal_id, include_disabled=True)
 
 
@@ -247,8 +265,12 @@ async def heartbeat(terminal_id: str, body: Heartbeat, user=Depends(current_user
 
 
 @router.get('/catalog/search', response_model=Result)
-async def catalog_search(q: str = Query(..., min_length=1, max_length=100), limit: int = Query(20, ge=1, le=50), user=Depends(current_user)):
+async def catalog_search(q: str = Query(..., min_length=1, max_length=100), limit: int = Query(20, ge=1, le=50), terminal_id: str = Query('', max_length=100), user=Depends(current_user)):
     await authorize(user, 'pos.sell')
+    inventory_location_id = 'main'
+    if terminal_id:
+        terminal = await get_terminal(terminal_id)
+        inventory_location_id = terminal.get('inventory_location_id', 'main')
     raw = q.strip()
     escaped = normalize_query(raw)
     exact_value = {'$regex': '^' + re.escape(raw) + '$', '$options': 'i'}
@@ -297,7 +319,7 @@ async def catalog_search(q: str = Query(..., min_length=1, max_length=100), limi
         for variant in product.get('variants', []):
             if variant.get('stock_tracking'):
                 stock_keys.add(stock_key(product['id'], variant.get('id')))
-    stock_rows = await db.inventory_accounts.find({'stock_key': {'$in': list(stock_keys)}}, {'_id': 0, 'stock_key': 1, 'on_hand': 1, 'reserved': 1}).to_list(len(stock_keys)) if stock_keys else []
+    stock_rows = await db.inventory_accounts.find({'stock_key': {'$in': list(stock_keys)}, 'location_id': inventory_location_id}, {'_id': 0, 'stock_key': 1, 'on_hand': 1, 'reserved': 1}).to_list(len(stock_keys)) if stock_keys else []
     stock_accounts = {row['stock_key']: row for row in stock_rows}
 
     def availability(product_id, variant_id, tracked, threshold):

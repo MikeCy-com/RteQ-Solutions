@@ -9,7 +9,7 @@ import re
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, Query
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 from pymongo.errors import DuplicateKeyError
 
 from auth import current_user
@@ -17,11 +17,58 @@ from core import Input, Result, audit, client, db, digest, document, fail, now
 from shop_policy import action
 
 router = APIRouter(prefix='/shop/management')
+DEFAULT_LOCATION_ID = 'main'
+
+
+class InventoryLocationCreate(Input):
+    code: str = Field(min_length=2, max_length=30)
+    name: str = Field(min_length=2, max_length=120)
+
+    @field_validator('code')
+    @classmethod
+    def normalize_code(cls, value):
+        value = value.strip().lower()
+        if not re.fullmatch(r'[a-z0-9][a-z0-9-]{1,29}', value):
+            raise ValueError('Use 2–30 lowercase letters, numbers, or hyphens for the location code.')
+        return value
+
+    @field_validator('name')
+    @classmethod
+    def normalize_name(cls, value):
+        value = value.strip()
+        if len(value) < 2:
+            raise ValueError('Enter a location name.')
+        return value
+
+
+class InventoryLocationEdit(Input):
+    name: str = Field(min_length=2, max_length=120)
+    status: Literal['active', 'inactive']
+    revision: int = Field(ge=1)
+    reason: str = Field(min_length=5, max_length=500)
+
+
+class InventoryTransfer(Input):
+    product_id: str = Field(min_length=1, max_length=100)
+    variant_id: str | None = Field(default=None, min_length=1, max_length=100)
+    source_location_id: str = Field(min_length=1, max_length=100)
+    destination_location_id: str = Field(min_length=1, max_length=100)
+    quantity: int = Field(ge=1, le=1000000)
+    source_revision: int = Field(ge=0)
+    destination_revision: int = Field(ge=0)
+    reason: str = Field(min_length=5, max_length=500)
+
+    @model_validator(mode='after')
+    def distinct_locations(self):
+        if self.source_location_id == self.destination_location_id:
+            raise ValueError('Choose two different inventory locations.')
+        return self
 
 
 class InventoryAdjustment(Input):
     product_id: str = Field(min_length=1, max_length=100)
     variant_id: str | None = Field(default=None, min_length=1, max_length=100)
+    location_id: str = Field(default=DEFAULT_LOCATION_ID, min_length=1, max_length=100)
     quantity_delta: int = Field(ge=-1000000, le=1000000)
     revision: int = Field(ge=0)
     reason: str = Field(min_length=5, max_length=500)
@@ -58,7 +105,7 @@ def _tracked_product_query(q=''):
     return query
 
 
-def stock_items_pipeline(query=None):
+def stock_items_pipeline(query=None, location_id=DEFAULT_LOCATION_ID):
     product_title = {'$ifNull': ['$title.en', {'$ifNull': ['$title.el', '$id']}]}
     variant_title = {'$ifNull': ['$$variant.name.en', {'$ifNull': ['$$variant.name.el', {'$ifNull': ['$$variant.sku', '']}]}]}
     base_entry = {'product_id': '$id', 'variant_id': None, 'name': product_title,
@@ -80,14 +127,22 @@ def stock_items_pipeline(query=None):
             {'$cond': [{'$eq': ['$stock_tracking', True]}, [base_entry], []]}, variant_entries,
         ]}}},
         {'$unwind': '$stock_items'},
-        {'$lookup': {'from': 'inventory_accounts', 'localField': 'stock_items.stock_key',
-                     'foreignField': 'stock_key', 'as': 'stock_account'}},
+        {'$lookup': {'from': 'inventory_accounts', 'let': {'stock_key': '$stock_items.stock_key'}, 'pipeline': [
+            {'$match': {'$expr': {'$eq': ['$stock_key', '$$stock_key']}}},
+            *([{'$match': {'location_id': location_id}}] if location_id else []),
+            {'$lookup': {'from': 'inventory_locations', 'localField': 'location_id', 'foreignField': 'id', 'as': 'location'}},
+            {'$unwind': {'path': '$location', 'preserveNullAndEmptyArrays': True}},
+            {'$group': {'_id': None, 'on_hand': {'$sum': '$on_hand'}, 'reserved': {'$sum': '$reserved'},
+                        'revision': {'$max': '$revision'}, 'location_name': {'$first': '$location.name'}}},
+        ], 'as': 'stock_account'}},
         {'$set': {
             'stock_items.on_hand': {'$ifNull': [{'$arrayElemAt': ['$stock_account.on_hand', 0]}, 0]},
             'stock_items.reserved': {'$ifNull': [{'$arrayElemAt': ['$stock_account.reserved', 0]}, 0]},
             'stock_items.revision': {'$ifNull': [{'$arrayElemAt': ['$stock_account.revision', 0]}, 0]},
         }},
         {'$set': {
+            'stock_items.location_id': location_id or 'all',
+            'stock_items.location_name': 'All locations' if not location_id else {'$ifNull': [{'$arrayElemAt': ['$stock_account.location_name', 0]}, 'Unknown location']},
             'stock_items.available': {'$subtract': ['$stock_items.on_hand', '$stock_items.reserved']},
             'stock_items.status': {'$switch': {'branches': [
                 {'case': {'$lte': [{'$subtract': ['$stock_items.on_hand', '$stock_items.reserved']}, 0]}, 'then': 'out_of_stock'},
@@ -100,17 +155,107 @@ def stock_items_pipeline(query=None):
 
 async def inventory_status_counts():
     counts = {'in_stock': 0, 'low_stock': 0, 'out_of_stock': 0}
-    async for row in db.products.aggregate([*stock_items_pipeline(), {'$group': {'_id': '$status', 'count': {'$sum': 1}}}]):
+    async for row in db.products.aggregate([*stock_items_pipeline(location_id=None), {'$group': {'_id': '$status', 'count': {'$sum': 1}}}]):
         if row.get('_id') in counts:
             counts[row['_id']] = row.get('count', 0)
     return {'tracked_items': sum(counts.values()), **counts}
 
 
+def inventory_location_view(row):
+    return {key: row.get(key) for key in ('id', 'code', 'name', 'status', 'is_default', 'revision', 'created_at', 'updated_at')}
+
+
+@router.get('/inventory/locations', response_model=list[Result])
+async def inventory_locations(user=Depends(current_user)):
+    await action(user, 'shop.inventory.view')
+    rows = await db.inventory_locations.find({}, {'_id': 0}).sort([('is_default', -1), ('name', 1), ('id', 1)]).limit(200).to_list(200)
+    return [inventory_location_view(row) for row in rows]
+
+
+@router.post('/inventory/locations', response_model=Result)
+async def create_inventory_location(body: InventoryLocationCreate, user=Depends(current_user)):
+    await action(user, 'shop.inventory.adjust')
+    row = document(code=body.code, name=body.name, status='active', is_default=False, revision=1,
+                   created_by=user['id'], updated_by=user['id'])
+    try:
+        await db.inventory_locations.insert_one(row.copy())
+    except DuplicateKeyError:
+        fail(409, 'INVENTORY_LOCATION_CODE_EXISTS', 'An inventory location already uses that code.')
+    await audit(user, 'shop.inventory_location_created', 'inventory_location', row['id'],
+                after={'code': row['code'], 'name': row['name'], 'status': row['status']})
+    return inventory_location_view(row)
+
+
+@router.patch('/inventory/locations/{location_id}', response_model=Result)
+async def edit_inventory_location(location_id: str, body: InventoryLocationEdit, user=Depends(current_user)):
+    await action(user, 'shop.inventory.adjust')
+    old = await db.inventory_locations.find_one({'id': location_id}, {'_id': 0})
+    if not old:
+        fail(404, 'INVENTORY_LOCATION_NOT_FOUND', 'Inventory location not found.')
+    if old.get('is_default') and body.status != 'active':
+        fail(409, 'DEFAULT_LOCATION_REQUIRED', 'The default inventory location cannot be deactivated.')
+    if old['status'] == 'active' and body.status == 'inactive':
+        stock = await db.inventory_accounts.find_one({'location_id': location_id, '$or': [
+            {'on_hand': {'$gt': 0}}, {'reserved': {'$gt': 0}},
+        ]}, {'_id': 0, 'id': 1})
+        if stock:
+            fail(409, 'LOCATION_STOCK_REMAINS', 'Move or reconcile all stock at this location before deactivating it.')
+        terminal = await db.pos_terminals.find_one({'inventory_location_id': location_id, 'status': 'active'}, {'_id': 0, 'id': 1})
+        if terminal:
+            fail(409, 'LOCATION_HAS_ACTIVE_TERMINALS', 'Move or disable active POS terminals assigned to this location first.')
+    name = body.name.strip()
+    if len(name) < 2:
+        fail(422, 'INVALID_LOCATION_NAME', 'Enter a location name.')
+    result = await db.inventory_locations.update_one(
+        {'id': location_id, 'revision': body.revision},
+        {'$set': {'name': name, 'status': body.status, 'updated_at': now(), 'updated_by': user['id'],
+                  'status_reason': body.reason.strip()}, '$inc': {'revision': 1}},
+    )
+    if not result.modified_count:
+        fail(409, 'VERSION_CONFLICT', 'Inventory location changed. Reload before saving.')
+    await audit(user, 'shop.inventory_location_updated', 'inventory_location', location_id,
+                before={'name': old['name'], 'status': old['status'], 'revision': body.revision},
+                after={'name': name, 'status': body.status, 'reason': body.reason.strip()})
+    return inventory_location_view(await db.inventory_locations.find_one({'id': location_id}, {'_id': 0}))
+
+
+@router.get('/inventory/balances', response_model=list[Result])
+async def inventory_balances(product_id: str = Query(..., min_length=1, max_length=100),
+                             variant_id: str | None = Query(None, min_length=1, max_length=100),
+                             user=Depends(current_user)):
+    await action(user, 'shop.inventory.view')
+    product = await db.products.find_one({'id': product_id}, {'_id': 0, 'id': 1, 'stock_tracking': 1, 'variants': 1})
+    if not product:
+        fail(404, 'PRODUCT_NOT_FOUND', 'Product not found.')
+    variant = None
+    if variant_id:
+        variant = next((row for row in product.get('variants', []) if row.get('id') == variant_id), None)
+        if not variant:
+            fail(404, 'VARIANT_NOT_FOUND', 'Product variant not found.')
+    tracked = bool(variant.get('stock_tracking')) if variant else bool(product.get('stock_tracking'))
+    if not tracked:
+        fail(409, 'STOCK_TRACKING_DISABLED', 'Enable stock tracking for this product or variant first.')
+    locations = await db.inventory_locations.find({'status': 'active'}, {'_id': 0, 'id': 1, 'code': 1, 'name': 1, 'is_default': 1}).sort([('is_default', -1), ('name', 1)]).limit(200).to_list(200)
+    accounts = await db.inventory_accounts.find(
+        {'stock_key': stock_key(product_id, variant_id), 'location_id': {'$in': [row['id'] for row in locations]}},
+        {'_id': 0, 'location_id': 1, 'on_hand': 1, 'reserved': 1, 'revision': 1},
+    ).to_list(len(locations)) if locations else []
+    indexed = {row['location_id']: row for row in accounts}
+    return [{**location, 'on_hand': int(indexed.get(location['id'], {}).get('on_hand', 0)),
+             'reserved': int(indexed.get(location['id'], {}).get('reserved', 0)),
+             'available': int(indexed.get(location['id'], {}).get('on_hand', 0)) - int(indexed.get(location['id'], {}).get('reserved', 0)),
+             'revision': int(indexed.get(location['id'], {}).get('revision', 0))} for location in locations]
+
+
 @router.get('/inventory', response_model=Result)
 async def inventory(q: str = '', status: Literal['', 'in_stock', 'low_stock', 'out_of_stock'] = '',
+                    location_id: str = Query(DEFAULT_LOCATION_ID, min_length=1, max_length=100),
                     page: int = Query(1, ge=1), page_size: int = Query(25, ge=1, le=100), user=Depends(current_user)):
     await action(user, 'shop.inventory.view')
-    pipeline = stock_items_pipeline(_tracked_product_query(q))
+    location = await db.inventory_locations.find_one({'id': location_id}, {'_id': 0, 'id': 1, 'name': 1, 'status': 1})
+    if not location:
+        fail(404, 'INVENTORY_LOCATION_NOT_FOUND', 'Inventory location not found.')
+    pipeline = stock_items_pipeline(_tracked_product_query(q), location_id)
     if status:
         pipeline.append({'$match': {'status': status}})
     pipeline.append({'$facet': {
@@ -122,15 +267,178 @@ async def inventory(q: str = '', status: Literal['', 'in_stock', 'low_stock', 'o
     total_items = result['total_items'][0]['count'] if result['total_items'] else 0
     total_products = result['total_products'][0]['count'] if result['total_products'] else 0
     return {'items': result['items'], 'total_items': total_items, 'total_products': total_products,
-            'page': page, 'page_size': page_size, 'status': status}
+            'page': page, 'page_size': page_size, 'status': status,
+            'location': location}
 
 
 @router.get('/inventory/movements', response_model=list[Result])
-async def inventory_movements(product_id: str, variant_id: str | None = None, limit: int = Query(50, ge=1, le=100), user=Depends(current_user)):
+async def inventory_movements(product_id: str, variant_id: str | None = None,
+                              location_id: str = Query(DEFAULT_LOCATION_ID, min_length=1, max_length=100),
+                              limit: int = Query(50, ge=1, le=100), user=Depends(current_user)):
     await action(user, 'shop.inventory.view')
-    query = {'stock_key': stock_key(product_id, variant_id)}
+    query = {'stock_key': stock_key(product_id, variant_id), 'location_id': location_id}
     rows = await db.inventory_movements.find(query, {'_id': 0, 'request_key': 0, 'request_hash': 0}).sort('created_at', -1).limit(limit).to_list(limit)
     return rows
+
+
+@router.post('/inventory/transfers', response_model=Result)
+async def transfer_inventory(body: InventoryTransfer, key: str | None = Header(default=None, alias='Idempotency-Key'), user=Depends(current_user)):
+    await action(user, 'shop.inventory.adjust')
+    if not key or not 8 <= len(key) <= 120:
+        fail(422, 'IDEMPOTENCY_REQUIRED', 'A valid request identifier is required.')
+    request_key = digest(user['id'] + ':shop-inventory-transfer:' + key)
+    request_hash = hashlib.sha256(json.dumps(body.model_dump(), sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    existing = await db.inventory_transfers.find_one({'request_key': request_key}, {'_id': 0})
+    if existing:
+        if existing.get('request_hash') != request_hash:
+            fail(409, 'REQUEST_CONFLICT', 'This request identifier was used for a different stock transfer.')
+        return {field: value for field, value in existing.items() if field not in ('request_key', 'request_hash')}
+
+    product = await db.products.find_one({'id': body.product_id}, {'_id': 0, 'id': 1, 'title': 1, 'sku': 1, 'product_type': 1, 'stock_tracking': 1, 'variants': 1})
+    if not product:
+        fail(404, 'PRODUCT_NOT_FOUND', 'Product not found.')
+    if product.get('product_type') not in ('physical', 'accessory'):
+        fail(422, 'STOCK_NOT_SUPPORTED', 'Only physical products and accessories can have tracked stock.')
+    variant = None
+    if body.variant_id:
+        variant = next((item for item in product.get('variants', []) if item.get('id') == body.variant_id), None)
+        if not variant:
+            fail(404, 'VARIANT_NOT_FOUND', 'Product variant not found.')
+        tracked = bool(variant.get('stock_tracking'))
+    else:
+        tracked = bool(product.get('stock_tracking'))
+    if not tracked:
+        fail(409, 'STOCK_TRACKING_DISABLED', 'Enable stock tracking for this product or variant first.')
+
+    locations = await db.inventory_locations.find(
+        {'id': {'$in': [body.source_location_id, body.destination_location_id]}, 'status': 'active'},
+        {'_id': 0, 'id': 1, 'name': 1},
+    ).to_list(2)
+    location_names = {row['id']: row.get('name', '') for row in locations}
+    if set(location_names) != {body.source_location_id, body.destination_location_id}:
+        fail(409, 'INVENTORY_LOCATION_INACTIVE', 'Both source and destination locations must be active.')
+
+    stock_id = stock_key(body.product_id, body.variant_id)
+    label = product.get('title', {}).get('en') or product.get('title', {}).get('el') or product['id']
+    sku = product.get('sku', '')
+    if variant:
+        label = f"{label} · {variant.get('name', {}).get('en') or variant.get('name', {}).get('el') or variant.get('sku', '')}"
+        sku = variant.get('sku', sku)
+
+    async def commit(session):
+        replay = await db.inventory_transfers.find_one({'request_key': request_key}, {'_id': 0}, session=session)
+        if replay:
+            if replay.get('request_hash') != request_hash:
+                fail(409, 'REQUEST_CONFLICT', 'This request identifier was used for a different stock transfer.')
+            return {field: value for field, value in replay.items() if field not in ('request_key', 'request_hash')}
+        current_locations = await db.inventory_locations.find(
+            {'id': {'$in': [body.source_location_id, body.destination_location_id]}, 'status': 'active'},
+            {'_id': 0, 'id': 1, 'name': 1}, session=session,
+        ).to_list(2)
+        current_names = {row['id']: row.get('name', '') for row in current_locations}
+        if set(current_names) != {body.source_location_id, body.destination_location_id}:
+            fail(409, 'INVENTORY_LOCATION_INACTIVE', 'Both source and destination locations must remain active.')
+        current_product = await db.products.find_one({'id': body.product_id},
+            {'_id': 0, 'id': 1, 'revision': 1, 'product_type': 1, 'stock_tracking': 1, 'variants': 1}, session=session)
+        if not current_product or current_product.get('product_type') not in ('physical', 'accessory'):
+            fail(409, 'PRODUCT_CHANGED', 'Product changed. Reload inventory before transferring stock.')
+        if body.variant_id:
+            current_variant = next((item for item in current_product.get('variants', []) if item.get('id') == body.variant_id), None)
+            if not current_variant or not current_variant.get('stock_tracking'):
+                fail(409, 'PRODUCT_CHANGED', 'Stock tracking changed. Reload inventory before transferring stock.')
+        elif not current_product.get('stock_tracking'):
+            fail(409, 'PRODUCT_CHANGED', 'Stock tracking changed. Reload inventory before transferring stock.')
+
+        source = await db.inventory_accounts.find_one(
+            {'stock_key': stock_id, 'location_id': body.source_location_id}, {'_id': 0}, session=session)
+        destination = await db.inventory_accounts.find_one(
+            {'stock_key': stock_id, 'location_id': body.destination_location_id}, {'_id': 0}, session=session)
+        source_revision = int(source.get('revision', 0)) if source else 0
+        destination_revision = int(destination.get('revision', 0)) if destination else 0
+        if source_revision != body.source_revision or destination_revision != body.destination_revision:
+            fail(409, 'VERSION_CONFLICT', 'Stock changed at one of these locations. Reload before transferring.')
+        source_before = int(source.get('on_hand', 0)) if source else 0
+        source_reserved = int(source.get('reserved', 0)) if source else 0
+        if source_before - source_reserved < body.quantity:
+            fail(422, 'INSUFFICIENT_AVAILABLE_STOCK', 'The source location does not have enough unreserved stock.')
+        destination_before = int(destination.get('on_hand', 0)) if destination else 0
+        source_after = source_before - body.quantity
+        destination_after = destination_before + body.quantity
+
+        product_lock = await db.products.update_one({'id': body.product_id, 'revision': current_product.get('revision')},
+            {'$inc': {'inventory_revision': 1}}, session=session)
+        if not product_lock.modified_count:
+            fail(409, 'PRODUCT_CHANGED', 'Product changed. Reload inventory before transferring stock.')
+
+        source_update = await db.inventory_accounts.update_one(
+            {'stock_key': stock_id, 'location_id': body.source_location_id, 'revision': source_revision},
+            {'$set': {'on_hand': source_after, 'updated_at': now(), 'updated_by': user['id']}, '$inc': {'revision': 1}},
+            session=session,
+        ) if source else None
+        if source and not source_update.modified_count:
+            fail(409, 'VERSION_CONFLICT', 'Source stock changed. Reload before transferring.')
+        if not source:
+            fail(422, 'INSUFFICIENT_AVAILABLE_STOCK', 'The source location has no recorded stock to transfer.')
+        if destination:
+            destination_update = await db.inventory_accounts.update_one(
+                {'stock_key': stock_id, 'location_id': body.destination_location_id, 'revision': destination_revision},
+                {'$set': {'on_hand': destination_after, 'updated_at': now(), 'updated_by': user['id']}, '$inc': {'revision': 1}},
+                session=session,
+            )
+            if not destination_update.modified_count:
+                fail(409, 'VERSION_CONFLICT', 'Destination stock changed. Reload before transferring.')
+            destination_revision_after = destination_revision + 1
+        else:
+            await db.inventory_accounts.insert_one(document(
+                stock_key=stock_id, location_id=body.destination_location_id, product_id=body.product_id,
+                variant_id=body.variant_id, on_hand=destination_after, reserved=0, revision=1, updated_by=user['id']), session=session)
+            destination_revision_after = 1
+
+        stamp = now()
+        transfer = document(stock_key=stock_id, product_id=body.product_id, variant_id=body.variant_id,
+            product_name=label, sku=sku, quantity=body.quantity,
+            source_location_id=body.source_location_id, source_location_name=current_names[body.source_location_id],
+            destination_location_id=body.destination_location_id, destination_location_name=current_names[body.destination_location_id],
+            source_before=source_before, source_after=source_after, destination_before=destination_before,
+            destination_after=destination_after, source_revision_before=source_revision,
+            source_revision_after=source_revision + 1, destination_revision_before=destination_revision,
+            destination_revision_after=destination_revision_after, reason=body.reason.strip(), actor_user_id=user['id'],
+            created_at=stamp, updated_at=stamp, request_key=request_key, request_hash=request_hash)
+        await db.inventory_transfers.insert_one(transfer.copy(), session=session)
+        source_movement = document(stock_key=stock_id, location_id=body.source_location_id, product_id=body.product_id,
+            variant_id=body.variant_id, product_name=label, sku=sku, quantity_delta=-body.quantity,
+            quantity_before=source_before, quantity_after=source_after, revision_before=source_revision,
+            revision_after=source_revision + 1, reason=body.reason.strip(), actor_user_id=user['id'],
+            transfer_id=transfer['id'], transfer_side='source', transfer_location_id=body.destination_location_id,
+            transfer_location_name=current_names[body.destination_location_id],
+            request_key=digest(request_key + ':source'), request_hash=request_hash)
+        destination_movement = document(stock_key=stock_id, location_id=body.destination_location_id, product_id=body.product_id,
+            variant_id=body.variant_id, product_name=label, sku=sku, quantity_delta=body.quantity,
+            quantity_before=destination_before, quantity_after=destination_after, revision_before=destination_revision,
+            revision_after=destination_revision_after, reason=body.reason.strip(), actor_user_id=user['id'],
+            transfer_id=transfer['id'], transfer_side='destination', transfer_location_id=body.source_location_id,
+            transfer_location_name=current_names[body.source_location_id],
+            request_key=digest(request_key + ':destination'), request_hash=request_hash)
+        await db.inventory_movements.insert_one(source_movement, session=session)
+        await db.inventory_movements.insert_one(destination_movement, session=session)
+        await audit(user, 'shop.inventory.transferred', 'inventory_transfer', transfer['id'],
+            before={'source_location_id': body.source_location_id, 'source_on_hand': source_before,
+                    'destination_location_id': body.destination_location_id, 'destination_on_hand': destination_before},
+            after={'quantity': body.quantity, 'source_on_hand': source_after,
+                   'destination_on_hand': destination_after, 'reason': body.reason.strip()}, session=session)
+        return {field: value for field, value in transfer.items() if field not in ('request_key', 'request_hash')}
+
+    hello = await client.admin.command('hello')
+    if not hello.get('setName') and hello.get('msg') != 'isdbgrid':
+        fail(503, 'TRANSACTIONS_REQUIRED', 'Inventory transfers require a transaction-capable database.')
+    try:
+        async with await client.start_session() as session:
+            return await session.with_transaction(commit)
+    except DuplicateKeyError:
+        replay = await db.inventory_transfers.find_one({'request_key': request_key}, {'_id': 0})
+        if replay and replay.get('request_hash') == request_hash:
+            return {field: value for field, value in replay.items() if field not in ('request_key', 'request_hash')}
+        fail(409, 'VERSION_CONFLICT', 'Stock changed. Reload both locations before transferring.')
 
 
 @router.post('/inventory/adjustments', response_model=Result)
@@ -154,6 +462,10 @@ async def adjust_inventory(body: InventoryAdjustment, key: str | None = Header(d
         tracked = bool(product.get('stock_tracking'))
     if not tracked:
         fail(409, 'STOCK_TRACKING_DISABLED', 'Enable stock tracking for this product or variant first.')
+
+    location = await db.inventory_locations.find_one({'id': body.location_id, 'status': 'active'}, {'_id': 0, 'id': 1})
+    if not location:
+        fail(409, 'INVENTORY_LOCATION_INACTIVE', 'Choose an active inventory location.')
 
     stock_id = stock_key(body.product_id, body.variant_id)
     request_key = digest(user['id'] + ':shop-inventory:' + key)
@@ -189,7 +501,7 @@ async def adjust_inventory(body: InventoryAdjustment, key: str | None = Header(d
         elif not current_product.get('stock_tracking'):
             fail(409, 'PRODUCT_CHANGED', 'Stock tracking changed. Reload inventory before adjusting it.')
 
-        account = await db.inventory_accounts.find_one({'stock_key': stock_id}, {'_id': 0}, session=session)
+        account = await db.inventory_accounts.find_one({'stock_key': stock_id, 'location_id': body.location_id}, {'_id': 0}, session=session)
         current_revision = int(account.get('revision', 0)) if account else 0
         if current_revision != body.revision:
             fail(409, 'VERSION_CONFLICT', 'Stock changed. Reload the inventory count before adjusting it.')
@@ -205,18 +517,18 @@ async def adjust_inventory(body: InventoryAdjustment, key: str | None = Header(d
             fail(409, 'PRODUCT_CHANGED', 'Product changed. Reload inventory before adjusting it.')
 
         if account:
-            result = await db.inventory_accounts.update_one({'stock_key': stock_id, 'revision': body.revision},
+            result = await db.inventory_accounts.update_one({'stock_key': stock_id, 'location_id': body.location_id, 'revision': body.revision},
                 {'$set': {'on_hand': after, 'updated_at': now(), 'updated_by': user['id']}, '$inc': {'revision': 1}}, session=session)
             if not result.modified_count:
                 fail(409, 'VERSION_CONFLICT', 'Stock changed. Reload the inventory count before adjusting it.')
             revision_after = body.revision + 1
         else:
-            account_row = document(stock_key=stock_id, product_id=body.product_id, variant_id=body.variant_id,
+            account_row = document(stock_key=stock_id, location_id=body.location_id, product_id=body.product_id, variant_id=body.variant_id,
                                    on_hand=after, reserved=0, revision=1, updated_by=user['id'])
             await db.inventory_accounts.insert_one(account_row, session=session)
             revision_after = 1
 
-        movement = document(stock_key=stock_id, product_id=body.product_id, variant_id=body.variant_id,
+        movement = document(stock_key=stock_id, location_id=body.location_id, product_id=body.product_id, variant_id=body.variant_id,
                             product_name=label, sku=sku, quantity_delta=body.quantity_delta,
                             quantity_before=before, quantity_after=after, revision_before=current_revision,
                             revision_after=revision_after, reason=body.reason, actor_user_id=user['id'],

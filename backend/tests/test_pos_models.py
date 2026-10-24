@@ -19,6 +19,14 @@ def test_terminal_is_cyprus_only_and_defaults_to_nicosia_time():
     assert terminal.location_country == 'CY'
     assert terminal.timezone == 'Europe/Nicosia'
     assert terminal.receipt_width_mm == 80
+    assert terminal.inventory_location_id == 'main'
+
+
+def test_terminal_can_be_assigned_to_an_inventory_location():
+    terminal = TerminalCreate(name='Front counter', location_name='Nicosia shop', inventory_location_id='west-shop')
+    assert terminal.inventory_location_id == 'west-shop'
+    with pytest.raises(ValidationError):
+        TerminalCreate(name='Front counter', location_name='Nicosia shop', inventory_location_id='')
 
 
 @pytest.mark.parametrize('payload', [

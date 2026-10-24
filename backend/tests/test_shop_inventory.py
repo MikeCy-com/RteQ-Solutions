@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from shop_inventory import InventoryAdjustment, _stock_status, _tracked_product_query, stock_items_pipeline, stock_key
+from shop_inventory import InventoryAdjustment, InventoryLocationCreate, InventoryTransfer, _stock_status, _tracked_product_query, stock_items_pipeline, stock_key
 
 
 def test_stock_key_separates_product_and_variant_counts():
@@ -19,7 +19,12 @@ def test_inventory_pipeline_expands_tracked_variants_and_joins_authoritative_cou
     pipeline = stock_items_pipeline(_tracked_product_query('scope'))
     assert pipeline[0]['$match'] == _tracked_product_query('scope')
     assert pipeline[1]['$project']['stock_items']['$concatArrays'][1]['$map']['input']['$filter']['cond'] == {'$eq': ['$$variant.stock_tracking', True]}
-    assert pipeline[3]['$lookup'] == {'from': 'inventory_accounts', 'localField': 'stock_items.stock_key', 'foreignField': 'stock_key', 'as': 'stock_account'}
+    lookup = pipeline[3]['$lookup']
+    assert lookup['from'] == 'inventory_accounts'
+    assert lookup['let'] == {'stock_key': '$stock_items.stock_key'}
+    assert lookup['pipeline'][0] == {'$match': {'$expr': {'$eq': ['$stock_key', '$$stock_key']}}}
+    assert lookup['pipeline'][1] == {'$match': {'location_id': 'main'}}
+    assert pipeline[5]['$set']['stock_items.location_id'] == 'main'
     status = pipeline[5]['$set']['stock_items.status']['$switch']['branches']
     assert status[0]['then'] == 'out_of_stock'
     assert status[1]['then'] == 'low_stock'
@@ -35,3 +40,23 @@ def test_inventory_adjustment_requires_nonzero_change_revision_and_reason():
         InventoryAdjustment(**{key: value for key, value in payload.items() if key != 'revision'})
     with pytest.raises(ValidationError):
         InventoryAdjustment(**{**payload, 'reason': 'No'})
+
+
+def test_inventory_locations_normalize_codes_and_trim_names():
+    location = InventoryLocationCreate(code='  WEST-STORE ', name='  West store  ')
+    assert location.code == 'west-store'
+    assert location.name == 'West store'
+    with pytest.raises(ValidationError):
+        InventoryLocationCreate(code='invalid code', name='West store')
+
+
+def test_inventory_transfer_requires_distinct_locations_and_valid_quantity():
+    transfer = InventoryTransfer(product_id='product-1', source_location_id='main', destination_location_id='west',
+                                 quantity=3, source_revision=2, destination_revision=0, reason='Replenish west shop')
+    assert transfer.quantity == 3
+    with pytest.raises(ValidationError):
+        InventoryTransfer(product_id='product-1', source_location_id='main', destination_location_id='main',
+                          quantity=1, source_revision=1, destination_revision=1, reason='Move stock')
+    with pytest.raises(ValidationError):
+        InventoryTransfer(product_id='product-1', source_location_id='main', destination_location_id='west',
+                          quantity=0, source_revision=1, destination_revision=0, reason='Move stock')

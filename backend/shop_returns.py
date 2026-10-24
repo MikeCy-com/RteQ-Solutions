@@ -352,21 +352,21 @@ async def _inspect_return_with_restock(return_id, body, items, user):
                     {'$inc': {'inventory_revision': 1}}, session=session)
                 if not product_lock.modified_count:
                     fail(409, 'PRODUCT_CHANGED', 'Product changed. Reload the return before restocking it.')
-                account = await db.inventory_accounts.find_one({'stock_key': plan['stock_key']}, {'_id': 0}, session=session)
+                account = await db.inventory_accounts.find_one({'stock_key': plan['stock_key'], 'location_id': 'main'}, {'_id': 0}, session=session)
                 current_revision = int(account.get('revision', 0)) if account else 0
                 before = int(account.get('on_hand', 0)) if account else 0
                 after = before + plan['quantity']
                 if account:
-                    result = await db.inventory_accounts.update_one({'stock_key': plan['stock_key'], 'revision': current_revision},
+                    result = await db.inventory_accounts.update_one({'stock_key': plan['stock_key'], 'location_id': 'main', 'revision': current_revision},
                         {'$set': {'on_hand': after, 'updated_at': stamp, 'updated_by': user['id']}, '$inc': {'revision': 1}}, session=session)
                     if not result.modified_count:
                         fail(409, 'VERSION_CONFLICT', 'Inventory changed. Reload before recording the return.')
                     revision_after = current_revision + 1
                 else:
-                    await db.inventory_accounts.insert_one(document(stock_key=plan['stock_key'], product_id=plan['product_id'],
+                    await db.inventory_accounts.insert_one(document(stock_key=plan['stock_key'], location_id='main', product_id=plan['product_id'],
                         variant_id=plan['variant_id'], on_hand=after, reserved=0, revision=1, updated_by=user['id']), session=session)
                     revision_after = 1
-                movement = document(stock_key=plan['stock_key'], product_id=plan['product_id'], variant_id=plan['variant_id'],
+                movement = document(stock_key=plan['stock_key'], location_id='main', product_id=plan['product_id'], variant_id=plan['variant_id'],
                     product_name=plan['product_name'], sku=plan['sku'], quantity_delta=plan['quantity'], quantity_before=before,
                     quantity_after=after, revision_before=current_revision, revision_after=revision_after,
                     reason=f"Return restock {current.get('return_no', return_id)}: {body.reason.strip()}"[:500],

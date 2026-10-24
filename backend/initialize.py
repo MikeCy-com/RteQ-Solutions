@@ -3,7 +3,7 @@ from content_data import initial_config
 from id_index_migration import ensure_unique_sparse_id_index
 
 # V3 entity names retained, translated to MongoDB collections; no client database access.
-DOMAIN_COLLECTIONS='organizations users roles permissions user_roles role_permissions user_permission_overrides customers customer_contacts customer_consents customer_status_history customer_relationship_history customer_notes customer_documents customer_migration_review update_licenses subscriptions vehicles vehicle_makes vehicle_models vehicle_variants vehicle_control_units file_service_compatibility vehicle_catalog_history vehicle_catalog_imports products brands product_categories product_collections license_definitions price_rules dealer_price_tiers shop_presentations shop_presentation_history shop_settings product_revisions shop_migration_snapshots shop_return_requests shop_shipments customer_tools devices tool_devices entitlements entitlement_events tickets ticket_messages ticket_attachments support_routing_policies support_sla_policies remote_sessions remote_session_events service_categories file_services service_fields file_orders file_order_messages file_order_items file_assets file_asset_sequences file_scan_jobs wallets wallet_entries loyalty_accounts loyalty_entries loyalty_programs loyalty_rewards invoices invoice_lines invoice_sequences payments payment_allocations credit_notes expenses refund_requests conversations communications conversation_reads appointments notifications staff_notifications notification_deliveries cron_runs cms_pages blog_posts blog_categories seo_metadata redirects campaigns campaign_recipients marketing_consents campaign_sessions campaign_order_attributions audit_events trusted_devices security_events sessions auth_challenges outbox_events account_email_outbox funding_requests knowledge_articles ai_settings ai_provider_configs ai_runs ai_messages ai_conversations ai_knowledge_chunks ai_context_versions contact_enquiries vies_checks report_exports sales_opportunities sales_activities sales_tasks sales_quotes sales_quote_versions sales_orders sales_stage_settings sales_targets sales_order_attributions sales_social_posts partner_profiles sales_partner_quote_requests pos_terminals pos_shifts pos_cash_movements pos_carts pos_transactions pos_receipts inventory_accounts inventory_movements'.split()
+DOMAIN_COLLECTIONS='organizations users roles permissions user_roles role_permissions user_permission_overrides customers customer_contacts customer_consents customer_status_history customer_relationship_history customer_notes customer_documents customer_migration_review update_licenses subscriptions vehicles vehicle_makes vehicle_models vehicle_variants vehicle_control_units file_service_compatibility vehicle_catalog_history vehicle_catalog_imports products brands product_categories product_collections license_definitions price_rules dealer_price_tiers shop_presentations shop_presentation_history shop_settings product_revisions shop_migration_snapshots shop_return_requests shop_shipments customer_tools devices tool_devices entitlements entitlement_events tickets ticket_messages ticket_attachments support_routing_policies support_sla_policies remote_sessions remote_session_events service_categories file_services service_fields file_orders file_order_messages file_order_items file_assets file_asset_sequences file_scan_jobs wallets wallet_entries loyalty_accounts loyalty_entries loyalty_programs loyalty_rewards invoices invoice_lines invoice_sequences payments payment_allocations credit_notes expenses refund_requests conversations communications conversation_reads appointments notifications staff_notifications notification_deliveries cron_runs cms_pages blog_posts blog_categories seo_metadata redirects campaigns campaign_recipients marketing_consents campaign_sessions campaign_order_attributions audit_events trusted_devices security_events sessions auth_challenges outbox_events account_email_outbox funding_requests knowledge_articles ai_settings ai_provider_configs ai_runs ai_messages ai_conversations ai_knowledge_chunks ai_context_versions contact_enquiries vies_checks report_exports sales_opportunities sales_activities sales_tasks sales_quotes sales_quote_versions sales_orders sales_stage_settings sales_targets sales_order_attributions sales_social_posts partner_profiles sales_partner_quote_requests pos_terminals pos_shifts pos_cash_movements pos_carts pos_transactions pos_receipts inventory_accounts inventory_movements inventory_locations inventory_transfers'.split()
 
 async def initialize():
     existing=await db.list_collection_names()
@@ -142,13 +142,26 @@ async def initialize():
             'timezone':{'bsonType':'string'},'duration_minutes':{'bsonType':['int','long'],'minimum':15,'maximum':480},
             'purpose':{'bsonType':'string','minLength':3,'maxLength':200},'status':{'enum':['scheduled','completed','cancelled']},
             'record_version':{'bsonType':['int','long'],'minimum':1}}},
-        'inventory_accounts': {'required':['id','stock_key','product_id','on_hand','reserved','revision'], 'properties':{
-            'stock_key':{'bsonType':'string'},'product_id':{'bsonType':'string'},'on_hand':{'bsonType':['int','long'],'minimum':0},
+        'inventory_accounts': {'required':['id','stock_key','location_id','product_id','on_hand','reserved','revision'], 'properties':{
+            'stock_key':{'bsonType':'string'},'location_id':{'bsonType':'string'},'product_id':{'bsonType':'string'},'on_hand':{'bsonType':['int','long'],'minimum':0},
             'reserved':{'bsonType':['int','long'],'minimum':0},'revision':{'bsonType':['int','long'],'minimum':1}}},
-        'inventory_movements': {'required':['id','stock_key','product_id','quantity_delta','quantity_before','quantity_after','reason','actor_user_id'], 'properties':{
-            'stock_key':{'bsonType':'string'},'product_id':{'bsonType':'string'},'quantity_delta':{'bsonType':['int','long']},
+        'inventory_movements': {'required':['id','stock_key','location_id','product_id','quantity_delta','quantity_before','quantity_after','reason','actor_user_id'], 'properties':{
+            'stock_key':{'bsonType':'string'},'location_id':{'bsonType':'string'},'product_id':{'bsonType':'string'},'quantity_delta':{'bsonType':['int','long']},
             'quantity_before':{'bsonType':['int','long'],'minimum':0},'quantity_after':{'bsonType':['int','long'],'minimum':0},
             'reason':{'bsonType':'string','minLength':5,'maxLength':500},'actor_user_id':{'bsonType':'string'}}},
+        'inventory_locations': {'required':['id','code','name','status','is_default','revision','created_at','updated_at'], 'properties':{
+            'id':{'bsonType':'string'},'code':{'bsonType':'string','pattern':'^[a-z0-9][a-z0-9-]{1,29}$'},
+            'name':{'bsonType':'string','minLength':2,'maxLength':120},'status':{'enum':['active','inactive']},
+            'is_default':{'bsonType':'bool'},'revision':{'bsonType':['int','long'],'minimum':1},
+            'created_at':{'bsonType':'string'},'updated_at':{'bsonType':'string'}}},
+        'inventory_transfers': {'required':['id','stock_key','product_id','quantity','source_location_id','destination_location_id','source_before','source_after','destination_before','destination_after','reason','actor_user_id','request_key','request_hash','created_at','updated_at'], 'properties':{
+            'id':{'bsonType':'string'},'stock_key':{'bsonType':'string'},'product_id':{'bsonType':'string'},
+            'quantity':{'bsonType':['int','long'],'minimum':1},'source_location_id':{'bsonType':'string'},
+            'destination_location_id':{'bsonType':'string'},'source_before':{'bsonType':['int','long'],'minimum':0},
+            'source_after':{'bsonType':['int','long'],'minimum':0},'destination_before':{'bsonType':['int','long'],'minimum':0},
+            'destination_after':{'bsonType':['int','long'],'minimum':0},'reason':{'bsonType':'string','minLength':5,'maxLength':500},
+            'actor_user_id':{'bsonType':'string'},'request_key':{'bsonType':'string'},'request_hash':{'bsonType':'string','minLength':64,'maxLength':64},
+            'created_at':{'bsonType':'string'},'updated_at':{'bsonType':'string'}}},
         'sales_order_attributions': {'required':['id','order_id','opportunity_id','owner_user_id','payment_month','status','revision','created_at','updated_at'], 'properties':{
             'id':{'bsonType':'string'},'order_id':{'bsonType':'string'},'opportunity_id':{'bsonType':'string'},
             'owner_user_id':{'bsonType':'string'},'payment_month':{'bsonType':'string','pattern':'^\\d{4}-(0[1-9]|1[0-2])$'},
@@ -238,7 +251,6 @@ async def initialize():
     await db.pos_carts.create_index([('cashier_user_id',1),('status',1),('updated_at',-1)])
     await db.pos_transactions.create_index([('terminal_id',1),('created_at',-1)])
     await db.pos_receipts.create_index([('transaction_id',1)],unique=True,sparse=True)
-    await db.inventory_accounts.create_index('stock_key',unique=True)
     await db.inventory_movements.create_index('request_key',unique=True,sparse=True)
     await db.inventory_movements.create_index([('stock_key',1),('created_at',-1)])
     await db.inventory_movements.create_index([('product_id',1),('variant_id',1),('created_at',-1)])

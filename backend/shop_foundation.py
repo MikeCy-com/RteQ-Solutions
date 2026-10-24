@@ -3,6 +3,7 @@ import re
 from core import db,document,now,PERMISSIONS
 from shop_policy import SHOP_PERMISSIONS,PROFILES
 from id_index_migration import ensure_unique_sparse_id_index
+from inventory_migration import ensure_stock_location_index
 
 async def initialize_shop():
     PERMISSIONS['super_admin'].update(SHOP_PERMISSIONS)
@@ -12,6 +13,18 @@ async def initialize_shop():
     PERMISSIONS['marketing'].update(PROFILES['cms_editor'])
     PERMISSIONS['customer'].update({'shop.orders.view','shop.returns.create'})
     PERMISSIONS['dealer'].update({'shop.orders.view','shop.returns.create'})
+    await db.inventory_locations.update_one({'id':'main'},{'$setOnInsert':document(
+        id='main',code='main',name='Main shop',status='active',is_default=True,revision=1,
+        created_by='system',updated_by='system')},upsert=True)
+    await db.inventory_accounts.update_many({'location_id':{'$exists':False}},{'$set':{'location_id':'main'}})
+    await db.inventory_movements.update_many({'location_id':{'$exists':False}},{'$set':{'location_id':'main'}})
+    await db.pos_terminals.update_many({'inventory_location_id':{'$exists':False}},{'$set':{'inventory_location_id':'main'}})
+    await ensure_stock_location_index(db.inventory_accounts)
+    await db.inventory_locations.create_index('code',unique=True,name='inventory_location_code_unique')
+    await db.inventory_transfers.create_index('request_key',unique=True,name='inventory_transfer_request_unique')
+    await db.inventory_transfers.create_index([('source_location_id',1),('created_at',-1)],name='inventory_transfers_by_source')
+    await db.inventory_transfers.create_index([('destination_location_id',1),('created_at',-1)],name='inventory_transfers_by_destination')
+    await db.inventory_movements.create_index([('stock_key',1),('location_id',1),('created_at',-1)],name='inventory_movement_location_history')
     await db.migration_manifests.update_one({'id':'shop-foundation-v1'},{'$setOnInsert':{'id':'shop-foundation-v1','created_at':now(),'product_count':await db.products.count_documents({}),'brand_count':await db.brands.count_documents({})}},upsert=True)
     for name in ('product_categories','product_collections','license_definitions','price_rules','dealer_price_tiers','shop_presentations','shop_presentation_history','shop_settings','product_revisions','shop_shipments'):
         await ensure_unique_sparse_id_index(db[name])
