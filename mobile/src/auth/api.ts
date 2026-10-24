@@ -161,6 +161,48 @@ export type MobileWalletAccount = {
   wallet_enabled?: boolean;
 };
 
+export type MobileVehicleAccount = {
+  id: string;
+  business_name?: string;
+  name?: string;
+  status: string;
+  can_write: boolean;
+};
+
+export type MobileVehicleControlUnit = {
+  unit_type: 'ecu' | 'tcu' | 'other';
+  manufacturer?: string;
+  model?: string;
+  hardware_ids?: string[];
+  software_ids?: string[];
+  calibration_ids?: string[];
+};
+
+export type MobileVehicle = {
+  id: string;
+  record_version?: number;
+  make: string;
+  model: string;
+  year?: number | null;
+  engine?: string;
+  transmission?: string;
+  fuel_type?: string;
+  ecu_identifier?: string;
+  tcu_identifier?: string;
+  technical_control_units?: MobileVehicleControlUnit[];
+  vin?: string;
+  vin_available?: boolean;
+  license_plate?: string;
+  license_plate_available?: boolean;
+  registration_country?: string;
+  mileage_km?: number | null;
+  modifications?: string;
+  technical_details?: string;
+};
+
+export type MobileVehicleInput = Omit<MobileVehicle,
+  'id' | 'vin_available' | 'license_plate_available'>;
+
 export type MobileFinanceWallet = {
   available: number | null;
   reserved: number;
@@ -319,7 +361,7 @@ function apiRoot(): string {
 
 async function requestJson<T>(
   path: string,
-  options: { method?: 'GET' | 'POST' | 'PATCH' | 'DELETE'; body?: unknown; token?: string; idempotencyKey?: string } = {},
+  options: { method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'; body?: unknown; token?: string; idempotencyKey?: string } = {},
 ): Promise<T> {
   const url = `${apiRoot()}${path}`;
   let response: Response;
@@ -581,6 +623,27 @@ export function markMobileNotificationRead(token: string, notificationId: string
 
 export function listMobileWalletAccounts(token: string) {
   return requestJson<MobileWalletAccount[]>('/mobile/wallet-accounts', { token });
+}
+
+export function listMobileVehicleAccounts(token: string) {
+  return requestJson<MobileVehicleAccount[]>('/mobile/vehicle-accounts', { token });
+}
+
+export function listMobileVehicles(token: string, customerId: string) {
+  return requestJson<MobileVehicle[]>(`/customers/${encodeURIComponent(customerId)}/360/records/vehicles`, { token });
+}
+
+export function createMobileVehicle(token: string, customerId: string, vehicle: MobileVehicleInput) {
+  return requestJson<MobileVehicle>(`/customers/${encodeURIComponent(customerId)}/360/records/vehicles`, {
+    method: 'POST', body: vehicle, token,
+  });
+}
+
+export function updateMobileVehicle(token: string, customerId: string, vehicleId: string, vehicle: MobileVehicleInput) {
+  return requestJson<MobileVehicle>(
+    `/customers/${encodeURIComponent(customerId)}/360/records/vehicles/${encodeURIComponent(vehicleId)}`,
+    { method: 'PUT', body: vehicle, token },
+  );
 }
 
 export function getMobileWalletFinance(token: string, customerId: string) {
