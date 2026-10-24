@@ -1,6 +1,6 @@
 const ACCOUNTING_CHILDREN = [
   { id: 'reports', label_key: 'reports', path: '/workspace/reports', icon: 'chart', permission: 'report.read' },
-  { id: 'sales', label_key: 'sales_management', path: '/workspace/sales', icon: 'chart', permission: 'sales.opportunities.view' },
+  { id: 'sales', label_key: 'sales_management', path: '/workspace/sales', icon: 'chart', permissions: ['sales.opportunities.view', 'sales.quotes.view'] },
   { id: 'sales_quotes', label_key: 'sales_quotes', path: '/workspace/sales/quotes', icon: 'receipt', permission: 'sales.quotes.view' },
   { id: 'sales_orders', label_key: 'sales_orders', path: '/workspace/sales/orders', icon: 'receipt', permission: 'sales.quotes.view' },
 ];
