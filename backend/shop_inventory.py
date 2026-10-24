@@ -80,6 +80,30 @@ class InventoryAdjustment(Input):
         return self
 
 
+class InventoryReceipt(Input):
+    product_id: str = Field(min_length=1, max_length=100)
+    variant_id: str | None = Field(default=None, min_length=1, max_length=100)
+    location_id: str = Field(default=DEFAULT_LOCATION_ID, min_length=1, max_length=100)
+    quantity: int = Field(ge=1, le=1000000)
+    revision: int = Field(ge=0)
+    reference: str | None = Field(default=None, max_length=120)
+    reason: str = Field(min_length=5, max_length=500)
+
+    @field_validator('reference')
+    @classmethod
+    def normalize_reference(cls, value):
+        value = (value or '').strip()
+        return value or None
+
+    @field_validator('reason')
+    @classmethod
+    def normalize_receipt_reason(cls, value):
+        value = value.strip()
+        if len(value) < 5:
+            raise ValueError('Enter a reason for receiving this stock.')
+        return value
+
+
 def stock_key(product_id, variant_id=None):
     return f'{product_id}:variant:{variant_id}' if variant_id else f'{product_id}:base'
 
@@ -550,3 +574,132 @@ async def adjust_inventory(body: InventoryAdjustment, key: str | None = Header(d
         if replay and replay.get('request_hash') == request_hash:
             return _movement_projection(replay)
         fail(409, 'VERSION_CONFLICT', 'Stock changed. Reload the inventory count before adjusting it.')
+
+
+@router.post('/inventory/receipts', response_model=Result)
+async def receive_inventory(body: InventoryReceipt, key: str | None = Header(default=None, alias='Idempotency-Key'), user=Depends(current_user)):
+    """Record an audited, idempotent inbound stock receipt without financial posting."""
+    await action(user, 'shop.inventory.adjust')
+    if not key or not 8 <= len(key) <= 120:
+        fail(422, 'IDEMPOTENCY_REQUIRED', 'A valid request identifier is required.')
+
+    product = await db.products.find_one({'id': body.product_id},
+        {'_id': 0, 'id': 1, 'title': 1, 'sku': 1, 'product_type': 1, 'stock_tracking': 1, 'variants': 1})
+    if not product:
+        fail(404, 'PRODUCT_NOT_FOUND', 'Product not found.')
+    if product.get('product_type') not in ('physical', 'accessory'):
+        fail(422, 'STOCK_NOT_SUPPORTED', 'Only physical products and accessories can have tracked stock.')
+    variant = None
+    if body.variant_id:
+        variant = next((item for item in product.get('variants', []) if item.get('id') == body.variant_id), None)
+        if not variant:
+            fail(404, 'VARIANT_NOT_FOUND', 'Product variant not found.')
+        tracked = bool(variant.get('stock_tracking'))
+    else:
+        tracked = bool(product.get('stock_tracking'))
+    if not tracked:
+        fail(409, 'STOCK_TRACKING_DISABLED', 'Enable stock tracking for this product or variant first.')
+
+    location = await db.inventory_locations.find_one({'id': body.location_id, 'status': 'active'},
+        {'_id': 0, 'id': 1, 'name': 1})
+    if not location:
+        fail(409, 'INVENTORY_LOCATION_INACTIVE', 'Choose an active inventory location.')
+
+    stock_id = stock_key(body.product_id, body.variant_id)
+    request_key = digest(user['id'] + ':shop-inventory-receipt:' + key)
+    payload = body.model_dump()
+    request_hash = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    existing = await db.inventory_receipts.find_one({'request_key': request_key}, {'_id': 0})
+    if existing:
+        if existing.get('request_hash') != request_hash:
+            fail(409, 'REQUEST_CONFLICT', 'This request identifier was used for a different stock receipt.')
+        return {field: value for field, value in existing.items() if field not in ('request_key', 'request_hash')}
+
+    label = product.get('title', {}).get('en') or product.get('title', {}).get('el') or product['id']
+    sku = product.get('sku', '')
+    if variant:
+        label = f"{label} · {variant.get('name', {}).get('en') or variant.get('name', {}).get('el') or variant.get('sku', '')}"
+        sku = variant.get('sku', sku)
+
+    async def commit(session):
+        replay = await db.inventory_receipts.find_one({'request_key': request_key}, {'_id': 0}, session=session)
+        if replay:
+            if replay.get('request_hash') != request_hash:
+                fail(409, 'REQUEST_CONFLICT', 'This request identifier was used for a different stock receipt.')
+            return {field: value for field, value in replay.items() if field not in ('request_key', 'request_hash')}
+
+        current_location = await db.inventory_locations.find_one(
+            {'id': body.location_id, 'status': 'active'}, {'_id': 0, 'id': 1, 'name': 1}, session=session)
+        if not current_location:
+            fail(409, 'INVENTORY_LOCATION_INACTIVE', 'The inventory location must remain active while receiving stock.')
+        current_product = await db.products.find_one({'id': body.product_id},
+            {'_id': 0, 'id': 1, 'revision': 1, 'product_type': 1, 'stock_tracking': 1, 'variants': 1}, session=session)
+        if not current_product or current_product.get('product_type') not in ('physical', 'accessory'):
+            fail(409, 'PRODUCT_CHANGED', 'Product changed. Reload inventory before receiving stock.')
+        if body.variant_id:
+            current_variant = next((item for item in current_product.get('variants', []) if item.get('id') == body.variant_id), None)
+            if not current_variant or not current_variant.get('stock_tracking'):
+                fail(409, 'PRODUCT_CHANGED', 'Stock tracking changed. Reload inventory before receiving stock.')
+        elif not current_product.get('stock_tracking'):
+            fail(409, 'PRODUCT_CHANGED', 'Stock tracking changed. Reload inventory before receiving stock.')
+
+        account = await db.inventory_accounts.find_one(
+            {'stock_key': stock_id, 'location_id': body.location_id}, {'_id': 0}, session=session)
+        current_revision = int(account.get('revision', 0)) if account else 0
+        if current_revision != body.revision:
+            fail(409, 'VERSION_CONFLICT', 'Stock changed. Reload the inventory count before receiving stock.')
+        before = int(account.get('on_hand', 0)) if account else 0
+        after = before + body.quantity
+
+        product_lock = await db.products.update_one({'id': body.product_id, 'revision': current_product.get('revision')},
+            {'$inc': {'inventory_revision': 1}}, session=session)
+        if not product_lock.modified_count:
+            fail(409, 'PRODUCT_CHANGED', 'Product changed. Reload inventory before receiving stock.')
+
+        if account:
+            result = await db.inventory_accounts.update_one(
+                {'stock_key': stock_id, 'location_id': body.location_id, 'revision': body.revision},
+                {'$set': {'on_hand': after, 'updated_at': now(), 'updated_by': user['id']}, '$inc': {'revision': 1}},
+                session=session)
+            if not result.modified_count:
+                fail(409, 'VERSION_CONFLICT', 'Stock changed. Reload the inventory count before receiving stock.')
+            revision_after = body.revision + 1
+        else:
+            await db.inventory_accounts.insert_one(document(
+                stock_key=stock_id, location_id=body.location_id, product_id=body.product_id,
+                variant_id=body.variant_id, on_hand=after, reserved=0, revision=1, updated_by=user['id']), session=session)
+            revision_after = 1
+
+        stamp = now()
+        receipt = document(stock_key=stock_id, product_id=body.product_id, variant_id=body.variant_id,
+            product_name=label, sku=sku, location_id=body.location_id, location_name=current_location.get('name', ''),
+            quantity=body.quantity, quantity_before=before, quantity_after=after,
+            revision_before=current_revision, revision_after=revision_after,
+            reference=body.reference, reason=body.reason, actor_user_id=user['id'],
+            received_at=stamp, created_at=stamp, updated_at=stamp,
+            request_key=request_key, request_hash=request_hash)
+        movement = document(stock_key=stock_id, location_id=body.location_id, product_id=body.product_id,
+            variant_id=body.variant_id, product_name=label, sku=sku, movement_type='receipt',
+            quantity_delta=body.quantity, quantity_before=before, quantity_after=after,
+            revision_before=current_revision, revision_after=revision_after, reason=body.reason,
+            receipt_id=receipt['id'], receipt_reference=body.reference, actor_user_id=user['id'],
+            request_key=digest(request_key + ':movement'), request_hash=request_hash)
+        await db.inventory_receipts.insert_one(receipt.copy(), session=session)
+        await db.inventory_movements.insert_one(movement, session=session)
+        await audit(user, 'shop.inventory.received', 'inventory_receipt', receipt['id'],
+            before={'on_hand': before, 'revision': current_revision},
+            after={'on_hand': after, 'quantity': body.quantity, 'location_id': body.location_id,
+                   'reference': body.reference, 'reason': body.reason}, session=session)
+        return {field: value for field, value in receipt.items() if field not in ('request_key', 'request_hash')}
+
+    hello = await client.admin.command('hello')
+    if not hello.get('setName') and hello.get('msg') != 'isdbgrid':
+        fail(503, 'TRANSACTIONS_REQUIRED', 'Stock receiving requires a transaction-capable database.')
+    try:
+        async with await client.start_session() as session:
+            return await session.with_transaction(commit)
+    except DuplicateKeyError:
+        replay = await db.inventory_receipts.find_one({'request_key': request_key}, {'_id': 0})
+        if replay and replay.get('request_hash') == request_hash:
+            return {field: value for field, value in replay.items() if field not in ('request_key', 'request_hash')}
+        fail(409, 'VERSION_CONFLICT', 'Stock changed. Reload the inventory count before receiving stock.')

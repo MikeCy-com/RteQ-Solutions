@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from shop_inventory import InventoryAdjustment, InventoryLocationCreate, InventoryTransfer, _stock_status, _tracked_product_query, stock_items_pipeline, stock_key
+from shop_inventory import InventoryAdjustment, InventoryLocationCreate, InventoryReceipt, InventoryTransfer, _stock_status, _tracked_product_query, stock_items_pipeline, stock_key
 
 
 def test_stock_key_separates_product_and_variant_counts():
@@ -60,3 +60,15 @@ def test_inventory_transfer_requires_distinct_locations_and_valid_quantity():
     with pytest.raises(ValidationError):
         InventoryTransfer(product_id='product-1', source_location_id='main', destination_location_id='west',
                           quantity=0, source_revision=1, destination_revision=0, reason='Move stock')
+
+
+def test_inventory_receipt_requires_positive_quantity_and_normalizes_reference():
+    receipt = InventoryReceipt(product_id='product-1', quantity=4, revision=0,
+                               reference='  PO-1042  ', reason='Supplier delivery')
+    assert receipt.quantity == 4
+    assert receipt.reference == 'PO-1042'
+    assert receipt.location_id == 'main'
+    with pytest.raises(ValidationError):
+        InventoryReceipt(product_id='product-1', quantity=0, revision=0, reason='Supplier delivery')
+    with pytest.raises(ValidationError):
+        InventoryReceipt(product_id='product-1', quantity=1, revision=0, reason='No')
