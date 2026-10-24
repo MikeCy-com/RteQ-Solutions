@@ -56,6 +56,9 @@ jobs:
           tests/test_loyalty_models.py
           tests/test_file_reservation_ledger.py
           tests/test_file_retention_admin.py
+          tests/test_file_service_fields.py
+          tests/test_file_scan_admin.py
+          tests/test_file_scan_worker.py
           tests/test_customer360_relationship_history.py
           tests/test_dealer_access_admin.py
           tests/test_role_capability_matrix.py
@@ -63,6 +66,8 @@ jobs:
           tests/test_support_sla_policy_models.py
           tests/test_support_notifications.py
           tests/test_tuning_catalog_models.py
+          tests/test_tuning_skills.py
+          tests/test_tuning_sla.py
           tests/test_id_index_migration.py
           tests/test_inventory_location_migration.py
           tests/test_shop_inventory.py
