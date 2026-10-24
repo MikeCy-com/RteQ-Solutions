@@ -561,6 +561,12 @@ async def complete_mfa(body:MFA,request:Request,response:Response,client_type:st
     user = await db.users.find_one({'id': challenge['user_id'], 'status': {'$in': ['active','pending_mfa']}}, {'_id': 0})
     if user and challenge.get('security_version',0)!=user.get('security_version',0):
         fail(401,'SESSION_REVOKED','Account security changed. Start a new sign-in.')
+    if client_type=='mobile' and (not user or not user.get('roles')
+            or not set(user['roles']).issubset({'customer','dealer'})):
+        # A role change can happen while an MFA challenge is outstanding. Consume
+        # that challenge rather than completing mobile enrollment for a new role.
+        await db.auth_challenges.update_one({'id':challenge['id'],'used':False},{'$set':{'used':True}})
+        fail(401,'AUTH_REQUIRED','Please sign in to continue.')
     valid_totp=False
     try:
         valid_totp=bool(user and user.get('mfa_secret') and pyotp.TOTP(crypto.decrypt(user['mfa_secret'].encode()).decode()).verify(body.code, valid_window=1))
