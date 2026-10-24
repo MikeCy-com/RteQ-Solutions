@@ -71,6 +71,8 @@ jobs:
           cryptography==50.0.2 email-validator==2.3.0 python-multipart==0.0.32
           requests==2.34.2
           pillow==12.3.0
+      - name: Compile backend Python sources
+        run: python -m compileall -q backend
       - run: >-
           python -m pytest -c tests/pytest_ai.ini
           tests/test_loyalty_models.py
