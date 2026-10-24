@@ -1,10 +1,12 @@
 import React, {act} from 'react';
 import {createRoot} from 'react-dom/client';
+import {api} from '../api';
 import PublicLayoutV2 from '../components/PublicLayoutV2';
-import {LegalPage} from './PublicExpansion';
+import {EventDetailPage, EventsPage, LegalPage, PartnerCentresPage} from './PublicExpansion';
 
 let mockLanguage = 'en';
 let mockLocation = {pathname: '/', search: ''};
+let mockParams = {};
 
 jest.mock('../context', () => ({useApp: () => ({
   config: {
@@ -32,7 +34,7 @@ jest.mock('react-router-dom', () => {
     Outlet: () => null,
     useLocation: () => mockLocation,
     useNavigate: () => jest.fn(),
-    useParams: () => ({}),
+    useParams: () => mockParams,
     useSearchParams: () => [new URLSearchParams()],
   };
 });
@@ -43,6 +45,7 @@ jest.mock('../public-links', () => ({
 }));
 jest.mock('../shop-context', () => ({useCart: () => ({count: 0})}));
 jest.mock('../api', () => ({api: jest.fn(), publicApi: jest.fn()}));
+jest.mock('../hooks', () => ({useResourceEffect: (effect, deps) => require('react').useEffect(effect, deps)}));
 jest.mock('../components/Elements', () => ({Icon: () => null, Field: ({children}) => children, Button: ({children}) => children}));
 jest.mock('./PublicV2', () => ({PublicSEO: () => null}));
 jest.mock('../campaign-tracking', () => ({
@@ -73,6 +76,8 @@ async function render(element) {
 afterEach(() => {
   mockLanguage = 'en';
   mockLocation = {pathname: '/', search: ''};
+  mockParams = {};
+  api.mockReset();
   window.scrollTo = jest.fn();
 });
 
@@ -99,6 +104,66 @@ test('rights page explains RTEQ identity, marks, logo and original brand visuals
   expect(container.textContent).toContain('logo');
   expect(container.textContent).toContain('original photography');
   expect(container.textContent).toContain('Third-party marks');
+
+  await act(async () => root.unmount());
+  container.remove();
+});
+
+test('events page lists published events and links to the event detail page', async () => {
+  api.mockResolvedValue([{
+    id: 'event-1', slug: 'motor-show', title: {en: 'RTEQ Motor Show', el: 'Έκθεση RTEQ'},
+    description: {en: 'Meet the RTEQ team.', el: 'Γνωρίστε την ομάδα RTEQ.'},
+    venue: {en: 'Peyia', el: 'Πέγεια'}, event_status: 'scheduled',
+    event_starts_at: '2027-06-15T09:00:00Z', event_ends_at: '2027-06-15T16:00:00Z',
+  }]);
+  const {container, root} = await render(<EventsPage/>);
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+
+  expect(api).toHaveBeenCalledWith('/public/content/events?limit=100');
+  expect(container.textContent).toContain('RTEQ Motor Show');
+  expect(container.textContent).toContain('Meet the RTEQ team.');
+  expect(container.querySelector('a[href="/events/motor-show"]')).not.toBeNull();
+
+  await act(async () => root.unmount());
+  container.remove();
+});
+
+test('event detail page shows its event facts and scheduled registration link', async () => {
+  mockParams = {slug: 'motor-show'};
+  api.mockResolvedValue({
+    id: 'event-1', slug: 'motor-show', title: {en: 'RTEQ Motor Show'},
+    description: {en: 'A workshop technology showcase.'}, body: {en: 'Join our team in Peyia.'},
+    venue: {en: 'Peyia'}, event_organizer: {en: 'RTEQ'}, event_status: 'scheduled',
+    event_starts_at: '2027-06-15T09:00:00Z', registration_url: 'https://events.example/register',
+  });
+  const {container, root} = await render(<EventDetailPage/>);
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+
+  expect(api).toHaveBeenCalledWith('/public/content/events/motor-show');
+  expect(container.textContent).toContain('A workshop technology showcase.');
+  expect(container.textContent).toContain('Join our team in Peyia.');
+  expect(container.querySelector('a[href="https://events.example/register"]')?.textContent).toContain('Register for this event');
+
+  await act(async () => root.unmount());
+  container.remove();
+});
+
+test('partner map pins show centre contact details and select the matching detail panel', async () => {
+  api.mockResolvedValue([{
+    id: 'centre-1', name: {en: 'Nicosia Diagnostic Centre'}, city: {en: 'Nicosia'},
+    address: {en: '12 Workshop Road'}, description: {en: 'Automotive diagnostics and ECU support.'},
+    latitude: 35.18, longitude: 33.36, phone: '+35722000000', email: 'service@example.cy',
+    website: 'https://example.cy',
+  }]);
+  const {container, root} = await render(<PartnerCentresPage/>);
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+
+  expect(api).toHaveBeenCalledWith('/public/partner-locations');
+  expect(container.querySelector('button[aria-label="Nicosia Diagnostic Centre, Nicosia"]')).not.toBeNull();
+  expect(container.textContent).toContain('Automotive diagnostics and ECU support.');
+  expect(container.querySelector('a[href="tel:+35722000000"]')).not.toBeNull();
+  expect(container.querySelector('a[href="mailto:service@example.cy"]')).not.toBeNull();
+  expect(container.querySelector('a[href="https://example.cy"]')).not.toBeNull();
 
   await act(async () => root.unmount());
   container.remove();
