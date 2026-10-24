@@ -7,6 +7,29 @@ from core import db,Input,Result,document,now,fail,audit,permissions,staff,custo
 from shop_policy import action
 
 router=APIRouter(prefix='/shop')
+
+
+def dealer_pricing_target_query():
+    return {'type': {'$in': ['dealer', 'reseller']}}
+
+
+@router.get('/pricing/dealers', response_model=list[Result])
+async def pricing_dealer_targets(user=Depends(current_user)):
+    await action(user, 'shop.pricing.view')
+    if not staff(user) and 'dealer' in user.get('roles', []):
+        organization_id = user.get('organization_id')
+        if not organization_id:
+            return []
+        organization = await db.organizations.find_one(
+            {'id': organization_id, 'type': {'$in': ['dealer', 'reseller']}},
+            {'_id': 0, 'id': 1, 'name': 1, 'type': 1})
+        return [organization] if organization else []
+    if not staff(user):
+        fail(403, 'STAFF_REQUIRED', 'Dealer pricing targets are available to staff accounts only.')
+    return await db.organizations.find(dealer_pricing_target_query(),
+        {'_id': 0, 'id': 1, 'name': 1, 'type': 1}).sort([('name', 1), ('id', 1)]).limit(500).to_list(500)
+
+
 class Rule(Input):
     name:str=Field(min_length=3,max_length=160)
     scope:Literal['customer','dealer','tier','quantity','promotion']
