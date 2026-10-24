@@ -91,6 +91,7 @@ jobs:
           tests/test_file_order_message_idempotency.py
           tests/test_mobile_notifications.py
           tests/test_mobile_wallet_accounts.py
+          tests/test_mobile_vehicle_accounts.py
           tests/test_accounting_read_models.py
           tests/test_tuning_catalog_models.py
           tests/test_tuning_skills.py
