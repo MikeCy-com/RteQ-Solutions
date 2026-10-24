@@ -61,13 +61,13 @@ This document tracks the Sales increment against the user-provided Sales & Comme
 
 - E-signature and the post-acceptance tax review, payment, invoicing and fulfillment lifecycle. Accepted orders are visible to linked customers as read-only pending-tax entries; the remaining order lifecycle is gated.
 - POS-to-Sales order attribution (POS sale finalization is not implemented yet).
-- Payment request/link records attached to quotes, orders, invoices, renewals, and deposits; provider integration and event/reconciliation workflows.
+- Hosted payment links for issued invoices are implemented with fixed verified remaining balances, scoped Finance controls, link history and lifecycle actions, and provider-confirmed payment reconciliation. Quote, order, renewal and deposit links remain pending until approved VAT rules and the corresponding payment lifecycle are available. Provider-integrated refund initiation and broader sandbox acceptance remain pending.
 - Partner checkout, payment links, invoices, commission attribution/statements/payouts remain pending. Partner quote requests can now become formal quotes, and accepted quotes create read-only pending-tax Sales orders; these flows do not create partner checkout orders or commissions. Direct social publishing; inventory/warehouse, provider refund initiation and automated restocking; and further sales reports also remain pending. The Shop return request, staff review/inspection and processed-refund linkage workflow is implemented, but does not create partner payouts, payment refunds or inventory movements. Lead-source reporting, affiliate classification and consent-gated referral link tracking are implemented, but they do not create partner payouts or commissions.
 - Provider sandbox verification, full role-scope tests, and end-to-end acceptance tests before declaring the module complete.
 
 ## Current safety limits
 
-- This increment does not initiate payments, issue invoices, reserve inventory, or grant licenses.
+- Hosted invoice-link creation is available only for an already-issued invoice with a verified remaining balance and configured provider; payment is recorded only after provider confirmation. Live provider use and statutory invoice issue remain gated. Quote/order payment, inventory reservation and license grants are not enabled.
 - Quote tax is explicitly `pending_review`; only a subtotal is calculated. Public proposals are before VAT. Direct and partner quote acceptance creates an internal pending-tax order snapshot, but requests no payment, issues no invoice, posts no financial ledger entry, reserves no inventory and starts no fulfillment. Those actions remain gated pending verified tax and provider setup.
 - Opportunity and weighted forecast values are estimates, not collected sales. The dashboard keeps each currency separate and does not add won or lost opportunity estimates to the open forecast.
 - Verified online-shop collections are actual cash-collection records for managers only. Net collected includes tax and shipping less provider-confirmed refunds; it is not tax-exclusive net sales, POS collections, or representative-attributed revenue.
