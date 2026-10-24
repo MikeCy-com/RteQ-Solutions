@@ -146,6 +146,41 @@ test('support replies are public customer messages with a retry key', async () =
   assert.deepEqual(JSON.parse(request.options.body), { body: 'Please check this.', internal: false });
 });
 
+test('mobile support creation loads scoped account options and sends a stable retry key', async () => {
+  process.env.EXPO_PUBLIC_API_BASE_URL = 'https://api.example.test';
+  const requests = [];
+  global.fetch = async (url, options) => {
+    requests.push({ url, options });
+    return jsonResponse(url.includes('/ticket-options')
+      ? { vehicles: [], tools: [] }
+      : url.endsWith('/support-accounts')
+        ? [{ id: 'customer-1', business_name: 'Workshop', status: 'active' }]
+        : { id: 'ticket-1', subject: 'Diagnostic issue', category: 'technical', priority: 'normal', status: 'open', created_at: '2026-10-24T00:00:00Z' });
+  };
+
+  const accounts = await api.listMobileSupportAccounts('mobile-token');
+  const options = await api.getMobileSupportTicketOptions('mobile-token', 'customer/one');
+  const ticket = await api.createMobileSupportTicket('mobile-token', {
+    customer_id: accounts[0].id, subject: 'Diagnostic issue', description: 'The logger stops during connection.',
+    category: 'technical', priority: 'normal', vehicle_id: 'vehicle-1', tool_id: null,
+  }, 'mobile-ticket-001');
+
+  assert.equal(accounts[0].business_name, 'Workshop');
+  assert.deepEqual(options, { vehicles: [], tools: [] });
+  assert.equal(ticket.id, 'ticket-1');
+  assert.deepEqual(requests.map(request => [request.url, request.options.method ?? 'GET']), [
+    ['https://api.example.test/api/v1/mobile/support-accounts', 'GET'],
+    ['https://api.example.test/api/v1/support/ticket-options?customer_id=customer%2Fone', 'GET'],
+    ['https://api.example.test/api/v1/support/tickets', 'POST'],
+  ]);
+  assert.ok(requests.every(request => request.options.headers.Authorization === 'Bearer mobile-token'));
+  assert.equal(requests[2].options.headers['Idempotency-Key'], 'mobile-ticket-001');
+  assert.deepEqual(JSON.parse(requests[2].options.body), {
+    customer_id: 'customer-1', subject: 'Diagnostic issue', description: 'The logger stops during connection.',
+    category: 'technical', priority: 'normal', vehicle_id: 'vehicle-1', tool_id: null,
+  });
+});
+
 test('File Services order reads use the scoped bearer session and signed pagination cursor', async () => {
   process.env.EXPO_PUBLIC_API_BASE_URL = 'https://api.example.test';
   const requests = [];
