@@ -14,6 +14,11 @@ KINDS={'tools':('customer_tools',Tool,'tools'), 'updates':('update_licenses',Lic
  'contacts':('customer_contacts',Contact,'customer'),'vehicles':('vehicles',Vehicle,'tools'),
  'notes':('customer_notes',Note,'customer.notes')}
 
+def preserve_staff_vehicle_notes(data,old,user):
+    """Keep staff-only notes out of customer-controlled vehicle writes."""
+    if not staff(user):data['internal_notes']=(old or {}).get('internal_notes','')
+    return data
+
 def effective_status(row):
     if row.get('status')=='active':
         if row.get('ends_at','9999')<=now():return 'expired'
@@ -42,7 +47,9 @@ async def save_record(cid,kind,body,user,record_id=None):
     old=await db[collection].find_one({**query_for(cid,kind),'id':record_id},{'_id':0}) if record_id else None
     if record_id and not old:fail(404,'NOT_FOUND','Record not found.')
     if old and parsed.record_version!=old.get('record_version',1):fail(409,'VERSION_CONFLICT','This record changed. Reopen it before saving.')
-    if kind=='vehicles':data.update(protect_vehicle_identifiers(data,old,parsed.model_fields_set))
+    if kind=='vehicles':
+        data=preserve_staff_vehicle_notes(data,old,user)
+        data.update(protect_vehicle_identifiers(data,old,parsed.model_fields_set))
     if kind=='tools':
         if data['product_id']:
             p=await db.products.find_one({'id':data['product_id']},{'_id':0,'id':1,'sku':1})
@@ -256,3 +263,4 @@ async def record_consent(cid:str,body:ConsentRecord,user=Depends(current_user)):
     await db.customer_consents.insert_one(row.copy())
     if body.sender_org_id=='rteq' and body.channel=='email':await db.customers.update_one({'id':cid},{'$set':{'marketing_consent':body.allowed}})
     await record_event(user,cid,'consent',row,'recorded');return row
+
