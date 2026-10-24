@@ -1,4 +1,6 @@
 """Import historical event records as unpublished CMS drafts for review."""
+from pymongo.errors import DuplicateKeyError
+
 from core import db, document, now
 
 
@@ -57,10 +59,8 @@ ARCHIVE_EVENTS = [
 
 
 async def import_event_archive():
-    """Insert missing archive events as drafts, without overwriting CMS edits."""
+    """Upsert missing archive events as drafts, without overwriting CMS edits."""
     for event in ARCHIVE_EVENTS:
-        if await db.events.find_one({'slug': event['slug']}, {'_id': 1}):
-            continue
         fields = {key: value for key, value in event.items() if key not in ('description', 'body')}
         row = document(
             **fields,
@@ -90,7 +90,17 @@ async def import_event_archive():
             review_note='Historical event record. Verify RTEQ involvement, event details and content rights before publication.',
             created_by='system:event-archive-import',
         )
-        await db.events.insert_one(row)
+        try:
+            await db.events.update_one(
+                {'slug': event['slug']},
+                {'$setOnInsert': row},
+                upsert=True,
+            )
+        except DuplicateKeyError:
+            # Another startup worker may have inserted this slug concurrently.
+            # Only suppress the error if that exact event now exists.
+            if not await db.events.find_one({'slug': event['slug']}, {'_id': 1}):
+                raise
     await db.schema_versions.update_one(
         {'id': 'historical-events-import-v1'},
         {'$setOnInsert': {'id': 'historical-events-import-v1', 'applied_at': now()}},

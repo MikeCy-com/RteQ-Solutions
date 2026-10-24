@@ -4,6 +4,8 @@ import copy
 import os
 from types import SimpleNamespace
 
+from pymongo.errors import DuplicateKeyError
+
 os.environ.setdefault('MONGO_URL', 'mongodb://127.0.0.1:27017')
 os.environ.setdefault('DB_NAME', 'rteq_event_archive_unit_tests')
 os.environ.setdefault('APP_ORIGIN', 'http://localhost')
@@ -13,15 +15,25 @@ import event_archive_migration
 
 
 class MemoryEvents:
-    def __init__(self, rows=None):
+    def __init__(self, rows=None, race_slug=None):
         self.rows = list(rows or [])
+        self.race_slug = race_slug
 
     async def find_one(self, query, _projection=None):
         return next((row for row in self.rows if row.get('slug') == query.get('slug')), None)
 
-    async def insert_one(self, row):
-        self.rows.append(copy.deepcopy(row))
-        return SimpleNamespace(inserted_id=row['id'])
+    async def update_one(self, query, update, upsert=False):
+        existing = next((row for row in self.rows if row.get('slug') == query.get('slug')), None)
+        if existing:
+            return SimpleNamespace(matched_count=1, upserted_id=None)
+        if not upsert:
+            return SimpleNamespace(matched_count=0, upserted_id=None)
+        row = copy.deepcopy(update['$setOnInsert'])
+        self.rows.append(row)
+        if self.race_slug == query.get('slug'):
+            self.race_slug = None
+            raise DuplicateKeyError('simulated concurrent event slug insert')
+        return SimpleNamespace(matched_count=0, upserted_id=row['id'])
 
 
 class MemorySchemaVersions:
@@ -40,7 +52,7 @@ def test_archive_import_is_idempotent_review_only_and_preserves_existing_edits(m
         'title': {'en': 'Staff-edited title', 'el': 'Τίτλος από το προσωπικό'},
         'revision': 7, 'workflow': 'in_review',
     }
-    events = MemoryEvents([existing])
+    events = MemoryEvents([existing], race_slug='thessaloniki-tuning-show-2024')
     versions = MemorySchemaVersions()
     monkeypatch.setattr(event_archive_migration, 'db', SimpleNamespace(events=events, schema_versions=versions))
 
