@@ -50,9 +50,15 @@ class UserCollection:
         self.user = user
 
     async def find_one(self, query, projection=None):
-        if query.get('id') == self.user.get('id') and query.get('status') == self.user.get('status'):
-            return dict(self.user)
-        return None
+        if query.get('id') != self.user.get('id'):
+            return None
+        status = query.get('status')
+        if isinstance(status, dict):
+            if self.user.get('status') not in status.get('$in', []):
+                return None
+        elif status is not None and status != self.user.get('status'):
+            return None
+        return dict(self.user)
 
 
 class ChallengeCollection:
@@ -65,6 +71,32 @@ class ChallengeCollection:
 
     async def find_one_and_update(self, query, update, **kwargs):
         self.query = query
+        if not self.row or self.row.get('token_hash') != query.get('token_hash'):
+            return None
+        if self.row.get('used') is not query.get('used'):
+            return None
+        client_type = query.get('client_type')
+        if isinstance(client_type, dict) and client_type.get('$ne') == self.row.get('client_type'):
+            return None
+        if isinstance(client_type, str) and client_type != self.row.get('client_type'):
+            return None
+        self.row['attempts'] += update.get('$inc', {}).get('attempts', 0)
+        return dict(self.row)
+
+    async def update_one(self, query, update):
+        if self.row and query.get('id') == self.row.get('id') and self.row.get('used') is query.get('used'):
+            self.row.update(update.get('$set', {}))
+            return SimpleNamespace(modified_count=1)
+        return SimpleNamespace(modified_count=0)
+
+
+class LoginUserCollection:
+    def __init__(self, user):
+        self.user = user
+
+    async def find_one(self, query, projection=None):
+        if query.get('email') == self.user.get('email'):
+            return dict(self.user)
         return None
 
 
@@ -161,3 +193,55 @@ def test_mobile_mfa_challenges_are_tagged_and_cannot_be_completed_as_web(fake_au
         asyncio.run(auth.complete_mfa(body,request(),auth.Response(),'web'))
     assert rejected.value.status_code==401
     assert challenges.query['client_type']=={'$ne':'mobile'}
+
+
+def test_mobile_login_issues_a_bearer_session_only_for_portal_roles(fake_auth_db, monkeypatch):
+    user, sessions, _ = fake_auth_db
+    user.update(password_hash='password-hash', roles=['dealer'])
+    monkeypatch.setattr(auth.db, 'users', LoginUserCollection(user))
+    monkeypatch.setattr(auth.hasher, 'verify', lambda _encoded, _password: True)
+    monkeypatch.setattr(auth, 'rate_limit', _noop)
+
+    result = asyncio.run(auth.mobile_login(
+        auth.MobileCredentials(email=user['email'], password='anything'),
+        request(), auth.Response(),
+    ))
+
+    assert result['user']['roles'] == ['dealer']
+    assert result['token_type'] == 'Bearer'
+    assert sessions.row['client_type'] == 'mobile'
+
+
+def test_mobile_login_rejects_staff_and_mixed_portal_roles(fake_auth_db, monkeypatch):
+    user, sessions, challenges = fake_auth_db
+    user.update(password_hash='password-hash', roles=['customer', 'admin'])
+    monkeypatch.setattr(auth.db, 'users', LoginUserCollection(user))
+    monkeypatch.setattr(auth.hasher, 'verify', lambda _encoded, _password: True)
+    monkeypatch.setattr(auth, 'rate_limit', _noop)
+
+    with pytest.raises(HTTPException) as rejected:
+        asyncio.run(auth.mobile_login(
+            auth.MobileCredentials(email=user['email'], password='anything'),
+            request(), auth.Response(),
+        ))
+
+    assert rejected.value.status_code == 401
+    assert sessions.row is None
+    assert challenges.row is None
+
+
+def test_mobile_mfa_challenge_is_consumed_if_user_role_changes(fake_auth_db, monkeypatch):
+    user, _, challenges = fake_auth_db
+    user['mfa_secret'] = 'encrypted-test-secret'
+    payload = asyncio.run(auth.challenge_for(user, client_type='mobile'))
+    user['roles'] = ['customer', 'admin']
+    monkeypatch.setattr(auth, 'rate_limit', _noop)
+
+    with pytest.raises(HTTPException) as rejected:
+        asyncio.run(auth.complete_mfa(
+            auth.MFA(challenge=payload['challenge'], code='123456'),
+            request(), auth.Response(), 'mobile',
+        ))
+
+    assert rejected.value.status_code == 401
+    assert challenges.row['used'] is True
