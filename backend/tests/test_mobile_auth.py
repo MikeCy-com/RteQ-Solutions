@@ -199,7 +199,7 @@ def test_mobile_login_issues_a_bearer_session_only_for_portal_roles(fake_auth_db
     user, sessions, _ = fake_auth_db
     user.update(password_hash='password-hash', roles=['dealer'])
     monkeypatch.setattr(auth.db, 'users', LoginUserCollection(user))
-    monkeypatch.setattr(auth.hasher, 'verify', lambda _encoded, _password: True)
+    monkeypatch.setattr(auth, 'hasher', SimpleNamespace(verify=lambda _encoded, _password: True))
     monkeypatch.setattr(auth, 'rate_limit', _noop)
 
     result = asyncio.run(auth.mobile_login(
@@ -216,7 +216,7 @@ def test_mobile_login_rejects_staff_and_mixed_portal_roles(fake_auth_db, monkeyp
     user, sessions, challenges = fake_auth_db
     user.update(password_hash='password-hash', roles=['customer', 'admin'])
     monkeypatch.setattr(auth.db, 'users', LoginUserCollection(user))
-    monkeypatch.setattr(auth.hasher, 'verify', lambda _encoded, _password: True)
+    monkeypatch.setattr(auth, 'hasher', SimpleNamespace(verify=lambda _encoded, _password: True))
     monkeypatch.setattr(auth, 'rate_limit', _noop)
 
     with pytest.raises(HTTPException) as rejected:
