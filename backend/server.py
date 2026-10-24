@@ -11,6 +11,7 @@ import auth,cms,crm,support,support_attachments,finance_files,accounting,storage
 import customer360,customer360_records,customer360_finance,customer360_documents
 import customer360_notifications
 import customer360_review
+import customer360_mobile
 import dealer_access_admin
 import shop_catalog,shop_taxonomy,shop_presentation,shop_pricing,shop_promotions,shop_management,shop_inventory,shop_returns,shop_fulfilment,shop_licenses,operations
 import sales,sales_quotes,sales_social,sales_partners,campaign_tracking
@@ -82,6 +83,7 @@ api.include_router(dealer_access_admin.router)
 for module in (customer360,customer360_records,customer360_finance,customer360_documents):api.include_router(module.router)
 api.include_router(customer360_notifications.router)
 api.include_router(customer360_review.router)
+api.include_router(customer360_mobile.router)
 for module in (shop_catalog,shop_taxonomy,shop_presentation,shop_pricing,shop_promotions,shop_management,shop_inventory,shop_returns,shop_fulfilment,shop_licenses,operations):api.include_router(module.router)
 api.include_router(shop_fulfilment.customer_router)
 api.include_router(sales.router)
@@ -97,3 +99,4 @@ app.include_router(payments.webhook_router)
 async def health():
     await db.command('ping')
     return {'status':'ok','service':'rteq-os','release_approved':False}
+
