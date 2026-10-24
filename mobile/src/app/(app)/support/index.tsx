@@ -58,6 +58,11 @@ export default function SupportQueueScreen() {
       />
       <Text style={styles.title}>{text(locale, 'support')}</Text>
       <Text style={styles.subtitle}>{text(locale, 'supportIntro')}</Text>
+      <Link href="/support/new" asChild>
+        <Pressable accessibilityRole="button" style={styles.newButton}>
+          <Text style={styles.newButtonText}>{text(locale, 'newSupportTicket')}</Text>
+        </Pressable>
+      </Link>
       {error ? <ErrorMessage>{error}</ErrorMessage> : null}
       <View style={styles.refresh}><PrimaryButton busy={refreshing} label={text(locale, 'refreshTickets')} onPress={() => void load(true)}/></View>
       {loading ? <Text style={styles.muted}>{text(locale, 'refreshing')}</Text> : null}
@@ -95,6 +100,8 @@ export default function SupportQueueScreen() {
 const styles = StyleSheet.create({
   title: { color: colors.paper, fontSize: 25, fontWeight: '800', marginTop: 6 },
   subtitle: { color: colors.muted, fontSize: 13, lineHeight: 20, marginTop: 7, marginBottom: 10 },
+  newButton: { minHeight: 54, borderRadius: 15, backgroundColor: colors.accent, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 20, marginTop: 7, marginBottom: 10 },
+  newButtonText: { color: colors.accentInk, fontSize: 15, fontWeight: '800', letterSpacing: 0.15 },
   refresh: { marginBottom: 18 },
   ticketList: { gap: 11 },
   ticketCard: { padding: 17 },
