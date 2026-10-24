@@ -1,6 +1,7 @@
 """Focused coverage for coupon validation and deterministic minor-unit math."""
 import os
 import unittest
+from datetime import date
 
 os.environ.setdefault('MONGO_URL', 'mongodb://127.0.0.1:27017')
 os.environ.setdefault('DB_NAME', 'rteq_shop_promotions_unit_tests')
@@ -9,7 +10,7 @@ os.environ.setdefault('ENCRYPTION_KEY', 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 
 from fastapi import HTTPException
 
-from shop_promotions import Promotion, calculate_discount
+from shop_promotions import Promotion, calculate_discount, promotion_performance_pipeline, promotion_performance_window
 
 
 def promotion(**overrides):
@@ -68,6 +69,25 @@ class PromotionModelTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as no_discount:
             calculate_discount([{'product_id': 'p1', 'price_minor': 1, 'quantity': 1, 'promotion_eligible': True}], promotion())
         self.assertEqual(no_discount.exception.detail['code'], 'PROMOTION_NO_DISCOUNT')
+
+    def test_promotion_performance_uses_local_calendar_days_and_verified_orders_only(self):
+        start_day, end_day, start_at, end_at = promotion_performance_window(
+            date(2026, 7, 1), date(2026, 7, 2), {'timezone': 'Europe/Nicosia'})
+        self.assertEqual((start_day, end_day), (date(2026, 7, 1), date(2026, 7, 2)))
+        self.assertEqual(start_at, '2026-06-30T21:00:00+00:00')
+        self.assertEqual(end_at, '2026-07-02T21:00:00+00:00')
+        pipeline = promotion_performance_pipeline(start_at, end_at)
+        match = pipeline[0]['$match']
+        self.assertEqual(match['verified_source'], 'provider_api')
+        self.assertEqual(match['payment_status']['$in'], ['paid', 'partially_refunded', 'refunded'])
+        self.assertEqual(pipeline[1]['$group']['_id']['currency'], {'$toUpper': {'$ifNull': ['$currency', 'EUR']}})
+        self.assertIn('discount_minor', pipeline[1]['$group'])
+        self.assertNotIn('customer_id', pipeline[4]['$project'])
+
+    def test_promotion_performance_rejects_reversed_periods(self):
+        with self.assertRaises(HTTPException) as invalid:
+            promotion_performance_window(date(2026, 7, 2), date(2026, 7, 1), {'timezone': 'Europe/Nicosia'})
+        self.assertEqual(invalid.exception.detail['code'], 'INVALID_PERIOD')
 
 
 if __name__ == '__main__':

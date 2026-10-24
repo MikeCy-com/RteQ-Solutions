@@ -1,10 +1,11 @@
 """Controlled, server-calculated Shop coupon promotions."""
 import re
 import logging
-from datetime import datetime, timezone, timedelta
+from datetime import date, datetime, time, timezone, timedelta
 from typing import Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from pydantic import Field, field_validator, model_validator
 from pymongo.errors import DuplicateKeyError
 
@@ -20,6 +21,36 @@ def _instant(value):
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=timezone.utc)
     return parsed.astimezone(timezone.utc).isoformat()
+
+
+def promotion_performance_window(start, end, user):
+    try:
+        zone = ZoneInfo(user.get('timezone') or 'Europe/Nicosia')
+    except (ZoneInfoNotFoundError, TypeError):
+        zone = ZoneInfo('Europe/Nicosia')
+    end_day = end or datetime.now(zone).date()
+    start_day = start or end_day - timedelta(days=29)
+    if start_day > end_day:
+        fail(422, 'INVALID_PERIOD', 'Start date must not follow the end date.')
+    first = datetime.combine(start_day, time.min, tzinfo=zone).astimezone(timezone.utc).isoformat()
+    after = datetime.combine(end_day + timedelta(days=1), time.min, tzinfo=zone).astimezone(timezone.utc).isoformat()
+    return start_day, end_day, first, after
+
+
+def promotion_performance_pipeline(start_at, end_at):
+    return [
+        {'$match': {'verified_source': 'provider_api', 'payment_status': {'$in': ['paid', 'partially_refunded', 'refunded']},
+                    'promotion_id': {'$type': 'string'}, 'created_at': {'$gte': start_at, '$lt': end_at}}},
+        {'$group': {'_id': {'promotion_id': '$promotion_id', 'code': {'$ifNull': ['$promotion_code', '']},
+                            'name': {'$ifNull': ['$promotion_name', '']},
+                            'currency': {'$toUpper': {'$ifNull': ['$currency', 'EUR']}}},
+                    'verified_order_count': {'$sum': 1},
+                    'discount_minor': {'$sum': {'$ifNull': ['$discount_minor', 0]}}}},
+        {'$sort': {'discount_minor': -1, '_id.promotion_id': 1, '_id.currency': 1}},
+        {'$limit': 1000},
+        {'$project': {'_id': 0, 'promotion_id': '$_id.promotion_id', 'code': '$_id.code', 'name': '$_id.name',
+                      'currency': '$_id.currency', 'verified_order_count': 1, 'discount_minor': 1}},
+    ]
 
 
 class Promotion(Input):
@@ -304,6 +335,15 @@ async def promotions(user=Depends(current_user)):
     await action(user, 'shop.promotions.manage')
     rows = await db.shop_promotions.find({}, {'_id': 0}).sort([('updated_at', -1), ('id', 1)]).limit(500).to_list(500)
     return [_view(row) for row in rows]
+
+
+@router.get('/management/promotions/performance', response_model=Result)
+async def promotion_performance(start: date | None = Query(None), end: date | None = Query(None), user=Depends(current_user)):
+    await action(user, 'shop.promotions.manage')
+    start_day, end_day, start_at, end_at = promotion_performance_window(start, end, user)
+    rows = await db.checkout_orders.aggregate(promotion_performance_pipeline(start_at, end_at), allowDiskUse=True).to_list(1000)
+    return {'period': {'start': start_day.isoformat(), 'end': end_day.isoformat()}, 'items': rows,
+            'definition': 'Verified paid, partially refunded, and refunded provider orders in the selected local-calendar period. Discounts are immutable coupon amounts recorded at checkout; currency totals are separate.'}
 
 
 @router.post('/promotions', response_model=Result)
