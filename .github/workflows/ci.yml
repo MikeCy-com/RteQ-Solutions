@@ -92,6 +92,8 @@ jobs:
           tests/test_mobile_notifications.py
           tests/test_mobile_wallet_accounts.py
           tests/test_mobile_vehicle_accounts.py
+          tests/test_mobile_support_accounts.py
+          tests/test_support_ticket_idempotency.py
           tests/test_accounting_read_models.py
           tests/test_tuning_catalog_models.py
           tests/test_tuning_skills.py
