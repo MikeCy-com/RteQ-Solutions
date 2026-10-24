@@ -13,6 +13,7 @@ import SalesTargetsPanel from '../components/sales/SalesTargetsPanel';
 import OpportunityPaidOrders from '../components/sales/OpportunityPaidOrders';
 import SalesFollowUpReport from '../components/sales/SalesFollowUpReport';
 import SalesProductPerformance from '../components/sales/SalesProductPerformance';
+import SalesPartnerPerformance from '../components/sales/SalesPartnerPerformance';
 import SalesClosedOutcomes from '../components/sales/SalesClosedOutcomes';
 import WebsiteLeadInbox from '../components/sales/WebsiteLeadInbox';
 
@@ -73,6 +74,7 @@ export default function SalesWorkspace(){
   {canViewTargets&&<SalesTargetsPanel canView={canViewTargets} canManage={canManageTargets} canAssign={canAssign} refreshKey={refresh} defaultCurrency={dash?.currency||'EUR'}/>}
   {canViewSalesReports&&<SalesFollowUpReport canView={canViewSalesReports} refreshKey={refresh}/>}
   {canViewSalesReports&&<SalesProductPerformance canView={canViewSalesReports} refreshKey={refresh}/>}
+  {canViewSalesReports&&<SalesPartnerPerformance canView={canViewSalesReports} refreshKey={refresh}/>}
   {canConvertWebsiteLeads&&<WebsiteLeadInbox owners={owners} defaultOwnerId={user.id} language={language} onConverted={reload}/>}
 
   <SalesTasks onChanged={reload}/>

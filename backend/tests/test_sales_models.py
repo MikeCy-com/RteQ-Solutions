@@ -12,7 +12,7 @@ from pydantic import ValidationError
 from fastapi import HTTPException
 from core import PERMISSIONS
 
-from sales import OpportunityCreate, OpportunityUpdate, SalesOrderAttributionUpdate, SalesTargetUpdate, WebsiteLeadConversion, _sales_csv_cell, _sales_product_report_csv, _sales_target_csv, _sales_target_order_query, opportunity_closed_at, opportunity_status, project, sales_customer_counts_pipeline, sales_month_bounds, sales_product_performance_pipeline, summarize_closed_outcomes, summarize_pipeline, summarize_pipeline_sources, summarize_quote_outcomes, summarize_salesperson_shop_orders, summarize_verified_shop_orders, validate_active_stage, validate_order_attribution, validate_pipeline_stages, validate_stage_removal, validate_stage_transition, website_enquiry_opportunity_values
+from sales import OpportunityCreate, OpportunityUpdate, SalesOrderAttributionUpdate, SalesTargetUpdate, WebsiteLeadConversion, _sales_csv_cell, _sales_partner_report_csv, _sales_product_report_csv, _sales_target_csv, _sales_target_order_query, opportunity_closed_at, opportunity_status, project, sales_customer_counts_pipeline, sales_month_bounds, sales_partner_performance_pipeline, sales_product_performance_pipeline, summarize_closed_outcomes, summarize_pipeline, summarize_pipeline_sources, summarize_quote_outcomes, summarize_salesperson_shop_orders, summarize_verified_shop_orders, validate_active_stage, validate_order_attribution, validate_pipeline_stages, validate_stage_removal, validate_stage_transition, website_enquiry_opportunity_values
 
 
 def test_opportunity_create_defaults_and_values():
@@ -304,6 +304,42 @@ def test_product_performance_csv_is_currency_separated_and_neutralizes_formulas(
     assert rows[0][-3:] == ['Verified order count', 'Units sold', 'Original gross merchandise amount']
     assert rows[1] == ['2026-10', 'product-1', "'=HYPERLINK(\"unsafe\")", 'TOOL-1', 'brand-1',
         'category-a', 'EUR', '2', '3', '125.00']
+
+
+def test_partner_performance_pipeline_uses_verified_partner_orders_without_buyer_fields():
+    query = {
+        'verified_source': 'provider_api',
+        'verified_at': {'$gte': '2026-10-01T00:00:00+00:00', '$lt': '2026-11-01T00:00:00+00:00'},
+        'payment_status': {'$in': ['paid', 'refunded', 'partially_refunded']},
+    }
+    pipeline = sales_partner_performance_pipeline(query, page=2, page_size=25)
+
+    assert pipeline[0]['$match'] == {**query, 'dealer_org_id': {'$type': 'string', '$ne': ''}}
+    projection = pipeline[1]['$project']
+    assert projection['net_collected_minor']['$max'][1]['$subtract'][0] == {
+        '$ifNull': ['$amount_total_minor', {'$ifNull': ['$total_minor', 0]}],
+    }
+    assert '$reduce' in str(projection['units_sold'])
+    assert pipeline[2]['$group']['verified_order_count'] == {'$sum': 1}
+    assert pipeline[3]['$lookup']['from'] == 'organizations'
+    assert pipeline[3]['$lookup']['pipeline'] == [{'$project': {'_id': 0, 'name': 1, 'type': 1}}]
+    assert pipeline[5]['$match'] == {'organization.type': {'$in': ['dealer', 'reseller']}}
+    assert pipeline[6]['$facet']['items'][1:3] == [{'$skip': 25}, {'$limit': 25}]
+    assert 'customer_id' not in str(pipeline)
+    assert 'order_id' not in str(pipeline)
+
+
+def test_partner_performance_csv_keeps_currency_and_net_collection_fields_separate():
+    csv_text = _sales_partner_report_csv('2026-10', [{
+        'dealer_org_id': 'partner-1', 'dealer_name': '=External Partner', 'currency': 'EUR',
+        'verified_order_count': 2, 'gross_merchandise_minor': 12500,
+        'provider_refunded_minor': 500, 'net_collected_minor': 14000, 'units_sold': 3,
+    }])
+    rows = list(csv.reader(io.StringIO(csv_text.lstrip('\ufeff'))))
+
+    assert rows[0][0:4] == ['Payment month (UTC)', 'Partner organization ID', 'Partner', 'Currency']
+    assert rows[1] == ['2026-10', 'partner-1', "'=External Partner", 'EUR', '2', '125.00',
+        '5.00', '140.00', '3']
 
 
 def test_actual_sales_report_permission_is_not_granted_to_sales_representatives():

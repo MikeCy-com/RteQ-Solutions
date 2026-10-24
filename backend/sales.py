@@ -421,6 +421,58 @@ def sales_product_performance_pipeline(report_order_query, page=1, page_size=20)
     ]
 
 
+def sales_partner_performance_pipeline(report_order_query, page=1, page_size=20):
+    """Aggregate verified online dealer orders without exposing buyers or order IDs."""
+    offset = (max(1, int(page)) - 1) * max(1, int(page_size))
+    limit = max(1, int(page_size))
+    return [
+        {'$match': {**report_order_query, 'dealer_org_id': {'$type': 'string', '$ne': ''}}},
+        {'$project': {
+            'dealer_org_id': 1, 'currency': {'$toUpper': {'$ifNull': ['$currency', 'EUR']}},
+            'gross_merchandise_minor': {'$max': [0, {'$ifNull': ['$subtotal_minor', 0]}]},
+            'provider_refunded_minor': {'$max': [0, {'$ifNull': ['$refunded_minor', 0]}]},
+            'net_collected_minor': {'$max': [0, {'$subtract': [
+                {'$ifNull': ['$amount_total_minor', {'$ifNull': ['$total_minor', 0]}]},
+                {'$ifNull': ['$refunded_minor', 0]},
+            ]}]},
+            'units_sold': {'$reduce': {
+                'input': {'$cond': [{'$isArray': '$items'}, '$items', []]},
+                'initialValue': 0,
+                'in': {'$add': ['$$value', {'$max': [0, {'$ifNull': ['$$this.quantity', 0]}]}]},
+            }},
+        }},
+        {'$group': {
+            '_id': {'dealer_org_id': '$dealer_org_id', 'currency': '$currency'},
+            'verified_order_count': {'$sum': 1},
+            'gross_merchandise_minor': {'$sum': '$gross_merchandise_minor'},
+            'provider_refunded_minor': {'$sum': '$provider_refunded_minor'},
+            'net_collected_minor': {'$sum': '$net_collected_minor'},
+            'units_sold': {'$sum': '$units_sold'},
+        }},
+        {'$lookup': {
+            'from': 'organizations', 'localField': '_id.dealer_org_id',
+            'foreignField': 'id', 'pipeline': [{'$project': {'_id': 0, 'name': 1, 'type': 1}}],
+            'as': 'organization',
+        }},
+        {'$set': {'organization': {'$arrayElemAt': ['$organization', 0]}}},
+        {'$match': {'organization.type': {'$in': ['dealer', 'reseller']}}},
+        {'$facet': {
+            'items': [
+                {'$sort': {'organization.name': 1, '_id.currency': 1, '_id.dealer_org_id': 1}},
+                {'$skip': offset},
+                {'$limit': limit},
+                {'$project': {
+                    '_id': 0, 'dealer_org_id': '$_id.dealer_org_id', 'currency': '$_id.currency',
+                    'dealer_name': {'$ifNull': ['$organization.name', '$_id.dealer_org_id']},
+                    'verified_order_count': 1, 'gross_merchandise_minor': 1,
+                    'provider_refunded_minor': 1, 'net_collected_minor': 1, 'units_sold': 1,
+                }},
+            ],
+            'summary': [{'$count': 'total'}],
+        }},
+    ]
+
+
 def _sales_product_report_csv(month, rows):
     output = io.StringIO()
     writer = csv.writer(output)
@@ -435,6 +487,23 @@ def _sales_product_report_csv(month, rows):
                 if isinstance(value, str) and value)),
             _sales_csv_cell(row.get('currency')), row.get('verified_order_count', 0),
             row.get('units_sold', 0), _sales_amount(row.get('gross_merchandise_minor', 0)),
+        ])
+    return '\ufeff' + output.getvalue()
+
+
+def _sales_partner_report_csv(month, rows):
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(['Payment month (UTC)', 'Partner organization ID', 'Partner', 'Currency',
+        'Verified order count', 'Gross merchandise amount', 'Provider-confirmed refunds',
+        'Net collected including tax/shipping', 'Units sold'])
+    for row in rows:
+        writer.writerow([
+            _sales_csv_cell(month), _sales_csv_cell(row.get('dealer_org_id')),
+            _sales_csv_cell(row.get('dealer_name')), _sales_csv_cell(row.get('currency')),
+            row.get('verified_order_count', 0), _sales_amount(row.get('gross_merchandise_minor', 0)),
+            _sales_amount(row.get('provider_refunded_minor', 0)),
+            _sales_amount(row.get('net_collected_minor', 0)), row.get('units_sold', 0),
         ])
     return '\ufeff' + output.getvalue()
 
@@ -828,6 +897,58 @@ async def export_sales_product_performance(
     })
     return Response(_sales_product_report_csv(month, data['items']), media_type='text/csv; charset=utf-8',
         headers={'Content-Disposition': f'attachment; filename=rteq-sales-products-{month}.csv',
+            'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'})
+
+
+async def _sales_partner_performance_data(month, page, page_size):
+    start, end = sales_month_bounds(month)
+    order_query = {
+        'verified_source': 'provider_api',
+        'verified_at': {'$gte': start, '$lt': end},
+        'payment_status': {'$in': ['paid', 'refunded', 'partially_refunded']},
+    }
+    result = await db.checkout_orders.aggregate(
+        sales_partner_performance_pipeline(order_query, page, page_size), allowDiskUse=True,
+    ).to_list(1)
+    bucket = result[0] if result else {}
+    meta = bucket.get('summary') or []
+    return {
+        'period': month,
+        'items': bucket.get('items') or [],
+        'total': (meta[0].get('total') or 0) if meta else 0,
+        'page': page,
+        'page_size': page_size,
+        'definitions': {
+            'partner_performance': 'Only provider-verified dealer/reseller online-Shop orders with a linked partner organization are included, grouped by UTC payment-verification month and currency. Net collected includes tax and shipping less provider-confirmed refunds. Gross merchandise is pre-tax. Units are not adjusted for product returns. This is not a commission, margin, or payout report; POS and direct Sales orders are excluded.',
+        },
+    }
+
+
+@router.get('/reports/partners', response_model=Result)
+async def sales_partner_performance(
+    month: str = Query(pattern=r'^\d{4}-(0[1-9]|1[0-2])$'),
+    page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100),
+    user=Depends(current_user),
+):
+    await require(user, 'sales.reports.view')
+    return await _sales_partner_performance_data(month, page, page_size)
+
+
+@router.get('/reports/partners.csv')
+async def export_sales_partner_performance(
+    month: str = Query(pattern=r'^\d{4}-(0[1-9]|1[0-2])$'),
+    user=Depends(current_user),
+):
+    await require(user, 'sales.reports.view')
+    await rate_limit('sales-partner-report-export:' + user['id'], 10, 60)
+    data = await _sales_partner_performance_data(month, 1, 10001)
+    if data['total'] > 10000:
+        fail(413, 'SALES_REPORT_TOO_LARGE', 'Narrow the reporting period to export no more than 10,000 partner/currency rows.')
+    await audit(user, 'sales.partner_performance_exported', 'sales_partner_report', after={
+        'period': month, 'partner_currency_count': data['total'],
+    })
+    return Response(_sales_partner_report_csv(month, data['items']), media_type='text/csv; charset=utf-8',
+        headers={'Content-Disposition': f'attachment; filename=rteq-sales-partners-{month}.csv',
             'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'})
 
 
