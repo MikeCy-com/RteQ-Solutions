@@ -1,0 +1,42 @@
+const ACCOUNTING_CHILDREN = [
+  { id: 'reports', label_key: 'reports', path: '/workspace/reports', icon: 'chart', permission: 'report.read' },
+  { id: 'sales_quotes', label_key: 'sales_quotes', path: '/workspace/sales/quotes', icon: 'receipt', permission: 'sales.quotes.view' },
+  { id: 'sales_orders', label_key: 'sales_orders', path: '/workspace/sales/orders', icon: 'receipt', permission: 'sales.quotes.view' },
+];
+
+function allowed(item, permissions) {
+  if (!item || item.visible === false) return false;
+  if (Array.isArray(item.permissions)) return item.permissions.some(value => permissions.includes(value));
+  return !item.permission || permissions.includes(item.permission);
+}
+
+export function buildWorkspaceNavigation(configured, permissions, portal = false) {
+  const source = Array.isArray(configured) ? configured : [];
+  const grants = Array.isArray(permissions) ? permissions : [];
+  if (portal) return { items: source.filter(item => allowed(item, grants)), accountingChildren: [] };
+
+  const byId = new Map(source.map(item => [item.id, item]));
+  const accountingChildren = ACCOUNTING_CHILDREN
+    .map(fallback => {
+      const saved = byId.get(fallback.id);
+      if (saved?.visible === false) return null;
+      return { ...fallback, ...(saved || {}) };
+    })
+    .filter(item => allowed(item, grants));
+
+  const accountingSaved = byId.get('accounting');
+  const accountingRootAllowed = allowed(accountingSaved, grants);
+  const accountingRoot = accountingSaved || {
+    id: 'accounting', label_key: 'accounting', path: '/workspace/accounting', icon: 'receipt',
+  };
+  const rootItems = source.filter(item =>
+    !['reports', 'sales_quotes', 'sales_orders', 'dealer_access', 'pos'].includes(item.id) &&
+    item.id !== 'accounting' && allowed(item, grants)
+  );
+  if (accountingRootAllowed || accountingChildren.length) {
+    const savedIndex = source.findIndex(item => item.id === 'accounting');
+    const index = savedIndex < 0 ? rootItems.length : Math.min(savedIndex, rootItems.length);
+    rootItems.splice(index, 0, { ...accountingRoot, canNavigate: accountingRootAllowed });
+  }
+  return { items: rootItems, accountingChildren };
+}

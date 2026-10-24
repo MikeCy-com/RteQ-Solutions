@@ -500,39 +500,26 @@ def test_update_and_support_license_independence_and_duplicate_prevention(supera
 
 
 # Support entitlement gate and sales exemption coverage.
-def test_ticket_entitlement_gate_blocks_technical_and_allows_sales(superadmin_session, qa_state):
-    session, csrf = superadmin_session
-    cid = qa_state["customer_b"]
-    technical = session.post(
+def test_ticket_entitlement_gate_blocks_technical_and_allows_sales(qa_state):
+    customer_session, customer_csrf = _role_session(qa_state, "customer")
+    headers = _headers(customer_csrf)
+    technical = customer_session.post(
         f"{API}/support/tickets",
-        json={
-            "customer_id": cid,
-            "subject": "Technical blocked",
-            "description": "Need technical help",
-            "category": "technical",
-            "priority": "normal",
-        },
-        headers=_headers(csrf),
+        json={"subject":"Technical blocked","description":"Need technical help","category":"technical","priority":"normal"},
+        headers=headers,
         timeout=30,
     )
     assert technical.status_code == 409
     assert technical.json()["error"]["code"] == "ENTITLEMENT_REQUIRED"
 
-    sales = session.post(
+    sales = customer_session.post(
         f"{API}/support/tickets",
-        json={
-            "customer_id": cid,
-            "subject": "Sales question",
-            "description": "Need quote",
-            "category": "sales",
-            "priority": "normal",
-        },
-        headers=_headers(csrf),
+        json={"subject":"Sales question","description":"Need quote","category":"sales","priority":"normal"},
+        headers=headers,
         timeout=30,
     )
     assert sales.status_code == 200, sales.text
     assert sales.json()["category"] == "sales"
-
 
 # Notes isolation and portal/staff boundary coverage.
 def test_private_notes_denied_for_customer_and_cross_customer_isolation(superadmin_session, qa_state):
@@ -556,9 +543,10 @@ def test_private_notes_denied_for_customer_and_cross_customer_isolation(superadm
 
 # Vehicle ownership checks when linking to ticket/file-order coverage.
 def test_foreign_vehicle_id_rejected_for_ticket_and_file_order(superadmin_session, qa_state):
+    customer_session, customer_csrf = _role_session(qa_state, "customer")
     session, csrf = superadmin_session
     vehicle = session.post(
-        f"{API}/customers/{qa_state['customer_a']}/360/records/vehicles",
+        f"{API}/customers/{qa_state['customer_b']}/360/records/vehicles",
         json={
             "make": "VW",
             "model": "Golf",
@@ -575,17 +563,16 @@ def test_foreign_vehicle_id_rejected_for_ticket_and_file_order(superadmin_sessio
     assert vehicle.status_code == 200, vehicle.text
     foreign_vehicle_id = vehicle.json()["id"]
 
-    bad_ticket = session.post(
+    bad_ticket = customer_session.post(
         f"{API}/support/tickets",
         json={
-            "customer_id": qa_state["customer_b"],
             "subject": "Bad vehicle relation",
             "description": "vehicle mismatch",
             "category": "sales",
             "priority": "normal",
             "vehicle_id": foreign_vehicle_id,
         },
-        headers=_headers(csrf),
+        headers=_headers(customer_csrf),
         timeout=30,
     )
     assert bad_ticket.status_code == 404

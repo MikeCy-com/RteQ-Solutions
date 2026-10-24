@@ -281,7 +281,8 @@ async def initialize():
     await db.settings.update_one({'id':'site','admin_nav.id':{'$ne':'remote_sessions'}},{'$push':{'admin_nav':{'$each':[{'id':'remote_sessions','label_key':'remote_sessions','path':'/workspace/remote','icon':'monitor','visible':True,'permission':'remote.manage'}],'$position':3}}})
     await db.settings.update_one({'id':'site','portal_nav.id':{'$ne':'remote_sessions'}},{'$push':{'portal_nav':{'$each':[{'id':'remote_sessions','label_key':'remote_sessions','path':'/portal/remote','icon':'monitor','visible':True,'permission':None},{'id':'devices','label_key':'devices','path':'/portal/devices','icon':'monitor','visible':True,'permission':None}],'$position':4}}})
     await db.settings.update_one({'id':'site','portal_nav.id':{'$ne':'shop_orders'}},{'$push':{'portal_nav':{'id':'shop_orders','label_key':'orders','path':'/portal/shop/orders','icon':'shopping','visible':True,'permission':None}}})
-    await db.settings.update_one({'id':'site','admin_nav.id':{'$ne':'pos'}},{'$push':{'admin_nav':{'id':'pos','label_key':'pos','path':'/workspace/pos','icon':'receipt','visible':True,'permission':'pos.read'}}})
+    await db.settings.update_one({'id':'site'},{'$pull':{'admin_nav':{'id':{'$in':['pos','dealer_access','reports','sales_quotes','sales_orders']}}}})
+    await db.site_drafts.update_many({'data.admin_nav':{'$type':'array'}},{'$pull':{'data.admin_nav':{'id':{'$in':['pos','dealer_access','reports','sales_quotes','sales_orders']}}}})
     await db.settings.update_one({'id':'site'},{'$pull':{'admin_nav':{'id':'tuning_services'}}})
     await db.settings.update_one({'id':'site','admin_nav.id':'files'},{'$set':{'admin_nav.$.permission':None,'admin_nav.$.permissions':['file.read','tuning.orders.read']}})
     await db.settings.update_one({'id':'site'},{'$set':{

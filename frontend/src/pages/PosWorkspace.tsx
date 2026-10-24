@@ -12,7 +12,7 @@ import '../pos.css';
 const euro=(minor:any)=>new Intl.NumberFormat('en-CY',{style:'currency',currency:'EUR'}).format((Number(minor)||0)/100);
 const cents=(value:string)=>{const normalized=value.trim().replace(',','.');if(!/^\d{1,8}(\.\d{1,2})?$/.test(normalized))throw new Error('Enter a valid amount in euros.');return Math.round(Number(normalized)*100);};
 
-export default function PosWorkspace(){
+export default function PosWorkspace({embedded=false}:{embedded?:boolean}){
  const{user,error,language}=useApp();const el=language==='el';
  const canSell=user.permissions.includes('pos.sell'),canManage=user.permissions.includes('pos.manage'),canRead=user.permissions.includes('pos.read'),canReport=user.permissions.includes('pos.report.read');
  const[boot,setBoot]=useState<any>(null),[shiftRows,setShiftRows]=useState<any[]>([]),[terminalRows,setTerminalRows]=useState<any[]>([]),[inventoryLocations,setInventoryLocations]=useState<any[]>([]),[terminalAction,setTerminalAction]=useState<any>(null),[terminalReason,setTerminalReason]=useState(''),[terminal,setTerminal]=useState(''),[shift,setShift]=useState<any>(null),[cart,setCart]=useState<any>(null),[drafts,setDrafts]=useState<any[]>([]);
@@ -52,7 +52,7 @@ export default function PosWorkspace(){
  const closeShift=async(e:React.FormEvent)=>{e.preventDefault();if(!shift)return;setBusy(true);try{const row=await api(`/pos/shifts/${shift.id}/close`,'POST',{counted_cash_minor:cents(countedCash),revision:shift.revision,reason:varianceReason});setShift(null);setCart(null);setDrafts([]);setVarianceReason('');toast.success(`Shift closed. Expected cash ${euro(row.expected_cash_minor)}.`);await refreshShift(terminal);}catch(err){error(err);}finally{setBusy(false);}};
 
  return <div className="pos-workspace">
-  <PageHeading title="Point of Sale" subtitle="Cyprus shop counter · Connected to the central RTEQ catalog and records" action={<Button variant="secondary" onClick={()=>refreshShift(terminal)} disabled={busy}><RefreshCw size={16}/> Refresh</Button>}/>
+  {!embedded&&<PageHeading title="Point of Sale" subtitle="Cyprus shop counter · Connected to the central RTEQ catalog and records" action={<Button variant="secondary" onClick={()=>refreshShift(terminal)} disabled={busy}><RefreshCw size={16}/> Refresh</Button>}/>}
   <div className={`pos-connectivity ${connected?'is-online':'is-offline'}`} role="status"><span/>{connected?'Connected to RTEQ OS':'Offline — POS drafts cannot sync; checkout is disabled'}</div>
   {!connected&&<Notice><strong>Offline mode:</strong> no local sale queue or card payment is enabled. Reconnect before searching, saving drafts or closing a shift.</Notice>}
   <section className="pos-gates"><div className="pos-gate-heading"><ShieldAlert size={20}/><div><strong>Checkout is not enabled</strong><span>Sale drafts can be saved centrally. No payment or receipt will be issued.</span></div></div><ul>{(boot?.gates?.gates||[]).filter((g:any)=>!g.ready).map((g:any)=><li key={g.id}><AlertTriangle size={14}/>{g.description}</li>)}</ul></section>

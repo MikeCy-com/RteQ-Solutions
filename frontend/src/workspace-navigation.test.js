@@ -1,0 +1,29 @@
+import {buildWorkspaceNavigation} from './workspace-navigation';
+
+test('reports and sales quotes and orders appear as Accounting children',()=>{
+ const configured=[
+  {id:'accounting',label_key:'accounting',path:'/workspace/accounting',permission:'finance.read'},
+  {id:'reports',label_key:'reports',path:'/workspace/reports',permission:'report.read'},
+  {id:'sales_quotes',label_key:'sales_quotes',path:'/workspace/sales/quotes',permission:'sales.quotes.view'},
+  {id:'sales_orders',label_key:'sales_orders',path:'/workspace/sales/orders',permission:'sales.quotes.view'},
+ ];
+ const nav=buildWorkspaceNavigation(configured,['finance.read','report.read','sales.quotes.view']);
+ expect(nav.items.map(item=>item.id)).toEqual(['accounting']);
+ expect(nav.accountingChildren.map(item=>item.id)).toEqual(['reports','sales_quotes','sales_orders']);
+});
+
+test('POS and Dealer access do not remain flat Administration menu items',()=>{
+ const nav=buildWorkspaceNavigation([
+  {id:'accounting',label_key:'accounting',path:'/workspace/accounting',permission:'finance.read'},
+  {id:'pos',label_key:'pos',path:'/workspace/pos',permission:'pos.read'},
+  {id:'dealer_access',label_key:'dealer_access',path:'/workspace/dealer-access',permission:'dealer.relationships.manage'},
+ ],['finance.read','pos.read','dealer.relationships.manage']);
+ expect(nav.items.map(item=>item.id)).toEqual(['accounting']);
+});
+
+test('child links remain permission filtered',()=>{
+ const nav=buildWorkspaceNavigation([
+  {id:'accounting',label_key:'accounting',path:'/workspace/accounting',permission:'finance.read'},
+ ],['finance.read','sales.quotes.view']);
+ expect(nav.accountingChildren.map(item=>item.id)).toEqual(['sales_quotes','sales_orders']);
+});

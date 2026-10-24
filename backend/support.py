@@ -394,11 +394,11 @@ async def create_ticket(body:Ticket,user=Depends(current_user),
     return ticket_view(await open_ticket(body,user,idempotency_key=idempotency_key),user)
 
 async def open_ticket(body:Ticket,user,idempotency_key=None,source='portal',ai_run_id=None):
+    if staff(user):fail(403,'CUSTOMER_INITIATED','Customers must submit support requests from their own account.')
     await rate_limit('ticket:'+user['id'],15,300)
     cid=body.customer_id or next(iter(user.get('customer_ids',[])),None)
     if not cid:fail(422,'CUSTOMER_REQUIRED','Select a customer.')
     customer=await customer_record(user,cid,'support.write')
-    if staff(user):await require(user,'support.write')
     if body.tool_id and not await db.customer_tools.find_one({'id':body.tool_id,'customer_id':cid},{'_id':0,'id':1}):fail(404,'NOT_FOUND','Tool not found.')
     if body.vehicle_id and not await db.vehicles.find_one({'id':body.vehicle_id,'customer_id':cid},{'_id':0,'id':1}):fail(404,'NOT_FOUND','Vehicle not found.')
     if customer.get('support_enabled') is False:fail(403,'SUPPORT_DISABLED','Support access is disabled for this customer.')

@@ -72,3 +72,16 @@ def test_customer_ticket_creation_replays_same_request_and_rejects_changed_detai
     assert len(audit_rows)==1
     assert len(events)==1
 
+
+def test_staff_cannot_create_a_support_request_for_a_customer():
+    user={'id':'staff-user-1','name':'Support agent','roles':['customer_support']}
+    body=Ticket(customer_id='customer-1',subject='Request for customer',
+        description='Trying to open a request for a customer.',category='sales')
+
+    async def run():
+        with pytest.raises(HTTPException) as denied:
+            await support.create_ticket(body,user)
+        assert denied.value.status_code==403
+        assert denied.value.detail['code']=='CUSTOMER_INITIATED'
+
+    asyncio.run(run())
