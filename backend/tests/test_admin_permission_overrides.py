@@ -103,7 +103,7 @@ def test_permission_override_editor_returns_role_sources_and_current_direct_chan
     assert result['security_version'] == 4
     assert result['grants'] == ['finance.read']
     assert result['denials'] == ['file.read']
-    assert rows['file.read']['roles'] == ['admin', 'customer_support', 'super_admin', 'technician', 'tuning_manager']
+    assert rows['file.read']['roles'] == ['admin', 'super_admin', 'technician', 'tuning_manager']
     assert 'finance.read' in result['effective_permissions']
     assert 'file.read' not in result['effective_permissions']
 
