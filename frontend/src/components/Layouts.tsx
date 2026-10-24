@@ -15,7 +15,10 @@ export const WorkspaceLayout=()=>{
  const isStaff=user.roles.some((r:string)=>!['customer','dealer'].includes(r));
  if(!portal&&!isStaff)return <Navigate to="/portal" replace/>;
  const profilePath=portal?'/portal/profile':'/workspace/profile';
- const nav=(portal?config.portal_nav:config.admin_nav).filter((n:any)=>n.visible&&(n.permissions?.some((permission:string)=>user.permissions.includes(permission))||(!n.permissions&&(!n.permission||user.permissions.includes(n.permission)))));
+ const configuredNav=portal?config.portal_nav:config.admin_nav;
+ const adminNav=!portal&&user.permissions.includes('dealer.relationships.manage')&&!configuredNav.some((n:any)=>n.id==='dealer_access')?
+  [...configuredNav,{id:'dealer_access',label_key:'dealer_access',path:'/workspace/dealer-access',icon:'users',visible:true,permission:'dealer.relationships.manage'}]:configuredNav;
+ const nav=adminNav.filter((n:any)=>n.visible&&(n.permissions?.some((permission:string)=>user.permissions.includes(permission))||(!n.permissions&&(!n.permission||user.permissions.includes(n.permission)))));
  const active=nav.find((n:any)=>location.pathname===n.path)||nav.filter((n:any)=>location.pathname.startsWith(n.path+'/')).sort((a:any,b:any)=>b.path.length-a.path.length)[0];
  const pageLabel=location.pathname===profilePath?'profile':active?.label_key||'workspace';
  return <div className="workspace-shell"><button data-testid="workspace-mobile-menu" className="mobile-menu-button" aria-label={t('menu')} onClick={()=>setOpen(!open)}>{open?<X/>:<Menu/>}</button>{open&&<button className="sidebar-scrim" data-testid="workspace-menu-overlay" aria-label={t('close')} onClick={()=>setOpen(false)}/>}

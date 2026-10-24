@@ -100,6 +100,7 @@ PERMISSIONS['super_admin'].add('ai.manage')
 PERMISSIONS['technician'].add('ai.knowledge.internal')
 CUSTOMER360_ADMIN={'tools.read','tools.write','licenses.read','licenses.write','remote.read','customer.documents.read','customer.documents.write','customer.notes.read','customer.notes.write','customer.consent.read','customer.consent.write','customer.activity.read','customer.settings.write'}
 for _role in ('super_admin','admin'):PERMISSIONS[_role].update(CUSTOMER360_ADMIN)
+for _role in ('super_admin','admin'):PERMISSIONS[_role].add('dealer.relationships.manage')
 PERMISSIONS['super_admin'].add('finance.write')
 PERMISSIONS['finance'].update({'finance.write','customer.documents.read','customer.activity.read'})
 PERMISSIONS['technician'].update({'tools.read','licenses.read','remote.read','customer.notes.read','customer.notes.write'})

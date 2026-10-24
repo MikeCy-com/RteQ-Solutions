@@ -11,6 +11,7 @@ import auth,cms,crm,support,support_attachments,finance_files,accounting,storage
 import customer360,customer360_records,customer360_finance,customer360_documents
 import customer360_notifications
 import customer360_review
+import dealer_access_admin
 import shop_catalog,shop_taxonomy,shop_presentation,shop_pricing,shop_management,shop_inventory,shop_returns,shop_fulfilment,operations
 import sales,sales_quotes,sales_social,sales_partners,campaign_tracking
 import pos
@@ -77,6 +78,7 @@ async def unexpected_error(request,exc):
 
 api=APIRouter(prefix='/api/v1')
 for module in (auth,cms,crm,support,support_attachments,finance_files,accounting,storage,admin,editorial,seo,payments,remote_workflow,file_workflow,vies,profile,ai_data,ai_settings,ai_knowledge,ai_gateway,tuning_catalog,email_outbox_ops,ai_outbox_admin,file_scan_admin,file_retention_admin,loyalty):api.include_router(module.router)
+api.include_router(dealer_access_admin.router)
 for module in (customer360,customer360_records,customer360_finance,customer360_documents):api.include_router(module.router)
 api.include_router(customer360_notifications.router)
 api.include_router(customer360_review.router)
