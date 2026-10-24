@@ -45,3 +45,22 @@ test('staff can review partner quote requests without converting them into order
  expect(api).toHaveBeenCalledWith('/sales/partners/requests/request-1/decision','POST',{revision:1,status:'reviewing',response_note:''});
  await act(async()=>root.unmount());
 });
+
+test('Sales Manager creates a formal quote from a reviewed partner request',async()=>{
+  const row={id:'request-2',request_no:'PQR-2026-XYZ12345',organization_id:'org-2',organization_name:'Dealer Ltd',status:'reviewing',revision:4,currency:'EUR',subtotal_estimate_minor:8000,items:[{title:'Workshop tool',sku:'TOOL-2',quantity:1,line_total_minor:8000,currency:'EUR'}]};
+  api.mockImplementation((path,method,body)=>{
+    if(path==='/sales/partners?'||path==='/sales/partners?status=')return Promise.resolve([]);
+    if(path==='/sales/products?channel=dealer')return Promise.resolve([]);
+    if(path==='/sales/partners/requests?')return Promise.resolve([row]);
+    if(path==='/sales/partners/requests/request-2/create-quote'&&method==='POST')return Promise.resolve({quote:{id:'quote-2',quote_no:'PQ-2026-12345678',status:'draft'},request:{...row,status:'responded'}});
+    return Promise.reject(new Error(`Unexpected request: ${path}`));
+  });
+  const container=document.createElement('div'),root=createRoot(container);
+  await act(async()=>{root.render(<SalesPartners/>);await Promise.resolve();await Promise.resolve();});
+  const create=container.querySelector('[data-testid="partner-quote-create-formal-request-2"]');
+  expect(create).not.toBeNull();
+  await act(async()=>{create.click();await Promise.resolve();await Promise.resolve();});
+  expect(api).toHaveBeenCalledWith('/sales/partners/requests/request-2/create-quote','POST',{revision:4});
+  expect(api).toHaveBeenCalledWith('/sales/partners/requests?');
+  await act(async()=>root.unmount());
+});
