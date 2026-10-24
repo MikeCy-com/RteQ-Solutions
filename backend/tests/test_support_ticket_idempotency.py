@@ -80,7 +80,7 @@ def test_staff_cannot_create_a_support_request_for_a_customer():
 
     async def run():
         with pytest.raises(HTTPException) as denied:
-            await support.create_ticket(body,user)
+            await support.create_ticket(body,user,idempotency_key=None)
         assert denied.value.status_code==403
         assert denied.value.detail['code']=='CUSTOMER_INITIATED'
 
