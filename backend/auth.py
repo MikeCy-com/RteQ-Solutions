@@ -26,6 +26,8 @@ dummy_hash = hasher.hash(secrets.token_urlsafe(32))
 crypto = Fernet(os.environ['ENCRYPTION_KEY'].encode())
 COOKIE = '__Host-rteq-session'
 TRUSTED_DEVICE_COOKIE = '__Host-rteq-device'
+MOBILE_ACCESS_MINUTES = 30
+MOBILE_IDLE_MINUTES = 15
 
 def trusted_device_allowed(user):
     roles=set(user.get('roles',[]))
@@ -43,6 +45,18 @@ async def trusted_device_for_login(request,user):
     row=await db.trusted_devices.find_one({
         'user_id':user['id'],'token_hash':digest(token),'revoked':False,
         'expires_at':{'$gt':now()},'security_version':user.get('security_version',0),
+        'client_type':{'$ne':'mobile'},
+    },{'_id':0,'id':1,'user_id':1,'token_hash':1,'expires_at':1})
+    if row:
+        await db.trusted_devices.update_one({'id':row['id'],'revoked':False},{'$set':{'last_used_at':now()}})
+    return row
+
+async def trusted_mobile_device_for_login(user,token):
+    if not token or not user.get('mfa_enabled') or not trusted_device_allowed(user):return None
+    row=await db.trusted_devices.find_one({
+        'user_id':user['id'],'token_hash':digest(token),'revoked':False,
+        'expires_at':{'$gt':now()},'security_version':user.get('security_version',0),
+        'client_type':'mobile',
     },{'_id':0,'id':1,'user_id':1,'token_hash':1,'expires_at':1})
     if row:
         await db.trusted_devices.update_one({'id':row['id'],'revoked':False},{'$set':{'last_used_at':now()}})
@@ -55,26 +69,39 @@ def safe_user(user):
     return public
 
 async def current_user(request: Request):
-    token = request.cookies.get(COOKIE)
+    authorization=request.headers.get('authorization')
+    is_mobile=authorization is not None
+    if is_mobile:
+        scheme,separator,token=authorization.partition(' ')
+        if scheme.lower()!='bearer' or not separator or not token or token.strip()!=token or ' ' in token:
+            fail(401,'AUTH_REQUIRED','Please sign in to continue.')
+    else:
+        token=request.cookies.get(COOKIE)
     session = await db.sessions.find_one({'token_hash': digest(token or ''), 'expires_at': {'$gt': now()}, 'revoked': False}, {'_id': 0})
     if not session:
         fail(401, 'AUTH_REQUIRED', 'Please sign in to continue.')
+    if is_mobile and session.get('client_type')!='mobile':
+        fail(401,'AUTH_REQUIRED','Please sign in to continue.')
+    if not is_mobile and session.get('client_type')=='mobile':
+        fail(401,'AUTH_REQUIRED','Please sign in to continue.')
     user = await db.users.find_one({'id': session['user_id'], 'status': 'active'}, {'_id': 0})
     if not user:
         fail(401, 'SESSION_REVOKED', 'Your session has been revoked.')
     if session.get('security_version',0)!=user.get('security_version',0):
         fail(401,'SESSION_REVOKED','Account security changed. Please sign in again.')
+    if is_mobile and (not user.get('roles') or not set(user['roles']).issubset({'customer','dealer'})):
+        fail(401,'AUTH_REQUIRED','Please sign in to continue.')
     privileged = any(r not in ('customer','dealer') for r in user['roles'])
     if not privileged and user.get('customer_ids'):
         disabled=await db.customer_contacts.distinct('customer_id',{'portal_user_id':user['id'],'portal_enabled':False})
         accessible=await db.customers.find_one({'id':{'$in':[cid for cid in user['customer_ids'] if cid not in disabled]},'portal_enabled':{'$ne':False}}, {'_id':0,'id':1})
         if not accessible:fail(403,'PORTAL_DISABLED','Portal access is disabled for this customer account.')
-    idle_limit = timedelta(minutes=30 if privileged else 120)
+    idle_limit = timedelta(minutes=MOBILE_IDLE_MINUTES if is_mobile else (30 if privileged else 120))
     last_active = datetime.fromisoformat(session.get('last_active', session['created_at']))
     if datetime.now(timezone.utc) - last_active > idle_limit:
         await db.sessions.update_one({'id': session['id']}, {'$set': {'revoked': True}})
         fail(401, 'SESSION_EXPIRED', 'Your session expired. Please sign in again.')
-    if request.method not in ('GET','HEAD','OPTIONS'):
+    if not is_mobile and request.method not in ('GET','HEAD','OPTIONS'):
         if request.headers.get('origin') not in ALLOWED_ORIGINS or not hmac.compare_digest(request.headers.get('x-csrf-token',''), session['csrf']):
             fail(403, 'CSRF_REJECTED', 'Request verification failed. Refresh and try again.')
     if (any(r not in ('customer','dealer') for r in user['roles']) or user.get('mfa_enabled')) and not session.get('mfa_verified'):
@@ -88,7 +115,7 @@ async def issue_session(user, response, mfa=False, trusted_device_id=None):
     hours = 4 if any(r not in ('customer','dealer') for r in user['roles']) else 12
     session=document(user_id=user['id'], token_hash=digest(token), csrf=csrf,
         expires_at=(datetime.now(timezone.utc)+timedelta(hours=hours)).isoformat(), revoked=False, mfa_verified=mfa,
-        security_version=user.get('security_version',0),trusted_device_id=trusted_device_id)
+        security_version=user.get('security_version',0),trusted_device_id=trusted_device_id,client_type='web')
     await db.sessions.insert_one(session.copy())
     if trusted_device_id:
         still_trusted=await db.trusted_devices.find_one({'id':trusted_device_id,'user_id':user['id'],
@@ -107,9 +134,34 @@ async def issue_session(user, response, mfa=False, trusted_device_id=None):
     await audit(user, 'auth.login_success')
     return {'user': safe_user(user), 'csrf': csrf}
 
+async def issue_mobile_session(user,mfa=False,trusted_device_id=None):
+    token=secrets.token_urlsafe(40)
+    expires=(datetime.now(timezone.utc)+timedelta(minutes=MOBILE_ACCESS_MINUTES)).isoformat()
+    session=document(user_id=user['id'],token_hash=digest(token),
+        expires_at=expires,revoked=False,mfa_verified=mfa,csrf='',
+        security_version=user.get('security_version',0),trusted_device_id=trusted_device_id,
+        client_type='mobile',last_active=now())
+    await db.sessions.insert_one(session.copy())
+    if trusted_device_id:
+        still_trusted=await db.trusted_devices.find_one({'id':trusted_device_id,'user_id':user['id'],
+            'revoked':False,'expires_at':{'$gt':now()},'security_version':user.get('security_version',0),
+            'client_type':'mobile'},{'_id':0,'id':1})
+        if not still_trusted:
+            await db.sessions.update_one({'id':session['id']},{'$set':{'revoked':True}})
+            await audit(user,'auth.trusted_device_rejected','trusted_device',trusted_device_id)
+            fresh=await db.users.find_one({'id':user['id'],'status':'active'},{'_id':0})
+            if not fresh:fail(401,'SESSION_REVOKED','Account security changed. Start a new sign-in.')
+            return await challenge_for(fresh,client_type='mobile')
+    await audit(user,'auth.mobile_login_success','session',session['id'])
+    return {'user':safe_user(user),'access_token':token,'token_type':'Bearer',
+        'expires_at':expires,'expires_in':MOBILE_ACCESS_MINUTES*60}
+
 class Credentials(Input):
     email: EmailStr
     password: str = Field(min_length=1, max_length=256)
+
+class MobileCredentials(Credentials):
+    trusted_device_token: str | None = Field(default=None, min_length=32, max_length=256)
 
 class Registration(Credentials):
     name: str = Field(min_length=2, max_length=120)
@@ -141,12 +193,13 @@ def password_policy(password):
     if len(password) < 12 or password.lower() in {'password12345','password123456','rteqsolutions'}:
         fail(422, 'PASSWORD_POLICY', 'Use a unique password of at least 12 characters.')
 
-async def challenge_for(user, enroll=False):
+async def challenge_for(user, enroll=False, client_type='web'):
     if not user.get('mfa_secret'):
         fail(401,'MFA_UNAVAILABLE','Authenticator configuration is unavailable. Contact an authorized administrator.')
     key = secrets.token_urlsafe(32)
     await db.auth_challenges.insert_one(document(token_hash=digest(key), user_id=user['id'], attempts=0, used=False,
-        expires_at=(datetime.now(timezone.utc)+timedelta(minutes=5)).isoformat(),security_version=user.get('security_version',0)))
+        expires_at=(datetime.now(timezone.utc)+timedelta(minutes=5)).isoformat(),security_version=user.get('security_version',0),
+        client_type=client_type))
     result = {'mfa_required': True, 'challenge': key, 'enrollment': enroll,
         'remember_device_allowed': trusted_device_allowed(user),
         'recovery_available': bool(user.get('recovery_code_hashes'))}
@@ -456,13 +509,53 @@ async def login(body: Credentials, request: Request, response: Response):
         return challenge
     return await issue_session(user, response)
 
-@router.post('/mfa', response_model=Result)
-async def verify_mfa(body: MFA, request: Request, response: Response):
+@router.post('/mobile/login', response_model=Result)
+async def mobile_login(body:MobileCredentials,request:Request,response:Response):
     response.headers['Cache-Control']='no-store'
     response.headers['Pragma']='no-cache'
-    await rate_limit('mfa:'+request.client.host, 20, 300)
+    ip=request.client.host if request.client else 'unknown'
+    await rate_limit('login-ip:'+ip,30,300)
+    await rate_limit('login:'+body.email.lower(),8,300)
+    user=await db.users.find_one({'email':body.email.lower()},{'_id':0})
+    valid=False
+    try:
+        verified=hasher.verify(user['password_hash'] if user else dummy_hash,body.password)
+        valid=bool(user) and verified
+    except (VerifyMismatchError,VerificationError):
+        pass
+    allowed_roles=set(user.get('roles') or []) if user else set()
+    if (not valid or not allowed_roles or not allowed_roles.issubset({'customer','dealer'})
+            or user.get('status') not in ('active','pending_mfa')):
+        await audit(None,'auth.login_failed')
+        fail(401,'INVALID_CREDENTIALS','Email or password is incorrect.')
+    trusted=await trusted_mobile_device_for_login(user,body.trusted_device_token)
+    if trusted:
+        await audit(user,'auth.trusted_device_used','trusted_device',trusted['id'],after={'client_type':'mobile'})
+        return await issue_mobile_session(user,True,trusted_device_id=trusted['id'])
+    if user.get('mfa_enabled') or user.get('status')=='pending_mfa':
+        challenge=await challenge_for(user,not user.get('mfa_enabled'),client_type='mobile')
+        return challenge
+    return await issue_mobile_session(user)
+
+@router.post('/mfa', response_model=Result)
+async def verify_mfa(body: MFA, request: Request, response: Response):
+    return await complete_mfa(body,request,response,'web')
+
+@router.post('/mobile/mfa', response_model=Result)
+async def verify_mobile_mfa(body:MFA,request:Request,response:Response):
+    response.headers['Cache-Control']='no-store'
+    response.headers['Pragma']='no-cache'
+    return await complete_mfa(body,request,response,'mobile')
+
+async def complete_mfa(body:MFA,request:Request,response:Response,client_type:str):
+    response.headers['Cache-Control']='no-store'
+    response.headers['Pragma']='no-cache'
+    ip=request.client.host if request.client else 'unknown'
+    await rate_limit('mfa:'+ip,20,300)
+    client_filter={'client_type':'mobile'} if client_type=='mobile' else {'client_type':{'$ne':'mobile'}}
     challenge = await db.auth_challenges.find_one_and_update({'token_hash': digest(body.challenge), 'used': False,
-        'expires_at': {'$gt': now()}, 'attempts': {'$lt': 5}}, {'$inc': {'attempts': 1}}, projection={'_id': 0})
+        'expires_at': {'$gt': now()}, 'attempts': {'$lt': 5},**client_filter},
+        {'$inc': {'attempts': 1}}, projection={'_id': 0})
     if not challenge:
         fail(401, 'CHALLENGE_EXPIRED', 'This verification expired. Please sign in again.')
     user = await db.users.find_one({'id': challenge['user_id'], 'status': {'$in': ['active','pending_mfa']}}, {'_id': 0})
@@ -534,14 +627,19 @@ async def verify_mfa(body: MFA, request: Request, response: Response):
         expires=(datetime.now(timezone.utc)+timedelta(days=body.remember_device_days)).isoformat()
         device=document(user_id=user['id'],token_hash=digest(token),security_version=version,
             created_by='user_opt_in',created_from_user_agent=request.headers.get('user-agent','')[:240],
-            created_at=now(),last_used_at=now(),expires_at=expires,revoked=False)
+            created_at=now(),last_used_at=now(),expires_at=expires,revoked=False,client_type=client_type)
         await db.trusted_devices.insert_one(device.copy())
         trusted_device_id=device['id']
-        response.set_cookie(TRUSTED_DEVICE_COOKIE,token,httponly=True,secure=True,samesite='lax',
-            max_age=body.remember_device_days*24*60*60,path='/')
+        if client_type=='web':
+            response.set_cookie(TRUSTED_DEVICE_COOKIE,token,httponly=True,secure=True,samesite='lax',
+                max_age=body.remember_device_days*24*60*60,path='/')
         await audit(user,'auth.trusted_device_added','trusted_device',trusted_device_id,
-            after={'duration_days':body.remember_device_days,'expires_at':expires})
-    result=await issue_session(user,response,True,trusted_device_id=trusted_device_id)
+            after={'duration_days':body.remember_device_days,'expires_at':expires,'client_type':client_type})
+    if client_type=='mobile':
+        result=await issue_mobile_session(user,True,trusted_device_id=trusted_device_id)
+        if trusted_device_id:result['trusted_device_token']=token
+    else:
+        result=await issue_session(user,response,True,trusted_device_id=trusted_device_id)
     result['trusted_device_saved']=bool(trusted_device_id)
     if recovery_codes:result['recovery_codes']=recovery_codes
     return result
@@ -549,6 +647,11 @@ async def verify_mfa(body: MFA, request: Request, response: Response):
 @router.get('/me', response_model=Result)
 async def me(user=Depends(current_user)):
     return {'user': safe_user(user), 'csrf': user['_session']['csrf']}
+
+@router.get('/mobile/me',response_model=Result)
+async def mobile_me(user=Depends(current_user)):
+    if user['_session'].get('client_type')!='mobile':fail(401,'AUTH_REQUIRED','Please sign in to continue.')
+    return {'user':safe_user(user)}
 
 @router.get('/session', response_model=Result)
 async def session_status(request: Request):
@@ -562,6 +665,7 @@ async def session_status(request: Request):
 
 @router.post('/logout', response_model=Result)
 async def logout(response: Response, user=Depends(current_user)):
+    if user['_session'].get('client_type')=='mobile':fail(400,'MOBILE_LOGOUT_ROUTE_REQUIRED','Use the mobile logout endpoint.')
     await db.sessions.update_one({'id': user['_session']['id']}, {'$set': {'revoked': True}})
     response.delete_cookie(COOKIE, path='/', secure=True, httponly=True)
     return {'ok': True}
@@ -571,6 +675,29 @@ async def sessions(user=Depends(current_user)):
     rows = await db.sessions.find({'user_id':user['id'],'revoked':False,'expires_at':{'$gt':now()}},
         {'_id':0,'token_hash':0,'csrf':0}).to_list(100)
     return [{**r,'current':r['id']==user['_session']['id']} for r in rows]
+
+@router.post('/mobile/logout',response_model=Result)
+async def mobile_logout(user=Depends(current_user)):
+    if user['_session'].get('client_type')!='mobile':fail(401,'AUTH_REQUIRED','Please sign in to continue.')
+    await db.sessions.update_one({'id':user['_session']['id'],'client_type':'mobile','revoked':False},
+        {'$set':{'revoked':True,'revoked_at':now()}})
+    await audit(user,'auth.mobile_logout','session',user['_session']['id'])
+    return {'ok':True}
+
+@router.get('/mobile/sessions',response_model=list[Result])
+async def mobile_sessions(user=Depends(current_user)):
+    if user['_session'].get('client_type')!='mobile':fail(401,'AUTH_REQUIRED','Please sign in to continue.')
+    rows=await db.sessions.find({'user_id':user['id'],'client_type':'mobile','revoked':False,
+        'expires_at':{'$gt':now()}},{'_id':0,'token_hash':0,'csrf':0}).sort('created_at',-1).limit(100).to_list(100)
+    return [{**row,'current':row['id']==user['_session']['id']} for row in rows]
+
+@router.delete('/mobile/sessions/{session_id}',response_model=Result)
+async def revoke_mobile_session(session_id:str,user=Depends(current_user)):
+    if user['_session'].get('client_type')!='mobile':fail(401,'AUTH_REQUIRED','Please sign in to continue.')
+    revoked=await db.sessions.update_one({'id':session_id,'user_id':user['id'],'client_type':'mobile','revoked':False},
+        {'$set':{'revoked':True,'revoked_at':now()}})
+    if revoked.modified_count:await audit(user,'auth.mobile_session_revoked','session',session_id)
+    return {'ok':True}
 
 @router.delete('/sessions/{session_id}', response_model=Result)
 async def revoke(session_id: str, user=Depends(current_user)):

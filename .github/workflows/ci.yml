@@ -63,6 +63,7 @@ jobs:
           tests/test_customer360_relationship_history.py
           tests/test_dealer_access_admin.py
           tests/test_role_capability_matrix.py
+          tests/test_mobile_auth.py
           tests/test_support_sla.py
           tests/test_support_sla_policy_models.py
           tests/test_support_notifications.py

@@ -9,7 +9,7 @@ from pymongo.errors import DuplicateKeyError
 from PIL import Image,UnidentifiedImageError
 import pyotp
 from core import db,Input,Result,now,digest,fail,audit,rate_limit,document
-from auth import current_user,safe_user,hasher,crypto,issue_session,TRUSTED_DEVICE_COOKIE,queue_verification_email
+from auth import current_user,safe_user,hasher,crypto,issue_session,issue_mobile_session,TRUSTED_DEVICE_COOKIE,queue_verification_email
 from email_delivery import smtp_configured
 from notification_policy import notification_preferences
 from mfa_recovery import generate_recovery_codes as new_mfa_recovery_codes, recovery_code_hash
@@ -60,6 +60,8 @@ async def step_up(user,body:StepUp):
 async def rotate_after_change(old_user,response):
     fresh=await db.users.find_one({'id':old_user['id']},{'_id':0})
     await db.sessions.update_many({'user_id':old_user['id'],'$or':[{'security_version':{'$lt':fresh['security_version']}},{'security_version':{'$exists':False}}]}, {'$set':{'revoked':True}})
+    if old_user['_session'].get('client_type')=='mobile':
+        return await issue_mobile_session(fresh,mfa=bool(fresh.get('mfa_enabled')))
     # Reissue this browser only; the user version invalidated all old sessions atomically.
     return await issue_session(fresh,response,mfa=bool(fresh.get('mfa_enabled')))
 
