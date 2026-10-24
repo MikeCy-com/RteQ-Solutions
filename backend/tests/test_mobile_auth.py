@@ -117,7 +117,7 @@ def request(method='GET', headers=(), cookies=''):
 @pytest.fixture
 def fake_auth_db(monkeypatch):
     user = {
-        'id': 'customer-1', 'name': 'Customer One', 'email': 'customer@example.test',
+        'id': 'customer-1', 'name': 'Customer One', 'email': 'customer@example.com',
         'roles': ['customer'], 'status': 'active', 'customer_ids': [],
         'mfa_enabled': False, 'security_version': 4, 'grants': [], 'denials': [],
     }
