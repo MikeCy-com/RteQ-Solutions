@@ -1,0 +1,74 @@
+"""Customer ticket creation replays safely and rejects changed retry payloads."""
+import asyncio
+import os
+from types import SimpleNamespace
+
+os.environ.setdefault('MONGO_URL','mongodb://127.0.0.1:27017')
+os.environ.setdefault('DB_NAME','rteq_support_ticket_idempotency_tests')
+os.environ.setdefault('APP_ORIGIN','http://localhost')
+os.environ.setdefault('ENCRYPTION_KEY','AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')
+
+import pytest
+from fastapi import HTTPException
+
+import support
+from support import Ticket
+
+
+class TicketCollection:
+    def __init__(self):self.rows={};self.insert_count=0
+    async def find_one(self,query,projection):
+        row=self.rows.get(query.get('ai_request_key'))
+        if not row or row.get('customer_id')!=query.get('customer_id'):return None
+        return dict(row)
+    async def insert_one(self,row):
+        self.insert_count+=1
+        self.rows[row['ai_request_key']]=dict(row)
+
+
+class PolicyCollection:
+    async def find_one(self,*_args,**_kwargs):return None
+
+
+def test_customer_ticket_creation_replays_same_request_and_rejects_changed_details(monkeypatch):
+    tickets=TicketCollection()
+    audit_rows=[]
+    events=[]
+    database=SimpleNamespace(tickets=tickets,support_sla_policies=PolicyCollection())
+    user={'id':'customer-user-1','name':'Workshop','roles':['customer']}
+
+    async def allow(*_args,**_kwargs):return None
+    async def customer(*_args,**_kwargs):return {'id':'customer-1','business_name':'Workshop','status':'active'}
+    async def route(*_args,**_kwargs):return {'assigned_user_id':None,'routing_state':'unmatched'}
+    async def audit(*args,**_kwargs):audit_rows.append(args)
+    async def event(*args,**kwargs):events.append(args)
+
+    monkeypatch.setattr(support,'db',database)
+    monkeypatch.setattr(support,'rate_limit',allow)
+    monkeypatch.setattr(support,'customer_record',customer)
+    monkeypatch.setattr(support,'_route_support_ticket',route)
+    monkeypatch.setattr(support,'audit',audit)
+    monkeypatch.setattr(support,'event',event)
+
+    body=Ticket(customer_id='customer-1',subject='Shop opening hours',
+        description='Please confirm the support desk opening hours.',category='sales')
+
+    async def run():
+        first=await support.create_ticket(body,user,idempotency_key='mobile-ticket-001')
+        replay=await support.create_ticket(body,user,idempotency_key='mobile-ticket-001')
+        assert first['id']==replay['id']
+        assert not {'ai_request_key','ai_request_hash','ai_run_id','source'} & set(first)
+        with pytest.raises(HTTPException) as conflict:
+            await support.create_ticket(body.model_copy(update={'description':'Different request details.'}),
+                user,idempotency_key='mobile-ticket-001')
+        assert conflict.value.status_code==409
+        with pytest.raises(HTTPException) as invalid_key:
+            await support.create_ticket(body,user,idempotency_key='short')
+        assert invalid_key.value.status_code==422
+
+    asyncio.run(run())
+
+    assert tickets.insert_count==1
+    assert len(audit_rows)==1
+    assert len(events)==1
+
