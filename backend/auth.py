@@ -135,6 +135,15 @@ async def issue_session(user, response, mfa=False, trusted_device_id=None):
     return {'user': safe_user(user), 'csrf': csrf}
 
 async def issue_mobile_session(user,mfa=False,trusted_device_id=None):
+    # Recheck the live account at the point a bearer credential is minted. Role
+    # changes increment security_version, but the role check also keeps this
+    # boundary explicit if a stale caller reaches it.
+    current=await db.users.find_one({'id':user['id'],'status':'active'},{'_id':0})
+    roles=set(current.get('roles') or []) if current else set()
+    if (not current or not roles or not roles.issubset({'customer','dealer'})
+            or current.get('security_version',0)!=user.get('security_version',0)):
+        fail(401,'AUTH_REQUIRED','Please sign in to continue.')
+    user=current
     token=secrets.token_urlsafe(40)
     expires=(datetime.now(timezone.utc)+timedelta(minutes=MOBILE_ACCESS_MINUTES)).isoformat()
     session=document(user_id=user['id'],token_hash=digest(token),
@@ -710,3 +719,4 @@ async def revoke(session_id: str, user=Depends(current_user)):
     await db.sessions.update_one({'id':session_id,'user_id':user['id']}, {'$set':{'revoked':True}})
     await audit(user,'auth.session_revoked','session',session_id)
     return {'ok':True}
+
