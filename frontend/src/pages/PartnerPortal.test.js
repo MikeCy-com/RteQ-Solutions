@@ -44,9 +44,19 @@ test('shows approved partner products and refreshes central price for a selected
       return Promise.resolve([{
         id: 'order-1', order_no: 'SO-1', created_at: '2026-10-22T10:00:00Z', currency: 'EUR',
         total_minor: 12500, payment_status: 'paid', fulfilment_status: 'shipped', items: [{quantity: 2}],
+      },{
+        id: 'direct-order-1', order_no: 'SO-ABCD1234', source: 'sales_quote', created_at: '2026-10-23T10:00:00Z',
+        currency: 'EUR', subtotal_minor: 4500, payment_status: 'not_requested', tax_status: 'pending_review',
+        fulfilment_status: 'blocked_pending_tax_review', items: [{quantity: 1}],
       }]);
     }
-    if (path === '/sales/partners/portal/quote-requests') return Promise.resolve([]);
+    if (path === '/sales/partners/portal/quote-requests') return Promise.resolve([{
+      id: 'request-1', request_no: 'PQR-2026-ABCD1234', status: 'responded', currency: 'EUR',
+      subtotal_estimate_minor: 4700, items: [{title: 'Diagnostic tool', quantity: 1}],
+      formal_quote: {reference: 'PQ-2026-12345678', title: 'Partner quote', status: 'approved',
+        response_status: 'accepted', currency: 'EUR', net_subtotal_minor: 4500,
+        order_status: 'pending_tax_review', tax_status: 'pending_review'},
+    }]);
     if (path === '/sales/partners/portal/catalog') {
       return Promise.resolve([{
         id: 'product-1', title: {en: 'Diagnostic tool'}, description: {en: 'Approved workshop tool'},
@@ -72,6 +82,10 @@ test('shows approved partner products and refreshes central price for a selected
 
   expect(container.textContent).toContain('Diagnostic tool');
   expect(container.textContent).toContain('SO-1');
+  expect(container.textContent).toContain('SO-ABCD1234');
+  expect(container.textContent).toContain('pending_review');
+  expect(container.textContent).toContain('PQ-2026-12345678');
+  expect(container.textContent).toContain('pending_tax_review');
   expect(container.textContent).toContain('shipped');
   expect(container.textContent).toContain('125.00');
   expect(container.textContent).toContain('Approved workshop tool');
