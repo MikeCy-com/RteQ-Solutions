@@ -7,10 +7,11 @@ import {useResourceEffect} from '../hooks';
 import {Badge,Button,DateText,Field,Modal,Notice} from './Elements';
 
 const localDateTime=(date:Date)=>{const local=new Date(date.getTime()-date.getTimezoneOffset()*60000);return local.toISOString().slice(0,16);};
+const newRequestKey=()=>globalThis.crypto?.randomUUID?.()||`${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
 export default function InvoicePaymentLinks({invoice,canManage}:{invoice:any;canManage:boolean}){
  const{language,error}=useApp();
- const[open,setOpen]=useState(false),[rows,setRows]=useState<any[]>([]),[amount,setAmount]=useState(''),[expires,setExpires]=useState(()=>localDateTime(new Date(Date.now()+23*60*60*1000))),[busy,setBusy]=useState(false),[checkoutUrl,setCheckoutUrl]=useState(''),[requestKey,setRequestKey]=useState(()=>crypto.randomUUID());
+ const[open,setOpen]=useState(false),[rows,setRows]=useState<any[]>([]),[amount,setAmount]=useState(''),[expires,setExpires]=useState(()=>localDateTime(new Date(Date.now()+23*60*60*1000))),[busy,setBusy]=useState(false),[checkoutUrl,setCheckoutUrl]=useState(''),[requestKey,setRequestKey]=useState(newRequestKey);
  const el=language==='el';
  const active=rows.some(row=>['creating','setup_required','open'].includes(row.status));
  const load=()=>api(`/finance/accounting/invoices/${invoice.id}/payment-links`).then(setRows).catch(error);
@@ -18,7 +19,7 @@ export default function InvoicePaymentLinks({invoice,canManage}:{invoice:any;can
  const copy=async(value:string)=>{try{await navigator.clipboard.writeText(value);toast.success(el?'Ο σύνδεσμος αντιγράφηκε':'Payment link copied');}catch{setCheckoutUrl(value);}};
  const create=async(event:React.FormEvent)=>{event.preventDefault();setBusy(true);try{const result=await api(`/finance/accounting/invoices/${invoice.id}/payment-links`,'POST',{
    ...(amount.trim()?{amount_minor:Math.round(Number(amount)*100)}:{}),expires_at:new Date(expires).toISOString(),
-   },{'Idempotency-Key':requestKey});setCheckoutUrl(result.checkout_url||'');await load();if(result.checkout_url)await copy(result.checkout_url);setAmount('');setRequestKey(crypto.randomUUID());toast.success(el?'Ο σύνδεσμος πληρωμής δημιουργήθηκε':'Payment link created');}catch(e){error(e);}finally{setBusy(false);}};
+   },{'Idempotency-Key':requestKey});setCheckoutUrl(result.checkout_url||'');await load();if(result.checkout_url)await copy(result.checkout_url);setAmount('');setRequestKey(newRequestKey());toast.success(el?'Ο σύνδεσμος πληρωμής δημιουργήθηκε':'Payment link created');}catch(e){error(e);}finally{setBusy(false);}};
  const retrieve=async(id:string)=>{setBusy(true);try{const result=await api(`/finance/payment-links/${id}/url`);setCheckoutUrl(result.checkout_url||'');if(result.checkout_url)await copy(result.checkout_url);await load();}catch(e){error(e);}finally{setBusy(false);}};
  const retry=async(id:string)=>{setBusy(true);try{const result=await api(`/finance/payment-links/${id}/retry`,'POST');setCheckoutUrl(result.checkout_url||'');await load();if(result.checkout_url)await copy(result.checkout_url);toast.success(el?'Ο σύνδεσμος πληρωμής είναι έτοιμος':'Payment link setup retried');}catch(e){error(e);}finally{setBusy(false);}};
  const cancel=async(id:string)=>{setBusy(true);try{await api(`/finance/payment-links/${id}/cancel`,'POST');await load();toast.success(el?'Ο σύνδεσμος ακυρώθηκε':'Payment link cancelled');}catch(e){error(e);}finally{setBusy(false);}};
