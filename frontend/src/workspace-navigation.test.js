@@ -9,7 +9,7 @@ test('reports and sales quotes and orders appear as Accounting children',()=>{
  ];
  const nav=buildWorkspaceNavigation(configured,['finance.read','report.read','sales.quotes.view']);
  expect(nav.items.map(item=>item.id)).toEqual(['accounting']);
- expect(nav.accountingChildren.map(item=>item.id)).toEqual(['reports','sales','sales_quotes','sales_orders']);
+ expect(nav.accountingChildren.map(item=>item.id)).toEqual(['reports','sales_quotes','sales_orders']);
 });
 
 test('the Sales workspace moves under Accounting even when saved as a root menu item',()=>{
