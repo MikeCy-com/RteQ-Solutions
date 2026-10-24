@@ -89,6 +89,7 @@ async def initialize():
     for field in ('email','vat_number','phone_normalized','assigned_technician_id'):
         await db.customers.create_index(field)
     await db.customer_tools.create_index('serial_number')
+    await db.customer_relationship_history.create_index([('customer_id',1),('created_at',-1),('id',-1)],name='customer_relationship_history_customer_created_id')
     await db.customer_notes.create_index([('deleted_at',1),('reminder_at',1)])
     for field in ('serial_number','device_identifier','teamviewer_id'):
         await db.devices.create_index(field)

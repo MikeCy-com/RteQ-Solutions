@@ -228,6 +228,26 @@ async def settings(cid:str,body:Settings,user=Depends(current_user)):
         await db.dealer_grants.update_many({'customer_id':cid,'dealer_org_id':{'$ne':body.owner_org_id}},{'$set':{'active':False}})
     await record_event(user,cid,'settings',c,'updated',body.reason);return {'ok':True}
 
+@router.get('/relationship-history',response_model=list[Result])
+async def relationship_history(cid:str,user=Depends(current_user)):
+    """Return a staff-only, bounded projection of customer relationship ownership changes."""
+    await authorize(user,cid,'customer.settings.write')
+    rows=await db.customer_relationship_history.find({'customer_id':cid},
+        {'_id':0,'id':1,'previous_org':1,'owner_org_id':1,'actor_id':1,'reason':1,'created_at':1})\
+        .sort([('created_at',-1),('id',-1)]).limit(100).to_list(100)
+    organization_ids={value for row in rows for value in (row.get('previous_org'),row.get('owner_org_id')) if value}
+    actor_ids={row.get('actor_id') for row in rows if row.get('actor_id')}
+    organizations=await db.organizations.find({'id':{'$in':list(organization_ids)}},{'_id':0,'id':1,'name':1}).to_list(200) if organization_ids else []
+    actors=await db.users.find({'id':{'$in':list(actor_ids)}},{'_id':0,'id':1,'name':1}).to_list(200) if actor_ids else []
+    organization_names={row['id']:row.get('name',row['id']) for row in organizations}
+    actor_names={row['id']:row.get('name','Staff') for row in actors}
+    return [{'id':row.get('id'),'previous_org_id':row.get('previous_org'),
+        'previous_org_name':organization_names.get(row.get('previous_org'),row.get('previous_org','')),
+        'owner_org_id':row.get('owner_org_id'),
+        'owner_org_name':organization_names.get(row.get('owner_org_id'),row.get('owner_org_id','')),
+        'actor_name':actor_names.get(row.get('actor_id'),'Staff'),'reason':row.get('reason',''),
+        'created_at':row.get('created_at')} for row in rows]
+
 @router.post('/consent',response_model=Result)
 async def record_consent(cid:str,body:ConsentRecord,user=Depends(current_user)):
     await authorize(user,cid,'customer.consent.write')
