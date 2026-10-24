@@ -403,6 +403,7 @@ async def file_order_messages(id:str,user=Depends(current_user)):
     query={'order_id':id}
     if not staff(user):query['customer_visible']=True
     messages=await db.file_order_messages.find(query,{'_id':0,'request_key':0,'request_hash':0}).sort([('created_at',1),('id',1)]).limit(500).to_list(500)
+    messages=[{key:value for key,value in row.items() if key not in {'request_key','request_hash'}} for row in messages]
     answered={row.get('reply_to_id') for row in messages if row.get('kind')=='reply' and row.get('reply_to_id')}
     for message in messages:
         if message.get('kind')=='information_request':message['answered']=message['id'] in answered
