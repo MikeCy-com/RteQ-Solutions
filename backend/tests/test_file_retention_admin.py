@@ -125,27 +125,79 @@ def test_retention_review_pages_cover_both_collections_without_skipping_timestam
     import asyncio
     import file_retention_admin
 
-    rows = [
-        {'id': 'asset-1', 'asset_kind': 'file_asset', 'created_at': '2026-10-23T10:00:00+00:00'},
-        {'id': 'asset-2', 'asset_kind': 'file_asset', 'created_at': '2026-10-23T10:00:00+00:00'},
-        {'id': 'ticket-1', 'asset_kind': 'ticket_attachment', 'created_at': '2026-10-23T10:00:00+00:00'},
-        {'id': 'ticket-2', 'asset_kind': 'ticket_attachment', 'created_at': '2026-10-24T10:00:00+00:00'},
-    ]
+    def matches(query, row):
+        for key, expected in query.items():
+            if key == '$and':
+                if not all(matches(part, row) for part in expected):
+                    return False
+            elif key == '$or':
+                if not any(matches(part, row) for part in expected):
+                    return False
+            elif isinstance(expected, dict):
+                for operator, value in expected.items():
+                    if operator == '$ne' and row.get(key) == value:
+                        return False
+                    if operator == '$exists' and ((key in row) != value):
+                        return False
+                    if operator == '$gt' and (row.get(key) is None or row[key] <= value):
+                        return False
+            elif row.get(key) != expected:
+                return False
+        return True
 
-    async def fake_rows(limit, after=None):
-        ordered = sorted(rows, key=lambda row: (row['created_at'], row['asset_kind'], row['id']))
-        if after:
-            cursor_key = (after['created_at'], after['asset_kind'], after['id'])
-            ordered = [row for row in ordered if (row['created_at'], row['asset_kind'], row['id']) > cursor_key]
-        return ordered
+    class MemoryCursor:
+        def __init__(self, rows):
+            self.rows = rows
+            self.max_rows = None
+        def sort(self, fields):
+            for field, direction in reversed(fields):
+                self.rows.sort(key=lambda row: row.get(field, ''), reverse=direction < 0)
+            return self
+        def limit(self, count):
+            self.max_rows = count
+            return self
+        async def to_list(self, count):
+            return self.rows[:min(count, self.max_rows or count)]
+
+    class MemoryCollection:
+        def __init__(self, rows):
+            self.rows = rows
+        def find(self, query, projection=None):
+            return MemoryCursor([row.copy() for row in self.rows if matches(query, row)])
+
+    rows = {
+        'file_assets': [
+            {'id': 'asset-1', 'created_at': '2026-10-23T10:00:00+00:00', 'retention_review_status': 'pending',
+             'original_filename': 'original.bin', 'status': 'clean', 'size': 100},
+            {'id': 'asset-2', 'created_at': '2026-10-23T10:00:00+00:00', 'retention_review_status': 'pending',
+             'original_filename': 'working.bin', 'status': 'clean', 'size': 200},
+            {'id': 'asset-3', 'created_at': '2026-10-23T11:00:00+00:00', 'retention_review_status': 'pending',
+             'original_filename': 'delivery.bin', 'status': 'clean', 'size': 300},
+        ],
+        'ticket_attachments': [
+            {'id': 'ticket-1', 'created_at': '2026-10-23T10:00:00+00:00', 'retention_review_status': 'pending',
+             'original_filename': 'diagnostic.pdf', 'status': 'quarantined', 'size': 400},
+            {'id': 'ticket-2', 'created_at': '2026-10-23T12:00:00+00:00', 'retention_review_status': 'pending',
+             'original_filename': 'scan.pdf', 'status': 'clean', 'size': 500},
+            {'id': 'deleted', 'created_at': '2026-10-23T09:00:00+00:00', 'retention_review_status': 'pending',
+             'is_deleted': True, 'original_filename': 'deleted.pdf', 'status': 'clean', 'size': 600},
+        ],
+    }
+
+    class MemoryDatabase:
+        def __getitem__(self, name):
+            return MemoryCollection(rows[name])
 
     async def no_op(*args, **kwargs):
         return None
 
-    monkeypatch.setattr(file_retention_admin, '_retention_rows', fake_rows)
+    monkeypatch.setattr(file_retention_admin, 'db', MemoryDatabase())
     monkeypatch.setattr(file_retention_admin, 'require', no_op)
     first = asyncio.run(file_retention_admin.pending_file_retention_review_page(2, None, {'id': 'reviewer-1'}))
     second = asyncio.run(file_retention_admin.pending_file_retention_review_page(2, first['next_cursor'], {'id': 'reviewer-1'}))
+    third = asyncio.run(file_retention_admin.pending_file_retention_review_page(2, second['next_cursor'], {'id': 'reviewer-1'}))
     assert [row['id'] for row in first['items']] == ['asset-1', 'asset-2']
-    assert [row['id'] for row in second['items']] == ['ticket-1', 'ticket-2']
-    assert first['next_cursor'] and second['next_cursor'] is None
+    assert [row['id'] for row in second['items']] == ['ticket-1', 'asset-3']
+    assert [row['id'] for row in third['items']] == ['ticket-2']
+    assert first['next_cursor'] and second['next_cursor'] and third['next_cursor'] is None
+    assert not any(row['id'] == 'deleted' for row in first['items'] + second['items'] + third['items'])
