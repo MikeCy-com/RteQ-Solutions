@@ -16,8 +16,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from pydantic import ValidationError
 from sales_partners import (
-    PartnerProfileInput, PartnerQuoteRequestCreate, build_partner_asset_pack, partner_campaign_links,
-    partner_catalog_price_view, partner_catalog_product_view, partner_order_view,
+    PartnerProfileInput, PartnerQuoteCreate, PartnerQuoteRequestCreate, build_partner_asset_pack, partner_campaign_links,
+    partner_catalog_price_view, partner_catalog_product_view, partner_order_view, partner_sales_order_view,
     partner_contract_is_current, partner_quote_request_transition, partner_quote_request_view, partner_transition, partner_view,
 )
 
@@ -64,6 +64,9 @@ class PartnerLifecycleTests(unittest.TestCase):
         self.assertEqual(partner_quote_request_transition('reviewing', 'responded'), 'responded')
         with self.assertRaises(ValueError):
             partner_quote_request_transition('closed', 'reviewing')
+        self.assertEqual(PartnerQuoteCreate(revision=3).revision, 3)
+        with self.assertRaises(ValidationError):
+            PartnerQuoteCreate(revision=0)
 
     def test_partner_quote_request_projection_marks_estimate_as_non_binding_and_hides_tenant_ids(self):
         result = partner_quote_request_view({
@@ -74,6 +77,40 @@ class PartnerLifecycleTests(unittest.TestCase):
         })
         self.assertEqual(result['estimate_status'], 'indicative_pre_tax_not_a_quote')
         self.assertNotIn('organization_id', result)
+        self.assertNotIn('product_id', result['items'][0])
+
+    def test_partner_quote_projection_exposes_only_safe_quote_status_and_totals(self):
+        result = partner_quote_request_view(
+            {'id': 'request-1', 'request_no': 'PQR-2026-ABCDEF12', 'organization_id': 'org-private',
+             'status': 'responded', 'currency': 'EUR', 'subtotal_estimate_minor': 5000, 'items': []},
+            formal_quote={
+                'id': 'quote-internal', 'quote_no': 'PQ-2026-ABCD1234', 'title': 'Workshop quote',
+                'status': 'approved', 'customer_response_status': 'accepted', 'currency': 'EUR',
+                'net_subtotal_minor': 4500, 'internal_notes': 'private', 'contact_email': 'private@example.test',
+                'sales_order_status': 'pending_tax_review', 'sales_order_tax_status': 'pending_review',
+            },
+        )
+        self.assertEqual(result['formal_quote']['reference'], 'PQ-2026-ABCD1234')
+        self.assertEqual(result['formal_quote']['response_status'], 'accepted')
+        self.assertNotIn('internal_notes', result['formal_quote'])
+        self.assertNotIn('contact_email', result['formal_quote'])
+        self.assertNotIn('organization_id', result)
+
+    def test_partner_sales_order_projection_shows_pending_tax_without_private_fields(self):
+        result = partner_sales_order_view({
+            'id': 'order-1', 'partner_organization_id': 'org-private', 'customer_id': 'private-customer',
+            'status': 'pending_tax_review', 'payment_status': 'not_requested',
+            'tax_status': 'pending_review', 'fulfillment_status': 'blocked_pending_tax_review',
+            'net_subtotal_minor': 4500, 'currency': 'EUR',
+            'lines': [{'title': 'Tool', 'sku': 'TOOL-1', 'quantity': 1, 'unit_price_minor': 4500,
+                       'price_rule_id': 'internal-rule', 'product_id': 'private-product'}],
+        })
+        self.assertEqual(result['source'], 'sales_quote')
+        self.assertEqual(result['subtotal_minor'], 4500)
+        self.assertEqual(result['tax_status'], 'pending_review')
+        self.assertNotIn('partner_organization_id', result)
+        self.assertNotIn('customer_id', result)
+        self.assertNotIn('price_rule_id', result['items'][0])
         self.assertNotIn('product_id', result['items'][0])
 
     def test_application_requires_submission_and_independent_approval_transition(self):
