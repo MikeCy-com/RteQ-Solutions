@@ -2,7 +2,7 @@ import re,logging
 from datetime import date,datetime,time,timedelta,timezone
 from zoneinfo import ZoneInfo,ZoneInfoNotFoundError
 from typing import Literal
-from fastapi import APIRouter,Depends
+from fastapi import APIRouter,Depends,Header
 from pydantic import Field,field_validator,model_validator
 from core import db,Input,Result,document,now,fail,audit,event,require,customer_record,customer_scope,scoped_rows,staff,rate_limit
 from auth import current_user
@@ -433,7 +433,7 @@ async def ticket_detail(ticket_id:str,user=Depends(current_user)):
     claimable=ticket.pop('_skill_claimable',False)
     query={'ticket_id':ticket_id}
     if not staff(user) or claimable:query['internal']=False
-    messages=await db.ticket_messages.find(query,{'_id':0}).sort('created_at',1).to_list(300)
+    messages=await db.ticket_messages.find(query,{'_id':0,'request_key':0,'request_hash':0}).sort('created_at',1).to_list(300)
     customer_name='Unassigned support request' if claimable else (await customer_record(user,ticket['customer_id'],'support.read'))['business_name']
     eligible=await entitlement(ticket['customer_id'],ticket.get('tool_id'))
     if claimable:
@@ -448,7 +448,9 @@ async def ticket_detail(ticket_id:str,user=Depends(current_user)):
     return {**ticket_view(ticket,user),'customer_name':customer_name,'messages':messages,'eligible':eligible,'attachments':attachments}
 
 @router.post('/support/tickets/{ticket_id}/messages',response_model=Result)
-async def ticket_message(ticket_id:str,body:Message,user=Depends(current_user)):
+async def ticket_message(ticket_id:str,body:Message,user=Depends(current_user),
+                         idempotency_key:str|None=Header(default=None,alias='Idempotency-Key')):
+    if not isinstance(idempotency_key,str):idempotency_key=None
     ticket=await get_ticket(user,ticket_id)
     if ticket.get('_skill_claimable'):fail(409,'TICKET_NOT_ASSIGNED','Claim this request before replying.')
     await customer_record(user,ticket['customer_id'],'support.write')
@@ -459,8 +461,32 @@ async def ticket_message(ticket_id:str,body:Message,user=Depends(current_user)):
     if ticket['category']=='technical' and not await entitlement(ticket['customer_id'],ticket.get('tool_id')) and not body.internal:
         fail(409,'ENTITLEMENT_REQUIRED','Active support entitlement required.')
     await rate_limit('message:'+user['id'],40,60)
+    request_filter=None
+    request_hash=None
+    if idempotency_key is not None:
+        if not 8<=len(idempotency_key)<=120:fail(422,'IDEMPOTENCY_REQUIRED','A valid request identifier is required.')
+        request_filter={'request_key':digest(user['id']+':support-message:'+ticket_id+':'+idempotency_key)}
+        request_hash=digest(f'{ticket_id}\0{body.internal}\0{body.body}')
+        existing=await db.ticket_messages.find_one(request_filter,{'_id':0,'id':1,'ticket_id':1,'customer_id':1,
+            'author_id':1,'author_name':1,'body':1,'internal':1,'created_at':1,'request_hash':1})
+        if existing:
+            if (existing.get('ticket_id')!=ticket_id or existing.get('customer_id')!=ticket['customer_id']
+                    or existing.get('author_id')!=user['id'] or existing.get('request_hash')!=request_hash):
+                fail(409,'REQUEST_CONFLICT','This request identifier was used for a different message.')
+            return {key:value for key,value in existing.items() if key not in {'request_key','request_hash'}}
     row=document(**body.model_dump(),ticket_id=ticket_id,customer_id=ticket['customer_id'],author_id=user['id'],author_name=user['name'])
-    await db.ticket_messages.insert_one(row.copy());await audit(user,'support.message_sent','ticket',ticket_id)
+    if request_filter:
+        row.update(request_key=request_filter['request_key'],request_hash=request_hash)
+    try:await db.ticket_messages.insert_one(row.copy())
+    except DuplicateKeyError:
+        if not request_filter:raise
+        existing=await db.ticket_messages.find_one(request_filter,{'_id':0,'id':1,'ticket_id':1,'customer_id':1,
+            'author_id':1,'author_name':1,'body':1,'internal':1,'created_at':1,'request_hash':1})
+        if (not existing or existing.get('ticket_id')!=ticket_id or existing.get('customer_id')!=ticket['customer_id']
+                or existing.get('author_id')!=user['id'] or existing.get('request_hash')!=request_hash):
+            fail(409,'REQUEST_CONFLICT','This request identifier was used for a different message.')
+        return {key:value for key,value in existing.items() if key not in {'request_key','request_hash'}}
+    await audit(user,'support.message_sent','ticket',ticket_id)
     if staff(user) and not body.internal:
         await db.tickets.update_one({'id':ticket_id,'sla_snapshot':{'$exists':True},
             'sla_first_response_at':{'$exists':False}},
@@ -470,7 +496,7 @@ async def ticket_message(ticket_id:str,body:Message,user=Depends(current_user)):
     elif not staff(user) and not body.internal:
         try:await create_staff_support_reply_notice(ticket,row)
         except Exception as exc:logging.warning('support_customer_reply_notice_enqueue_failed error_type=%s',type(exc).__name__)
-    return row
+    return {key:value for key,value in row.items() if key not in {'request_key','request_hash'}}
 
 @router.patch('/support/tickets/{ticket_id}',response_model=Result)
 async def change_ticket(ticket_id:str,body:TicketChange,user=Depends(current_user)):

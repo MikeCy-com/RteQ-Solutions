@@ -111,3 +111,37 @@ test('network failures are classified without leaking request credentials', asyn
     error instanceof api.MobileApiError && error.code === 'NETWORK_ERROR'
   ));
 });
+
+test('support ticket reads use the bearer session and escape path identifiers', async () => {
+  process.env.EXPO_PUBLIC_API_BASE_URL = 'https://api.example.test';
+  const requests = [];
+  global.fetch = async (url, options) => {
+    requests.push({ url, options });
+    return jsonResponse([]);
+  };
+
+  await api.listSupportTickets('mobile-token');
+  await api.getSupportTicket('mobile-token', 'ticket/with spaces');
+
+  assert.equal(requests[0].url, 'https://api.example.test/api/v1/support/tickets');
+  assert.equal(requests[0].options.headers.Authorization, 'Bearer mobile-token');
+  assert.equal(requests[1].url, 'https://api.example.test/api/v1/support/tickets/ticket%2Fwith%20spaces');
+  assert.equal(requests[1].options.headers.Authorization, 'Bearer mobile-token');
+});
+
+test('support replies are public customer messages with a retry key', async () => {
+  process.env.EXPO_PUBLIC_API_BASE_URL = 'https://api.example.test';
+  let request;
+  global.fetch = async (url, options) => {
+    request = { url, options };
+    return jsonResponse({ id: 'message-1' });
+  };
+
+  await api.replyToSupportTicket('mobile-token', 'ticket-1', 'Please check this.', 'mobile-message-001');
+
+  assert.equal(request.url, 'https://api.example.test/api/v1/support/tickets/ticket-1/messages');
+  assert.equal(request.options.method, 'POST');
+  assert.equal(request.options.headers.Authorization, 'Bearer mobile-token');
+  assert.equal(request.options.headers['Idempotency-Key'], 'mobile-message-001');
+  assert.deepEqual(JSON.parse(request.options.body), { body: 'Please check this.', internal: false });
+});

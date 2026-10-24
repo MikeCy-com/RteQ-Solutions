@@ -71,6 +71,15 @@ export default function HomeScreen() {
       </Card>
 
       <View style={styles.actionStack}>
+        <Link href="/support" asChild>
+          <Pressable accessibilityRole="button" style={styles.securityButton}>
+            <View>
+              <Text style={styles.securityTitle}>{text(locale, 'support')}</Text>
+              <Text style={styles.securityHint}>{text(locale, 'supportIntro')}</Text>
+            </View>
+            <Text style={styles.arrow}>›</Text>
+          </Pressable>
+        </Link>
         <Link href="/security" asChild>
           <Pressable accessibilityRole="button" style={styles.securityButton}>
             <View>

@@ -45,6 +45,33 @@ export type TrustedDevice = {
   current: boolean;
 };
 
+export type MobileSupportTicket = {
+  id: string;
+  ticket_no?: string;
+  subject: string;
+  category: 'technical' | 'sales';
+  priority: 'normal' | 'high' | 'urgent';
+  status: 'open' | 'working' | 'waiting' | 'resolved' | 'closed';
+  created_at: string;
+  updated_at?: string;
+  customer_name?: string;
+};
+
+export type MobileTicketMessage = {
+  id: string;
+  body: string;
+  internal?: boolean;
+  author_id?: string;
+  author_name: string;
+  created_at: string;
+};
+
+export type MobileSupportTicketDetail = MobileSupportTicket & {
+  messages: MobileTicketMessage[];
+  eligible?: boolean;
+  attachments?: { id: string; original_filename: string; status: string; created_at: string }[];
+};
+
 export class MobileApiError extends Error {
   constructor(
     message: string,
@@ -84,7 +111,7 @@ function apiRoot(): string {
 
 async function requestJson<T>(
   path: string,
-  options: { method?: 'GET' | 'POST' | 'DELETE'; body?: unknown; token?: string } = {},
+  options: { method?: 'GET' | 'POST' | 'DELETE'; body?: unknown; token?: string; idempotencyKey?: string } = {},
 ): Promise<T> {
   const url = `${apiRoot()}${path}`;
   let response: Response;
@@ -95,6 +122,7 @@ async function requestJson<T>(
         Accept: 'application/json',
         ...(options.body ? { 'Content-Type': 'application/json' } : {}),
         ...(options.token ? { Authorization: `Bearer ${options.token}` } : {}),
+        ...(options.idempotencyKey ? { 'Idempotency-Key': options.idempotencyKey } : {}),
       },
       ...(options.body ? { body: JSON.stringify(options.body) } : {}),
     });
@@ -166,4 +194,25 @@ export function revokeTrustedDevice(token: string, deviceId: string) {
     `/auth/profile/trusted-devices/${encodeURIComponent(deviceId)}`,
     { method: 'DELETE', token },
   );
+}
+
+export function listSupportTickets(token: string) {
+  return requestJson<MobileSupportTicket[]>('/support/tickets', { token });
+}
+
+export function getSupportTicket(token: string, ticketId: string) {
+  return requestJson<MobileSupportTicketDetail>(`/support/tickets/${encodeURIComponent(ticketId)}`, { token });
+}
+
+export function replyToSupportTicket(token: string, ticketId: string, body: string, idempotencyKey: string) {
+  return requestJson<MobileTicketMessage>(`/support/tickets/${encodeURIComponent(ticketId)}/messages`, {
+    method: 'POST',
+    body: { body, internal: false },
+    token,
+    idempotencyKey,
+  });
+}
+
+export function newMobileRequestKey() {
+  return `mobile-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
 }

@@ -110,6 +110,8 @@ async def initialize():
     await db.credit_notes.create_index('request_key',unique=True,sparse=True)
     await db.credit_notes.create_index('credit_note_no',unique=True,partialFilterExpression={'credit_note_no':{'$type':'string'}})
     await db.tickets.create_index('ticket_no',partialFilterExpression={'ticket_no':{'$type':'string'}})
+    await db.ticket_messages.create_index('request_key',unique=True,
+        partialFilterExpression={'request_key':{'$type':'string'}},name='ticket_message_request_key_unique')
     # Defense in depth beyond request schemas. Relationships remain server-enforced;
     # MongoDB validation is not presented as row-level security.
     validators = {
