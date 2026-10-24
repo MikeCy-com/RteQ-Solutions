@@ -4,7 +4,7 @@ from fastapi import APIRouter,Depends,HTTPException,Query,Response
 from pydantic import Field
 from typing import Literal
 from pymongo import ReturnDocument
-from core import db,client,Input,Result,document,now,fail,audit,require,customer_scope,permissions,staff,customer_record,rate_limit
+from core import db,client,Input,Result,document,now,fail,audit,require,customer_scope,permissions,staff,customer_record,rate_limit,PERMISSIONS
 from auth import current_user,safe_user
 from operations import dashboard_appointments,unread_conversation_summary,_day_window,_user_zone
 from role_admin_policy import roles_requiring_super_admin
@@ -169,6 +169,12 @@ async def users(user=Depends(current_user)):
     await require(user,'users.write')
     rows=await db.users.find({},{'_id':0,'password_hash':0,'mfa_secret':0}).to_list(200)
     return [{**safe_user(u),'bootstrap_owner':bool(u.get('bootstrap_owner'))} for u in rows]
+
+@router.get('/admin/role-capabilities',response_model=Result)
+async def role_capabilities(user=Depends(current_user)):
+    await require(user,'users.write')
+    if 'super_admin' not in user.get('roles',[]):fail(403,'SUPER_ADMIN_REQUIRED','Only a Super Admin can inspect the role capability matrix.')
+    return {'roles':[{'role':role,'permissions':sorted(capabilities)} for role,capabilities in sorted(PERMISSIONS.items())]}
 
 class AccessChange(Input):
     status:Literal['active','disabled']

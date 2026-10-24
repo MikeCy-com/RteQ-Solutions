@@ -1,0 +1,11 @@
+.role-capability-matrix{margin-top:24px}
+.role-capability-matrix>.section-heading{margin-bottom:18px}
+.role-capability-matrix>.section-heading h2{margin:0 0 6px;color:#526e85;font-size:18px}
+.role-capability-matrix>.section-heading p{margin:0;color:#8295a6;font-size:12px;line-height:1.6}
+.role-capability-matrix>.notice{margin:18px 0}
+.role-capability-matrix>.field{max-width:480px;margin:20px 0}
+.role-capability-matrix table tbody th[scope=row]{min-width:160px;text-align:left;vertical-align:top}
+.role-capability-matrix table tbody th[scope=row] small{display:block;margin-top:7px;color:#91a2b0;font-size:10px;font-weight:400}
+.role-capability-tags{display:flex;flex-wrap:wrap;gap:6px}
+.role-capability-tag{display:inline-block;padding:4px 7px;border:1px solid #e3e9ee;border-radius:3px;background:#f8fafc;color:#667f94;font-size:10px;font-weight:400;white-space:nowrap}
+@media(max-width:680px){.role-capability-matrix table tbody th[scope=row]{min-width:110px}.role-capability-tag{font-size:9px;overflow-wrap:anywhere;white-space:normal}}
