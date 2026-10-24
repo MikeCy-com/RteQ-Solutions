@@ -13,7 +13,7 @@ from core import db, Input, Result, document, uid, now, fail, require, audit, ra
 from email_delivery import smtp_configured
 from email_tokens import email_action_token_digest, new_email_action_token
 from sales import is_manager, scoped_record, scoped_query, validate_customer, normalized_contact_email
-from shop_pricing import resolve_price
+from shop_pricing import partner_contract_is_current, resolve_price
 
 router = APIRouter(prefix='/sales')
 logger = logging.getLogger(__name__)
@@ -53,6 +53,14 @@ def validate_quote_product_channel(product):
         fail(422, 'PRODUCT_CHANNEL_UNAVAILABLE', 'This product is not enabled for internal Sales quotes.')
 
 
+def validate_partner_quote_product_channel(product, approved_product_ids):
+    if product.get('id') not in (approved_product_ids or []):
+        fail(422, 'PARTNER_PRODUCT_NOT_APPROVED', 'One or more products are not approved for this partner.')
+    channels = product.get('channels')
+    if channels is not None and (not isinstance(channels, list) or 'dealer' not in channels):
+        fail(422, 'PRODUCT_CHANNEL_UNAVAILABLE', 'This product is not enabled for partner quotes.')
+
+
 class QuoteLine(Input):
     product_id: str = Field(min_length=1, max_length=100)
     variant_id: str | None = Field(default=None, max_length=100)
@@ -69,6 +77,7 @@ class QuoteAlternative(Input):
 class QuoteInput(Input):
     opportunity_id: str | None = Field(default=None, max_length=100)
     customer_id: str | None = Field(default=None, max_length=100)
+    partner_organization_id: str | None = Field(default=None, max_length=100)
     title: str = Field(min_length=3, max_length=200)
     contact_name: str = Field(default='', max_length=160)
     contact_email: str = Field(default='', max_length=254)
@@ -85,8 +94,10 @@ class QuoteInput(Input):
 
     @model_validator(mode='after')
     def require_related_record(self):
-        if not self.opportunity_id and not self.customer_id:
-            raise ValueError('Link a quote to a customer or sales opportunity.')
+        if self.partner_organization_id and (self.opportunity_id or self.customer_id):
+            raise ValueError('A partner quote must link only to its partner organization.')
+        if not self.opportunity_id and not self.customer_id and not self.partner_organization_id:
+            raise ValueError('Link a quote to a customer, partner organization or sales opportunity.')
         if self.valid_until and self.valid_until < date.today():
             raise ValueError('The quote validity date cannot be in the past.')
         return self
@@ -211,9 +222,11 @@ def build_sales_order_document(quote):
     package = customer_quote_package(quote, quote.get('customer_selected_option_id', 'main'))
     return document(
         source_type='sales_quote', source_quote_id=quote['id'],
+        order_no=f"SO-{quote['id'][:8].upper()}",
         source_quote_version=quote.get('version', 1),
         source_quote_option_id=package['id'], source_quote_option_title=package.get('title', ''),
         customer_id=quote.get('customer_id'), opportunity_id=quote.get('opportunity_id'),
+        partner_organization_id=quote.get('partner_organization_id'),
         owner_user_id=quote.get('owner_user_id'), created_by=quote.get('created_by'),
         contact_name=quote.get('contact_name', ''), contact_email=quote.get('contact_email', ''),
         company_name=quote.get('company_name', ''), title=quote.get('title', ''),
@@ -329,20 +342,23 @@ async def set_quote_delivery_status(job, state, **fields):
             after={'delivery_status': 'sent'})
 
 
-async def prepare_quote_lines(requested_lines, customer_id, currency):
+async def prepare_quote_lines(requested_lines, customer_id, currency, partner_organization_id=None, approved_product_ids=None):
     lines = []
     needs_approval = False
     for line in requested_lines:
         product = await db.products.find_one({'id': line.product_id, 'status': 'published'}, {'_id': 0})
         if not product:
             fail(422, 'PRODUCT_UNAVAILABLE', 'One or more quoted products are not published.')
-        validate_quote_product_channel(product)
+        if partner_organization_id:
+            validate_partner_quote_product_channel(product, approved_product_ids)
+        else:
+            validate_quote_product_channel(product)
         variant = None
         if line.variant_id:
             variant = next((row for row in product.get('variants', []) if row.get('id') == line.variant_id and row.get('status', 'active') == 'active'), None)
             if not variant:
                 fail(422, 'VARIANT_UNAVAILABLE', 'Choose an active variant for each quoted product.')
-        price = await resolve_price(product, variant, line.quantity, customer_id, None)
+        price = await resolve_price(product, variant, line.quantity, customer_id, partner_organization_id)
         if price['currency'].upper() != currency:
             fail(422, 'UNSUPPORTED_CURRENCY', 'The quote must use the configured Shop currency.')
         if line.unit_price_minor is None:
@@ -372,6 +388,23 @@ async def prepare_quote_lines(requested_lines, customer_id, currency):
 
 async def prepare_quote(user, body):
     opportunity = None
+    partner_profile = None
+    partner_organization = None
+    if body.partner_organization_id:
+        if body.opportunity_id or body.customer_id:
+            fail(422, 'QUOTE_PARTNER_LINK_CONFLICT', 'A partner quote cannot also link to a customer or opportunity.')
+        partner_profile = await db.partner_profiles.find_one(
+            {'organization_id': body.partner_organization_id}, {'_id': 0},
+        )
+        if not partner_contract_is_current(partner_profile):
+            fail(422, 'PARTNER_ACCESS_INACTIVE', 'Partner quotes require an active, in-term partner profile.')
+        if partner_profile.get('partner_type') == 'affiliate':
+            fail(422, 'PARTNER_QUOTING_UNAVAILABLE', 'Affiliate profiles cannot request product quotes.')
+        partner_organization = await db.organizations.find_one(
+            {'id': body.partner_organization_id}, {'_id': 0, 'id': 1, 'name': 1},
+        )
+        if not partner_organization:
+            fail(404, 'PARTNER_ORGANIZATION_NOT_FOUND', 'Partner organization not found.')
     if body.opportunity_id:
         opportunity = await scoped_record(user, body.opportunity_id)
         if body.customer_id and opportunity.get('customer_id') and body.customer_id != opportunity['customer_id']:
@@ -381,8 +414,8 @@ async def prepare_quote(user, body):
     customer = await validate_customer(user, customer_id) if customer_id else None
     if customer_id and not customer:
         fail(404, 'NOT_FOUND', 'Customer not found.')
-    if not opportunity and not customer:
-        fail(422, 'QUOTE_LINK_REQUIRED', 'Link a quote to a customer or sales opportunity.')
+    if not opportunity and not customer and not partner_organization:
+        fail(422, 'QUOTE_LINK_REQUIRED', 'Link a quote to a customer, partner organization or sales opportunity.')
 
     config = await db.shop_settings.find_one({'id': 'shop'}, {'_id': 0, 'currency': 1})
     currency = (config or {}).get('currency', 'EUR').upper()
@@ -391,7 +424,7 @@ async def prepare_quote(user, body):
     else:
         contact_email = (opportunity or {}).get('contact_email', '')
     contact_name = body.contact_name or (opportunity or {}).get('contact_name', '')
-    company_name = (customer or {}).get('business_name') or (opportunity or {}).get('company_name', '')
+    company_name = (customer or {}).get('business_name') or (opportunity or {}).get('company_name', '') or (partner_organization or {}).get('name', '')
     if not company_name:
         fail(422, 'QUOTE_COMPANY_REQUIRED', 'Add a company or customer before preparing a quote.')
 
@@ -402,7 +435,11 @@ async def prepare_quote(user, body):
         owner_user_id = user['id']
         owner_name = user.get('name', '')
 
-    lines, needs_approval = await prepare_quote_lines(body.lines, customer_id, currency)
+    partner_organization_id = body.partner_organization_id
+    approved_product_ids = (partner_profile or {}).get('approved_product_ids', [])
+    lines, needs_approval = await prepare_quote_lines(
+        body.lines, customer_id, currency, partner_organization_id, approved_product_ids,
+    )
     subtotal_minor = sum(line['subtotal_minor'] for line in lines)
     if subtotal_minor <= 0:
         fail(422, 'QUOTE_TOTAL_REQUIRED', 'The quote subtotal must be greater than zero.')
@@ -412,7 +449,9 @@ async def prepare_quote(user, body):
         option_title = option.title.strip()
         if len(option_title) < 3:
             fail(422, 'QUOTE_ALTERNATIVE_TITLE_REQUIRED', 'Give each alternative option a descriptive title.')
-        option_lines, option_requires_approval = await prepare_quote_lines(option.lines, customer_id, currency)
+        option_lines, option_requires_approval = await prepare_quote_lines(
+            option.lines, customer_id, currency, partner_organization_id, approved_product_ids,
+        )
         option_subtotal = sum(line['subtotal_minor'] for line in option_lines)
         if option_subtotal <= 0:
             fail(422, 'QUOTE_TOTAL_REQUIRED', 'Each alternative option must have a positive subtotal.')
@@ -426,6 +465,7 @@ async def prepare_quote(user, body):
         needs_approval = needs_approval or option_requires_approval or option.discount_minor > 0
     return {
         'opportunity_id': body.opportunity_id, 'customer_id': customer_id,
+        'partner_organization_id': partner_organization_id,
         'company_name': company_name, 'contact_name': contact_name,
         'contact_email': contact_email, 'contact_language': body.contact_language,
         'owner_user_id': owner_user_id,
@@ -803,6 +843,7 @@ async def create_quote_version(quote_id: str, user=Depends(current_user)):
         fail(403, 'SALES_SCOPE_REQUIRED', 'You can only create a new version of a quote you created.')
     source = QuoteInput(
         opportunity_id=old.get('opportunity_id'), customer_id=old.get('customer_id'),
+        partner_organization_id=old.get('partner_organization_id'),
         title=old['title'], contact_name=old.get('contact_name', ''), contact_email=old.get('contact_email', ''),
         contact_language=old.get('contact_language', 'en'),
         valid_until=old.get('valid_until') if not old.get('valid_until') or old['valid_until'] >= date.today().isoformat() else None, payment_terms=old.get('payment_terms', ''),
