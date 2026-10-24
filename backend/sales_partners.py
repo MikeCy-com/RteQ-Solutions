@@ -1,10 +1,15 @@
 """Partner lifecycle profiles linked to the existing organization records."""
+import asyncio
+import io
+import json
+import zipfile
 from datetime import datetime, timedelta, timezone
 from typing import Literal
 import re
 from uuid import uuid4
+from urllib.parse import quote, urlencode
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 from pydantic import Field, field_validator
 
 from auth import current_user
@@ -152,6 +157,72 @@ def partner_catalog_product_view(row, base_price):
         for variant in public.get('variants', [])]
     result['pricing'] = partner_catalog_price_view(base_price)
     return result
+
+
+def partner_campaign_links(product, referral_code=None, origin=None):
+    slug = product.get('slug') or ''
+    content = re.sub(r'[^A-Za-z0-9-]', '-', slug)[:100] or 'product'
+    links = {}
+    for language in ('en', 'el'):
+        prefix = '/el' if language == 'el' else ''
+        path = f"{prefix}/products/{quote(slug, safe='')}"
+        query = {
+            'utm_source': 'partner', 'utm_medium': 'referral',
+            'utm_campaign': 'product_share', 'utm_content': content,
+        }
+        if referral_code:
+            query['rteq_ref'] = referral_code
+        links[language] = f"{(origin or '').rstrip('/')}{path}?{urlencode(query)}"
+    return links
+
+
+def build_partner_asset_pack(product, links, image_data=None, image_reference=''):
+    """Build a partner kit from published catalog copy; never resolve external URLs."""
+    title = product.get('title') if isinstance(product.get('title'), dict) else {'en': str(product.get('title') or '')}
+    descriptions = product.get('description') if isinstance(product.get('description'), dict) else {'en': str(product.get('description') or '')}
+    brand = product.get('brand') or ''
+    sku = product.get('sku') or ''
+    hashtags = ['#RTEQSolutions']
+    for value in (brand, product.get('category')):
+        if isinstance(value, dict):
+            value = value.get('en') or value.get('el') or ''
+        if value:
+            tag = re.sub(r'[^A-Za-z0-9]', '', str(value))
+            if tag and f'#{tag}' not in hashtags:
+                hashtags.append(f'#{tag}')
+    selected_image = 'assets/product-image.webp' if image_data else None
+    manifest = {
+        'format': 'rteq-partner-campaign-pack-v1', 'product_sku': sku,
+        'title': title, 'description': descriptions, 'brand': brand,
+        'category': product.get('category'), 'product_urls': links,
+        'selected_image_reference': image_reference,
+        'embedded_image': selected_image,
+        'measurement': 'Partner UTM attribution; affiliate referral code included only for approved affiliates. Session measurement requires visitor opt-in.',
+        'commerce': 'This pack does not create an order, price quote, or commission.',
+    }
+    files = {
+        'README.txt': '\n'.join([
+            'RTEQ PARTNER CAMPAIGN PACK', '', f'Product: {title.get("en") or title.get("el") or sku} ({sku})',
+            '', 'Use the localized caption and matching product link for your audience.',
+            'The product link uses partner campaign tags. Affiliate referral codes appear only for approved affiliate partners.',
+            'Session attribution is recorded only after a visitor opts in. This kit does not place orders or calculate commissions.',
+            *(('', 'Image reference (not embedded):', image_reference) if image_reference and not image_data else ()),
+        ]) + '\n',
+        'copy/en/caption.txt': f"{title.get('en') or title.get('el') or sku}\n\n{descriptions.get('en') or descriptions.get('el') or ''}\n\nDiscover more: {links['en']}\n",
+        'copy/el/caption.txt': f"{title.get('el') or title.get('en') or sku}\n\n{descriptions.get('el') or descriptions.get('en') or ''}\n\nΜάθετε περισσότερα: {links['el']}\n",
+        'copy/hashtags.txt': ' '.join(hashtags) + '\n',
+        'copy/product-links.txt': f"English: {links['en']}\nΕλληνικά: {links['el']}\n",
+        'product.json': json.dumps(manifest, ensure_ascii=False, indent=2) + '\n',
+    }
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, 'w', compression=zipfile.ZIP_DEFLATED) as bundle:
+        for path, content in files.items():
+            bundle.writestr(path, content.encode('utf-8'))
+        if image_data:
+            if len(image_data) > 10 * 1024 * 1024:
+                raise ValueError('Campaign image exceeds the asset-pack limit.')
+            bundle.writestr('assets/product-image.webp', image_data)
+    return archive.getvalue()
 
 
 def partner_order_view(row):
@@ -403,6 +474,59 @@ async def partner_portal_catalog(q: str = Query('', max_length=100), user=Depend
         price = await resolve_price(public, None, 1, None, user['organization_id'])
         catalog.append(partner_catalog_product_view(row, price))
     return catalog
+
+
+@router.get('/portal/catalog/{product_id}/asset-pack')
+async def partner_portal_product_asset_pack(product_id: str, user=Depends(current_user)):
+    profile = await active_partner_for_portal(user)
+    if product_id not in profile.get('approved_product_ids', []):
+        fail(404, 'PARTNER_PRODUCT_NOT_FOUND', 'This product is not approved for your organization.')
+    row = await db.products.find_one({
+        'id': product_id, 'status': 'published', 'publication': {'$type': 'object'},
+        '$or': [{'channels': 'dealer'}, {'channels': {'$exists': False}}],
+    }, {'_id': 0})
+    product = product_projection(row, public=True) if row else None
+    if not product:
+        fail(404, 'PARTNER_PRODUCT_NOT_FOUND', 'This product is not available in your approved catalog.')
+
+    referral_code = None
+    if profile.get('partner_type') == 'affiliate':
+        referral_code = profile.get('referral_code')
+        if not isinstance(referral_code, str) or not re.fullmatch(r'[0-9a-f]{32}', referral_code):
+            fail(503, 'REFERRAL_LINK_UNAVAILABLE', 'The affiliate referral link has not been configured.')
+    links = partner_campaign_links(product, referral_code, public_app_url() or ORIGIN)
+
+    gallery = product.get('gallery') if isinstance(product.get('gallery'), list) else []
+    images = list(dict.fromkeys(
+        value for value in [product.get('image'), *gallery]
+        if isinstance(value, str) and value
+    ))
+    image_reference = images[0] if images else ''
+    image_data = None
+    match = re.fullmatch(r'/api/v1/media/([0-9a-fA-F-]{36})', image_reference)
+    if match:
+        media = await db.media_assets.find_one(
+            {'id': match.group(1), 'archived': False},
+            {'_id': 0, 'storage_path': 1, 'size': 1},
+        )
+        if not media or not isinstance(media.get('size'), int) or not 0 < media['size'] <= 10 * 1024 * 1024:
+            fail(409, 'PARTNER_ASSET_UNAVAILABLE', 'The published product image is unavailable or exceeds the campaign-pack limit.')
+        try:
+            from storage import get_object
+            image_data = await asyncio.to_thread(get_object, media['storage_path'])
+        except Exception:
+            fail(503, 'PARTNER_ASSET_STORAGE_UNAVAILABLE', 'The approved product image could not be retrieved from RTEQ media storage.')
+        if len(image_data) != media['size'] or len(image_data) < 12 or image_data[:4] != b'RIFF' or image_data[8:12] != b'WEBP':
+            fail(503, 'PARTNER_ASSET_INTEGRITY_FAILED', 'The approved product image failed its stored-media validation.')
+
+    pack = build_partner_asset_pack(product, links, image_data, image_reference)
+    await audit(user, 'sales.partner_asset_pack_downloaded', 'product', product_id,
+        after={'partner_profile_id': profile['id'], 'embedded_image': bool(image_data)})
+    filename_slug = re.sub(r'[^a-z0-9-]', '-', str(product.get('slug') or 'product').lower()).strip('-')[:60] or 'product'
+    return Response(pack, media_type='application/zip', headers={
+        'Content-Disposition': f'attachment; filename="rteq-partner-{filename_slug}.zip"',
+        'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+    })
 
 
 @router.get('/portal/orders', response_model=list[Result])

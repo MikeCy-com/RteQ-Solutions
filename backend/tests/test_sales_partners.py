@@ -1,7 +1,10 @@
 """Pure validation tests for the sales partner lifecycle."""
 import os
+import io
+import json
 import sys
 import unittest
+import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -13,12 +16,44 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from pydantic import ValidationError
 from sales_partners import (
-    PartnerProfileInput, PartnerQuoteRequestCreate, partner_catalog_price_view, partner_catalog_product_view, partner_order_view,
+    PartnerProfileInput, PartnerQuoteRequestCreate, build_partner_asset_pack, partner_campaign_links,
+    partner_catalog_price_view, partner_catalog_product_view, partner_order_view,
     partner_contract_is_current, partner_quote_request_transition, partner_quote_request_view, partner_transition, partner_view,
 )
 
 
 class PartnerLifecycleTests(unittest.TestCase):
+    def test_partner_campaign_pack_has_localized_copy_tracked_links_and_safe_image(self):
+        product = {
+            'slug': 'diagnostic-tool', 'sku': 'TOOL-1',
+            'title': {'en': 'Diagnostic tool', 'el': 'Διαγνωστικό εργαλείο'},
+            'description': {'en': 'Workshop diagnostics', 'el': 'Διαγνωστικά συνεργείου'},
+            'brand': 'RTEQ', 'category': 'Tools',
+        }
+        code = '0123456789abcdef0123456789abcdef'
+        links = partner_campaign_links(product, code, 'https://shop.example/')
+        self.assertIn('/products/diagnostic-tool?', links['en'])
+        self.assertIn('/el/products/diagnostic-tool?', links['el'])
+        self.assertIn('utm_source=partner', links['en'])
+        self.assertIn('utm_medium=referral', links['en'])
+        self.assertIn(f'rteq_ref={code}', links['el'])
+        image = b'RIFF0000WEBPsample'
+        archive = zipfile.ZipFile(io.BytesIO(build_partner_asset_pack(product, links, image, '/api/v1/media/public-id')))
+        self.assertIn('copy/en/caption.txt', archive.namelist())
+        self.assertIn('copy/el/caption.txt', archive.namelist())
+        self.assertIn('assets/product-image.webp', archive.namelist())
+        self.assertIn('https://shop.example/products/diagnostic-tool?', archive.read('copy/en/caption.txt').decode())
+        self.assertIn('Διαγνωστικά συνεργείου', archive.read('copy/el/caption.txt').decode())
+        self.assertEqual(archive.read('assets/product-image.webp'), image)
+        manifest = json.loads(archive.read('product.json'))
+        self.assertEqual(manifest['embedded_image'], 'assets/product-image.webp')
+        self.assertNotIn('pricing', manifest)
+        self.assertNotIn('storage_path', manifest)
+
+    def test_non_affiliate_partner_campaign_links_do_not_contain_referral_code(self):
+        links = partner_campaign_links({'slug': 'product-1'}, origin='https://shop.example')
+        self.assertNotIn('rteq_ref', links['en'])
+
     def test_partner_quote_request_requires_distinct_product_variant_rows_and_safe_transitions(self):
         with self.assertRaises(ValidationError):
             PartnerQuoteRequestCreate(items=[

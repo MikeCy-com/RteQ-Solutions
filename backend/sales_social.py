@@ -1,10 +1,14 @@
 """Sales-managed product social post drafts and internal publishing plans."""
+import asyncio
 import re
+import io
+import json
+import zipfile
 from datetime import datetime, timezone
 from typing import Literal
 from urllib.parse import quote, urlencode
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 from pydantic import Field, field_validator
 
 from auth import current_user
@@ -161,6 +165,61 @@ def response_row(row):
     return {**row, 'share_links': build_share_links(row)}
 
 
+def build_social_asset_pack(row, image_data=None):
+    """Build a staff-ready ZIP without resolving or downloading external URLs."""
+    language = row.get('language', 'en')
+    title = row.get('product_title') or {}
+    product_title = title.get(language) or title.get('en') or title.get('el') or row.get('product_sku', 'Product')
+    links = build_share_links(row)
+    link_lines = [f"{item['channel']}: {item['path']}" for item in links]
+    hashtag_line = ' '.join(f"#{tag.lstrip('#')}" for tag in row.get('hashtags', []))
+    manifest = {
+        'format': 'rteq-social-asset-pack-v1',
+        'post_id': row['id'],
+        'product_id': row['product_id'],
+        'product_sku': row.get('product_sku', ''),
+        'product_title': product_title,
+        'product_slug': row['product_slug'],
+        'language': language,
+        'channels': row.get('channels', []),
+        'caption': row.get('caption', ''),
+        'hashtags': row.get('hashtags', []),
+        'scheduled_at': row.get('scheduled_at'),
+        'share_links': links,
+        'selected_asset_url': row.get('asset_url', ''),
+        'embedded_asset': 'assets/product-image.webp' if image_data else None,
+        'publishing': 'manual; no social platform account is connected',
+    }
+    readme = [
+        'RTEQ SOCIAL CAMPAIGN ASSET PACK',
+        '',
+        f'Product: {product_title} ({row.get("product_sku", "")})',
+        f'Language: {language}',
+        f'Channels: {", ".join(row.get("channels", []))}',
+        '',
+        'Copy the caption and hashtags from the copy folder and choose the tracking link for the target channel.',
+        'This archive does not publish or schedule posts. Confirm current product details and image usage before sharing.',
+    ]
+    if row.get('asset_url') and not image_data:
+        readme.extend(['', 'Selected image reference (not embedded):', row['asset_url']])
+    files = {
+        'README.txt': '\n'.join(readme) + '\n',
+        f'copy/{language}/caption.txt': row.get('caption', '') + '\n',
+        f'copy/{language}/hashtags.txt': hashtag_line + '\n',
+        f'copy/{language}/tracking-links.txt': '\n'.join(link_lines) + '\n',
+        'campaign.json': json.dumps(manifest, ensure_ascii=False, indent=2) + '\n',
+    }
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, 'w', compression=zipfile.ZIP_DEFLATED) as bundle:
+        for path, content in files.items():
+            bundle.writestr(path, content.encode('utf-8'))
+        if image_data:
+            if len(image_data) > 10 * 1024 * 1024:
+                raise ValueError('Campaign image exceeds the asset-pack limit.')
+            bundle.writestr('assets/product-image.webp', image_data)
+    return archive.getvalue()
+
+
 @router.get('/products', response_model=list[Result])
 async def social_products(user=Depends(current_user)):
     await social_scope(user)
@@ -231,3 +290,34 @@ async def cancel_social_post(post_id: str, body: SocialPostCancel, user=Depends(
     row = {**old, 'status': 'cancelled', 'cancellation_reason': body.reason, 'cancelled_at': updated_at, 'updated_by': user['id'], 'updated_at': updated_at, 'revision': body.revision + 1}
     await audit(user, 'sales.social_post_cancelled', 'sales_social_post', post_id, before={'status': old['status']}, after={'status': 'cancelled', 'reason': body.reason, 'revision': row['revision']})
     return response_row(row)
+
+
+@router.get('/posts/{post_id}/asset-pack')
+async def download_social_asset_pack(post_id: str, user=Depends(current_user)):
+    post = await scoped_post(user, post_id)
+    if post.get('status') == 'cancelled':
+        fail(409, 'SOCIAL_POST_CANCELLED', 'Cancelled social post plans cannot be downloaded.')
+    product = await published_product(post['product_id'])
+    image_data = None
+    if post.get('asset_url'):
+        if post['asset_url'] not in product['approved_assets']:
+            fail(409, 'SOCIAL_ASSET_NO_LONGER_APPROVED', 'The selected image is no longer part of the published product. Update the post before downloading its asset pack.')
+        match = re.fullmatch(r'/api/v1/media/([0-9a-fA-F-]{36})', post['asset_url'])
+        if match:
+            media = await db.media_assets.find_one({'id': match.group(1), 'archived': False}, {'_id': 0, 'storage_path': 1, 'size': 1})
+            if not media or not isinstance(media.get('size'), int) or not 0 < media['size'] <= 10 * 1024 * 1024:
+                fail(409, 'SOCIAL_ASSET_UNAVAILABLE', 'The selected RTEQ media asset is unavailable or exceeds the download limit.')
+            try:
+                from storage import get_object
+                image_data = await asyncio.to_thread(get_object, media['storage_path'])
+            except Exception:
+                fail(503, 'SOCIAL_ASSET_STORAGE_UNAVAILABLE', 'The selected image could not be retrieved from RTEQ media storage.')
+            if len(image_data) != media['size'] or len(image_data) < 12 or image_data[:4] != b'RIFF' or image_data[8:12] != b'WEBP':
+                fail(503, 'SOCIAL_ASSET_INTEGRITY_FAILED', 'The selected image failed its stored-media validation.')
+    pack = build_social_asset_pack({**post, **product}, image_data)
+    await audit(user, 'sales.social_asset_pack_downloaded', 'sales_social_post', post_id,
+                after={'product_id': post['product_id'], 'embedded_image': bool(image_data)})
+    return Response(pack, media_type='application/zip', headers={
+        'Content-Disposition': f'attachment; filename="rteq-social-{post_id[:8]}.zip"',
+        'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+    })

@@ -12,7 +12,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from core import PERMISSIONS
-from sales_social import SocialPostInput, approved_product_assets, build_share_links, validate_product_asset
+from sales_social import SocialPostInput, approved_product_assets, build_share_links, build_social_asset_pack, validate_product_asset
 
 
 def valid_post(**overrides):
@@ -69,6 +69,48 @@ def test_only_published_product_assets_can_be_attached():
     with pytest.raises(HTTPException) as error:
         validate_product_asset('https://outside.example/tracker.png', assets)
     assert error.value.status_code == 422
+
+
+def test_social_asset_pack_contains_copy_channel_links_and_selected_image():
+    import io
+    import json
+    import zipfile
+
+    post = {
+        'id': 'post-12345678', 'product_id': 'product-1', 'product_sku': 'RTEQ-1',
+        'product_title': {'en': 'Diagnostic Tool'}, 'product_slug': 'diagnostic-tool',
+        'language': 'en', 'channels': ['instagram', 'email'], 'caption': 'Workshop-ready diagnostics',
+        'hashtags': ['RteQ', 'Diagnostics'], 'scheduled_at': None,
+        'asset_url': '/api/v1/media/12345678-1234-1234-1234-123456789012',
+    }
+    image = b'RIFF0000WEBPsample'
+    archive = zipfile.ZipFile(io.BytesIO(build_social_asset_pack(post, image)))
+    assert set(archive.namelist()) == {
+        'README.txt', 'copy/en/caption.txt', 'copy/en/hashtags.txt',
+        'copy/en/tracking-links.txt', 'campaign.json', 'assets/product-image.webp',
+    }
+    assert archive.read('copy/en/caption.txt').decode() == 'Workshop-ready diagnostics\n'
+    assert archive.read('copy/en/hashtags.txt').decode() == '#RteQ #Diagnostics\n'
+    assert b'utm_source=instagram' in archive.read('copy/en/tracking-links.txt')
+    assert archive.read('assets/product-image.webp') == image
+    manifest = json.loads(archive.read('campaign.json'))
+    assert manifest['embedded_asset'] == 'assets/product-image.webp'
+    assert 'storage_path' not in manifest
+
+
+def test_social_asset_pack_keeps_external_image_as_a_reference_without_fetching_it():
+    import io
+    import zipfile
+
+    post = {
+        'id': 'post-1', 'product_id': 'product-1', 'product_sku': 'RTEQ-1',
+        'product_title': {'el': 'Εργαλείο'}, 'product_slug': 'ergaleio',
+        'language': 'el', 'channels': ['facebook'], 'caption': 'Διαγνωστικό εργαλείο',
+        'hashtags': [], 'asset_url': 'https://images.example.test/tool.webp',
+    }
+    archive = zipfile.ZipFile(io.BytesIO(build_social_asset_pack(post)))
+    assert 'assets/product-image.webp' not in archive.namelist()
+    assert 'https://images.example.test/tool.webp' in archive.read('README.txt').decode()
 
 
 def test_social_permissions_are_limited_to_sales_and_marketing_roles():

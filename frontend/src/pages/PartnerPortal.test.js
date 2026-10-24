@@ -1,10 +1,10 @@
 import React, {act} from 'react';
 import {createRoot} from 'react-dom/client';
-import {api} from '../api';
+import {api,download} from '../api';
 import PartnerPortal from './PartnerPortal';
 
 jest.mock('../context', () => ({useApp: () => ({language: 'en', error: jest.fn()})}));
-jest.mock('../api', () => ({api: jest.fn()}));
+jest.mock('../api', () => ({api: jest.fn(),download: jest.fn()}));
 jest.mock('react-router-dom', () => {
   const ReactLib = jest.requireActual('react');
   return {Link: ({to, children, ...props}) => ReactLib.createElement('a', {...props, href: to}, children)};
@@ -82,6 +82,13 @@ test('shows approved partner products and refreshes central price for a selected
   expect(marketingUrl.pathname).toBe('/products/diagnostic-tool');
   expect(marketingUrl.searchParams.get('utm_source')).toBe('partner');
   expect(marketingUrl.searchParams.get('rteq_ref')).toBeNull();
+  expect(container.querySelector('[data-testid="partner-marketing-download-product-1"]')).not.toBeNull();
+
+  await act(async () => {
+    container.querySelector('[data-testid="partner-marketing-download-product-1"]').click();
+    await Promise.resolve();
+  });
+  expect(download).toHaveBeenCalledWith('/sales/partners/portal/catalog/product-1/asset-pack','rteq-partner-tool-1.zip');
 
   const selector = container.querySelector('[data-testid="partner-product-variant-product-1"]');
   await act(async () => {
@@ -130,6 +137,7 @@ test('active affiliate partners see a unique referral link and consented currenc
   const marketingUrl = new URL(container.querySelector('[data-testid="partner-marketing-url-product-1"]').value);
   expect(marketingUrl.searchParams.get('rteq_ref')).toBe('0123456789abcdef0123456789abcdef');
   expect(marketingUrl.pathname).toBe('/products/partner-product');
+  expect(container.querySelector('[data-testid="partner-marketing-download-product-1"]')).not.toBeNull();
   expect(container.textContent).toContain('Opted-in sessions · 30 days');
   expect(container.textContent).toContain('12');
   expect(container.textContent).toContain('210.00 EUR');
