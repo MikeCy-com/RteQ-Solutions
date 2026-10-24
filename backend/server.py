@@ -1,4 +1,6 @@
 import logging,secrets,asyncio
+from logging_security import install_log_redaction
+install_log_redaction()
 from contextlib import asynccontextmanager
 from fastapi import FastAPI,APIRouter,Request,HTTPException
 from fastapi.responses import JSONResponse
