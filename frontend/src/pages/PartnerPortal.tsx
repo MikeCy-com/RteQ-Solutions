@@ -6,6 +6,7 @@ import {api} from '../api';
 import {useResourceEffect} from '../hooks';
 import {Badge,Button,Empty,Field,Notice,PageHeading} from '../components/Elements';
 import {money} from '../components/customer360/FinancePanel';
+import PartnerMarketingLinks from '../components/PartnerMarketingLinks';
 
 export default function PartnerPortal(){
  const{language,error}=useApp();
@@ -44,7 +45,8 @@ export default function PartnerPortal(){
        {!!product.variants?.length&&<Field label={t('Variant','Παραλλαγή')}><select data-testid={`partner-product-variant-${product.id}`} value={selected} onChange={event=>chooseVariant(product,event.target.value)}><option value="">{t('Base product price','Βασική τιμή προϊόντος')}</option>{product.variants.map((variant:any)=><option key={variant.id} value={variant.id}>{variant.name||variant.sku||variant.id}</option>)}</select></Field>}
        <p className="c360-partner-price" data-testid={`partner-product-price-${product.id}`}>{pricingProduct===product.id?t('Calculating…','Υπολογισμός…'):price?.unit_price_minor>0?money(price.unit_price_minor,price.currency,language):t('Contact your account manager for pricing','Επικοινωνήστε με τον υπεύθυνο λογαριασμού για τιμή')}</p>
        <Field label={t('Quantity for quote request','Ποσότητα για αίτημα προσφοράς')}><input data-testid={`partner-quote-quantity-${product.id}`} type="number" min={1} max={10000} value={quoteQuantities[product.id]||1} onChange={event=>setQuoteQuantities(old=>({...old,[product.id]:event.target.value}))}/></Field><Button type="button" variant="secondary small" data-testid={`partner-quote-add-${product.id}`} onClick={()=>addQuoteLine(product)}><Plus size={14}/>{t('Add to quote request','Προσθήκη στο αίτημα')}</Button>
-       <small>{t('Tax is not calculated. Orders and payments are not enabled in this portal.','Δεν έχει υπολογιστεί φόρος. Η παραγγελία και η πληρωμή δεν είναι ενεργές σε αυτή την πύλη.')}</small>
+      <PartnerMarketingLinks product={product} language={language} referralCode={referrals?.referral_code}/>
+      <small>{t('Tax is not calculated. Orders and payments are not enabled in this portal.','Δεν έχει υπολογιστεί φόρος. Η παραγγελία και η πληρωμή δεν είναι ενεργές σε αυτή την πύλη.')}</small>
       </article>;})}</div>:<Empty/>}
      </>}
    </section>

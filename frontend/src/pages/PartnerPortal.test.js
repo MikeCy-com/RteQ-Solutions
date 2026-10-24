@@ -50,6 +50,7 @@ test('shows approved partner products and refreshes central price for a selected
     if (path === '/sales/partners/portal/catalog') {
       return Promise.resolve([{
         id: 'product-1', title: {en: 'Diagnostic tool'}, description: {en: 'Approved workshop tool'},
+        path: '/products/diagnostic-tool',
         sku: 'TOOL-1', pricing: {unit_price_minor: 9900, currency: 'EUR'},
         variants: [{id: 'variant-1', sku: 'TOOL-1-A', name: 'Variant A'}],
       }]);
@@ -77,6 +78,10 @@ test('shows approved partner products and refreshes central price for a selected
   expect(container.textContent).toContain('99.00');
   expect(container.textContent).toContain('Tax is not calculated');
   expect(container.textContent).not.toContain('Place order');
+  const marketingUrl = new URL(container.querySelector('[data-testid="partner-marketing-url-product-1"]').value);
+  expect(marketingUrl.pathname).toBe('/products/diagnostic-tool');
+  expect(marketingUrl.searchParams.get('utm_source')).toBe('partner');
+  expect(marketingUrl.searchParams.get('rteq_ref')).toBeNull();
 
   const selector = container.querySelector('[data-testid="partner-product-variant-product-1"]');
   await act(async () => {
@@ -98,8 +103,13 @@ test('active affiliate partners see a unique referral link and consented currenc
       id: 'affiliate-1', organization_id: 'org-a', organization_name: 'Affiliate',
       partner_type: 'affiliate', status: 'active', approved_product_ids: [],
     });
-    if (path === '/sales/partners/portal/orders' || path === '/sales/partners/portal/catalog') return Promise.resolve([]);
+    if (path === '/sales/partners/portal/orders') return Promise.resolve([]);
+    if (path === '/sales/partners/portal/catalog') return Promise.resolve([{
+      id: 'product-1', title: {en: 'Partner product'}, sku: 'PARTNER-1', path: '/products/partner-product',
+      pricing: {unit_price_minor: 5000, currency: 'EUR'}, variants: [],
+    }]);
     if (path === '/sales/partners/portal/referrals') return Promise.resolve({
+      referral_code: '0123456789abcdef0123456789abcdef',
       referral_url: 'https://shop.example/?rteq_ref=0123456789abcdef0123456789abcdef',
       sessions: 12, page_views: 37, window_days: 30,
       currencies: [{currency: 'EUR', eligible_orders: 2, collected_minor: 24000, refunded_minor: 3000, net_collected_minor: 21000}],
@@ -117,6 +127,9 @@ test('active affiliate partners see a unique referral link and consented currenc
   });
   expect(api).toHaveBeenCalledWith('/sales/partners/portal/referrals');
   expect(container.querySelector('[data-testid="partner-referral-url"]').value).toBe('https://shop.example/?rteq_ref=0123456789abcdef0123456789abcdef');
+  const marketingUrl = new URL(container.querySelector('[data-testid="partner-marketing-url-product-1"]').value);
+  expect(marketingUrl.searchParams.get('rteq_ref')).toBe('0123456789abcdef0123456789abcdef');
+  expect(marketingUrl.pathname).toBe('/products/partner-product');
   expect(container.textContent).toContain('Opted-in sessions · 30 days');
   expect(container.textContent).toContain('12');
   expect(container.textContent).toContain('210.00 EUR');
