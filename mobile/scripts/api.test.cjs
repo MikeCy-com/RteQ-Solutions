@@ -241,6 +241,42 @@ test('mobile wallet views use the finance-scoped account list and customer finan
   assert.ok(requests.every(request => request.options.headers.Authorization === 'Bearer mobile-token'));
 });
 
+test('mobile vehicle APIs use scoped account and Customer 360 endpoints', async () => {
+  process.env.EXPO_PUBLIC_API_BASE_URL = 'https://api.example.test';
+  const requests = [];
+  global.fetch = async (url, options) => {
+    requests.push({ url, options });
+    if (url.endsWith('/mobile/vehicle-accounts')) {
+      return jsonResponse([{ id: 'customer/one', business_name: 'Workshop', status: 'active', can_write: true }]);
+    }
+    if (options.method === 'POST') return jsonResponse({ id: 'vehicle-1', make: 'BMW', model: 'M3' });
+    if (options.method === 'PUT') return jsonResponse({ id: 'vehicle/one', make: 'BMW', model: 'M3' });
+    return jsonResponse([{ id: 'vehicle-1', make: 'BMW', model: 'M3', vin: '••••••••••••1234' }]);
+  };
+
+  const accounts = await api.listMobileVehicleAccounts('mobile-token');
+  const vehicles = await api.listMobileVehicles('mobile-token', accounts[0].id);
+  const input = {
+    record_version: 2, make: 'BMW', model: 'M3', year: 2021, engine: '3.0', transmission: 'DCT',
+    fuel_type: 'petrol', ecu_identifier: 'ECU-1', tcu_identifier: 'TCU-1', technical_control_units: [],
+    vin: '••••••••••••1234', license_plate: '••••1234', registration_country: 'CY', mileage_km: 64000,
+    modifications: '', technical_details: 'Stage 1',
+  };
+  await api.createMobileVehicle('mobile-token', accounts[0].id, input);
+  await api.updateMobileVehicle('mobile-token', accounts[0].id, 'vehicle/one', input);
+
+  assert.equal(accounts[0].can_write, true);
+  assert.equal(vehicles[0].vin, '••••••••••••1234');
+  assert.deepEqual(requests.map(request => [request.url, request.options.method ?? 'GET']), [
+    ['https://api.example.test/api/v1/mobile/vehicle-accounts', 'GET'],
+    ['https://api.example.test/api/v1/customers/customer%2Fone/360/records/vehicles', 'GET'],
+    ['https://api.example.test/api/v1/customers/customer%2Fone/360/records/vehicles', 'POST'],
+    ['https://api.example.test/api/v1/customers/customer%2Fone/360/records/vehicles/vehicle%2Fone', 'PUT'],
+  ]);
+  assert.ok(requests.every(request => request.options.headers.Authorization === 'Bearer mobile-token'));
+  assert.deepEqual(JSON.parse(requests[3].options.body), input);
+});
+
 test('mobile AI uses scoped conversations, parses completed SSE answers, and submits customer corrections', async () => {
   process.env.EXPO_PUBLIC_API_BASE_URL = 'https://api.example.test';
   const requests = [];
