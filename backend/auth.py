@@ -719,4 +719,3 @@ async def revoke(session_id: str, user=Depends(current_user)):
     await db.sessions.update_one({'id':session_id,'user_id':user['id']}, {'$set':{'revoked':True}})
     await audit(user,'auth.session_revoked','session',session_id)
     return {'ok':True}
-
