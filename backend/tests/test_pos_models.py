@@ -10,7 +10,8 @@ import pytest
 from pydantic import ValidationError
 
 from core import permissions
-from pos import TerminalCreate, TerminalStatus, ShiftOpen, ShiftClose, CashMovement, CartLine, CartUpdate, expected_cash, normalize_query, normalize_scan_identifier, resolve_scan_match, checkout_blockers, cash_movement_idempotency_key, terminal_status_blocker
+from role_admin_policy import SUPER_ADMIN_CONTROLLED_ROLES, roles_requiring_super_admin
+from pos import TerminalCreate, TerminalStatus, ShiftOpen, ShiftClose, CashMovement, CartLine, CartUpdate, expected_cash, normalize_query, normalize_scan_identifier, resolve_scan_match, checkout_blockers, cash_movement_idempotency_key, terminal_status_blocker, terminal_report_view
 from shop_catalog import Product, normalize_barcode
 
 
@@ -161,7 +162,33 @@ def test_pos_permissions_are_mapped_to_existing_staff_roles():
     assert not (customer & {'pos.read', 'pos.sell', 'pos.manage'})
 
 
+def test_remote_accountant_is_server_enforced_read_only_even_with_other_roles_or_grants():
+    account = permissions({'roles': ['accountant_read_only', 'finance', 'admin'],
+        'grants': ['finance.write', 'pos.sell', 'users.write'], 'denials': []})
+    assert {'finance.read', 'pos.read', 'pos.report.read'} <= account
+    assert not account & {'finance.write', 'finance.approve', 'pos.sell', 'pos.manage', 'users.write', 'customer.write'}
+
+
+def test_remote_accountant_role_is_super_admin_controlled():
+    assert 'accountant_read_only' in SUPER_ADMIN_CONTROLLED_ROLES
+    assert roles_requiring_super_admin([], ['accountant_read_only'], ['admin']) == {'accountant_read_only'}
+    assert roles_requiring_super_admin([], ['accountant_read_only'], ['super_admin']) == set()
+
+
 def test_terminal_cannot_be_disabled_while_a_cashier_shift_is_open():
     assert terminal_status_blocker('disabled', True)
     assert terminal_status_blocker('disabled', False) is None
     assert terminal_status_blocker('active', True) is None
+
+
+def test_accountant_terminal_report_exposes_status_but_not_configuration_fields():
+    row = terminal_report_view({
+        'id': 'terminal-1', 'name': 'Front counter', 'location_name': 'Nicosia',
+        'location_country': 'CY', 'timezone': 'Europe/Nicosia', 'status': 'active',
+        'app_version': '0.1.0', 'last_seen_at': '2026-10-24T10:00:00+00:00',
+        'receipt_printer_name': 'Private printer label', 'inventory_location_id': 'warehouse-1',
+    })
+    assert row['status'] == 'active'
+    assert row['location_name'] == 'Nicosia'
+    assert 'receipt_printer_name' not in row
+    assert 'inventory_location_id' not in row

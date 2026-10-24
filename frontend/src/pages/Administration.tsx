@@ -26,8 +26,9 @@ const MODULE_ROLE_OPTIONS=[
  {role:'catalogue_manager',label:'catalogue_manager'},
  {role:'finance_manager',label:'finance_manager'},
  {role:'auditor',label:'auditor_read_only'},
+ {role:'accountant_read_only',label:'accountant_read_only'},
 ];
-const SUPER_ADMIN_CONTROLLED_ROLES=new Set(['admin','super_admin','finance','finance_manager']);
+const SUPER_ADMIN_CONTROLLED_ROLES=new Set(['admin','super_admin','finance','finance_manager','accountant_read_only']);
 
 export default function Administration(){
  const{t,error,user,language}=useApp();const[params,setParams]=useSearchParams();const tab=params.get('tab')||'security';

@@ -180,7 +180,7 @@ class AccessChange(Input):
     status:Literal['active','disabled']
 
 class RoleChange(Input):
-    roles:list[Literal['super_admin','admin','finance','finance_manager','technician','tuning_manager','customer_support','catalogue_manager','auditor','marketing','sales_manager','sales_rep','customer','dealer']]=Field(min_length=1,max_length=14)
+    roles:list[Literal['super_admin','admin','finance','finance_manager','accountant_read_only','technician','tuning_manager','customer_support','catalogue_manager','auditor','marketing','sales_manager','sales_rep','customer','dealer']]=Field(min_length=1,max_length=15)
 
 class PermissionChange(Input):
     permission:Literal['tuning.pricing.manage']

@@ -37,7 +37,7 @@ export default function Dashboard(){
  const[appointmentOpen,setAppointmentOpen]=useState(false),[appointmentOptions,setAppointmentOptions]=useState<any>(null),[appointmentBusy,setAppointmentBusy]=useState(false);
  const[appointment,setAppointment]=useState({customer_id:'',assigned_technician_id:'',local_start:'',timezone:user.timezone||'Europe/Nicosia',duration_minutes:30,purpose:''});
  const has=(permission:string)=>user.permissions?.includes(permission);
- const staffUser=user.roles?.some((role:string)=>['super_admin','admin','finance','technician','marketing'].includes(role));
+ const staffUser=user.roles?.some((role:string)=>['super_admin','admin','finance','finance_manager','accountant_read_only','technician','marketing'].includes(role));
  useResourceEffect(()=>{
   let active=true,inFlight=false,errorShown=false;
   setD(null);setUpdatedAt('');

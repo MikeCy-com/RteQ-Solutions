@@ -73,6 +73,7 @@ jobs:
           tests/test_shop_inventory.py
           tests/test_shop_returns.py
           tests/test_pos_models.py
+          tests/test_accountant_access.py
           tests/test_sales_models.py
           tests/test_sales_quotes.py
           tests/test_sales_partners.py

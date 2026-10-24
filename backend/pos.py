@@ -8,7 +8,7 @@ from pydantic import Field, model_validator
 from pymongo.errors import DuplicateKeyError
 
 from auth import current_user
-from core import db, client, Input, Result, document, now, uid, fail, audit, require, staff
+from core import db, client, Input, Result, document, now, uid, fail, audit, require, staff, permissions
 from shop_pricing import resolve_price
 from shop_inventory import stock_key, _stock_status
 
@@ -124,6 +124,12 @@ def terminal_status_blocker(status, has_open_shift):
     return None
 
 
+def terminal_report_view(row):
+    """Safe terminal status fields for Finance and read-only accountant reports."""
+    fields = ('id', 'name', 'location_name', 'location_country', 'timezone', 'status', 'app_version', 'last_seen_at', 'created_at')
+    return {field: row[field] for field in fields if field in row}
+
+
 async def authorize(user, permission):
     if not staff(user):
         fail(403, 'POS_STAFF_REQUIRED', 'POS is available to authorized RTEQ staff only.')
@@ -175,13 +181,14 @@ async def release_gates():
 
 @router.get('/bootstrap', response_model=Result)
 async def bootstrap(terminal_id: str = '', user=Depends(current_user)):
-    await authorize(user, 'pos.read' if 'pos.read' in user.get('permissions', []) else 'pos.sell')
+    user_permissions = permissions(user)
+    await authorize(user, 'pos.read' if 'pos.read' in user_permissions else 'pos.sell')
     terminal = await get_terminal(terminal_id) if terminal_id else None
     shift = None
     available = []
     if terminal:
         shift = await db.pos_shifts.find_one({'terminal_id': terminal['id'], 'cashier_user_id': user['id'], 'status': 'open'}, {'_id': 0})
-    if 'pos.sell' in user.get('permissions', []):
+    if 'pos.sell' in user_permissions:
         available = await db.pos_terminals.find({'status': 'active'}, {'_id': 0, 'id': 1, 'name': 1, 'location_name': 1, 'location_country': 1, 'timezone': 1, 'receipt_width_mm': 1, 'inventory_location_id': 1}).sort('location_name', 1).limit(100).to_list(100)
     return {
         'country': 'CY', 'timezone': 'Europe/Nicosia', 'currency': 'EUR',
@@ -193,8 +200,14 @@ async def bootstrap(terminal_id: str = '', user=Depends(current_user)):
 
 @router.get('/terminals', response_model=list[Result])
 async def terminals(user=Depends(current_user)):
-    await authorize(user, 'pos.manage')
-    return await db.pos_terminals.find({}, {'_id': 0}).sort('created_at', -1).limit(200).to_list(200)
+    if 'pos.manage' in permissions(user):
+        await authorize(user, 'pos.manage')
+        return await db.pos_terminals.find({}, {'_id': 0}).sort('created_at', -1).limit(200).to_list(200)
+    await authorize(user, 'pos.report.read')
+    rows = await db.pos_terminals.find({}, {'_id': 0, 'id': 1, 'name': 1, 'location_name': 1,
+        'location_country': 1, 'timezone': 1, 'status': 1, 'app_version': 1, 'last_seen_at': 1,
+        'created_at': 1}).sort('created_at', -1).limit(200).to_list(200)
+    return [terminal_report_view(row) for row in rows]
 
 
 @router.get('/inventory-locations', response_model=list[Result])
@@ -354,7 +367,7 @@ async def catalog_search(q: str = Query(..., min_length=1, max_length=100), limi
 async def shifts(status: Literal['open', 'closed', 'all'] = 'open', limit: int = Query(100, ge=1, le=500), user=Depends(current_user)):
     await authorize(user, 'pos.read')
     query = {} if status == 'all' else {'status': status}
-    if not set(user.get('permissions', [])) & {'pos.manage', 'pos.report.read'}:
+    if not permissions(user) & {'pos.manage', 'pos.report.read'}:
         query['cashier_user_id'] = user['id']
     return await db.pos_shifts.find(query, {'_id': 0}).sort('opened_at', -1).limit(limit).to_list(limit)
 
@@ -431,7 +444,7 @@ async def cash_movements(shift_id: str, user=Depends(current_user)):
     shift = await db.pos_shifts.find_one({'id': shift_id}, {'_id': 0, 'id': 1, 'cashier_user_id': 1})
     if not shift:
         fail(404, 'POS_SHIFT_NOT_FOUND', 'Cashier shift not found.')
-    if shift['cashier_user_id'] != user['id'] and not set(user.get('permissions', [])) & {'pos.manage', 'pos.report.read'}:
+    if shift['cashier_user_id'] != user['id'] and not permissions(user) & {'pos.manage', 'pos.report.read'}:
         fail(404, 'POS_SHIFT_NOT_FOUND', 'Cashier shift not found.')
     return await db.pos_cash_movements.find({'shift_id': shift_id}, {'_id': 0}).sort('created_at', 1).limit(10000).to_list(10000)
 

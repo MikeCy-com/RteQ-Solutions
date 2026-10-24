@@ -78,11 +78,13 @@ PERMISSIONS = {
  'customer_support': {'customer.read','tools.read','support.read','support.write','message.read','message.write','tuning.orders.read','tuning.audit.read'},
  'catalogue_manager': {'catalog.write','tuning.catalog.read','tuning.catalog.manage'},
  'auditor': {'customer.read','report.read','audit.read','tuning.points.read','tuning.reports.read','tuning.audit.read'},
+ 'accountant_read_only': {'finance.read','pos.read','pos.report.read'},
  'marketing': {'cms.write','marketing.write','knowledge.write','sales.social.view','sales.social.create','sales.social.manage'},
  'sales_manager': {'customer.read','sales.view','sales.reports.view','sales.targets.view','sales.targets.manage','sales.opportunities.view','sales.opportunities.create','sales.opportunities.edit','sales.opportunities.assign','sales.opportunities.close','sales.activities.view','sales.activities.create','sales.tasks.view','sales.tasks.create','sales.tasks.update','sales.quotes.view','sales.quotes.create','sales.quotes.edit','sales.quotes.approve','sales.pipeline.manage','sales.leads.convert','sales.social.view','sales.social.create','sales.social.manage','pos.read','pos.sell','pos.manage','pos.report.read'},
  'sales_rep': {'customer.read','sales.view','sales.targets.view','sales.opportunities.view','sales.opportunities.create','sales.opportunities.edit','sales.opportunities.close','sales.activities.view','sales.activities.create','sales.tasks.view','sales.tasks.create','sales.tasks.update','sales.quotes.view','sales.quotes.create','sales.quotes.edit','sales.social.view','sales.social.create','pos.read','pos.sell'},
  'customer': {'self.read','self.write'}, 'dealer': {'self.read','self.write','dealer.read'}
 }
+ACCOUNTANT_READ_ONLY_PERMISSIONS = frozenset({'finance.read', 'pos.read', 'pos.report.read'})
 for _role in ('super_admin','admin','customer_support'):
     PERMISSIONS[_role].add('support.assign')
 for _role in ('super_admin','admin'):
@@ -107,7 +109,10 @@ PERMISSIONS['technician'].update({'tools.read','licenses.read','remote.read','cu
 
 def permissions(user):
     grants = set().union(*(PERMISSIONS.get(role, set()) for role in user.get('roles', [])))
-    return (grants | set(user.get('grants', []))) - set(user.get('denials', []))
+    effective = (grants | set(user.get('grants', []))) - set(user.get('denials', []))
+    if 'accountant_read_only' in user.get('roles', []):
+        return effective & ACCOUNTANT_READ_ONLY_PERMISSIONS
+    return effective
 
 async def require(user, permission):
     if permission not in permissions(user):
@@ -122,6 +127,9 @@ async def customer_scope(user, permission='customer.read'):
     roles = set(user.get('roles', []))
     if permission in user.get('denials',[]):await require(user,permission)
     if roles & {'super_admin','admin'}:
+        await require(user, permission)
+        return {}
+    if 'accountant_read_only' in roles and permission == 'finance.read':
         await require(user, permission)
         return {}
     if roles & {'finance','finance_manager'} and permission in {

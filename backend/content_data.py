@@ -152,7 +152,7 @@ LABELS = {
  'customer_support':('Customer Support','Υποστήριξη πελατών'),
  'catalogue_manager':('Catalogue Manager','Υπεύθυνος καταλόγου'),
  'finance_manager':('Finance Manager','Υπεύθυνος οικονομικών'),
- 'auditor_read_only':('Auditor / Read-only','Ελεγκτής / Μόνο για ανάγνωση'),
+ 'auditor_read_only':('Auditor / Read-only','Ελεγκτής / Μόνο για ανάγνωση'), 'accountant_read_only':('Remote Accountant / Read-only','Εξωτερικός λογιστής / Μόνο για ανάγνωση'),
  'audience':('Eligible audience','Επιλέξιμο κοινό'), 'excluded':('Excluded without consent','Εξαιρούνται χωρίς συγκατάθεση'),
  'campaigns':('Campaign drafts','Προσχέδια καμπανιών'), 'new_campaign':('New campaign','Νέα καμπάνια'),
  'email_gate':('Email delivery requires a verified sending account. Campaigns remain drafts.','Η αποστολή απαιτεί επαληθευμένο λογαριασμό email. Οι καμπάνιες παραμένουν προσχέδια.'),

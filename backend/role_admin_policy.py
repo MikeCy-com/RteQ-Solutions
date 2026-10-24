@@ -1,6 +1,6 @@
 """Role-change policy helpers for staff administration."""
 
-SUPER_ADMIN_CONTROLLED_ROLES = frozenset({"super_admin", "admin", "finance", "finance_manager"})
+SUPER_ADMIN_CONTROLLED_ROLES = frozenset({"super_admin", "admin", "finance", "finance_manager", "accountant_read_only"})
 
 
 def roles_requiring_super_admin(existing_roles, requested_roles, actor_roles):

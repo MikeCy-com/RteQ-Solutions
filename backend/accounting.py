@@ -784,7 +784,7 @@ async def void_expense_draft(expense_id: str, body: ExpenseDraftVoid, user=Depen
 
 
 async def _approved_expense_totals(user):
-    if not set(user.get('roles', [])) & {'super_admin', 'finance', 'finance_manager'}:
+    if not set(user.get('roles', [])) & {'super_admin', 'finance', 'finance_manager', 'accountant_read_only'}:
         return []
     return await db.expenses.aggregate([
         {'$match': {'owner_org_id': 'rteq', 'status': 'approved'}},
@@ -798,7 +798,7 @@ async def _approved_expense_totals(user):
 async def accounting_summary(user=Depends(current_user)):
     customer_ids = await _customer_ids(user)
     if not customer_ids:
-        can_read_expenses = bool(set(user.get('roles', [])) & {'super_admin', 'finance', 'finance_manager'})
+        can_read_expenses = bool(set(user.get('roles', [])) & {'super_admin', 'finance', 'finance_manager', 'accountant_read_only'})
         return {'currency_totals': [], 'expense_totals': await _approved_expense_totals(user), 'invoice_numbering': await _invoice_numbering_state(), 'exceptions': {'overdue_invoices': 0, 'failed_payments': 0, 'payments_to_verify': 0, 'credit_notes_to_review': 0, 'funding_to_review': 0, 'refunds_to_review': 0,
             'expense_drafts_to_review': await db.expenses.count_documents({'owner_org_id': 'rteq', 'status': 'pending_approval'}) if can_read_expenses else 0,
             'expense_drafts': await db.expenses.count_documents({'owner_org_id': 'rteq', 'status': 'draft'}) if can_read_expenses else 0}}
@@ -843,8 +843,8 @@ async def accounting_summary(user=Depends(current_user)):
         'credit_notes_to_review': await db.credit_notes.count_documents({'customer_id': {'$in': customer_ids}, 'status': 'pending_approval'}),
         'funding_to_review': await db.funding_requests.count_documents({'customer_id': {'$in': customer_ids}, 'status': {'$in': ['pending', 'awaiting_policy_review']}}),
         'refunds_to_review': await db.refund_requests.count_documents({'customer_id': {'$in': customer_ids}, 'status': {'$in': ['pending', 'pending_approval']}}),
-        'expense_drafts_to_review': await db.expenses.count_documents({'owner_org_id': 'rteq', 'status': 'pending_approval'}) if set(user.get('roles', [])) & {'super_admin', 'finance', 'finance_manager'} else 0,
-        'expense_drafts': await db.expenses.count_documents({'owner_org_id': 'rteq', 'status': 'draft'}) if set(user.get('roles', [])) & {'super_admin', 'finance', 'finance_manager'} else 0,
+        'expense_drafts_to_review': await db.expenses.count_documents({'owner_org_id': 'rteq', 'status': 'pending_approval'}) if set(user.get('roles', [])) & {'super_admin', 'finance', 'finance_manager', 'accountant_read_only'} else 0,
+        'expense_drafts': await db.expenses.count_documents({'owner_org_id': 'rteq', 'status': 'draft'}) if set(user.get('roles', [])) & {'super_admin', 'finance', 'finance_manager', 'accountant_read_only'} else 0,
     }
     return {'currency_totals': totals, 'expense_totals': await _approved_expense_totals(user), 'invoice_numbering': await _invoice_numbering_state(), 'exceptions': exceptions, 'posting_enabled': False,
         'gate': 'Invoice issue, tax calculation and financial posting still require approved policy and transaction-capable infrastructure.'}
@@ -879,7 +879,7 @@ async def accounting_records(
     after = _decode_cursor(cursor, context, user['id']) if cursor else None
     if kind == 'expenses':
         expense_scope = {'owner_org_id': 'rteq'}
-        if not set(user.get('roles', [])) & {'super_admin', 'finance', 'finance_manager'}:
+        if not set(user.get('roles', [])) & {'super_admin', 'finance', 'finance_manager', 'accountant_read_only'}:
             expense_scope['created_by'] = user['id']
         parts = [expense_scope]
     else:
@@ -959,7 +959,7 @@ async def export_accounting_records(
     parts = []
     if kind == 'expenses':
         expense_scope = {'owner_org_id': 'rteq'}
-        if not set(user.get('roles', [])) & {'super_admin', 'finance', 'finance_manager'}:
+        if not set(user.get('roles', [])) & {'super_admin', 'finance', 'finance_manager', 'accountant_read_only'}:
             expense_scope['created_by'] = user['id']
         parts.append(expense_scope)
     else:
