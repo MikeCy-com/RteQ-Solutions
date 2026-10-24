@@ -50,6 +50,8 @@ async def initialize_sales():
     await db.sales_quotes.create_index([('customer_response_status', 1), ('updated_at', -1)],
         name='sales_quote_response_updated')
     await db.sales_quotes.create_index([('quote_family_id', 1), ('version', 1)], unique=True)
+    await db.sales_quotes.create_index('source_partner_request_id', unique=True,
+        sparse=True, name='sales_quote_partner_request_unique')
     await db.sales_orders.create_index('source_quote_id', unique=True,
         partialFilterExpression={'source_quote_id': {'$type': 'string'}},
         name='sales_order_source_quote_unique')
