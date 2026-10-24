@@ -212,6 +212,46 @@ async def mark_read(cid:str,id:str,user=Depends(current_user)):
     if not result.matched_count:fail(404,'NOT_FOUND','Notification not found.')
     return {'ok':True}
 
+
+MOBILE_PORTAL_NOTIFICATION_KINDS=('file_order_status','file_order_question','license_expiry','shop_shipment_update','support_ticket_reply')
+MOBILE_PORTAL_NOTIFICATION_FIELDS=('id','customer_id','kind','title','created_at','order_id','order_no',
+    'from_status','to_status','customer_message','days_remaining','license_id','license_domain','expires_at',
+    'shipment_id','shipment_no','shipment_status','carrier','tracking_number','tracking_url',
+    'ticket_id','ticket_no','subject')
+
+
+def mobile_portal_notification_view(row,user_id):
+    view={key:row[key] for key in MOBILE_PORTAL_NOTIFICATION_FIELDS if key in row}
+    read_by=row.get('read_by')
+    view['read']=user_id in read_by if isinstance(read_by,list) else False
+    return view
+
+
+@router.get('/mobile/notifications',response_model=list[Result])
+async def mobile_portal_notifications(user=Depends(current_user)):
+    if staff(user):fail(403,'PORTAL_ONLY','Mobile notifications are available to customer accounts only.')
+    if not notification_preferences(user)['in_app']:return []
+    scope=await customer_scope(user,'message.read')
+    customer_ids=await db.customers.distinct('id',{'$and':[scope,{'status':'active'}]})
+    if not customer_ids:return []
+    projection={'_id':0,**{key:1 for key in MOBILE_PORTAL_NOTIFICATION_FIELDS},'read_by':1}
+    rows=await db.notifications.find({'customer_id':{'$in':customer_ids},'channel':'in_app',
+        'kind':{'$in':MOBILE_PORTAL_NOTIFICATION_KINDS}},projection).sort('created_at',-1).limit(100).to_list(100)
+    return [mobile_portal_notification_view(row,user['id']) for row in rows]
+
+
+@router.post('/mobile/notifications/{id}/read',response_model=Result)
+async def mobile_mark_notification_read(id:str,user=Depends(current_user)):
+    if staff(user):fail(403,'PORTAL_ONLY','Mobile notifications are available to customer accounts only.')
+    scope=await customer_scope(user,'message.read')
+    customer_ids=await db.customers.distinct('id',{'$and':[scope,{'status':'active'}]})
+    row=await db.notifications.find_one({'id':id,'customer_id':{'$in':customer_ids},'channel':'in_app',
+        'kind':{'$in':MOBILE_PORTAL_NOTIFICATION_KINDS}},{'_id':0,'id':1})
+    if not row:fail(404,'NOT_FOUND','Notification not found.')
+    await db.notifications.update_one({'id':id,'customer_id':{'$in':customer_ids},'channel':'in_app'},
+        {'$addToSet':{'read_by':user['id']}})
+    return {'ok':True}
+
 @router.get('/staff/notifications',response_model=list[Result])
 async def staff_note_notifications(user=Depends(current_user)):
     if not staff(user):fail(403,'STAFF_ONLY','Staff notifications are available to staff accounts only.')

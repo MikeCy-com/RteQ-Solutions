@@ -124,6 +124,35 @@ export type MobileFileOrderMessage = {
   created_at: string;
 };
 
+export type MobileNotificationPreferences = { in_app: boolean; email: boolean };
+
+export type MobilePortalNotification = {
+  id: string;
+  customer_id: string;
+  kind: 'file_order_status' | 'file_order_question' | 'license_expiry' | 'shop_shipment_update' | 'support_ticket_reply';
+  title?: string;
+  created_at: string;
+  read: boolean;
+  order_id?: string;
+  order_no?: string;
+  from_status?: string;
+  to_status?: string;
+  customer_message?: string;
+  days_remaining?: number;
+  license_id?: string;
+  license_domain?: string;
+  expires_at?: string;
+  shipment_id?: string;
+  shipment_no?: string;
+  shipment_status?: string;
+  carrier?: string;
+  tracking_number?: string;
+  tracking_url?: string;
+  ticket_id?: string;
+  ticket_no?: string;
+  subject?: string;
+};
+
 export class MobileApiError extends Error {
   constructor(
     message: string,
@@ -163,7 +192,7 @@ function apiRoot(): string {
 
 async function requestJson<T>(
   path: string,
-  options: { method?: 'GET' | 'POST' | 'DELETE'; body?: unknown; token?: string; idempotencyKey?: string } = {},
+  options: { method?: 'GET' | 'POST' | 'PATCH' | 'DELETE'; body?: unknown; token?: string; idempotencyKey?: string } = {},
 ): Promise<T> {
   const url = `${apiRoot()}${path}`;
   let response: Response;
@@ -297,6 +326,26 @@ export function sendMobileFileOrderMessage(
     body: { body, kind: replyToId ? 'reply' : 'message', ...(replyToId ? { reply_to_id: replyToId } : {}) },
     token,
     idempotencyKey,
+  });
+}
+
+export function getMobileNotificationPreferences(token: string) {
+  return requestJson<{ notification_preferences: MobileNotificationPreferences; email_delivery_available: boolean }>('/profile', { token });
+}
+
+export function updateMobileNotificationPreferences(token: string, preferences: Partial<MobileNotificationPreferences>) {
+  return requestJson<{ notification_preferences: MobileNotificationPreferences }>('/profile/notifications', {
+    method: 'PATCH', body: preferences, token,
+  });
+}
+
+export function listMobileNotifications(token: string) {
+  return requestJson<MobilePortalNotification[]>('/mobile/notifications', { token });
+}
+
+export function markMobileNotificationRead(token: string, notificationId: string) {
+  return requestJson<{ ok: true }>(`/mobile/notifications/${encodeURIComponent(notificationId)}/read`, {
+    method: 'POST', token,
   });
 }
 
