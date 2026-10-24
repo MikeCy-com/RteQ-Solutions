@@ -4,7 +4,7 @@ from fastapi import APIRouter,Depends,HTTPException,Query,Response
 from pydantic import Field
 from typing import Literal
 from pymongo import ReturnDocument
-from core import db,client,Input,Result,document,now,fail,audit,require,customer_scope,permissions,staff,customer_record,rate_limit,PERMISSIONS
+from core import db,client,Input,Result,document,now,fail,audit,require,customer_scope,permissions,staff,customer_record,rate_limit,PERMISSIONS,ACCOUNTANT_READ_ONLY_PERMISSIONS
 from auth import current_user,safe_user
 from operations import dashboard_appointments,unread_conversation_summary,_day_window,_user_zone
 from role_admin_policy import roles_requiring_super_admin
@@ -176,6 +176,136 @@ async def role_capabilities(user=Depends(current_user)):
     if 'super_admin' not in user.get('roles',[]):fail(403,'SUPER_ADMIN_REQUIRED','Only a Super Admin can inspect the role capability matrix.')
     return {'roles':[{'role':role,'permissions':sorted(capabilities)} for role,capabilities in sorted(PERMISSIONS.items())]}
 
+
+def _permission_catalog():
+    return {permission for role_permissions in PERMISSIONS.values() for permission in role_permissions}
+
+
+def _permission_override_rows(target):
+    catalog = _permission_catalog()
+    existing = set(target.get('grants', [])) | set(target.get('denials', []))
+    target_roles = set(target.get('roles', []))
+    external_only = bool(target_roles & {'customer', 'dealer'}) and not staff(target)
+    if external_only:
+        allowed = set(PERMISSIONS.get('customer', set())) | set(PERMISSIONS.get('dealer', set()))
+    elif 'accountant_read_only' in target_roles:
+        allowed = set(ACCOUNTANT_READ_ONLY_PERMISSIONS)
+    else:
+        allowed = catalog
+    return [
+        {
+            'permission': permission,
+            'roles': sorted(role for role, role_permissions in PERMISSIONS.items() if permission in role_permissions),
+            'can_override': permission in allowed or permission in existing,
+            'legacy': permission not in catalog,
+        }
+        for permission in sorted(catalog | existing)
+    ]
+
+
+async def _require_super_admin_permission_management(user):
+    await require(user, 'users.write')
+    if 'super_admin' not in user.get('roles', []):
+        fail(403, 'SUPER_ADMIN_REQUIRED', 'Only a Super Admin can change direct user permissions.')
+    if not user.get('_session', {}).get('mfa_verified'):
+        fail(403, 'MFA_REQUIRED', 'A verified staff MFA session is required to change direct permissions.')
+
+
+class PermissionOverridesChange(Input):
+    security_version: int = Field(ge=0)
+    grants: list[str] = Field(default_factory=list, max_length=200)
+    denials: list[str] = Field(default_factory=list, max_length=200)
+    reason: str = Field(min_length=5, max_length=500)
+
+
+@router.get('/admin/users/{user_id}/permission-overrides', response_model=Result)
+async def get_user_permission_overrides(user_id: str, user=Depends(current_user)):
+    await _require_super_admin_permission_management(user)
+    target = await db.users.find_one({'id': user_id}, {'_id': 0, 'id': 1, 'name': 1, 'roles': 1,
+        'grants': 1, 'denials': 1, 'security_version': 1, 'bootstrap_owner': 1})
+    if not target:
+        fail(404, 'NOT_FOUND', 'User not found.')
+    return {
+        'user_id': target['id'], 'name': target.get('name', ''), 'roles': target.get('roles', []),
+        'bootstrap_owner': bool(target.get('bootstrap_owner')),
+        'security_version': target.get('security_version', 0),
+        'grants': sorted(set(target.get('grants', []))),
+        'denials': sorted(set(target.get('denials', []))),
+        'effective_permissions': sorted(permissions(target)),
+        'permission_catalog': _permission_override_rows(target),
+    }
+
+
+@router.put('/admin/users/{user_id}/permission-overrides', response_model=Result)
+async def set_user_permission_overrides(user_id: str, body: PermissionOverridesChange, user=Depends(current_user)):
+    await _require_super_admin_permission_management(user)
+    if user_id == user['id']:
+        fail(403, 'SELF_PERMISSION_CHANGE', 'You cannot change your own direct permissions.')
+    target = await db.users.find_one({'id': user_id}, {'_id': 0})
+    if not target:
+        fail(404, 'NOT_FOUND', 'User not found.')
+    if target.get('bootstrap_owner'):
+        fail(403, 'OWNER_PROTECTED', 'The owner account permissions are protected.')
+    current_version = int(target.get('security_version', 0))
+    if body.security_version != current_version:
+        fail(409, 'VERSION_CONFLICT', 'User access changed. Reload before saving.')
+
+    grants = sorted(set(body.grants))
+    denials = sorted(set(body.denials))
+    if len(grants) != len(body.grants) or len(denials) != len(body.denials):
+        fail(422, 'DUPLICATE_PERMISSION', 'Choose each direct permission only once.')
+    if set(grants) & set(denials):
+        fail(422, 'CONFLICTING_PERMISSION_OVERRIDE', 'A permission cannot be directly granted and denied at the same time.')
+    catalog = _permission_catalog()
+    target_roles = set(target.get('roles', []))
+    external_only = bool(target_roles & {'customer', 'dealer'}) and not staff(target)
+    if external_only:
+        allowed = set(PERMISSIONS.get('customer', set())) | set(PERMISSIONS.get('dealer', set()))
+    elif 'accountant_read_only' in target_roles:
+        allowed = set(ACCOUNTANT_READ_ONLY_PERMISSIONS)
+    else:
+        allowed = catalog
+    current_grants = set(target.get('grants', []))
+    current_denials = set(target.get('denials', []))
+    invalid_grants = set(grants) - allowed - current_grants
+    invalid_denials = set(denials) - allowed - current_denials
+    if invalid_grants or invalid_denials:
+        fail(422, 'UNKNOWN_PERMISSION', 'Direct permissions must come from the server-defined permission catalog and match the user type.')
+
+    if 'super_admin' in target_roles and target.get('status') == 'active':
+        candidates = await db.users.find({'roles': 'super_admin', 'status': 'active'},
+            {'_id': 0, 'id': 1, 'roles': 1, 'grants': 1, 'denials': 1}).to_list(1000)
+        has_accessible_super_admin = False
+        for candidate in candidates:
+            if candidate['id'] == user_id:
+                candidate = {**candidate, 'grants': grants, 'denials': denials}
+            if 'users.write' in permissions(candidate):
+                has_accessible_super_admin = True
+                break
+        if not has_accessible_super_admin:
+            fail(409, 'LAST_SUPER_ADMIN_PERMISSION', 'At least one active Super Admin must retain People & access permission.')
+
+    old_grants = sorted(set(target.get('grants', [])))
+    old_denials = sorted(set(target.get('denials', [])))
+    if grants == old_grants and denials == old_denials:
+        return {'ok': True, 'grants': grants, 'denials': denials,
+            'effective_permissions': sorted(permissions({**target, 'grants': grants, 'denials': denials})),
+            'security_version': current_version}
+    version_condition = {'security_version': current_version} if 'security_version' in target else {'security_version': {'$exists': False}}
+    update = await db.users.update_one({'id': user_id, **version_condition}, {
+        '$set': {'grants': grants, 'denials': denials, 'updated_at': now()},
+        '$inc': {'security_version': 1},
+    })
+    if not update.matched_count:
+        fail(409, 'VERSION_CONFLICT', 'User access changed. Reload before saving.')
+    await db.sessions.update_many({'user_id': user_id}, {'$set': {'revoked': True}})
+    await audit(user, 'admin.user_permission_overrides_changed', 'user', user_id,
+        before={'grants': old_grants, 'denials': old_denials},
+        after={'grants': grants, 'denials': denials, 'reason': body.reason})
+    revised = {**target, 'grants': grants, 'denials': denials}
+    return {'ok': True, 'grants': grants, 'denials': denials,
+        'effective_permissions': sorted(permissions(revised)), 'security_version': current_version + 1}
+
 class AccessChange(Input):
     status:Literal['active','disabled']
 
@@ -185,6 +315,8 @@ class RoleChange(Input):
 class PermissionChange(Input):
     permission:Literal['tuning.pricing.manage']
     granted:bool
+    security_version:int=Field(ge=0)
+    reason:str=Field(min_length=5,max_length=500)
 
 @router.patch('/admin/users/{user_id}',response_model=Result)
 async def user_status(user_id:str,body:AccessChange,user=Depends(current_user)):
@@ -218,23 +350,21 @@ async def user_roles(user_id:str,body:RoleChange,user=Depends(current_user)):
 
 @router.patch('/admin/users/{user_id}/permissions',response_model=Result)
 async def user_permission(user_id:str,body:PermissionChange,user=Depends(current_user)):
-    await require(user,'users.write')
+    await _require_super_admin_permission_management(user)
     if user_id==user['id']:fail(403,'SELF_PERMISSION_CHANGE','You cannot change your own module permissions.')
-    target=await db.users.find_one({'id':user_id},{'_id':0,'roles':1,'grants':1,'denials':1,'bootstrap_owner':1})
+    target=await db.users.find_one({'id':user_id},{'_id':0,'id':1,'roles':1,'grants':1,'denials':1,'bootstrap_owner':1,'security_version':1})
     if not target:fail(404,'NOT_FOUND','User not found.')
     if target.get('bootstrap_owner'):fail(403,'OWNER_PROTECTED','The owner account permissions are protected.')
+    if body.security_version!=target.get('security_version',0):fail(409,'VERSION_CONFLICT','User access changed. Reload before saving.')
     if 'catalogue_manager' not in target.get('roles',[]):fail(409,'ROLE_REQUIRED','Assign the Catalogue Manager role before changing its pricing access.')
     if body.permission in target.get('denials',[]):fail(409,'EXPLICIT_DENIAL','An explicit permission denial must be reviewed before granting this access.')
     grants=set(target.get('grants',[]))
     if body.granted:grants.add(body.permission)
     else:grants.discard(body.permission)
-    updated=sorted(grants)
-    if updated==sorted(target.get('grants',[])):
-        return {'ok':True,'granted':body.permission in grants}
-    await db.users.update_one({'id':user_id},{'$set':{'grants':updated,'updated_at':now()},'$inc':{'security_version':1}})
-    await db.sessions.update_many({'user_id':user_id},{'$set':{'revoked':True}})
-    await audit(user,'admin.user_permission_changed','user',user_id,before={'permission_granted':body.permission in target.get('grants',[])},after={'permission_granted':body.permission in grants})
-    return {'ok':True,'granted':body.permission in grants}
+    updated=PermissionOverridesChange(security_version=body.security_version,grants=sorted(grants),
+        denials=target.get('denials',[]),reason=body.reason)
+    result=await set_user_permission_overrides(user_id,updated,user)
+    return {'ok':True,'granted':body.permission in result['grants'],'security_version':result['security_version']}
 
 @router.get('/admin/enquiries',response_model=list[Result])
 async def enquiries(user=Depends(current_user)):
