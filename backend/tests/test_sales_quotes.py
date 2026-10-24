@@ -20,7 +20,7 @@ from sales_quotes import (
     build_sales_order_document, decision_status, sales_order_scope,
     public_quote_view, quote_needs_approval, quote_status,
     quote_net_subtotal, quote_response_filter, quote_token_expiry, validate_decision,
-    validate_quote_product_channel,
+    validate_quote_product_channel, validate_partner_quote_product_channel,
 )
 from email_tokens import email_action_token_digest
 
@@ -39,6 +39,29 @@ def test_quote_must_link_customer_or_opportunity():
     with pytest.raises(ValidationError):
         QuoteInput(title='Workshop proposal', lines=[{'product_id': 'product-1', 'quantity': 1}])
     assert QuoteInput(**valid_quote(opportunity_id='opportunity-1')).opportunity_id == 'opportunity-1'
+
+
+def test_partner_quote_links_only_to_an_organization():
+    quote = QuoteInput(**valid_quote(customer_id=None, partner_organization_id='org-1'))
+    assert quote.partner_organization_id == 'org-1'
+    with pytest.raises(ValidationError):
+        QuoteInput(**valid_quote(partner_organization_id='org-1'))
+
+
+def test_partner_quote_product_must_be_approved_and_dealer_enabled():
+    validate_partner_quote_product_channel(
+        {'id': 'product-1', 'channels': ['dealer']}, ['product-1'],
+    )
+    with pytest.raises(HTTPException) as error:
+        validate_partner_quote_product_channel(
+            {'id': 'product-2', 'channels': ['dealer']}, ['product-1'],
+        )
+    assert error.value.status_code == 422
+    with pytest.raises(HTTPException) as error:
+        validate_partner_quote_product_channel(
+            {'id': 'product-1', 'channels': ['staff']}, ['product-1'],
+        )
+    assert error.value.status_code == 422
 
 
 @pytest.mark.parametrize('payload', [
@@ -231,6 +254,7 @@ def test_accepted_quote_creates_only_a_pending_tax_order_snapshot():
 
     assert order['source_quote_id'] == 'quote-1'
     assert order['source_quote_version'] == 3
+    assert order['order_no'] == 'SO-QUOTE-1'
     assert order['status'] == 'pending_tax_review'
     assert order['tax_status'] == 'pending_review'
     assert order['payment_status'] == 'not_requested'
@@ -243,6 +267,17 @@ def test_accepted_quote_creates_only_a_pending_tax_order_snapshot():
     assert order['lines'][0]['product_id'] == 'product-1'
     assert 'internal_notes' not in order
     assert 'alternatives' not in order
+
+
+def test_accepted_partner_quote_keeps_organization_on_pending_tax_order():
+    order = build_sales_order_document(accepted_quote(
+        customer_id=None, opportunity_id=None, partner_organization_id='org-partner-1',
+    ))
+    assert order['partner_organization_id'] == 'org-partner-1'
+    assert order['customer_id'] is None
+    assert order['payment_status'] == 'not_requested'
+    assert order['tax_status'] == 'pending_review'
+    assert order['fulfillment_status'] == 'blocked_pending_tax_review'
 
 
 def test_accepted_alternative_creates_order_snapshot_for_selected_package():
