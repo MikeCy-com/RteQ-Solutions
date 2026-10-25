@@ -5,18 +5,18 @@ from notification_policy import notification_email_eligible, notification_prefer
 
 class NotificationPreferenceTests(unittest.TestCase):
     def test_defaults_keep_in_app_and_disable_email(self):
-        self.assertEqual(notification_preferences({}), {"in_app": True, "email": False})
+        self.assertEqual(notification_preferences({}), {"in_app": True, "email": False, "push": False})
 
     def test_explicit_preferences_are_respected(self):
         self.assertEqual(
             notification_preferences({"notification_preferences": {"in_app": False, "email": True}}),
-            {"in_app": False, "email": True},
+            {"in_app": False, "email": True, "push": False},
         )
 
     def test_only_boolean_false_disables_in_app_and_only_true_enables_email(self):
         self.assertEqual(
             notification_preferences({"notification_preferences": {"in_app": None, "email": "yes"}}),
-            {"in_app": True, "email": False},
+            {"in_app": True, "email": False, "push": False},
         )
 
     def test_transactional_email_requires_verified_active_portal_membership_and_opt_in(self):

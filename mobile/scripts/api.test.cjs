@@ -228,7 +228,7 @@ test('mobile notifications and delivery preferences use the signed-in portal API
   global.fetch = async (url, options) => {
     requests.push({ url, options });
     return jsonResponse(url.endsWith('/profile')
-      ? { notification_preferences: { in_app: true, email: false }, email_delivery_available: true }
+      ? { notification_preferences: { in_app: true, email: false, push: false }, email_delivery_available: true, push_delivery_available: true }
       : url.endsWith('/mobile/notifications') ? [] : { ok: true });
   };
 
@@ -236,15 +236,21 @@ test('mobile notifications and delivery preferences use the signed-in portal API
   await api.updateMobileNotificationPreferences('mobile-token', { in_app: false });
   await api.listMobileNotifications('mobile-token');
   await api.markMobileNotificationRead('mobile-token', 'notice/one');
+  await api.registerMobilePushDevice('mobile-token', { token: 'ExponentPushToken[abcdefghijklmno]', installation_id: 'rteq-install-0001', platform: 'android' });
+  await api.removeMobilePushDevice('mobile-token', 'rteq-install-0001');
 
   assert.deepEqual(requests.map(request => [request.url, request.options.method ?? 'GET']), [
     ['https://api.example.test/api/v1/profile', 'GET'],
     ['https://api.example.test/api/v1/profile/notifications', 'PATCH'],
     ['https://api.example.test/api/v1/mobile/notifications', 'GET'],
     ['https://api.example.test/api/v1/mobile/notifications/notice%2Fone/read', 'POST'],
+    ['https://api.example.test/api/v1/mobile/push/device', 'POST'],
+    ['https://api.example.test/api/v1/mobile/push/device', 'DELETE'],
   ]);
   assert.ok(requests.every(request => request.options.headers.Authorization === 'Bearer mobile-token'));
   assert.deepEqual(JSON.parse(requests[1].options.body), { in_app: false });
+  assert.deepEqual(JSON.parse(requests[4].options.body), { token: 'ExponentPushToken[abcdefghijklmno]', installation_id: 'rteq-install-0001', platform: 'android' });
+  assert.deepEqual(JSON.parse(requests[5].options.body), { installation_id: 'rteq-install-0001' });
 });
 
 test('mobile wallet views use the finance-scoped account list and customer finance projection', async () => {

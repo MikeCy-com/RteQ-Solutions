@@ -1,6 +1,6 @@
 # RTEQ Portal for Android
 
-The mobile app provides customer/dealer account access against the RTEQ API. It supports password sign-in, TOTP and recovery-code MFA, optional 30/60/90-day trusted-device opt-in, a safe account summary, and session/trusted-device revocation. Signed-in users can review support conversations, File Services orders and messages, portal notifications/preferences, scoped AI question-and-answer conversations, wallet history, and issued invoices with their payment status.
+The mobile app provides customer/dealer account access against the RTEQ API. It supports password sign-in, TOTP and recovery-code MFA, optional 30/60/90-day trusted-device opt-in, a safe account summary, and session/trusted-device revocation. Signed-in users can review support conversations, File Services orders and messages, portal notifications/preferences, scoped AI question-and-answer conversations, wallet history, and issued invoices with their payment status. Push notifications are separately opt-in, use generic lock-screen text, and require EAS project and backend Expo Push configuration.
 
 The AI assistant answers from approved knowledge and authorized account evidence. Customer corrections become unpublished drafts for staff review. Support escalation is shown only when current account eligibility allows it, and the customer reviews and confirms the request before creation. Finance screens read only the scoped customer projection; they cannot add tokens, issue statutory documents, download invoices, or record online payment.
 
@@ -13,6 +13,8 @@ Copy `.env.example` to `.env` and set `EXPO_PUBLIC_API_BASE_URL` to the HTTPS AP
 ```powershell
 Copy-Item .env.example .env
 ```
+
+To enable push, set `EXPO_PUBLIC_EAS_PROJECT_ID` to the EAS project ID used to build the app. Configure Android FCM v1 credentials in EAS for Android builds; add APNs credentials only if distributing on iOS. On the API deployment, set `EXPO_PUSH_ENABLED=true` and store `EXPO_PUSH_ACCESS_TOKEN` as a server secret. Push stays unavailable unless both app and server configuration are present. Remote push requires an installed development or production build; Expo Go cannot receive Android remote push notifications.
 
 ## Run and validate
 

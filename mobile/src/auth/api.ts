@@ -136,7 +136,7 @@ export type MobileFileOrderMessage = {
   created_at: string;
 };
 
-export type MobileNotificationPreferences = { in_app: boolean; email: boolean };
+export type MobileNotificationPreferences = { in_app: boolean; email: boolean; push: boolean };
 
 export type MobilePortalNotification = {
   id: string;
@@ -644,7 +644,7 @@ export function sendMobileFileOrderMessage(
 }
 
 export function getMobileNotificationPreferences(token: string) {
-  return requestJson<{ notification_preferences: MobileNotificationPreferences; email_delivery_available: boolean }>('/profile', { token });
+  return requestJson<{ notification_preferences: MobileNotificationPreferences; email_delivery_available: boolean; push_delivery_available: boolean }>('/profile', { token });
 }
 
 export function updateMobileNotificationPreferences(token: string, preferences: Partial<MobileNotificationPreferences>) {
@@ -660,6 +660,19 @@ export function listMobileNotifications(token: string) {
 export function markMobileNotificationRead(token: string, notificationId: string) {
   return requestJson<{ ok: true }>(`/mobile/notifications/${encodeURIComponent(notificationId)}/read`, {
     method: 'POST', token,
+  });
+}
+
+export function registerMobilePushDevice(
+  token: string,
+  body: { token: string; installation_id: string; platform: 'android' | 'ios' },
+) {
+  return requestJson<{ ok: true }>('/mobile/push/device', { method: 'POST', body, token });
+}
+
+export function removeMobilePushDevice(token: string, installationId: string) {
+  return requestJson<{ ok: true }>('/mobile/push/device', {
+    method: 'DELETE', body: { installation_id: installationId }, token,
   });
 }
 

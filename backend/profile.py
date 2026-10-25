@@ -12,6 +12,7 @@ from core import db,Input,Result,now,digest,fail,audit,rate_limit,document
 from auth import current_user,safe_user,hasher,crypto,issue_session,issue_mobile_session,TRUSTED_DEVICE_COOKIE,queue_verification_email
 from email_delivery import smtp_configured
 from notification_policy import notification_preferences
+from mobile_push import disable_user_push_devices, enable_push_preference, push_configured
 from mfa_recovery import generate_recovery_codes as new_mfa_recovery_codes, recovery_code_hash
 from vies import COUNTRIES
 
@@ -101,24 +102,35 @@ async def get_profile(user=Depends(current_user)):
         'email_verified':bool(user.get('email_verified')),'email_verification_available':smtp_configured(),'authenticator_change_pending':bool(user.get('pending_mfa') and user['pending_mfa'].get('expires_at','')>now())}
     result['notification_preferences']=notification_preferences(user)
     result['email_delivery_available']=smtp_configured()
+    result['push_delivery_available']=push_configured()
     return result
 
 class NotificationPreferenceChange(Input):
     in_app:bool|None=None
     email:bool|None=None
+    push:bool|None=None
 
 @router.patch('/notifications',response_model=Result)
 async def update_notification_preferences(body:NotificationPreferenceChange,user=Depends(current_user)):
     await rate_limit('profile-notification-preferences:'+user['id'],12,300)
+    if body.push is True and (body.in_app is False or (body.in_app is None and not notification_preferences(user)['in_app'])):
+        fail(422,'PUSH_REQUIRES_IN_APP','Push notifications require in-app notifications to stay enabled.')
     preferences=notification_preferences(user)
     if body.in_app is not None:preferences['in_app']=body.in_app
     if body.email is not None:preferences['email']=body.email
-    if body.in_app is None and body.email is None:fail(422,'EMPTY_UPDATE','Choose at least one notification preference to update.')
+    if body.push is not None:
+        if body.push:await enable_push_preference(user)
+        preferences['push']=body.push
+    if not preferences['in_app']:
+        preferences['push']=False
+    if body.in_app is None and body.email is None and body.push is None:fail(422,'EMPTY_UPDATE','Choose at least one notification preference to update.')
     updated=await db.users.update_one(version_condition(user),
         {'$set':{'notification_preferences':preferences,'updated_at':now()},'$inc':{'record_version':1}})
     if not updated.matched_count:fail(409,'SECURITY_STATE_CHANGED','Account settings changed. Refresh and try again.')
+    if not preferences['push']:
+        await disable_user_push_devices(user['id'])
     await audit(user,'profile.notification_preferences_changed','user',user['id'],
-        after={'in_app':preferences['in_app'],'email':preferences['email']})
+        after={'in_app':preferences['in_app'],'email':preferences['email'],'push':preferences['push']})
     return {'notification_preferences':preferences}
 
 @router.post('/verify-email',response_model=Result)

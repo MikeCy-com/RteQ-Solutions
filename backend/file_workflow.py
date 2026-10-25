@@ -472,6 +472,8 @@ async def create_file_order_message(id:str,body:FileOrderMessage,user=Depends(cu
                 order_id=id,order_no=order.get('order_no'),message_id=row['id'],customer_message=row['body'],
                 channel='in_app',status='available',dedupe_key=f"file-order-question:{id}:{row['id']}",read_by=[])
             await db.notifications.update_one({'dedupe_key':notice['dedupe_key']},{'$setOnInsert':notice},upsert=True)
+            from mobile_push import queue_notice_push
+            await queue_notice_push(notice,order['customer_id'])
     await audit(user,'file_order.message_created','file_order',id,after={'message_id':row['id'],'kind':message_kind})
     return {key:value for key,value in row.items() if key not in {'request_key','request_hash'}}
 

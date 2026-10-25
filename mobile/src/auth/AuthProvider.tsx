@@ -12,6 +12,7 @@ import {
 import {
   currentUser,
   MobileApiError,
+  removeMobilePushDevice,
   signIn as requestSignIn,
   signOut as requestSignOut,
   verifyMfa as requestMfa,
@@ -22,6 +23,7 @@ import {
 
 const SESSION_KEY = 'rteq.portal.mobile.session.v1';
 const TRUSTED_DEVICE_KEY = 'rteq.portal.mobile.trusted-device.v1';
+const PUSH_INSTALLATION_KEY = 'rteq.portal.mobile.push-installation.v1';
 
 type StoredSession = Pick<MobileSession, 'access_token' | 'expires_at' | 'user'>;
 
@@ -150,6 +152,12 @@ export function AuthProvider({ children }: PropsWithChildren) {
 
   const signOut = useCallback(async () => {
     if (session) {
+      try {
+        const installationId = await SecureStore.getItemAsync(PUSH_INSTALLATION_KEY);
+        if (installationId) await removeMobilePushDevice(session.access_token, installationId);
+      } catch {
+        // Device revocation is best effort; the push payload contains no account details.
+      }
       try {
         await requestSignOut(session.access_token);
       } catch {

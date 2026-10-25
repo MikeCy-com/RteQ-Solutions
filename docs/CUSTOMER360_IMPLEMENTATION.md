@@ -33,10 +33,10 @@ Controlled implementation plan executed:
 
 ## Intentionally blocked / remaining
 - Real financial postings, issue/PDF/send invoices, payment allocations, refund/hold/reversal approval workflows require approved Cyprus tax/invoice/refund rules and transactional database infrastructure.
-- Managed Resend delivery, SMS and mobile push are not implemented here; portal messaging and in-app notices are real.
+- Managed Resend and SMS are not implemented here. Customer/dealer mobile push uses the opt-in Expo Push integration documented in [Mobile push](MOBILE_PUSH.md); delivery stays disabled until EAS and backend push credentials are configured.
 - Actual TeamViewer connection/start/completion remains provider-gated; consent/request/assignment metadata is not a connection claim.
 - Staff-reviewed legacy-device mapping is implemented, preserves source/endpoint/tool IDs, uses conflict checks and keeps source records read-only for history. Ambiguous legacy licenses can now be explicitly classified by authorized staff as update licenses, support licenses or other subscriptions. Classification records the reviewer and reason, preserves the source as read-only history, requires a purchased-tool selection for update licenses, and holds incomplete/invalid coverage as suspended pending staff correction. Customer relationship ownership changes are revision-checked, require a reason, deactivate grants for the prior owner and are now visible in a staff-only history panel with organization names, actor and timestamp. Staff can administer dealer contracts and explicitly scoped customer grants in the dedicated Dealer access workspace; contract suspension/termination revokes grants and reinstatement requires grant-by-grant review. A dual-party transfer approval process is not specified and remains pending. No source records are destructively migrated.
-- Native mobile-app enforcement/end-to-end delivery, customer statement PDF/export, support response-time analytics and renewal usage reports remain follow-ups.
+- Signed mobile package and physical-device push acceptance remain deployment follow-ups; the app and opt-in Expo push path are implemented. Customer statement PDF/export, support response-time analytics and renewal usage reports remain follow-ups.
 - Shop module work is separate and pending its complete brief. Guest checkout remains disabled.
 
 ## Verification

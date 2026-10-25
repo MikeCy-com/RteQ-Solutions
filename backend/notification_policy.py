@@ -8,6 +8,7 @@ def notification_preferences(user):
     return {
         "in_app": saved.get("in_app") is not False,
         "email": saved.get("email") is True,
+        "push": saved.get("push") is True,
     }
 
 

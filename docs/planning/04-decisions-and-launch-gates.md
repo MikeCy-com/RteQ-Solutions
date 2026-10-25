@@ -93,7 +93,7 @@ No payment provider is selected by this plan. Evaluate legal-entity/country elig
 
 ### Email, Android notifications and AI
 
-No provider is selected/configured now. Verify sender/domain and reply paths, SPF/DKIM/DMARC as applicable, webhook authenticity, retries/bounces/complaints, suppression/opt-out, region/retention and template language coverage. Decide whether Android uses push/in-app/email and prove privacy-safe delivery/deep links; no sensitive file/case data in lock-screen notifications by default. For AI verify contractual no-training/retention controls, data flow/region, model quality, costs, rate limits and leakage resistance before permitting customer data.
+Transactional email uses the selected SMTP relay; deployment still needs its host, sender/domain verification, credentials, and delivery checks, including SPF/DKIM/DMARC where applicable, retries, bounces, complaints, suppression/opt-out, and Greek/English templates. The mobile app implements optional Expo Push for customer/dealer sessions, with generic lock-screen text, encrypted device tokens, revocation, and receipt-aware retries. Push remains disabled until the Expo project and access token are configured, then needs physical-device delivery validation. AI provider and data-handling controls remain to be selected and reviewed for retention, region, quality, cost, rate limits, and leakage resistance before permitting customer data.
 
 ### Private object storage
 

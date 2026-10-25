@@ -1,10 +1,37 @@
-import { Stack } from 'expo-router';
+import { useEffect } from 'react';
+import { Stack, router } from 'expo-router';
+import * as Notifications from 'expo-notifications';
 import { StatusBar } from 'expo-status-bar';
 
 import { AuthProvider } from '../auth/AuthProvider';
 import { colors } from '../ui/brand';
 
+Notifications.setNotificationHandler({
+  handleNotification: async () => ({
+    shouldPlaySound: false,
+    shouldSetBadge: false,
+    shouldShowBanner: true,
+    shouldShowList: true,
+  }),
+});
+
 export default function RootLayout() {
+  useEffect(() => {
+    const openNotifications = (response: Notifications.NotificationResponse) => {
+      const data = response.notification.request.content.data;
+      if (data?.screen === 'notifications') {
+        const params = typeof data.notice_id === 'string' ? { noticeId: data.notice_id } : undefined;
+        router.push(params ? { pathname: '/notifications', params } : '/notifications');
+      }
+      void Notifications.clearLastNotificationResponseAsync();
+    };
+    const listener = Notifications.addNotificationResponseReceivedListener(openNotifications);
+    void Notifications.getLastNotificationResponseAsync().then(response => {
+      if (response) openNotifications(response);
+    }).catch(() => undefined);
+    return () => listener.remove();
+  }, []);
+
   return (
     <AuthProvider>
       <StatusBar style="light" />

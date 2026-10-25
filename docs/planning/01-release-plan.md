@@ -96,7 +96,7 @@ The supplied written direction is binding. Actual image fidelity remains unrevie
 
 Release app scope includes sign-in/session revocation, eligible ticket creation and attachments, ticket history/messages, notification preferences, device enrollment/revocation, attended session handoff, visible session state and EL/EN. Critical commands are server-authorized and require connectivity; offline drafts may never replay a wallet spend or remote authorization silently.
 
-Distribution channel, Android minimum version, supported physical devices, push provider, signing-key custody and privacy/store declarations are decisions to approve. Full shop/file-order functionality inside Android is not implied by “support app”; revisit when V1–V5 are available. Portal links must not strand users in an unauthenticated or inaccessible flow.
+The Expo customer/dealer app and Expo Push integration are implemented. EAS project setup, FCM credentials, signing-key custody, supported physical-device acceptance and privacy/store declarations remain release decisions. Full shop functionality inside Android is not implied by “support app”; revisit when V1–V5 are available. Portal links must not strand users in an unauthenticated or inaccessible flow.
 
 ## 6. Planning estimates and ownership
 

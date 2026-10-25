@@ -29,6 +29,12 @@
     "plugins": [
       "expo-router",
       [
+        "expo-notifications",
+        {
+          "defaultChannel": "rteq-updates"
+        }
+      ],
+      [
         "expo-secure-store",
         {
           "configureAndroidBackup": true

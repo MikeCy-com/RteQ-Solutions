@@ -1,0 +1,262 @@
+"""Opt-in mobile push registration, privacy and Expo receipt handling."""
+import asyncio
+import json
+import os
+from types import SimpleNamespace
+
+os.environ.setdefault("MONGO_URL", "mongodb://127.0.0.1:27017")
+os.environ.setdefault("DB_NAME", "rteq_mobile_push_tests")
+os.environ.setdefault("APP_ORIGIN", "http://localhost")
+os.environ.setdefault("ENCRYPTION_KEY", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
+
+import pytest
+from fastapi import HTTPException
+
+import mobile_push
+import profile
+from auth import crypto
+
+
+class Cursor:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def sort(self, *_args):
+        return self
+
+    def limit(self, _count):
+        return self
+
+    async def to_list(self, _count):
+        return list(self.rows)
+
+
+class DeviceCollection:
+    def __init__(self):
+        self.update = None
+        self.find_one_calls = []
+
+    async def find_one(self, query, _projection=None):
+        self.find_one_calls.append(query)
+        if "token_hash" in query:
+            return {"id": "device-1", "user_id": "customer-1", "installation_id": "rteq-install-0001"}
+        return None
+
+    async def update_one(self, query, update, **kwargs):
+        self.update = (query, update, kwargs)
+        return SimpleNamespace(modified_count=1)
+
+    async def update_many(self, query, update):
+        self.update = (query, update)
+        return SimpleNamespace(modified_count=1)
+
+
+class JobCollection:
+    def __init__(self, rows=None):
+        self.rows = rows or []
+        self.upsert = None
+        self.update = None
+
+    def find(self, query, projection):
+        self.query = (query, projection)
+        return Cursor(self.rows)
+
+    async def update_one(self, query, update, **kwargs):
+        self.upsert = (query, update, kwargs)
+        return SimpleNamespace(modified_count=1)
+
+
+def active_user():
+    return {
+        "id": "portal-user-1",
+        "status": "active",
+        "roles": ["customer"],
+        "customer_ids": ["customer-1"],
+        "language": "en",
+        "notification_preferences": {"in_app": True, "push": True},
+        "_session": {"client_type": "mobile"},
+    }
+
+
+def configured(monkeypatch):
+    monkeypatch.setenv("EXPO_PUSH_ENABLED", "true")
+    monkeypatch.setenv("EXPO_PUSH_ACCESS_TOKEN", "test-access-token")
+
+
+def test_push_is_disabled_without_explicit_service_configuration(monkeypatch):
+    monkeypatch.delenv("EXPO_PUSH_ENABLED", raising=False)
+    monkeypatch.delenv("EXPO_PUSH_ACCESS_TOKEN", raising=False)
+    assert mobile_push.push_configured() is False
+
+
+def test_device_registration_encrypts_token_and_does_not_return_it(monkeypatch):
+    configured(monkeypatch)
+    devices = DeviceCollection()
+    monkeypatch.setattr(mobile_push, "db", SimpleNamespace(mobile_push_devices=devices))
+
+    async def no_limit(*_args):
+        return None
+
+    async def record_audit(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(mobile_push, "rate_limit", no_limit)
+    monkeypatch.setattr(mobile_push, "audit", record_audit)
+    body = mobile_push.PushDeviceRegistration(
+        token="ExponentPushToken[12345678901234567890]",
+        installation_id="rteq-install-0001",
+        platform="android",
+    )
+    result = asyncio.run(mobile_push.register_push_device(body, active_user()))
+
+    saved = devices.update[1]["$set"]
+    assert result == {"ok": True}
+    assert saved["token_hash"] == mobile_push.digest(body.token)
+    assert crypto.decrypt(saved["token_ciphertext"].encode()).decode() == body.token
+    assert all(body.token not in json.dumps(value, default=str) for value in [devices.update[0], devices.update[1]])
+
+
+def test_device_registration_updates_token_hash_when_installation_rotates(monkeypatch):
+    configured(monkeypatch)
+
+    class RotatingDeviceCollection:
+        def __init__(self):
+            self.update = None
+            self.lookup = 0
+
+        async def find_one(self, query, _projection=None):
+            self.lookup += 1
+            if self.lookup == 1:
+                return None  # The new Expo token is not registered yet.
+            if query.get("user_id") == "portal-user-1":
+                return {"id": "device-1", "token_hash": "old-token-hash"}
+            return {"id": "device-1"}  # Verify the newly saved token hash.
+
+        async def update_one(self, query, update, **kwargs):
+            self.update = (query, update, kwargs)
+            return SimpleNamespace(modified_count=1)
+
+    devices = RotatingDeviceCollection()
+    monkeypatch.setattr(mobile_push, "db", SimpleNamespace(mobile_push_devices=devices))
+
+    async def no_limit(*_args):
+        return None
+
+    async def record_audit(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(mobile_push, "rate_limit", no_limit)
+    monkeypatch.setattr(mobile_push, "audit", record_audit)
+    body = mobile_push.PushDeviceRegistration(
+        token="ExpoPushToken[abcdefghijklmnopqrstuv]",
+        installation_id="rteq-install-0001",
+        platform="android",
+    )
+    result = asyncio.run(mobile_push.register_push_device(body, active_user()))
+
+    saved = devices.update[1]["$set"]
+    assert result == {"ok": True}
+    assert devices.update[0] == {"id": "device-1"}
+    assert saved["token_hash"] == mobile_push.digest(body.token)
+    assert crypto.decrypt(saved["token_ciphertext"].encode()).decode() == body.token
+
+
+def test_staff_and_browser_sessions_cannot_register_push(monkeypatch):
+    configured(monkeypatch)
+    body = mobile_push.PushDeviceRegistration(
+        token="ExponentPushToken[12345678901234567890]",
+        installation_id="rteq-install-0001",
+        platform="ios",
+    )
+    for user in [
+        {**active_user(), "roles": ["admin"]},
+        {**active_user(), "_session": {"client_type": "web"}},
+    ]:
+        with pytest.raises(HTTPException) as error:
+            asyncio.run(mobile_push.register_push_device(body, user))
+        assert error.value.status_code == 403
+
+
+def test_push_preference_cannot_be_enabled_from_browser_or_without_in_app(monkeypatch):
+    configured(monkeypatch)
+
+    async def no_limit(*_args):
+        return None
+
+    monkeypatch.setattr(profile, "rate_limit", no_limit)
+    browser = {**active_user(), "_session": {"client_type": "web"}}
+    body = profile.NotificationPreferenceChange(push=True)
+    with pytest.raises(HTTPException) as browser_error:
+        asyncio.run(profile.update_notification_preferences(body, browser))
+    assert browser_error.value.status_code == 403
+
+    body = profile.NotificationPreferenceChange(in_app=False, push=True)
+    with pytest.raises(HTTPException) as preference_error:
+        asyncio.run(profile.update_notification_preferences(body, active_user()))
+    assert preference_error.value.status_code == 422
+
+
+def test_push_payload_contains_only_generic_lock_screen_copy_and_notice_id():
+    payload = mobile_push.expo_payload(
+        "ExponentPushToken[12345678901234567890]", "en", "private-notice-id"
+    )
+    assert payload["title"] == "RTEQ · New update"
+    assert payload["body"] == "Sign in to view your update."
+    assert payload["data"] == {"screen": "notifications", "notice_id": "private-notice-id"}
+    assert "customer_message" not in payload and "customer_id" not in payload
+
+
+def test_notice_push_jobs_are_durable_idempotent_and_content_free(monkeypatch):
+    configured(monkeypatch)
+    user = active_user()
+    devices = DeviceCollection()
+    devices.find = lambda *_args, **_kwargs: Cursor([{"id": "device-1"}])
+    jobs = JobCollection()
+    customers = SimpleNamespace(find_one=lambda *_args, **_kwargs: asyncio.sleep(0, result={"id": "customer-1"}))
+    contacts = SimpleNamespace(distinct=lambda *_args, **_kwargs: asyncio.sleep(0, result=[]))
+    users = SimpleNamespace(find=lambda *_args, **_kwargs: Cursor([user]))
+    db = SimpleNamespace(
+        customers=customers,
+        customer_contacts=contacts,
+        users=users,
+        mobile_push_devices=devices,
+        mobile_push_jobs=jobs,
+    )
+    monkeypatch.setattr(mobile_push, "db", db)
+
+    async def allowed_scope(_user, _permission):
+        return {"id": "customer-1"}
+
+    async def accessible(*_args, **_kwargs):
+        return {"id": "customer-1"}
+
+    customers.find_one = accessible
+    monkeypatch.setattr(mobile_push, "customer_scope", allowed_scope)
+    count = asyncio.run(mobile_push.queue_notice_push(
+        {"id": "notice-1", "customer_message": "Private work details"}, "customer-1"
+    ))
+    query, update, options = jobs.upsert
+    job = update["$setOnInsert"]
+    assert count == 1
+    assert query["dedupe_key"] == "push:notice-1:portal-user-1:device-1"
+    assert options["upsert"] is True
+    assert job["state"] == "queued" and job["notice_id"] == "notice-1"
+    assert "customer_message" not in job
+
+
+def test_push_receipt_deactivates_unregistered_device(monkeypatch):
+    jobs = JobCollection([{
+        "id": "job-1", "provider_ticket_id": "ticket-1", "device_id": "device-1", "receipt_checks": 0,
+    }])
+    devices = DeviceCollection()
+    monkeypatch.setattr(mobile_push, "db", SimpleNamespace(mobile_push_jobs=jobs, mobile_push_devices=devices))
+
+    async def receipts(_ids):
+        return {"ok": True, "receipts": {"ticket-1": {"status": "error", "details": {"error": "DeviceNotRegistered"}}}}
+
+    monkeypatch.setattr(mobile_push, "send_expo_receipts", receipts)
+    assert asyncio.run(mobile_push.process_receipts()) is True
+    assert devices.update[0] == {"id": "device-1", "active": True}
+    assert devices.update[1]["$set"]["active"] is False
+    assert jobs.upsert[1]["$set"]["state"] == "failed"
+    assert jobs.upsert[1]["$set"]["error_code"] == "DeviceNotRegistered"

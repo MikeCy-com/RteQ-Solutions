@@ -54,6 +54,8 @@ async def create_file_order_status_notice(order,previous_status,next_status,vers
         {'$setOnInsert':notice},upsert=True,session=session)
     saved=await db.notifications.find_one({'dedupe_key':notice['dedupe_key']},{'_id':0},session=session)
     if email:await queue_customer_notice_email(saved,customer,session)
+    from mobile_push import queue_notice_push
+    await queue_notice_push(saved,customer_id,session)
 
 
 def support_ticket_reply_notice_document(ticket,message,channel='in_app'):
@@ -79,6 +81,8 @@ async def create_support_ticket_reply_notice(ticket,message):
         {'$setOnInsert':notice},upsert=True)
     saved=await db.notifications.find_one({'dedupe_key':notice['dedupe_key']},{'_id':0})
     if email:await queue_customer_notice_email(saved,customer)
+    from mobile_push import queue_notice_push
+    await queue_notice_push(saved,customer_id)
 
 async def create_shop_shipment_notice(order,shipment,revision,session=None):
     """Queue an idempotent customer notice for a carrier shipment update."""
@@ -101,6 +105,8 @@ async def create_shop_shipment_notice(order,shipment,revision,session=None):
     await db.notifications.update_one({'dedupe_key':key},{'$setOnInsert':notice},upsert=True,session=session)
     saved=await db.notifications.find_one({'dedupe_key':key},{'_id':0},session=session)
     if email:await queue_customer_notice_email(saved,customer,session)
+    from mobile_push import queue_notice_push
+    await queue_notice_push(saved,customer_id,session)
 
 
 def staff_support_reply_notice_document(ticket,message,recipient_user_id):
@@ -143,6 +149,8 @@ async def generate_expiry_alerts(run_id):
                 await db.notifications.update_one({'dedupe_key':key},{'$setOnInsert':notice},upsert=True)
                 saved=await db.notifications.find_one({'dedupe_key':key},{'_id':0})
                 if email:await queue_customer_notice_email(saved,customer)
+                from mobile_push import queue_notice_push
+                await queue_notice_push(saved,row['customer_id'])
         await db.cron_runs.update_one({'id':run_id},{'$set':{'state':'completed','completed_at':now()}})
     except Exception:
         await db.cron_runs.update_one({'id':run_id},{'$set':{'state':'failed','error':'Notification generation failed; inspect application logs.','updated_at':now()}})
