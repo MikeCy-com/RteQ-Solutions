@@ -6,6 +6,7 @@ import {api,publicApi} from '../api';
 import {PublicLink,localizedPath} from '../public-links';
 import {Icon} from './Elements';
 import {StaticPageContent} from './CmsPageContent';
+import {visiblePublicNavigation} from '../public-navigation';
 import {useCart} from '../shop-context';
 import {CAMPAIGN_CONSENT_KEY,campaignReferralPayload,campaignSessionStartPayload,campaignSessionVisitPayload,clearCampaignSession,clearLegacyCampaignSession,newCampaignSessionId,readCampaignConsent,readCampaignSession,registerCampaignSessionStart,saveCampaignConsent,saveCampaignSession} from '../campaign-tracking';
 import '../public-v2.css';
@@ -34,7 +35,7 @@ export default function PublicLayoutV2(){
   {path:'/refund-returns',label:{en:'Refund and Returns Policy',el:'Πολιτική επιστροφών'}}
  ];
  const legalFooterLinks=[...requiredLegalLinks,...(footer?.legal_links||[]).filter((link:any)=>!requiredLegalLinks.some(item=>item.path===link.path)&&link.path!=='/rights-reserved'&&typeof link.path==='string'&&link.path.startsWith('/')&&!/(privacy|terms|refund|return|rights reserved|δικαιωμάτων)/i.test(local(link.label)))];
- const publicNav=[...(config.public_nav||[])];
+ const publicNav=visiblePublicNavigation(config.public_nav||[]);
  if(!publicNav.some((item:any)=>item.path==='/events'))publicNav.push({id:'events',label_key:'events',path:'/events',icon:'calendar',visible:true});
  if(!publicNav.some((item:any)=>item.path==='/partner-centres'))publicNav.push({id:'partner_centres',label_key:'partner_centres',path:'/partner-centres',icon:'map_pin',visible:true});
  const footerColumns=[...(footer?.columns||[]),{title:{en:'Network & events',el:'Δίκτυο & εκδηλώσεις'},links:[{label:{en:'Partner centres',el:'Κέντρα συνεργατών'},path:'/partner-centres'},{label:{en:'Events',el:'Εκδηλώσεις'},path:'/events'},{label:{en:'Training',el:'Εκπαίδευση'},path:'/training'}]}];

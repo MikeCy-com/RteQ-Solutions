@@ -8,4 +8,4 @@ def roles_requiring_super_admin(existing_roles, requested_roles, actor_roles):
     changed = set(existing_roles) ^ set(requested_roles)
     if "super_admin" in actor_roles:
         return set()
-    return changed & SUPER_ADMIN_CONTROLLED_ROLES
+    return (changed & SUPER_ADMIN_CONTROLLED_ROLES) | {role for role in changed if role.startswith("custom_")}

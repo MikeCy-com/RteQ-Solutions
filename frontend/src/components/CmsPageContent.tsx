@@ -9,11 +9,11 @@ export function PageSectionsView({sections,local}:{sections:any[];local:(value:a
 }
 
 export function StaticPageContent({pageId}:{pageId:string}){
- const{config,local,language}=useApp();const page=config.composition?.static_pages?.[pageId];
+ const{config,local}=useApp();const page=config.composition?.static_pages?.[pageId];
  if(!page)return null;
- const title=local(page.title),description=local(page.description),sections=page.sections||[];
- if(!title&&!description&&!sections.length)return null;
- return <section className="static-page-custom-content" data-testid={`static-page-content-${pageId}`}><span className="ref-eyebrow">{language==='el'?'ΠΕΡΙΣΣΟΤΕΡΕΣ ΠΛΗΡΟΦΟΡΙΕΣ':'MORE INFORMATION'}</span>{title&&<h2>{title}</h2>}{description&&<p>{description}</p>}{sections.length>0&&<PageSectionsView sections={sections} local={local}/>}</section>;
+ const sections=page.sections||[];
+ if(!sections.length)return null;
+ return <section className="static-page-custom-content" data-testid={`static-page-content-${pageId}`}><PageSectionsView sections={sections} local={local}/></section>;
 }
 
 export function ContactDetails(){

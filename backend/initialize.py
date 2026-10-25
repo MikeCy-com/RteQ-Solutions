@@ -27,6 +27,7 @@ async def initialize():
     await db.operational_alerts.create_index([('status',1),('updated_at',-1)],name='operational_alerts_status_updated')
     await db.notification_deliveries.create_index('delivery_key',unique=True,sparse=True,name='notification_delivery_idempotency')
     await db.users.create_index('bootstrap_owner',unique=True,partialFilterExpression={'bootstrap_owner':True})
+    await db.roles.create_index('key',unique=True,sparse=True,name='role_key_unique')
     await db.role_capability_policies.create_index('role',unique=True,name='role_capability_role_unique')
     await db.wallets.create_index('customer_id',unique=True)
     await db.wallet_entries.create_index('idempotency_key',unique=True,sparse=True)
@@ -144,7 +145,7 @@ async def initialize():
     validators = {
         'users': {'required':['id','email','password_hash','roles','status'], 'properties':{
             'id':{'bsonType':'string'},'email':{'bsonType':'string'},'password_hash':{'bsonType':'string'},
-            'roles':{'bsonType':'array','minItems':1,'items':{'enum':sorted(PERMISSIONS)}},
+            'roles':{'bsonType':'array','minItems':1,'maxItems':15,'items':{'bsonType':'string','pattern':'^[a-z][a-z0-9_]{1,49}$'}},
             'status':{'enum':['active','pending_mfa','invited','disabled','locked']}}},
         'customers': {'required':['id','business_name','owner_org_id','status'], 'properties':{
             'id':{'bsonType':'string'},'owner_org_id':{'bsonType':'string'},

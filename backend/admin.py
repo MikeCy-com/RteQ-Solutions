@@ -5,7 +5,7 @@ from pydantic import Field, field_validator
 from typing import Literal
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
-from core import db,client,Input,Result,document,now,fail,audit,require,customer_scope,permissions,staff,customer_record,rate_limit,PERMISSIONS,ACCOUNTANT_READ_ONLY_PERMISSIONS,ROLE_CAPABILITY_LOCKED
+from core import db,client,Input,Result,document,now,fail,audit,require,customer_scope,permissions,staff,customer_record,rate_limit,PERMISSIONS,ACCOUNTANT_READ_ONLY_PERMISSIONS,ROLE_CAPABILITY_LOCKED,CUSTOM_ROLE_SCOPE_PROFILES
 from auth import current_user,safe_user
 from operations import dashboard_appointments,unread_conversation_summary,_day_window,_user_zone
 from role_admin_policy import roles_requiring_super_admin
@@ -177,7 +177,9 @@ async def role_capabilities(user=Depends(current_user)):
     if 'super_admin' not in user.get('roles',[]):fail(403,'SUPER_ADMIN_REQUIRED','Only a Super Admin can inspect the role capability matrix.')
     saved=await db.role_capability_policies.find({},{'_id':0,'role':1,'permissions':1,'record_version':1}).to_list(100)
     policies={row['role']:row for row in saved}
+    available_permissions=sorted(_permission_catalog())
     roles=[]
+    effective_permissions={}
     for role,default in sorted(PERMISSIONS.items()):
         policy=policies.get(role) or {}
         raw_permissions=policy.get('permissions',sorted(default))
@@ -187,14 +189,42 @@ async def role_capabilities(user=Depends(current_user)):
         selected=set(raw_permissions)
         if not selected.issubset(default):
             fail(503,'ROLE_POLICY_UNAVAILABLE','A role capability policy is outside its approved permission set.')
+        effective_permissions[role]=set(selected)
         roles.append({'role':role,'default_permissions':sorted(default),
             'permissions':sorted(selected),'allowed_permissions':sorted(default),
-            'record_version':policy.get('record_version',0),'editable':role not in ROLE_CAPABILITY_LOCKED})
-    return {'roles':roles}
+            'record_version':policy.get('record_version',0),'editable':role not in ROLE_CAPABILITY_LOCKED,'custom':False})
+    custom=await db.roles.find({'role_type':'custom','status':'active'},
+        {'_id':0,'key':1,'name_en':1,'name_el':1,'description_en':1,'description_el':1,
+         'permissions':1,'baseline_permissions':1,'record_version':1,'scope_profile':1}).sort('key',1).limit(100).to_list(100)
+    catalog=set(available_permissions)
+    for row in custom:
+        selected=row.get('permissions')
+        baseline=row.get('baseline_permissions',selected)
+        profile=row.get('scope_profile')
+        if (profile not in CUSTOM_ROLE_SCOPE_PROFILES or not isinstance(selected,list) or any(not isinstance(value,str) for value in selected)
+                or not set(selected).issubset(catalog) or not isinstance(baseline,list)
+                or any(not isinstance(value,str) for value in baseline) or not set(baseline).issubset(effective_permissions[profile])
+                or not set(selected).issubset(effective_permissions[profile])):
+            fail(503,'ROLE_POLICY_UNAVAILABLE','A custom role capability policy could not be verified.')
+        roles.append({'role':row['key'],'default_permissions':baseline,'permissions':sorted(set(selected)),
+            'allowed_permissions':sorted(effective_permissions[profile]),'record_version':row.get('record_version',0),
+            'editable':True,'custom':True,'name_en':row.get('name_en',''),'name_el':row.get('name_el',''),
+            'description_en':row.get('description_en',''),'description_el':row.get('description_el',''),
+            'scope_profile':profile})
+    return {'roles':roles,'available_permissions':available_permissions}
 
 
 def _permission_catalog():
     return {permission for role_permissions in PERMISSIONS.values() for permission in role_permissions}
+
+
+async def _effective_role_permissions(role):
+    policy=await db.role_capability_policies.find_one({'role':role},{'_id':0,'permissions':1})
+    selected=policy.get('permissions') if policy else PERMISSIONS[role]
+    if (not isinstance(selected,list) or any(not isinstance(value,str) for value in selected)
+            or not set(selected).issubset(PERMISSIONS[role])):
+        fail(503,'ROLE_POLICY_UNAVAILABLE','The selected data-scope role could not be verified.')
+    return set(selected)
 
 
 class RoleCapabilitiesChange(Input):
@@ -210,6 +240,175 @@ class RoleCapabilitiesChange(Input):
         return value
 
 
+def _clean_custom_role_label(value):
+    value=value.strip()
+    if len(value)<2:raise ValueError('Enter a role name of at least two characters.')
+    return value
+
+
+def _clean_role_reason(value):
+    value=value.strip()
+    if len(value)<5:raise ValueError('Enter a reason of at least five characters.')
+    return value
+
+
+class CustomRoleCreate(Input):
+    key:str=Field(min_length=8,max_length=50)
+    scope_profile:str=Field(min_length=2,max_length=50)
+    name_en:str=Field(min_length=2,max_length=100)
+    name_el:str=Field(min_length=2,max_length=100)
+    description_en:str=Field(default='',max_length=500)
+    description_el:str=Field(default='',max_length=500)
+    permissions:list[str]=Field(default_factory=list,max_length=200)
+    reason:str=Field(min_length=5,max_length=500)
+
+    @field_validator('key')
+    @classmethod
+    def validate_key(cls,value):
+        value=value.strip().lower()
+        if not re.fullmatch(r'custom_[a-z0-9](?:[a-z0-9_]{0,40})',value) or value.endswith('_'):
+            raise ValueError('Use a unique key beginning with custom_, such as custom_workshop_manager.')
+        return value
+
+    @field_validator('scope_profile')
+    @classmethod
+    def validate_scope_profile(cls,value):
+        if value not in CUSTOM_ROLE_SCOPE_PROFILES:raise ValueError('Choose a supported existing staff role as the data scope.')
+        return value
+
+    @field_validator('name_en','name_el')
+    @classmethod
+    def clean_names(cls,value):return _clean_custom_role_label(value)
+
+    @field_validator('description_en','description_el')
+    @classmethod
+    def clean_descriptions(cls,value):return value.strip()
+
+    @field_validator('reason')
+    @classmethod
+    def clean_reason(cls,value):return _clean_role_reason(value)
+
+
+class CustomRoleUpdate(Input):
+    scope_profile:str=Field(min_length=2,max_length=50)
+    name_en:str=Field(min_length=2,max_length=100)
+    name_el:str=Field(min_length=2,max_length=100)
+    description_en:str=Field(default='',max_length=500)
+    description_el:str=Field(default='',max_length=500)
+    permissions:list[str]=Field(default_factory=list,max_length=200)
+    record_version:int=Field(ge=1)
+    reason:str=Field(min_length=5,max_length=500)
+
+    @field_validator('name_en','name_el')
+    @classmethod
+    def clean_names(cls,value):return _clean_custom_role_label(value)
+
+    @field_validator('scope_profile')
+    @classmethod
+    def validate_scope_profile(cls,value):
+        if value not in CUSTOM_ROLE_SCOPE_PROFILES:raise ValueError('Choose a supported existing staff role as the data scope.')
+        return value
+
+    @field_validator('description_en','description_el')
+    @classmethod
+    def clean_descriptions(cls,value):return value.strip()
+
+    @field_validator('reason')
+    @classmethod
+    def clean_reason(cls,value):return _clean_role_reason(value)
+
+
+class RoleArchive(Input):
+    record_version:int=Field(ge=1)
+    reason:str=Field(min_length=5,max_length=500)
+
+    @field_validator('reason')
+    @classmethod
+    def clean_reason(cls,value):return _clean_role_reason(value)
+
+
+@router.get('/admin/roles',response_model=list[Result])
+async def custom_roles(user=Depends(current_user)):
+    await require(user,'users.write')
+    if 'super_admin' not in user.get('roles',[]):fail(403,'SUPER_ADMIN_REQUIRED','Only a Super Admin can manage custom roles.')
+    rows=await db.roles.find({'role_type':'custom','status':'active'},
+        {'_id':0,'key':1,'scope_profile':1,'name_en':1,'name_el':1,'description_en':1,'description_el':1,'record_version':1}).sort('name_en',1).limit(100).to_list(100)
+    return rows
+
+
+@router.post('/admin/roles',response_model=Result)
+async def create_custom_role(body:CustomRoleCreate,user=Depends(current_user)):
+    await _require_super_admin_permission_management(user)
+    selected=sorted(set(body.permissions))
+    if len(selected)!=len(body.permissions):fail(422,'DUPLICATE_PERMISSION','Choose each capability only once.')
+    if body.scope_profile not in CUSTOM_ROLE_SCOPE_PROFILES:fail(422,'UNKNOWN_SCOPE_PROFILE','Choose a supported existing staff role as the data scope.')
+    approved_scope_permissions=await _effective_role_permissions(body.scope_profile)
+    if set(selected)-approved_scope_permissions:fail(422,'ROLE_PERMISSION_NOT_ALLOWED','A custom role can use only the selected data-scope role’s currently approved capabilities.')
+    existing=await db.roles.find_one({'key':body.key},{'_id':0,'key':1})
+    if existing or body.key in PERMISSIONS:fail(409,'ROLE_KEY_EXISTS','This role key is already in use.')
+    timestamp=now()
+    row=document(id=body.key,key=body.key,role_type='custom',scope_profile=body.scope_profile,name_en=body.name_en,name_el=body.name_el,
+        description_en=body.description_en,description_el=body.description_el,status='active',
+        permissions=selected,baseline_permissions=selected.copy(),record_version=1,
+        created_by=user['id'],updated_by=user['id'],reason=body.reason,created_at=timestamp,updated_at=timestamp)
+    try:await db.roles.insert_one(row.copy())
+    except DuplicateKeyError:fail(409,'ROLE_KEY_EXISTS','This role key is already in use.')
+    await audit(user,'admin.custom_role_created','role',body.key,
+        after={'name_en':body.name_en,'name_el':body.name_el,'scope_profile':body.scope_profile,'permissions':selected,'reason':body.reason})
+    return {'key':body.key,'name_en':body.name_en,'name_el':body.name_el,'scope_profile':body.scope_profile,'permissions':selected,'record_version':1}
+
+
+@router.put('/admin/roles/{role}',response_model=Result)
+async def update_custom_role(role:str,body:CustomRoleUpdate,user=Depends(current_user)):
+    await _require_super_admin_permission_management(user)
+    existing=await db.roles.find_one({'key':role,'role_type':'custom','status':'active'},
+        {'_id':0,'key':1,'name_en':1,'name_el':1,'description_en':1,'description_el':1,
+         'permissions':1,'scope_profile':1,'record_version':1})
+    if not existing:fail(404,'ROLE_NOT_FOUND','Custom role not found.')
+    selected=sorted(set(body.permissions))
+    if len(selected)!=len(body.permissions):fail(422,'DUPLICATE_PERMISSION','Choose each capability only once.')
+    if body.scope_profile not in CUSTOM_ROLE_SCOPE_PROFILES:fail(422,'UNKNOWN_SCOPE_PROFILE','Choose a supported existing staff role as the data scope.')
+    approved_scope_permissions=await _effective_role_permissions(body.scope_profile)
+    if set(selected)-approved_scope_permissions:fail(422,'ROLE_PERMISSION_NOT_ALLOWED','A custom role can use only the selected data-scope role’s currently approved capabilities.')
+    current_version=existing.get('record_version',0)
+    if body.record_version!=current_version:fail(409,'VERSION_CONFLICT','Custom role changed. Reload before saving.')
+    timestamp=now()
+    result=await db.roles.update_one({'key':role,'role_type':'custom','status':'active','record_version':current_version},
+        {'$set':{'name_en':body.name_en,'name_el':body.name_el,'scope_profile':body.scope_profile,'description_en':body.description_en,
+            'description_el':body.description_el,'permissions':selected,'updated_at':timestamp,
+            'updated_by':user['id'],'reason':body.reason},'$inc':{'record_version':1}})
+    if not result.matched_count:fail(409,'VERSION_CONFLICT','Custom role changed. Reload before saving.')
+    user_ids=await db.users.distinct('id',{'roles':role})
+    if user_ids:await db.sessions.update_many({'user_id':{'$in':user_ids},'revoked':{'$ne':True}},
+        {'$set':{'revoked':True,'revoked_at':timestamp}})
+    await audit(user,'admin.custom_role_changed','role',role,
+        before={'name_en':existing.get('name_en',''),'name_el':existing.get('name_el',''),'scope_profile':existing.get('scope_profile'),
+            'permissions':existing.get('permissions',[]),'record_version':current_version},
+        after={'name_en':body.name_en,'name_el':body.name_el,'scope_profile':body.scope_profile,'permissions':selected,
+            'record_version':current_version+1,'reason':body.reason,'revoked_user_count':len(user_ids)})
+    return {'key':role,'name_en':body.name_en,'name_el':body.name_el,'scope_profile':body.scope_profile,'permissions':selected,
+        'record_version':current_version+1,'revoked_user_count':len(user_ids)}
+
+
+@router.delete('/admin/roles/{role}',response_model=Result)
+async def archive_custom_role(role:str,body:RoleArchive,user=Depends(current_user)):
+    await _require_super_admin_permission_management(user)
+    existing=await db.roles.find_one({'key':role,'role_type':'custom','status':'active'},
+        {'_id':0,'key':1,'name_en':1,'name_el':1,'record_version':1})
+    if not existing:fail(404,'ROLE_NOT_FOUND','Custom role not found.')
+    if body.record_version!=existing.get('record_version',0):fail(409,'VERSION_CONFLICT','Custom role changed. Reload before archiving.')
+    if await db.users.count_documents({'roles':role}):fail(409,'ROLE_IN_USE','Remove this role from assigned users before archiving it.')
+    timestamp=now()
+    result=await db.roles.update_one({'key':role,'status':'active','record_version':body.record_version},
+        {'$set':{'status':'archived','archived_at':timestamp,'archived_by':user['id'],
+            'updated_at':timestamp,'reason':body.reason},'$inc':{'record_version':1}})
+    if not result.matched_count:fail(409,'VERSION_CONFLICT','Custom role changed. Reload before archiving.')
+    await audit(user,'admin.custom_role_archived','role',role,
+        before={'status':'active','record_version':body.record_version},
+        after={'status':'archived','reason':body.reason})
+    return {'ok':True,'key':role,'status':'archived','record_version':body.record_version+1}
+
+
 @router.put('/admin/role-capabilities/{role}',response_model=Result)
 async def update_role_capabilities(role:str,body:RoleCapabilitiesChange,user=Depends(current_user)):
     if role not in PERMISSIONS:fail(404,'ROLE_NOT_FOUND','Role not found.')
@@ -221,6 +420,10 @@ async def update_role_capabilities(role:str,body:RoleCapabilitiesChange,user=Dep
     if unknown:fail(422,'UNKNOWN_PERMISSION','Select capabilities from the server-defined list.')
     if not set(selected).issubset(PERMISSIONS[role]):
         fail(422,'ROLE_PERMISSION_NOT_ALLOWED','This role can only use capabilities assigned to its approved role set.')
+    dependent_roles=await db.roles.find({'role_type':'custom','status':'active','scope_profile':role},
+        {'_id':0,'key':1,'permissions':1}).to_list(100)
+    if any(not set(row.get('permissions',[])).issubset(selected) for row in dependent_roles):
+        fail(409,'CUSTOM_ROLE_CAPABILITIES_DEPENDENCY','Reduce dependent custom-role capabilities before reducing this role.')
     existing=await db.role_capability_policies.find_one({'role':role},{'_id':0,'permissions':1,'record_version':1})
     current_version=(existing or {}).get('record_version',0)
     if not isinstance(current_version,int) or current_version<0:
@@ -404,7 +607,15 @@ class AccessChange(Input):
     status:Literal['active','disabled']
 
 class RoleChange(Input):
-    roles:list[Literal['super_admin','admin','finance','finance_manager','accountant_read_only','technician','tuning_manager','customer_support','catalogue_manager','auditor','marketing','sales_manager','sales_rep','customer','dealer']]=Field(min_length=1,max_length=15)
+    roles:list[str]=Field(min_length=1,max_length=15)
+
+    @field_validator('roles')
+    @classmethod
+    def validate_roles(cls,value):
+        if len(value)!=len(set(value)):raise ValueError('Choose each role only once.')
+        if any(not re.fullmatch(r'[a-z][a-z0-9_]{1,49}',role) for role in value):
+            raise ValueError('Role keys must use lowercase letters, numbers and underscores.')
+        return value
 
 class PermissionChange(Input):
     permission:Literal['tuning.pricing.manage']
@@ -431,6 +642,14 @@ async def user_roles(user_id:str,body:RoleChange,user=Depends(current_user)):
     if not target:fail(404,'NOT_FOUND','User not found.')
     if target.get('bootstrap_owner'):fail(403,'OWNER_PROTECTED','The owner account roles are protected.')
     roles=list(dict.fromkeys(body.roles))
+    if set(roles)-set(PERMISSIONS):
+        active_custom=await db.roles.find({'key':{'$in':[role for role in roles if role not in PERMISSIONS]},
+            'role_type':'custom','status':'active'},{'_id':0,'key':1}).to_list(100)
+        if {row['key'] for row in active_custom}!={role for role in roles if role not in PERMISSIONS}:
+            fail(422,'UNKNOWN_ROLE','Select only active roles defined by RTEQ.')
+    portal_roles=set(roles)&{'customer','dealer'}
+    if portal_roles and set(roles)-{'customer','dealer'}:
+        fail(422,'MIXED_ROLE_SCOPE','Customer and dealer portal roles cannot be combined with staff roles.')
     restricted=roles_requiring_super_admin(target.get('roles',[]),roles,user.get('roles',[]))
     if restricted:fail(403,'ROLE_ESCALATION','Only a Super Admin can grant or remove privileged roles.')
     if user_id==user['id'] and set(roles)!=set(target['roles']):fail(403,'SELF_ROLE_CHANGE','You cannot change your own roles.')
@@ -717,6 +936,13 @@ class Draft(Input):
     language:Literal['en','el']='en'
     status:Literal['draft','published']='draft'
 
+class MarketingCampaignDraft(Input):
+    title:str=Field(min_length=3,max_length=200)
+    body:str=Field(min_length=3,max_length=20000)
+    language:Literal['en','el']='en'
+    channel:Literal['email','phone']='email'
+    status:Literal['draft','published']='draft'
+
 @router.get('/knowledge',response_model=list[Result])
 async def knowledge(customer_id:str|None=None,user=Depends(current_user)):
     from ai_knowledge import list_readable
@@ -750,11 +976,17 @@ async def edit_article(article_id:str,body:Draft,user=Depends(current_user)):
 async def marketing(user=Depends(current_user)):
     await require(user,'marketing.write')
     eligible=await db.customers.count_documents({'marketing_consent':True,'status':'active','owner_org_id':'rteq'})
-    return {'eligible':eligible,'excluded':await db.customers.count_documents({})-eligible,'campaigns':await db.campaigns.find({},{'_id':0}).to_list(200)}
+    twilio_ready=all(os.environ.get(key,'').strip() for key in ('TWILIO_ACCOUNT_SID','TWILIO_AUTH_TOKEN')) and bool(os.environ.get('TWILIO_FROM_NUMBER','').strip() or os.environ.get('TWILIO_MESSAGING_SERVICE_SID','').strip())
+    return {'eligible':eligible,'excluded':await db.customers.count_documents({})-eligible,'campaigns':await db.campaigns.find({},{'_id':0}).to_list(200),
+        'channels':{'email':{'configured':smtp_configured()},'phone':{'provider':'Twilio','configured':bool(twilio_ready),'send_enabled':False}},
+        'automations':[{'id':'cart_reminder','enabled':False,'state':'not_configured'},
+            {'id':'order_status','enabled':False,'state':'not_configured'},
+            {'id':'new_order_staff_alert','enabled':False,'state':'not_configured'},
+            {'id':'remarketing','enabled':False,'state':'not_configured'}]}
 
 @router.post('/marketing/campaigns',response_model=Result)
-async def campaign(body:Draft,user=Depends(current_user)):
+async def campaign(body:MarketingCampaignDraft,user=Depends(current_user)):
     await require(user,'marketing.write')
-    if body.status!='draft':fail(409,'EMAIL_NOT_CONFIGURED','A verified email account is required for sending.')
+    if body.status!='draft':fail(409,'MARKETING_SEND_DISABLED','Campaign delivery remains disabled until consent, provider delivery, unsubscribe and operational approval checks are complete.')
     row=document(**body.model_dump(),created_by=user['id'],sender_org_id='rteq')
     await db.campaigns.insert_one(row.copy());await audit(user,'marketing.draft_created','campaign',row['id']);return row

@@ -13,7 +13,7 @@ from pymongo.errors import DuplicateKeyError
 from pymongo import ReturnDocument
 from fastapi import APIRouter, Depends, Request, Response, HTTPException
 from pydantic import EmailStr, Field
-from core import db, Input, Result, document, digest, now, fail, audit, permissions, rate_limit, require, transaction, customer_scope, ORIGIN, ALLOWED_ORIGINS, PERMISSIONS, ROLE_CAPABILITY_LOCKED
+from core import db, Input, Result, document, digest, now, fail, audit, permissions, rate_limit, require, transaction, customer_scope, ORIGIN, ALLOWED_ORIGINS, PERMISSIONS, ROLE_CAPABILITY_LOCKED, CUSTOM_ROLE_SCOPE_PROFILES
 from mfa_recovery import generate_recovery_codes, recovery_code_hash
 from email_delivery import EmailDeliveryError, account_action_link, account_email_content, public_app_url, send_account_email, smtp_configured
 from email_tokens import email_action_token_digest, new_email_action_token
@@ -68,21 +68,55 @@ def safe_user(user):
         avatar_url='/api/v1/auth/profile/avatar?v='+user['avatar_version'] if user.get('avatar_version') else None)
     return public
 
-async def attach_role_capability_overrides(user):
-    roles=[role for role in user.get('roles',[]) if role in PERMISSIONS and role not in ROLE_CAPABILITY_LOCKED]
-    if not roles:
+async def attach_role_capability_overrides(user, database=None):
+    role_db=database or db
+    assigned=list(user.get('roles',[]))
+    roles=[role for role in assigned if role in PERMISSIONS and role not in ROLE_CAPABILITY_LOCKED]
+    custom_roles=[role for role in assigned if role not in PERMISSIONS]
+    scope_profiles=[]
+    if not roles and not custom_roles:
         user['_role_capability_overrides']={}
+        user['_role_scope_profiles']=[]
         return user
-    rows=await db.role_capability_policies.find({'role':{'$in':roles}},{'_id':0,'role':1,'permissions':1}).to_list(len(roles))
     overrides={}
-    for row in rows:
-        values=row.get('permissions')
-        if (row.get('role') not in PERMISSIONS or not isinstance(values,list)
-                or any(not isinstance(value,str) for value in values)
-                or not set(values).issubset(PERMISSIONS[row['role']])):
+    if roles:
+        rows=await role_db.role_capability_policies.find({'role':{'$in':roles}},{'_id':0,'role':1,'permissions':1}).to_list(len(roles))
+        for row in rows:
+            values=row.get('permissions')
+            if (row.get('role') not in PERMISSIONS or not isinstance(values,list)
+                    or any(not isinstance(value,str) for value in values)
+                    or not set(values).issubset(PERMISSIONS[row['role']])):
+                fail(503,'ROLE_POLICY_UNAVAILABLE','Your account permissions could not be verified. Please try again.')
+            overrides[row['role']]=set(values)
+    if custom_roles:
+        records=await role_db.roles.find({'key':{'$in':custom_roles},'role_type':'custom','status':'active'},
+            {'_id':0,'key':1,'permissions':1,'scope_profile':1}).to_list(len(custom_roles))
+        if {row.get('key') for row in records}!=set(custom_roles):
+            fail(403,'ROLE_UNAVAILABLE','A role assigned to your account is no longer available.')
+        catalog=set().union(*(set(values) for values in PERMISSIONS.values()))
+        profiles={row.get('scope_profile') for row in records}
+        if any(profile not in CUSTOM_ROLE_SCOPE_PROFILES for profile in profiles):
             fail(503,'ROLE_POLICY_UNAVAILABLE','Your account permissions could not be verified. Please try again.')
-        overrides[row['role']]=set(values)
+        profile_rows=await role_db.role_capability_policies.find({'role':{'$in':sorted(profiles)}},
+            {'_id':0,'role':1,'permissions':1}).to_list(len(profiles))
+        profile_permissions={row['role']:row.get('permissions') for row in profile_rows}
+        for profile in profiles:
+            selected=profile_permissions.get(profile,sorted(PERMISSIONS[profile]))
+            if (not isinstance(selected,list) or any(not isinstance(value,str) for value in selected)
+                    or not set(selected).issubset(PERMISSIONS[profile])):
+                fail(503,'ROLE_POLICY_UNAVAILABLE','Your account permissions could not be verified. Please try again.')
+            profile_permissions[profile]=set(selected)
+        for row in records:
+            values=row.get('permissions')
+            profile=row.get('scope_profile')
+            if (not isinstance(values,list) or any(not isinstance(value,str) for value in values)
+                    or not set(values).issubset(catalog) or profile not in CUSTOM_ROLE_SCOPE_PROFILES
+                    or not set(values).issubset(profile_permissions[profile])):
+                fail(503,'ROLE_POLICY_UNAVAILABLE','Your account permissions could not be verified. Please try again.')
+            overrides[row['key']]=set(values)
+            scope_profiles.append(profile)
     user['_role_capability_overrides']=overrides
+    user['_role_scope_profiles']=sorted(set(scope_profiles))
     return user
 
 async def current_user(request: Request):

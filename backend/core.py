@@ -86,6 +86,7 @@ PERMISSIONS = {
 }
 ACCOUNTANT_READ_ONLY_PERMISSIONS = frozenset({'finance.read', 'pos.read', 'pos.report.read'})
 ROLE_CAPABILITY_LOCKED = frozenset({'super_admin','admin','customer','dealer','accountant_read_only'})
+CUSTOM_ROLE_SCOPE_PROFILES = frozenset(set(PERMISSIONS) - ROLE_CAPABILITY_LOCKED)
 for _role in ('super_admin','admin'):
     PERMISSIONS[_role].update({'operations.alerts.read','operations.alerts.manage'})
 for _role in ('super_admin','admin','customer_support'):
@@ -130,7 +131,7 @@ def staff(user):
 
 async def customer_scope(user, permission='customer.read'):
     """Query predicate derived only from current server-side principal/relationships."""
-    roles = set(user.get('roles', []))
+    roles = set(user.get('roles', [])) | set(user.get('_role_scope_profiles', []))
     if permission in user.get('denials',[]):await require(user,permission)
     if roles & {'super_admin','admin'}:
         await require(user, permission)

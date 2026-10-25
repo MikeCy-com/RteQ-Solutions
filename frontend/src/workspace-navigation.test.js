@@ -20,6 +20,17 @@ test('the Sales workspace moves under Accounting even when saved as a root menu 
  expect(nav.items.map(item=>item.id)).toEqual(['accounting']);
  expect(nav.accountingChildren.map(item=>item.id)).toContain('sales');
  expect(nav.accountingChildren.find(item=>item.id==='sales').path).toBe('/workspace/sales');
+ expect(nav.items.map(item=>item.id)).not.toContain('sales');
+});
+
+test('Social Commerce appears as a child of Marketing, not as a flat workspace item',()=>{
+ const nav=buildWorkspaceNavigation([
+  {id:'marketing',label_key:'marketing',path:'/workspace/marketing',permission:'marketing.write'},
+  {id:'social_commerce',label_key:'social_commerce',path:'/workspace/sales/social',permission:'sales.social.view'},
+ ],['marketing.write','sales.social.view']);
+ expect(nav.items.map(item=>item.id)).toEqual(['marketing']);
+ expect(nav.marketingChildren.map(item=>item.id)).toEqual(['social_commerce']);
+ expect(nav.marketingChildren[0].path).toBe('/workspace/marketing/social');
 });
 
 test('POS and Dealer access do not remain flat Administration menu items',()=>{

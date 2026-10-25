@@ -18,6 +18,8 @@ Use the repository's `frontend/` directory as the Node.js app root:
 
 Set `REACT_APP_BACKEND_URL` during the frontend build (the React bundle embeds it) and at runtime (the SEO host uses it for metadata and SEO routes).
 
+For interactive partner-centre pins and hover details on the Google map, also set `REACT_APP_GOOGLE_MAPS_API_KEY` during the frontend build. Restrict this browser key to the production website referrers and the Google Maps JavaScript API. Without it, the directory falls back to a Cyprus Google Maps embed and the partner details list; multi-location pins are unavailable. This is a public browser key, not a server secret.
+
 ### API service on a Linux VPS
 
 Clone the complete repository, not only the website subfolder. Run the API with `backend/` as its working directory so local configuration in `backend/.env` can be loaded:
@@ -32,6 +34,8 @@ uvicorn server:app --host 127.0.0.1 --port 8000
 ```
 
 Configure the API's secrets and deployment values outside Git. At minimum, `MONGO_URL`, `DB_NAME`, and `APP_ORIGIN` are required by `backend/core.py`. Put the API behind HTTPS using the VPS reverse proxy, and set `APP_ORIGIN` to the public website origin. If multiple website origins are intentionally used, configure `TRUSTED_PROXY_ORIGINS` explicitly. The public frontend URL must point to the HTTPS API origin. Store no production credentials in the repository.
+
+Optional Twilio SMS setup uses server-side environment values `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and either `TWILIO_FROM_NUMBER` or `TWILIO_MESSAGING_SERVICE_SID`. Keep the credentials in the VPS environment or a protected environment file. Marketing campaigns and automations remain draft-only until consent, unsubscribe handling, queue delivery, and operational approval are configured.
 
 ## Emergent deployment
 

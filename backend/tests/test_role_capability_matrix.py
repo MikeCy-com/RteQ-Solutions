@@ -12,11 +12,22 @@ import admin
 
 
 class _PolicyCursor:
+    def sort(self, *_args):
+        return self
+
+    def limit(self, *_args):
+        return self
+
     async def to_list(self, _limit):
         return []
 
 
 class _RolePolicies:
+    def find(self, _query, _projection):
+        return _PolicyCursor()
+
+
+class _Roles:
     def find(self, _query, _projection):
         return _PolicyCursor()
 
@@ -28,7 +39,7 @@ def test_role_capability_matrix_requires_user_management_permission(monkeypatch)
         checked.append((user['id'],permission))
 
     monkeypatch.setattr(admin,'require',require)
-    monkeypatch.setattr(admin,'db',type('DB',(),{'role_capability_policies':_RolePolicies()})())
+    monkeypatch.setattr(admin,'db',type('DB',(),{'role_capability_policies':_RolePolicies(),'roles':_Roles()})())
     result=asyncio.run(admin.role_capabilities({'id':'root','roles':['super_admin']}))
     assert checked==[('root','users.write')]
     assert result['roles']==sorted(result['roles'],key=lambda role:role['role'])

@@ -33,7 +33,7 @@ def composition():
         'socials':[], 'legal_links':[], 'columns':[
           {'title':tr('Products','Προϊόντα'),'links':[{'label':tr('All products','Όλα τα προϊόντα'),'path':'/products'},{'label':tr('Shop','Κατάστημα'),'path':'/shop'},{'label':tr('TOPDON','TOPDON'),'path':'/products?brand=topdon'},{'label':tr('AutoTuner','AutoTuner'),'path':'/products?brand=autotuner'},{'label':tr('FLEX','FLEX'),'path':'/products?brand=flex'}]},
           {'title':tr('Services','Υπηρεσίες'),'links':[{'label':tr('Technical support','Τεχνική υποστήριξη'),'path':'/support'},{'label':tr('File services','Υπηρεσίες αρχείων'),'path':'/services'},{'label':tr('Remote assistance','Απομακρυσμένη βοήθεια'),'path':'/support'},{'label':tr('Training','Εκπαίδευση'),'path':'/training'}]},
-          {'title':tr('Company','Εταιρεία'),'links':[{'label':tr('About RTEQ','Σχετικά με την RTEQ'),'path':'/company'},{'label':tr('Technology brands','Μάρκες τεχνολογίας'),'path':'/partners'},{'label':tr('Knowledge Base','Βάση γνώσεων'),'path':'/knowledge'},{'label':tr('Contact','Επικοινωνία'),'path':'/contact'}]}]},
+          {'title':tr('Company','Εταιρεία'),'links':[{'label':tr('About RTEQ','Σχετικά με την RTEQ'),'path':'/company'},{'label':tr('Technology brands','Μάρκες τεχνολογίας'),'path':'/brands'},{'label':tr('Knowledge Base','Βάση γνώσεων'),'path':'/knowledge'},{'label':tr('Contact','Επικοινωνία'),'path':'/contact'}]}]},
       'seo':{'site_title':'RTEQ Solutions','title_suffix':' | RTEQ Solutions','default_description':tr('Professional automotive diagnostic tools, file services and technical support in Cyprus.','Επαγγελματικά διαγνωστικά εργαλεία, υπηρεσίες αρχείων και τεχνική υποστήριξη στην Κύπρο.'),'index_enabled':False,'og_image':'/brand/workshop-hero.jpg'},
       'contact':{'email':'','phone':'','address':tr('Limassol, Cyprus','Λεμεσός, Κύπρος')},
       'module_pages':module_page_defaults(),
@@ -45,14 +45,17 @@ def module_page_defaults():
       'events':{
         'title':tr('Meet. Learn. Move forward.','Συναντηθείτε. Μάθετε. Προχωρήστε.'),
         'description':tr('Discover events, training sessions and technology showcases from the RTEQ team.','Ανακαλύψτε εκδηλώσεις, εκπαιδεύσεις και παρουσιάσεις τεχνολογίας από την ομάδα της RTEQ.'),
+        'hero_image':'','hero_image_alt':tr('',''),
         'sections':[]},
       'training':{
         'title':tr('Better knowledge. Stronger capabilities.','Καλύτερη γνώση. Πιο δυνατές δυνατότητες.'),
         'description':tr('Build your skills in vehicle technology through practical learning opportunities and technical knowledge shaped around workshop needs.','Εξελίξτε τις δεξιότητές σας στην τεχνολογία οχημάτων με εκπαιδευτικές ευκαιρίες και τεχνική γνώση προσανατολισμένη στις ανάγκες του συνεργείου.'),
+        'hero_image':'','hero_image_alt':tr('',''),
         'sections':[]},
       'partner_centres':{
         'title':tr('Find your nearest partner centre','Βρείτε το κοντινότερο κέντρο'),
         'description':tr('Locate partner repair and technical support centres across Cyprus. Select a map pin to see contact details.','Εντοπίστε συνεργαζόμενα κέντρα επισκευής και τεχνικής υποστήριξης στην Κύπρο. Επιλέξτε ένα σημείο στον χάρτη για στοιχεία επικοινωνίας.'),
+        'hero_image':'','hero_image_alt':tr('',''),
         'sections':[]},
     }
 
@@ -65,7 +68,7 @@ def static_page_defaults():
         'service-tools-software','support','company',
         'contact','privacy-policy','terms-and-conditions','refund-returns','rights-reserved',
     )
-    return {page_id:{'title':tr('',''),'description':tr('',''),'sections':[],
+    return {page_id:{'title':tr('',''),'description':tr('',''),'hero_image':'','hero_image_alt':tr('',''),'sections':[],
                      'contact_methods':[]} for page_id in page_ids}
 
 async def migrate_static_pages():

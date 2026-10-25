@@ -34,6 +34,10 @@ class Cursor:
     async def to_list(self,length):return self.rows[:length]
 
 
+class EmptyRoleCollection:
+    def find(self,_query,_projection):return Cursor([])
+
+
 def test_auth_loads_only_the_signed_in_users_editable_role_policies(monkeypatch):
     seen={}
     class Policies:
@@ -78,7 +82,7 @@ def test_role_bundle_update_audits_change_and_revokes_sessions(monkeypatch):
     async def audit(*args,**kwargs):audit_rows.append((args,kwargs))
     monkeypatch.setattr(admin,'_require_super_admin_permission_management',authorize)
     monkeypatch.setattr(admin,'audit',audit)
-    monkeypatch.setattr(admin,'db',SimpleNamespace(role_capability_policies=policies,users=Users(),sessions=sessions))
+    monkeypatch.setattr(admin,'db',SimpleNamespace(role_capability_policies=policies,roles=EmptyRoleCollection(),users=Users(),sessions=sessions))
     body=admin.RoleCapabilitiesChange(record_version=0,permissions=['support.read'],reason='Restrict technician role')
     actor={'id':'owner-1','roles':['super_admin']}
     result=asyncio.run(admin.update_role_capabilities('technician',body,actor))
@@ -106,7 +110,7 @@ def test_role_bundle_rejects_locked_roles_unknown_permissions_and_stale_versions
     assert invalid.value.status_code==422 and invalid.value.detail['code']=='UNKNOWN_PERMISSION'
 
     policies=PolicyCollection();policies.rows['technician']={'role':'technician','permissions':['support.read'],'record_version':2}
-    monkeypatch.setattr(admin,'db',SimpleNamespace(role_capability_policies=policies,users=Users(),sessions=Sessions()))
+    monkeypatch.setattr(admin,'db',SimpleNamespace(role_capability_policies=policies,roles=EmptyRoleCollection(),users=Users(),sessions=Sessions()))
     stale=admin.RoleCapabilitiesChange(record_version=1,permissions=['support.read','file.read'],reason='Stale version')
     with pytest.raises(HTTPException) as conflict:
         asyncio.run(admin.update_role_capabilities('technician',stale,actor))

@@ -4,6 +4,9 @@ const ACCOUNTING_CHILDREN = [
   { id: 'sales_quotes', label_key: 'sales_quotes', path: '/workspace/sales/quotes', icon: 'receipt', permission: 'sales.quotes.view' },
   { id: 'sales_orders', label_key: 'sales_orders', path: '/workspace/sales/orders', icon: 'receipt', permission: 'sales.quotes.view' },
 ];
+const MARKETING_CHILDREN = [
+  { id: 'social_commerce', label_key: 'social_commerce', path: '/workspace/marketing/social', icon: 'share', permission: 'sales.social.view' },
+];
 
 function allowed(item, permissions) {
   if (!item || item.visible === false) return false;
@@ -14,14 +17,21 @@ function allowed(item, permissions) {
 export function buildWorkspaceNavigation(configured, permissions, portal = false) {
   const source = Array.isArray(configured) ? configured : [];
   const grants = Array.isArray(permissions) ? permissions : [];
-  if (portal) return { items: source.filter(item => allowed(item, grants)), accountingChildren: [] };
+  if (portal) return { items: source.filter(item => allowed(item, grants)), accountingChildren: [], marketingChildren: [] };
 
   const byId = new Map(source.map(item => [item.id, item]));
   const accountingChildren = ACCOUNTING_CHILDREN
     .map(fallback => {
       const saved = byId.get(fallback.id);
       if (saved?.visible === false) return null;
-      return { ...fallback, ...(saved || {}) };
+      return { ...fallback, ...(saved || {}), path: fallback.path };
+    })
+    .filter(item => allowed(item, grants));
+  const marketingChildren = MARKETING_CHILDREN
+    .map(fallback => {
+      const saved = byId.get(fallback.id);
+      if (saved?.visible === false) return null;
+      return { ...fallback, ...(saved || {}), path: fallback.path };
     })
     .filter(item => allowed(item, grants));
 
@@ -31,7 +41,7 @@ export function buildWorkspaceNavigation(configured, permissions, portal = false
     id: 'accounting', label_key: 'accounting', path: '/workspace/accounting', icon: 'receipt',
   };
   const rootItems = source.filter(item =>
-    !['reports', 'sales', 'sales_quotes', 'sales_orders', 'dealer_access', 'pos'].includes(item.id) &&
+    !['reports', 'sales', 'sales_quotes', 'sales_orders', 'social_commerce', 'dealer_access', 'pos'].includes(item.id) &&
     item.id !== 'accounting' && allowed(item, grants)
   );
   if (accountingRootAllowed || accountingChildren.length) {
@@ -39,5 +49,5 @@ export function buildWorkspaceNavigation(configured, permissions, portal = false
     const index = savedIndex < 0 ? rootItems.length : Math.min(savedIndex, rootItems.length);
     rootItems.splice(index, 0, { ...accountingRoot, canNavigate: accountingRootAllowed });
   }
-  return { items: rootItems, accountingChildren };
+  return { items: rootItems, accountingChildren, marketingChildren };
 }

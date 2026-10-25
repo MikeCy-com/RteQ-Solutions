@@ -38,6 +38,14 @@ def test_partner_centre_accepts_bilingual_cyprus_location_and_contact_links():
     assert centre.longitude == 33.36
     assert centre.email == 'service@example.cy'
     assert centre.website == 'https://example.cy'
+    assert centre.partner_type == 'workshop_centre'
+
+
+def test_partner_centre_distinguishes_distributors_and_workshop_centres():
+    distributor = PartnerLocation(**location_payload(partner_type='distributor'))
+    projected = public_location({**location_payload(partner_type='distributor'), 'id': 'dist-1'})
+    assert distributor.partner_type == 'distributor'
+    assert projected['partner_type'] == 'distributor'
 
 
 def test_partner_centre_rejects_coordinates_outside_cyprus_bounds():

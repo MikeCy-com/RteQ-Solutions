@@ -12,6 +12,7 @@ router=APIRouter()
 
 class PartnerLocation(Input):
     name:dict
+    partner_type:Literal['distributor','workshop_centre']='workshop_centre'
     slug:str=Field(pattern=r'^[a-z0-9][a-z0-9-]{1,79}$')
     description:dict=Field(default_factory=dict)
     address:dict=Field(default_factory=dict)
@@ -50,7 +51,8 @@ class PartnerLocation(Input):
         return value
 
 def public_location(row):
-    return {key:row.get(key) for key in ('id','name','slug','description','address','city','latitude','longitude','phone','email','website')}
+    return {**{key:row.get(key) for key in ('id','name','slug','description','address','city','latitude','longitude','phone','email','website')},
+        'partner_type':row.get('partner_type','workshop_centre')}
 
 def validate_location(data):
     for key in ('name','description','address','city'):

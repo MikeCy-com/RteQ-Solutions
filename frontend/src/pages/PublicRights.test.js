@@ -2,7 +2,7 @@ import React, {act} from 'react';
 import {createRoot} from 'react-dom/client';
 import {api} from '../api';
 import PublicLayoutV2 from '../components/PublicLayoutV2';
-import {ContactLandingPage, EventDetailPage, EventsPage, LegalPage, PartnerCentresPage, TrainingPage} from './PublicExpansion';
+import {ContactLandingPage, EventDetailPage, EventsPage, LegalPage, PartnerCentresPage, ServiceDetailPage, TrainingPage} from './PublicExpansion';
 
 let mockLanguage = 'en';
 let mockLocation = {pathname: '/', search: ''};
@@ -10,10 +10,12 @@ let mockParams = {};
 let mockStaticPages = {};
 let mockModulePages = {};
 let mockContactMethods = [];
+let mockCategories = [{id:'cars',name:{en:'Cars'},summary:{en:'Vehicle support.'},details:[],image:'/brand/cars.jpg',icon:'car',enabled:true}];
 
 jest.mock('../context', () => ({useApp: () => ({
   config: {
     brand: {logo: '/brand/logo.svg', name: 'RTEQ'},
+    categories: mockCategories,
     public_nav: [],
     composition: {contact: {address: ''}, static_pages: {...mockStaticPages, contact:{contact_methods:mockContactMethods}}, module_pages: mockModulePages, footer: {
       description: {en: 'RTEQ', el: 'RTEQ'},
@@ -83,6 +85,7 @@ afterEach(() => {
   mockStaticPages = {};
   mockModulePages = {};
   mockContactMethods = [];
+  mockCategories = [{id:'cars',name:{en:'Cars'},summary:{en:'Vehicle support.'},details:[],image:'/brand/cars.jpg',icon:'car',enabled:true}];
   api.mockReset();
   window.scrollTo = jest.fn();
   jest.useRealTimers();
@@ -117,16 +120,17 @@ test('footer copyright updates at the calendar year change while the page remain
   container.remove();
 });
 
-test('Website CMS blocks render on the matching static public page', async () => {
-  mockLocation = {pathname: '/services/cars', search: ''};
+test('Website CMS overrides the actual static page heading, intro and hero image', async () => {
+  mockParams = {serviceSlug:'cars'};
   mockStaticPages = {'service-cars': {
-    title: {en: 'Cars page update'}, description: {en: 'New vehicle information.'}, sections: [],
+    title: {en: 'Cars page update'}, description: {en: 'New vehicle information.'}, hero_image:'/media/cars-update.jpg', hero_image_alt:{en:'Updated cars'}, sections: [],
   }};
-  const {container, root} = await render(<PublicLayoutV2/>);
+  const {container, root} = await render(<ServiceDetailPage/>);
 
-  expect(container.querySelector('[data-testid="static-page-content-service-cars"]')?.textContent)
-    .toContain('Cars page update');
+  expect(container.querySelector('h1')?.textContent).toBe('Cars page update');
   expect(container.textContent).toContain('New vehicle information.');
+  expect(container.querySelector('.expansion-hero-image img')?.getAttribute('src')).toBe('/media/cars-update.jpg');
+  expect(container.querySelector('.expansion-hero-image img')?.getAttribute('alt')).toBe('Updated cars');
 
   await act(async () => root.unmount());
   container.remove();
@@ -254,7 +258,7 @@ test('event detail page shows its event facts and scheduled registration link', 
   container.remove();
 });
 
-test('partner map pins show centre contact details and select the matching detail panel', async () => {
+test('Google map fallback and partner details show the selected centre', async () => {
   api.mockResolvedValue([{
     id: 'centre-1', name: {en: 'Nicosia Diagnostic Centre'}, city: {en: 'Nicosia'},
     address: {en: '12 Workshop Road'}, description: {en: 'Automotive diagnostics and ECU support.'},
@@ -265,8 +269,7 @@ test('partner map pins show centre contact details and select the matching detai
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
 
   expect(api).toHaveBeenCalledWith('/public/partner-locations');
-  expect(container.querySelector('[data-testid="partner-map-outline"]')).not.toBeNull();
-  expect(container.querySelector('button[aria-label="Nicosia Diagnostic Centre, Nicosia"]')).not.toBeNull();
+  expect(container.querySelector('iframe[data-testid="partner-google-map"]')).not.toBeNull();
   expect(container.textContent).toContain('Automotive diagnostics and ECU support.');
   expect(container.querySelector('a[href="tel:+35722000000"]')).not.toBeNull();
   expect(container.querySelector('a[href="mailto:service@example.cy"]')).not.toBeNull();
@@ -281,11 +284,26 @@ test('partner network still shows Cyprus and useful copy when there are no pins'
   const {container, root} = await render(<PartnerCentresPage/>);
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
 
-  expect(container.querySelector('[data-testid="partner-map-outline"]')).not.toBeNull();
-  expect(container.textContent).toContain('Partner network');
-  expect(container.textContent).toContain('Partner locations are being added across Cyprus.');
+  expect(container.querySelector('iframe[data-testid="partner-google-map"]')).not.toBeNull();
+  expect(container.textContent).toContain('PARTNER CENTRES');
+  expect(container.textContent).toContain('No locations in this filter yet');
   expect(container.textContent).not.toContain('Coming soon');
 
   await act(async () => root.unmount());
   container.remove();
+});
+
+test('partner type filters switch between distributors and workshop centres', async()=>{
+ api.mockResolvedValue([
+  {id:'dist-1',partner_type:'distributor',name:{en:'RTEQ Distributor'},city:{en:'Larnaca'},latitude:34.9,longitude:33.6},
+  {id:'shop-1',partner_type:'workshop_centre',name:{en:'RTEQ Workshop'},city:{en:'Paphos'},latitude:34.8,longitude:32.4},
+ ]);
+ const{container,root}=await render(<PartnerCentresPage/>);
+ await act(async()=>{await new Promise(resolve=>setTimeout(resolve,0));});
+ expect(container.querySelector('[data-testid="partner-directory-dist-1"]')).not.toBeNull();
+ expect(container.querySelector('[data-testid="partner-directory-shop-1"]')).not.toBeNull();
+ await act(async()=>container.querySelector('[data-testid="partner-filter-distributor"]').click());
+ expect(container.querySelector('[data-testid="partner-directory-dist-1"]')).not.toBeNull();
+ expect(container.querySelector('[data-testid="partner-directory-shop-1"]')).toBeNull();
+ await act(async()=>root.unmount());container.remove();
 });

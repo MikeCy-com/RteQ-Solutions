@@ -120,12 +120,16 @@ test('Website Pages lists ordinary static pages without duplicating standalone m
   await act(async () => { container.querySelector('[data-testid="cms-tab-pages"]').click(); });
 
   for (const pageId of [
-    'services', 'service-ecu-file-service', 'service-remote-technician-support',
+    'services', 'service-cars', 'service-marine', 'service-motorcycles', 'service-trucks', 'service-agricultural',
+    'service-ecu-file-service', 'service-remote-technician-support',
     'service-tools-software', 'support', 'company', 'contact', 'privacy-policy',
     'terms-and-conditions', 'refund-returns', 'rights-reserved',
   ]) {
     expect(container.querySelector(`[data-testid="cms-static-page-${pageId}"]`)).not.toBeNull();
   }
+  await act(async () => { container.querySelector('[data-testid="cms-static-page-service-cars"]').click(); });
+  expect(container.querySelector('[data-testid="static-page-image-service-cars"]')).not.toBeNull();
+  expect(container.querySelector('[data-testid="cms-static-page-live-preview"] iframe')?.getAttribute('src')).toBe('/services?category=cars');
   for (const standalonePageId of ['events', 'training', 'partner_centres']) {
     expect(container.querySelector(`[data-testid="cms-static-page-${standalonePageId}"]`)).toBeNull();
   }

@@ -433,6 +433,8 @@ def validate_site(data,publishing=False):
     for page in static_pages.values():
         if not isinstance(page,dict):fail(422,'INVALID_STATIC_PAGE','Each website page must be an object.')
         validate_localized(page,('title','description'),False)
+        validate_localized(page,('hero_image_alt',),False)
+        if 'hero_image' in page:safe_url(page.get('hero_image',''))
         validate_page_sections(page.get('sections',[]),False)
         methods=page.get('contact_methods',[])
         if not isinstance(methods,list) or len(methods)>50:
@@ -446,9 +448,11 @@ def validate_site(data,publishing=False):
     if not isinstance(module_pages,dict) or set(module_pages)-{'events','training','partner_centres'}:
         fail(422,'INVALID_MODULE_PAGES','Standalone module pages must use the events, training or partner centres key.')
     for page in module_pages.values():
-        if not isinstance(page,dict) or set(page)-{'title','description','sections'}:
+        if not isinstance(page,dict) or set(page)-{'title','description','hero_image','hero_image_alt','sections'}:
             fail(422,'INVALID_MODULE_PAGE','Each standalone module page must contain only title, description and sections.')
         validate_localized(page,('title','description'),False)
+        validate_localized(page,('hero_image_alt',),False)
+        if 'hero_image' in page:safe_url(page.get('hero_image',''))
         validate_page_sections(page.get('sections',[]),False)
 
 @router.put('/cms/site',response_model=Result)
