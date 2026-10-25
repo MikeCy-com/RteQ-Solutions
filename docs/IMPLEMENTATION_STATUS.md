@@ -4,6 +4,12 @@
 
 Updated 2026-10-25 (workspace local date). **This is an internal build, not first-public-release completion.**
 
+Administration integration navigation repair (2026-10-25): Integrations Overview again lists the existing AI/knowledge, SMTP delivery, file scanner, private storage, TeamViewer, payment and database-transaction capabilities. Cards open the existing workflows; AI provider/gateway configuration lives in the single **AI & Knowledge** tab alongside links to knowledge content, the assistant and connectors. Old provider/settings bookmarks redirect to that tab. Existing permissions and MFA step-up requirements remain enforced.
+
+Payment providers and commercial partners join Direct Sales, Reports, Sales quotes and Sales orders under Accounting. Social Commerce remains under Marketing, including a non-clickable parent heading for staff who can access Social Commerce but not campaign administration. Social Commerce fills the available workspace width; attribution tables scroll within their panels and grid tracks can shrink on narrow screens.
+
+Validation for this repair: **71 frontend suites / 208 tests pass**, including actual Administration tab selection, provider-link redirects, permission filtering and navigation grouping. The frontend production build compiles successfully. Live deployment and visual verification are recorded separately from these local checks; these results do not establish completion of every uploaded specification or production release approval.
+
 The user superseded the earlier planning-only instruction by explicitly asking to investigate `http://rteqsolutions.com/` and start building, then supplied all five PDFs. No legal, tax, provider or release approval is inferred from implementation authorization.
 
 ## Sources now reviewed

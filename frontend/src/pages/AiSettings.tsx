@@ -9,7 +9,7 @@ import {PageHeading,Button,Field,Modal,Badge,Notice,DateText} from '../component
 import {InlineError} from '../components/InlineError';
 import '../ai.css';
 
-export default function AiSettings(){
+export default function AiSettings({embedded=false}:{embedded?:boolean}){
  const{t}=useApp();
  const[data,setData]=useState<any>(null),[selected,setSelected]=useState('openai');
  const[provider,setProvider]=useState<any>(null),[policy,setPolicy]=useState<any>(null);
@@ -42,7 +42,7 @@ export default function AiSettings(){
  const original=data?.providers.find((p:any)=>p.id===selected);
  const dirty=provider&&(apiKey||clear||['model','base_url','structured_output','usage_stream'].some(k=>provider[k]!==original?.[k]));
  return <>
-  <PageHeading title={t('ai_provider_settings')} subtitle={t('ai_no_universal_fallback')}/><AiNav/>
+  {!embedded&&<><PageHeading title={t('ai_provider_settings')} subtitle={t('ai_no_universal_fallback')}/><AiNav/></>}
   <InlineError error={!action?failure:null} id="ai-settings-error"/>
   {data&&provider&&<div className="ai-settings-layout">
    <section className="ai-provider-section">

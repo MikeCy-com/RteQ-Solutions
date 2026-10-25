@@ -33,6 +33,15 @@ test('Social Commerce appears as a child of Marketing, not as a flat workspace i
  expect(nav.marketingChildren[0].path).toBe('/workspace/marketing/social');
 });
 
+test('Social Commerce remains reachable when staff cannot open campaign administration',()=>{
+ const nav=buildWorkspaceNavigation([
+  {id:'marketing',label_key:'marketing',path:'/workspace/marketing',permission:'marketing.write'},
+ ],['sales.social.view']);
+ expect(nav.items.find(item=>item.id==='marketing').canNavigate).toBe(false);
+ expect(nav.marketingChildren.map(item=>item.path)).toEqual(['/workspace/marketing/social']);
+ expect(nav.accountingChildren).toEqual([]);
+});
+
 test('POS and Dealer access do not remain flat Administration menu items',()=>{
  const nav=buildWorkspaceNavigation([
   {id:'accounting',label_key:'accounting',path:'/workspace/accounting',permission:'finance.read'},
@@ -47,4 +56,14 @@ test('child links remain permission filtered',()=>{
   {id:'accounting',label_key:'accounting',path:'/workspace/accounting',permission:'finance.read'},
  ],['finance.read','sales.quotes.view']);
  expect(nav.accountingChildren.map(item=>item.id)).toEqual(['sales_quotes','sales_orders']);
+});
+
+test('payment providers and commercial partners belong to Accounting instead of the root menu',()=>{
+ const nav=buildWorkspaceNavigation([
+  {id:'accounting',path:'/workspace/accounting',permission:'finance.read'},
+  {id:'payments',path:'/workspace/payments',permission:'payments.events.view'},
+  {id:'sales_partners',path:'/workspace/sales/partners',permission:'sales.partners.view'},
+ ],['finance.read','payments.events.view','sales.partners.view']);
+ expect(nav.items.map(item=>item.id)).toEqual(['accounting']);
+ expect(nav.accountingChildren.map(item=>item.id)).toEqual(['payments','sales_partners']);
 });

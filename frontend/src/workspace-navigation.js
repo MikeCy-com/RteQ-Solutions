@@ -1,6 +1,8 @@
 const ACCOUNTING_CHILDREN = [
+  { id: 'payments', label_key: 'payment_providers', path: '/workspace/payments', icon: 'receipt', permission: 'payments.events.view' },
   { id: 'reports', label_key: 'reports', path: '/workspace/reports', icon: 'chart', permission: 'report.read' },
   { id: 'sales', label_key: 'sales_management', path: '/workspace/sales', icon: 'chart', permission: 'sales.opportunities.view' },
+  { id: 'sales_partners', label_key: 'sales_partners', path: '/workspace/sales/partners', icon: 'users', permission: 'sales.partners.view' },
   { id: 'sales_quotes', label_key: 'sales_quotes', path: '/workspace/sales/quotes', icon: 'receipt', permission: 'sales.quotes.view' },
   { id: 'sales_orders', label_key: 'sales_orders', path: '/workspace/sales/orders', icon: 'receipt', permission: 'sales.quotes.view' },
 ];
@@ -41,13 +43,19 @@ export function buildWorkspaceNavigation(configured, permissions, portal = false
     id: 'accounting', label_key: 'accounting', path: '/workspace/accounting', icon: 'receipt',
   };
   const rootItems = source.filter(item =>
-    !['reports', 'sales', 'sales_quotes', 'sales_orders', 'social_commerce', 'dealer_access', 'pos'].includes(item.id) &&
+    !['payments', 'reports', 'sales', 'sales_partners', 'sales_quotes', 'sales_orders', 'social_commerce', 'dealer_access', 'pos'].includes(item.id) &&
     item.id !== 'accounting' && allowed(item, grants)
   );
   if (accountingRootAllowed || accountingChildren.length) {
     const savedIndex = source.findIndex(item => item.id === 'accounting');
     const index = savedIndex < 0 ? rootItems.length : Math.min(savedIndex, rootItems.length);
     rootItems.splice(index, 0, { ...accountingRoot, canNavigate: accountingRootAllowed });
+  }
+  // A salesperson may use Social Commerce without access to campaign administration.
+  // Keep the permitted child reachable under a non-clickable Marketing heading.
+  const marketingSaved = byId.get('marketing');
+  if (marketingChildren.length && !rootItems.some(item => item.id === 'marketing')) {
+    rootItems.push({ ...(marketingSaved || { id: 'marketing', label_key: 'marketing', path: '/workspace/marketing', icon: 'megaphone' }), canNavigate: false });
   }
   return { items: rootItems, accountingChildren, marketingChildren };
 }

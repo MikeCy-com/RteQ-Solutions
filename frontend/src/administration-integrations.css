@@ -1,0 +1,14 @@
+.administration-integrations{width:100%;min-width:0}
+.administration-integrations>.tabs{flex-wrap:wrap;overflow:visible;row-gap:4px}
+.integration-overview-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:20px;margin:22px 0}
+.integration-overview-heading h2{margin:0 0 8px;font-size:21px}
+.integration-overview-heading p{max-width:760px;margin:0;color:#64717c;font-size:12px;line-height:1.7}
+.integration-directory{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:18px}
+.integration-directory article{display:flex;flex-direction:column;min-width:0;padding:23px;background:#fff;border:1px solid #dde3e7;border-radius:6px}
+.integration-directory article>header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:18px;color:#b96619}
+.integration-directory article h3{margin:0 0 10px;font-size:16px}
+.integration-directory article p{margin:0 0 20px;color:#64717c;font-size:12px;line-height:1.7}
+.integration-directory article footer{display:flex;flex-wrap:wrap;gap:8px;margin-top:auto}
+.integration-directory article footer small{color:#64717c;font-size:11px;line-height:1.7}
+.integration-workflow-links{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:24px}
+@media(max-width:520px){.integration-overview-heading{flex-direction:column;gap:12px}.integration-directory article{padding:18px}}
