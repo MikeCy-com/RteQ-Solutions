@@ -1,6 +1,7 @@
 from core import db,document,PERMISSIONS
 from content_data import initial_config
 from id_index_migration import ensure_unique_sparse_id_index
+from collection_validation import ensure_collection_validators
 
 # V3 entity names retained, translated to MongoDB collections; no client database access.
 DOMAIN_COLLECTIONS='organizations users roles permissions user_roles role_permissions user_permission_overrides role_capability_policies customers customer_contacts customer_consents customer_status_history customer_relationship_history customer_notes customer_documents customer_migration_review dealer_contracts dealer_grants update_licenses subscriptions vehicles vehicle_makes vehicle_models vehicle_variants vehicle_control_units file_service_compatibility vehicle_catalog_history vehicle_catalog_imports products brands product_categories product_collections license_definitions price_rules dealer_price_tiers shop_presentations shop_presentation_history shop_settings shop_promotions shop_promotion_claims product_revisions shop_migration_snapshots shop_return_requests shop_shipments customer_tools devices tool_devices entitlements entitlement_events tickets ticket_messages ticket_attachments inbound_support_emails support_routing_policies support_sla_policies remote_sessions remote_session_events service_categories file_services service_fields file_orders file_order_messages file_order_items file_assets file_asset_sequences file_scan_jobs wallets wallet_entries loyalty_accounts loyalty_entries loyalty_programs loyalty_rewards invoices invoice_lines invoice_sequences payments payment_allocations credit_notes expenses refund_requests financial_exceptions payment_links conversations communications conversation_reads appointments notifications staff_notifications notification_deliveries mobile_push_devices mobile_push_jobs cron_runs cms_pages training blog_posts blog_categories seo_metadata redirects campaigns campaign_recipients marketing_consents campaign_sessions campaign_order_attributions audit_events trusted_devices security_events sessions auth_challenges outbox_events account_email_outbox funding_requests knowledge_articles ai_settings ai_provider_configs ai_runs ai_messages ai_conversations ai_knowledge_chunks ai_context_versions contact_enquiries vies_checks report_exports sales_opportunities sales_activities sales_tasks sales_quotes sales_quote_versions sales_orders sales_stage_settings sales_targets sales_order_attributions sales_social_posts partner_profiles sales_partner_quote_requests pos_terminals pos_shifts pos_cash_movements pos_carts pos_transactions pos_receipts inventory_accounts inventory_movements inventory_locations inventory_transfers inventory_receipts events partner_locations'.split()
@@ -142,106 +143,7 @@ async def initialize():
         partialFilterExpression={'request_key':{'$type':'string'}},name='ticket_message_request_key_unique')
     # Defense in depth beyond request schemas. Relationships remain server-enforced;
     # MongoDB validation is not presented as row-level security.
-    validators = {
-        'users': {'required':['id','email','password_hash','roles','status'], 'properties':{
-            'id':{'bsonType':'string'},'email':{'bsonType':'string'},'password_hash':{'bsonType':'string'},
-            'roles':{'bsonType':'array','minItems':1,'maxItems':15,'items':{'bsonType':'string','pattern':'^[a-z][a-z0-9_]{1,49}$'}},
-            'status':{'enum':['active','pending_mfa','invited','disabled','locked']}}},
-        'customers': {'required':['id','business_name','owner_org_id','status'], 'properties':{
-            'id':{'bsonType':'string'},'owner_org_id':{'bsonType':'string'},
-            'status':{'enum':['lead','prospect','active','inactive','suspended','blocked','archived']}}},
-        'wallets': {'required':['id','customer_id','available','reserved'], 'properties':{
-            'available':{'bsonType':['int','long'],'minimum':0},'reserved':{'bsonType':['int','long'],'minimum':0},
-            'customer_id':{'bsonType':'string'}}},
-        'wallet_entries': {'required':['id','customer_id','type','amount_tokens','idempotency_key'], 'properties':{
-            'amount_tokens':{'bsonType':['int','long'],'minimum':0},
-            'type':{'enum':['credit','debit','hold','release','refund','adjustment']},'idempotency_key':{'bsonType':'string'}}},
-        'loyalty_accounts': {'required':['id','customer_id','balance_points','record_version'], 'properties':{
-            'customer_id':{'bsonType':'string'},'balance_points':{'bsonType':['int','long'],'minimum':0},
-            'record_version':{'bsonType':['int','long'],'minimum':1}}},
-        'loyalty_entries': {'required':['id','customer_id','type','points_delta','idempotency_key'], 'properties':{
-            'customer_id':{'bsonType':'string'},'type':{'enum':['earn','redeem','expiry','reversal','adjustment_credit','adjustment_debit']},
-            'points_delta':{'bsonType':['int','long']},'idempotency_key':{'bsonType':'string'}}},
-        'loyalty_programs': {'required':['id','earning','record_version'], 'properties':{
-            'id':{'enum':['default']},'earning':{'bsonType':'object'},'tier_policy':{'bsonType':'object'},
-            'record_version':{'bsonType':['int','long'],'minimum':1}}},
-        'loyalty_rewards': {'required':['id','name_en','reward_type','points_cost','status','record_version'], 'properties':{
-            'name_en':{'bsonType':'string','minLength':2,'maxLength':100},
-            'reward_type':{'enum':['fixed_reward','points_discount']},
-            'points_cost':{'bsonType':['int','long'],'minimum':1},
-            'status':{'enum':['draft','archived']},'record_version':{'bsonType':['int','long'],'minimum':1}}},
-        'sessions': {'required':['id','user_id','token_hash','csrf','expires_at','revoked'], 'properties':{
-            'token_hash':{'bsonType':'string','minLength':64,'maxLength':64},'revoked':{'bsonType':'bool'}}},
-        'audit_events': {'required':['id','created_at','action'], 'properties':{'action':{'bsonType':'string'}}},
-        'file_assets': {'required':['id','customer_id','order_id','storage_path','sha256','status'], 'properties':{
-            'sha256':{'bsonType':'string','minLength':64,'maxLength':64},'status':{'enum':['quarantined','clean','rejected']},
-            'category':{'enum':['original','supporting_attachment','diagnostic_report','working_version','return_file']},
-            'content_type':{'bsonType':'string'}}},
-        'appointments': {'required':['id','customer_id','assigned_technician_id','starts_at','ends_at','timezone','duration_minutes','purpose','status','record_version'], 'properties':{
-            'customer_id':{'bsonType':'string'},'assigned_technician_id':{'bsonType':'string'},'starts_at':{'bsonType':'string'},'ends_at':{'bsonType':'string'},
-            'timezone':{'bsonType':'string'},'duration_minutes':{'bsonType':['int','long'],'minimum':15,'maximum':480},
-            'purpose':{'bsonType':'string','minLength':3,'maxLength':200},'status':{'enum':['scheduled','completed','cancelled']},
-            'record_version':{'bsonType':['int','long'],'minimum':1}}},
-        'inventory_accounts': {'required':['id','stock_key','location_id','product_id','on_hand','reserved','revision'], 'properties':{
-            'stock_key':{'bsonType':'string'},'location_id':{'bsonType':'string'},'product_id':{'bsonType':'string'},'on_hand':{'bsonType':['int','long'],'minimum':0},
-            'reserved':{'bsonType':['int','long'],'minimum':0},'revision':{'bsonType':['int','long'],'minimum':1}}},
-        'inventory_movements': {'required':['id','stock_key','location_id','product_id','quantity_delta','quantity_before','quantity_after','reason','actor_user_id'], 'properties':{
-            'stock_key':{'bsonType':'string'},'location_id':{'bsonType':'string'},'product_id':{'bsonType':'string'},'quantity_delta':{'bsonType':['int','long']},
-            'quantity_before':{'bsonType':['int','long'],'minimum':0},'quantity_after':{'bsonType':['int','long'],'minimum':0},
-            'reason':{'bsonType':'string','minLength':5,'maxLength':500},'actor_user_id':{'bsonType':'string'}}},
-        'inventory_locations': {'required':['id','code','name','status','is_default','revision','created_at','updated_at'], 'properties':{
-            'id':{'bsonType':'string'},'code':{'bsonType':'string','pattern':'^[a-z0-9][a-z0-9-]{1,29}$'},
-            'name':{'bsonType':'string','minLength':2,'maxLength':120},'status':{'enum':['active','inactive']},
-            'is_default':{'bsonType':'bool'},'revision':{'bsonType':['int','long'],'minimum':1},
-            'created_at':{'bsonType':'string'},'updated_at':{'bsonType':'string'}}},
-        'inventory_transfers': {'required':['id','stock_key','product_id','quantity','source_location_id','destination_location_id','source_before','source_after','destination_before','destination_after','reason','actor_user_id','request_key','request_hash','created_at','updated_at'], 'properties':{
-            'id':{'bsonType':'string'},'stock_key':{'bsonType':'string'},'product_id':{'bsonType':'string'},
-            'quantity':{'bsonType':['int','long'],'minimum':1},'source_location_id':{'bsonType':'string'},
-            'destination_location_id':{'bsonType':'string'},'source_before':{'bsonType':['int','long'],'minimum':0},
-            'source_after':{'bsonType':['int','long'],'minimum':0},'destination_before':{'bsonType':['int','long'],'minimum':0},
-            'destination_after':{'bsonType':['int','long'],'minimum':0},'reason':{'bsonType':'string','minLength':5,'maxLength':500},
-            'actor_user_id':{'bsonType':'string'},'request_key':{'bsonType':'string'},'request_hash':{'bsonType':'string','minLength':64,'maxLength':64},
-            'created_at':{'bsonType':'string'},'updated_at':{'bsonType':'string'}}},
-        'inventory_receipts': {'required':['id','stock_key','product_id','location_id','quantity','quantity_before','quantity_after','reason','actor_user_id','request_key','request_hash','received_at','created_at','updated_at'], 'properties':{
-            'id':{'bsonType':'string'},'stock_key':{'bsonType':'string'},'product_id':{'bsonType':'string'},'location_id':{'bsonType':'string'},
-            'quantity':{'bsonType':['int','long'],'minimum':1},'quantity_before':{'bsonType':['int','long'],'minimum':0},
-            'quantity_after':{'bsonType':['int','long'],'minimum':1},'reference':{'bsonType':['string','null'],'maxLength':120},
-            'reason':{'bsonType':'string','minLength':5,'maxLength':500},'actor_user_id':{'bsonType':'string'},
-            'request_key':{'bsonType':'string'},'request_hash':{'bsonType':'string','minLength':64,'maxLength':64},
-            'received_at':{'bsonType':'string'},'created_at':{'bsonType':'string'},'updated_at':{'bsonType':'string'}}},
-        'sales_order_attributions': {'required':['id','order_id','opportunity_id','owner_user_id','payment_month','status','revision','created_at','updated_at'], 'properties':{
-            'id':{'bsonType':'string'},'order_id':{'bsonType':'string'},'opportunity_id':{'bsonType':'string'},
-            'owner_user_id':{'bsonType':'string'},'payment_month':{'bsonType':'string','pattern':'^\\d{4}-(0[1-9]|1[0-2])$'},
-            'status':{'enum':['active','removed']},'revision':{'bsonType':['int','long'],'minimum':1},
-            'created_at':{'bsonType':'string'},'updated_at':{'bsonType':'string'}}},
-        'sales_partner_quote_requests': {'required':['id','request_no','partner_profile_id','organization_id','requested_by_user_id','status','items','currency','subtotal_estimate_minor','note','response_note','revision','created_at','updated_at'], 'properties':{
-            'id':{'bsonType':'string'},'request_no':{'bsonType':'string','pattern':'^PQR-\\d{4}-[A-F0-9]{8}$'},
-            'partner_profile_id':{'bsonType':'string'},'organization_id':{'bsonType':'string'},'requested_by_user_id':{'bsonType':'string'},
-            'status':{'enum':['submitted','reviewing','responded','declined','closed']},
-            'items':{'bsonType':'array','minItems':1,'maxItems':100,'items':{'bsonType':'object','required':['product_id','title','quantity','unit_price_minor','line_total_minor','currency'],'properties':{
-                'product_id':{'bsonType':'string'},'variant_id':{'bsonType':['string','null']},'title':{'bsonType':'string','maxLength':300},
-                'sku':{'bsonType':'string','maxLength':100},'variant_name':{'bsonType':'string','maxLength':160},
-                'quantity':{'bsonType':['int','long'],'minimum':1,'maximum':10000},'unit_price_minor':{'bsonType':['int','long'],'minimum':0},
-                'line_total_minor':{'bsonType':['int','long'],'minimum':0},'currency':{'bsonType':'string','pattern':'^[A-Z]{3}$'}}}},
-            'currency':{'bsonType':'string','pattern':'^[A-Z]{3}$'},'subtotal_estimate_minor':{'bsonType':['int','long'],'minimum':0},
-            'note':{'bsonType':'string','maxLength':2000},'response_note':{'bsonType':'string','maxLength':2000},
-            'revision':{'bsonType':['int','long'],'minimum':1},'created_at':{'bsonType':'string'},'updated_at':{'bsonType':'string'},
-            'updated_by':{'bsonType':'string'}}},
-        'campaign_sessions': {'required':['id','consented_at','consent_version','created_at','last_seen_at','expires_at','landing_path','last_path','page_view_count','page_paths'], 'properties':{
-            'id':{'bsonType':'string','pattern':'^[0-9a-fA-F-]{36}$'},'consented_at':{'bsonType':'string'},
-            'consent_version':{'enum':['v1','v2']},'created_at':{'bsonType':'string'},'last_seen_at':{'bsonType':'string'},
-            'expires_at':{'bsonType':'date'},'landing_path':{'bsonType':'string','maxLength':300},'last_path':{'bsonType':'string','maxLength':300},
-            'page_view_count':{'bsonType':['int','long'],'minimum':1},'page_paths':{'bsonType':'array','maxItems':100,'items':{'bsonType':'string','maxLength':300}},
-            'event_counts':{'bsonType':'object','properties':{key:{'bsonType':['int','long'],'minimum':0} for key in ('share_copy','share_email','share_whatsapp','share_facebook','share_linkedin','share_native','add_to_cart','checkout_started')}},
-            'utm_source':{'bsonType':'string','maxLength':32},'utm_medium':{'bsonType':'string','maxLength':32},
-            'utm_campaign':{'bsonType':'string','maxLength':120},'utm_content':{'bsonType':'string','maxLength':100},
-            'partner_id':{'bsonType':'string'}}},
-        'campaign_order_attributions': {'required':['id','session_id','order_id','created_at','expires_at'], 'properties':{
-            'id':{'bsonType':'string'},'session_id':{'bsonType':'string','pattern':'^[0-9a-fA-F-]{36}$'},
-            'order_id':{'bsonType':'string'},'created_at':{'bsonType':'string'},'expires_at':{'bsonType':'date'}}},
-    }
-    for name, schema in validators.items():
-        await db.command({'collMod':name,'validator':{'$jsonSchema':{'bsonType':'object',**schema}},'validationLevel':'strict','validationAction':'error'})
+    await ensure_collection_validators(db)
     await db.settings.update_one({'id':'site'},{'$setOnInsert':initial_config()},upsert=True)
     await db.settings.update_one({'id':'site'},{'$set':{
         'labels.en.loyalty':'Loyalty points','labels.el.loyalty':'Πόντοι επιβράβευσης',

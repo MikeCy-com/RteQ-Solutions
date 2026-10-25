@@ -57,7 +57,7 @@ docker compose -p rteq -f docker-compose.yml up -d --build
 docker compose -p rteq -f docker-compose.yml ps
 ```
 
-The one-shot `mongo-init` service initializes the replica set and waits for PRIMARY before starting the API. Check `https://app.rteqsolutions.com/api/health` and confirm it reports `status: ok`. The release stays unapproved until its launch approval process is completed. For the first owner, open `/setup?key=<BOOTSTRAP_TOKEN>`, choose a unique password, and enroll authenticator MFA. Remove or rotate the one-time bootstrap token after setup. Configure daily off-VPS backups before production use.
+The one-shot `mongo-init` service initializes the replica set, waits for PRIMARY, and installs the strict collection validators from `backend/collection_validators.json` before starting the API. The API checks matching validators without issuing privileged `collMod` commands; its database account remains scoped to `readWrite`. Schema changes require rerunning `mongo-init` before the API starts. Check `https://app.rteqsolutions.com/api/health` and confirm it reports `status: ok`. The release stays unapproved until its launch approval process is completed. For the first owner, open `/setup?key=<BOOTSTRAP_TOKEN>`, choose a unique password, and enroll authenticator MFA. Remove or rotate the one-time bootstrap token after setup. Configure daily off-VPS backups before production use.
 
 ## Operational gates
 

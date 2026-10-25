@@ -1,6 +1,8 @@
 FROM mongo:7.0
 
 COPY deployment/mongo-init.sh /scripts/mongo-init.sh
+COPY deployment/mongo-validators.js /scripts/mongo-validators.js
+COPY backend/collection_validators.json /backend/collection_validators.json
 RUN chmod 0555 /scripts/mongo-init.sh
 
 ENTRYPOINT ["/bin/bash", "/scripts/mongo-init.sh"]

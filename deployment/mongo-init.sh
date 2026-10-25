@@ -46,6 +46,10 @@ for attempt in $(seq 1 60); do
   sleep 2
 done
 
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+export RTEQ_SCHEMA_FILE="${script_dir}/../backend/collection_validators.json"
+mongosh "$mongo_url" --quiet --file "${script_dir}/mongo-validators.js"
+
 user_setup="var appDb=db.getSiblingDB('${db_name}'); var roles=[{role:'readWrite',db:'${db_name}'}]; if (appDb.getUser('${app_user}')) { appDb.updateUser('${app_user}',{pwd:'${app_password}',roles:roles}); } else { appDb.createUser({user:'${app_user}',pwd:'${app_password}',roles:roles}); }"
 mongosh "$mongo_url" --quiet --eval "$user_setup"
 
