@@ -1,0 +1,183 @@
+# Image-only profile for Hostinger Docker Manager, which pulls images but does
+# not build `build:` services. App code is cloned into a private named volume.
+name: rteq
+
+services:
+  source:
+    image: alpine/git:latest
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        if [ ! -d /src/.git ]; then
+          git init /src
+          git -C /src remote add origin https://github.com/MikeCy-com/RteQ-Solutions.git
+        fi
+        git -C /src fetch --depth 1 origin "$$RTEQ_SOURCE_REF"
+        git -C /src reset --hard FETCH_HEAD
+    restart: "no"
+    environment:
+      RTEQ_SOURCE_REF: ${RTEQ_SOURCE_REF:-main}
+    volumes:
+      - source_data:/src
+
+  mongo:
+    image: mongo:7.0
+    entrypoint: ["/bin/bash", "-ec"]
+    command:
+      - 'printf "%s" "$$MONGO_REPLICA_KEY" > /tmp/mongo-keyfile && chown mongodb:mongodb /tmp/mongo-keyfile && chmod 0400 /tmp/mongo-keyfile && exec /usr/local/bin/docker-entrypoint.sh mongod --replSet rs0 --bind_ip_all --keyFile /tmp/mongo-keyfile'
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USERNAME:?Set MONGO_ROOT_USERNAME}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?Set MONGO_ROOT_PASSWORD}
+      MONGO_REPLICA_KEY: ${MONGO_REPLICA_KEY:?Set MONGO_REPLICA_KEY}
+    volumes:
+      - mongo_data:/data/db
+    networks:
+      - database
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - 'mongosh --quiet --username "$${MONGO_INITDB_ROOT_USERNAME}" --password "$${MONGO_INITDB_ROOT_PASSWORD}" --authenticationDatabase admin --eval "db.adminCommand({ ping: 1 }).ok"'
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  mongo-init:
+    image: mongo:7.0
+    entrypoint: ["/bin/bash", "/src/deployment/mongo-init.sh"]
+    restart: "no"
+    depends_on:
+      source:
+        condition: service_completed_successfully
+      mongo:
+        condition: service_healthy
+    environment:
+      MONGO_ROOT_URL: mongodb://${MONGO_ROOT_USERNAME:?Set MONGO_ROOT_USERNAME}:${MONGO_ROOT_PASSWORD:?Set MONGO_ROOT_PASSWORD}@mongo:27017/admin?authSource=admin
+      MONGO_APP_USERNAME: ${MONGO_APP_USERNAME:?Set MONGO_APP_USERNAME}
+      MONGO_APP_PASSWORD: ${MONGO_APP_PASSWORD:?Set MONGO_APP_PASSWORD}
+      DB_NAME: ${DB_NAME:-rteq}
+    volumes:
+      - source_data:/src:ro
+    networks:
+      - database
+
+  api:
+    image: python:3.11-slim
+    user: "10001:10001"
+    working_dir: /src/backend
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        mkdir -p /tmp/rteq-python-libs /tmp/rteq-pip-cache /tmp/rteq-home
+        PIP_CACHE_DIR=/tmp/rteq-pip-cache python -m pip install --disable-pip-version-check --no-cache-dir --target /tmp/rteq-python-libs -r /src/backend/requirements.txt
+        export HOME=/tmp/rteq-home PYTHONPATH=/tmp/rteq-python-libs PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+        exec python -m uvicorn server:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips 172.16.0.0/12,127.0.0.1
+    restart: unless-stopped
+    depends_on:
+      source:
+        condition: service_completed_successfully
+      mongo-init:
+        condition: service_completed_successfully
+    environment:
+      MONGO_URL: mongodb://${MONGO_APP_USERNAME:?Set MONGO_APP_USERNAME}:${MONGO_APP_PASSWORD:?Set MONGO_APP_PASSWORD}@mongo:27017/${DB_NAME:-rteq}?authSource=${DB_NAME:-rteq}&replicaSet=rs0
+      DB_NAME: ${DB_NAME:-rteq}
+      APP_ORIGIN: ${PUBLIC_APP_URL:?Set PUBLIC_APP_URL}
+      PUBLIC_APP_URL: ${PUBLIC_APP_URL:?Set PUBLIC_APP_URL}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?Set ENCRYPTION_KEY}
+      BOOTSTRAP_TOKEN: ${BOOTSTRAP_TOKEN:?Set BOOTSTRAP_TOKEN}
+      OWNER_EMAIL: ${OWNER_EMAIL:?Set OWNER_EMAIL}
+      TRUSTED_DEVICE_ROLES: ${TRUSTED_DEVICE_ROLES:-customer,dealer}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURITY: ${SMTP_SECURITY:-starttls}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      REACT_APP_GOOGLE_MAPS_API_KEY: ${REACT_APP_GOOGLE_MAPS_API_KEY:-}
+    volumes:
+      - source_data:/src:ro
+    networks:
+      - proxy
+      - database
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=5)"]
+      interval: 15s
+      timeout: 8s
+      retries: 20
+      start_period: 600s
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=rteq_proxy"
+      - "traefik.http.routers.rteq-api-ip.rule=Host(`${IP_HOST:-187.126.13.247}`) && PathPrefix(`/api`)"
+      - "traefik.http.routers.rteq-api-ip.priority=110"
+      - "traefik.http.routers.rteq-api-ip.entrypoints=web"
+      - "traefik.http.routers.rteq-api-ip.service=rteq-api"
+      - "traefik.http.routers.rteq-api.rule=Host(`${APP_HOST}`) && PathPrefix(`/api`)"
+      - "traefik.http.routers.rteq-api.priority=100"
+      - "traefik.http.routers.rteq-api.entrypoints=websecure"
+      - "traefik.http.routers.rteq-api.tls.certresolver=letsencrypt"
+      - "traefik.http.services.rteq-api.loadbalancer.server.port=8000"
+
+  frontend:
+    image: node:22-bookworm-slim
+    user: "1000:1000"
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        mkdir -p /tmp/rteq-frontend /tmp/rteq-home
+        cp -a /src/frontend/. /tmp/rteq-frontend/
+        cd /tmp/rteq-frontend
+        export HOME=/tmp/rteq-home
+        corepack yarn@1.22.22 install --non-interactive
+        corepack yarn@1.22.22 build
+        exec node website-server.cjs
+    restart: unless-stopped
+    depends_on:
+      source:
+        condition: service_completed_successfully
+      api:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      PUBLIC_APP_URL: ${PUBLIC_APP_URL:?Set PUBLIC_APP_URL}
+      REACT_APP_BACKEND_URL: ${PUBLIC_APP_URL:?Set PUBLIC_APP_URL}
+      REACT_APP_GOOGLE_MAPS_API_KEY: ${REACT_APP_GOOGLE_MAPS_API_KEY:-}
+    volumes:
+      - source_data:/src:ro
+    networks:
+      - proxy
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://127.0.0.1:3000/', r => process.exit(r.statusCode < 500 ? 0 : 1)).on('error', () => process.exit(1))"]
+      interval: 15s
+      timeout: 8s
+      retries: 20
+      start_period: 600s
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=rteq_proxy"
+      - "traefik.http.routers.rteq-web-ip.rule=Host(`${IP_HOST:-187.126.13.247}`)"
+      - "traefik.http.routers.rteq-web-ip.priority=20"
+      - "traefik.http.routers.rteq-web-ip.entrypoints=web"
+      - "traefik.http.routers.rteq-web-ip.service=rteq-web"
+      - "traefik.http.routers.rteq-web.rule=Host(`${APP_HOST}`)"
+      - "traefik.http.routers.rteq-web.priority=10"
+      - "traefik.http.routers.rteq-web.entrypoints=websecure"
+      - "traefik.http.routers.rteq-web.tls.certresolver=letsencrypt"
+      - "traefik.http.services.rteq-web.loadbalancer.server.port=3000"
+
+volumes:
+  mongo_data:
+    name: rteq_mongo_data
+  source_data:
+    name: rteq_source_data
+
+networks:
+  proxy:
+    name: rteq_proxy
+    driver: bridge
+  database:
+    name: rteq_database
+    driver: bridge
+    internal: true

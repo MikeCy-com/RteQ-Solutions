@@ -8,9 +8,13 @@ The repository root now has a Docker deployment: `docker-compose.yml` and three 
 
 Use `app.rteqsolutions.com` for both frontend and API after the domain transfer. The frontend serves normal paths; Traefik sends `/api` paths to FastAPI. The public root `rteqsolutions.com` remains on its current website host until the DNS transfer is complete. Add an A record for `app.rteqsolutions.com` pointing to the VPS IP `187.126.13.247` at the active DNS provider. Wait until DNS resolves to the VPS before enabling the domain stack; then Traefik can issue a valid Let's Encrypt certificate over HTTP-01.
 
+### Hostinger Docker Manager deployment
+
+Hostinger Docker Manager imports image based Compose projects. Use `docker-compose.hostinger.yml` in its Compose editor; this profile pulls the official Node, Python, MongoDB, and Git images, fetches this public repository into a private source-code volume, then installs dependencies in the frontend and API containers on first start. The first boot takes longer than a prebuilt image deployment. Set `RTEQ_SOURCE_REF=main` in the Docker Manager Environment editor. The source step synchronizes that ref on each run and supports an existing nonempty volume. Preserve the Environment values and `rteq_mongo_data` volume when redeploying; they contain the database credentials and records.
+
 ### Temporary IP access
 
-The Compose file exposes temporary HTTP routers on the VPS IP and HTTPS routers on `APP_HOST`. While waiting for the domain transfer, set `PUBLIC_APP_URL=http://187.126.13.247` and `APP_HOST=staging.invalid`. The `IP_HOST` default is already `187.126.13.247`. For Hostinger Docker Manager's manual Compose editor, set `RTEQ_SOURCE_CONTEXT=https://github.com/MikeCy-com/RteQ-Solutions.git#main` so it builds from the repository instead of the VPS directory.
+The Compose file exposes temporary HTTP routers on the VPS IP and HTTPS routers on `APP_HOST`. While waiting for the domain transfer, set `PUBLIC_APP_URL=http://187.126.13.247` and `APP_HOST=staging.invalid`. The `IP_HOST` default is already `187.126.13.247`.
 
 ```sh
 docker compose -p rteq -f docker-compose.yml config --quiet
