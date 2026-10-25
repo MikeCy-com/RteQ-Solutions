@@ -113,3 +113,23 @@ test('standalone landing editors stay in their module tabs and save through the 
   await act(async () => root.unmount());
   container.remove();
 });
+
+test('Website Pages lists ordinary static pages without duplicating standalone modules', async () => {
+  const {container, root} = await render(<CmsV2/>);
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+  await act(async () => { container.querySelector('[data-testid="cms-tab-pages"]').click(); });
+
+  for (const pageId of [
+    'services', 'service-ecu-file-service', 'service-remote-technician-support',
+    'service-tools-software', 'support', 'company', 'contact', 'privacy-policy',
+    'terms-and-conditions', 'refund-returns', 'rights-reserved',
+  ]) {
+    expect(container.querySelector(`[data-testid="cms-static-page-${pageId}"]`)).not.toBeNull();
+  }
+  for (const standalonePageId of ['events', 'training', 'partner_centres']) {
+    expect(container.querySelector(`[data-testid="cms-static-page-${standalonePageId}"]`)).toBeNull();
+  }
+
+  await act(async () => root.unmount());
+  container.remove();
+});
