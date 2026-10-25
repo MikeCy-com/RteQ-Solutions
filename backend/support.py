@@ -393,8 +393,9 @@ async def create_ticket(body:Ticket,user=Depends(current_user),
         fail(422,'IDEMPOTENCY_REQUIRED','A valid request identifier is required.')
     return ticket_view(await open_ticket(body,user,idempotency_key=idempotency_key),user)
 
-async def open_ticket(body:Ticket,user,idempotency_key=None,source='portal',ai_run_id=None):
-    if staff(user):fail(403,'CUSTOMER_INITIATED','Customers must submit support requests from their own account.')
+async def open_ticket(body:Ticket,user,idempotency_key=None,source='portal',ai_run_id=None,staff_origin=False,idempotency_scope=None):
+    if staff(user) and not staff_origin:fail(403,'CUSTOMER_INITIATED','Customers must submit support requests from their own account.')
+    if staff_origin and not staff(user):fail(403,'STAFF_ONLY','This intake path is restricted to authorized staff.')
     await rate_limit('ticket:'+user['id'],15,300)
     cid=body.customer_id or next(iter(user.get('customer_ids',[])),None)
     if not cid:fail(422,'CUSTOMER_REQUIRED','Select a customer.')
@@ -409,9 +410,12 @@ async def open_ticket(body:Ticket,user,idempotency_key=None,source='portal',ai_r
     idempotency_digest=None
     request_hash=None
     if idempotency_key:
-        idempotency_digest=digest(user['id']+':'+cid+':'+idempotency_key)
+        idempotency_digest=(digest(idempotency_scope+':'+idempotency_key) if idempotency_scope
+            else digest(user['id']+':'+cid+':'+idempotency_key))
         request_hash=digest(repr((cid,body.subject,body.description,body.category,body.priority,body.tool_id,body.vehicle_id)))
-        existing=await db.tickets.find_one({'ai_request_key':idempotency_digest,'customer_id':cid},{'_id':0})
+        existing_query={'ai_request_key':idempotency_digest}
+        if not idempotency_scope:existing_query['customer_id']=cid
+        existing=await db.tickets.find_one(existing_query,{'_id':0})
         if existing:
             saved_hash=existing.get('ai_request_hash')
             legacy_ai_replay=not saved_hash and source=='ai_confirmed' and existing.get('source')=='ai_confirmed'
@@ -431,7 +435,9 @@ async def open_ticket(body:Ticket,user,idempotency_key=None,source='portal',ai_r
     try:await db.tickets.insert_one(row.copy())
     except DuplicateKeyError:
         if not idempotency_digest:raise
-        existing=await db.tickets.find_one({'ai_request_key':row.get('ai_request_key'),'customer_id':cid},{'_id':0})
+        existing_query={'ai_request_key':row.get('ai_request_key')}
+        if not idempotency_scope:existing_query['customer_id']=cid
+        existing=await db.tickets.find_one(existing_query,{'_id':0})
         if existing:
             saved_hash=existing.get('ai_request_hash')
             legacy_ai_replay=not saved_hash and source=='ai_confirmed' and existing.get('source')=='ai_confirmed'

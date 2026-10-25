@@ -19,7 +19,7 @@ class TicketCollection:
     def __init__(self):self.rows={};self.insert_count=0
     async def find_one(self,query,projection):
         row=self.rows.get(query.get('ai_request_key'))
-        if not row or row.get('customer_id')!=query.get('customer_id'):return None
+        if not row or ('customer_id' in query and row.get('customer_id')!=query['customer_id']):return None
         return dict(row)
     async def insert_one(self,row):
         self.insert_count+=1
@@ -85,3 +85,43 @@ def test_staff_cannot_create_a_support_request_for_a_customer():
         assert denied.value.detail['code']=='CUSTOMER_INITIATED'
 
     asyncio.run(run())
+
+
+def test_reviewed_inbound_ticket_idempotency_is_shared_across_staff(monkeypatch):
+    tickets=TicketCollection()
+    database=SimpleNamespace(tickets=tickets,support_sla_policies=PolicyCollection())
+    users=[{'id':'support-1','name':'Support one','roles':['customer_support']},
+        {'id':'support-2','name':'Support two','roles':['customer_support']}]
+    events=[]
+
+    async def allow(*_args,**_kwargs):return None
+    async def customer(_user,cid,*_args,**_kwargs):return {'id':cid,'business_name':'Workshop','status':'active'}
+    async def route(*_args,**_kwargs):return {'assigned_user_id':None,'routing_state':'unmatched'}
+    async def audit(*_args,**_kwargs):return None
+    async def event(*args,**kwargs):events.append(args)
+
+    monkeypatch.setattr(support,'db',database)
+    monkeypatch.setattr(support,'rate_limit',allow)
+    monkeypatch.setattr(support,'customer_record',customer)
+    monkeypatch.setattr(support,'_route_support_ticket',route)
+    monkeypatch.setattr(support,'audit',audit)
+    monkeypatch.setattr(support,'event',event)
+    body=Ticket(customer_id='customer-1',subject='Email support request',
+        description='Customer email: please help with the scanner.',category='sales')
+
+    async def run():
+        first=await support.open_ticket(body,users[0],idempotency_key='inbound-email:one',
+            source='inbound_email',staff_origin=True,idempotency_scope='inbound-support')
+        replay=await support.open_ticket(body,users[1],idempotency_key='inbound-email:one',
+            source='inbound_email',staff_origin=True,idempotency_scope='inbound-support')
+        assert first['id']==replay['id']
+        assert first['source']=='inbound_email'
+        with pytest.raises(HTTPException) as changed:
+            await support.open_ticket(body.model_copy(update={'customer_id':'customer-2'}),users[1],
+                idempotency_key='inbound-email:one',source='inbound_email',staff_origin=True,
+                idempotency_scope='inbound-support')
+        assert changed.value.status_code==409
+
+    asyncio.run(run())
+    assert tickets.insert_count==1
+    assert len(events)==1
