@@ -14,18 +14,22 @@ Hostinger Docker Manager imports image based Compose projects. Use `docker-compo
 
 The first source run generates an Ed25519 deployment key in `rteq_source_keys` and prints only its public key and fingerprint to the source container log. The private key is mounted only into the source container, outside the application code and database. In the repository's **Settings > Deploy keys**, add that public key with a name identifying this VPS and leave **Allow write access** unchecked. Retry deployment after granting the approved read access. No personal GitHub token is needed. GitHub host verification uses its published Ed25519 key, pinned in the Compose profile, over `ssh.github.com:443`. See [GitHub deploy keys](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/managing-deploy-keys) and [GitHub SSH fingerprints](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/githubs-ssh-key-fingerprints). Preserve `rteq_source_keys` for future deployments; revoke the corresponding GitHub deploy key when decommissioning the VPS.
 
-### Temporary IP access
+### Staging HTTPS before the domain transfer
 
-The Compose file exposes temporary HTTP routers on the VPS IP and HTTPS routers on `APP_HOST`. While waiting for the domain transfer, set `PUBLIC_APP_URL=http://187.126.13.247` and `APP_HOST=staging.invalid`. The `IP_HOST` default is already `187.126.13.247`.
+Use the existing VPS hostname while waiting for the domain transfer: `APP_HOST=srv2094642.hstgr.cloud`, `PUBLIC_APP_URL=https://srv2094642.hstgr.cloud`, and `IP_HOST=187.126.13.247`. Verify its public A record points to this VPS before deployment. The Compose profiles route the hostname over HTTPS through the existing Let's Encrypt resolver. Requests to the old HTTP IP address redirect to the configured HTTPS hostname, preserving the path.
 
-Hostinger's default Traefik project redirects HTTP to HTTPS before application routers. For the approved IP staging profile, add `--entrypoints.web.http.redirections.entrypoint.priority=1` to Traefik's command list. The explicit RTEQ IP routers at priorities 20 and 110 can then serve HTTP, while other hosts still use the default HTTPS redirect. Traefik excludes unhealthy application containers, so the redirect can remain visible while the application is starting. After enabling the real HTTPS hostname and disabling the IP router, remove this temporary priority override. See [Traefik entrypoint redirection priority](https://doc.traefik.io/traefik/reference/install-configuration/entrypoints/).
+Hostinger's default Traefik project redirects HTTP to HTTPS before application routers. Keep `--entrypoints.web.http.redirections.entrypoint.priority=1` in Traefik's command list while supporting old IP bookmarks. The explicit RTEQ IP routers at priorities 20 and 110 then redirect to the canonical hostname, instead of sending the browser to an IP address with a mismatched certificate. Other hosts retain their default HTTPS redirect. Traefik excludes unhealthy application containers, so the application redirect may be unavailable while containers start. See [Traefik entrypoint redirection priority](https://doc.traefik.io/traefik/reference/install-configuration/entrypoints/).
 
 ```sh
 docker compose -p rteq -f docker-compose.yml config --quiet
 docker compose -p rteq -f docker-compose.yml up -d --build
 ```
 
-This temporary profile uses plain HTTP. Use it only to view public pages; do not log in or enter passwords, payment details, or other private information. Once DNS points to the VPS, set `APP_HOST=app.rteqsolutions.com`, `IP_HOST=staging.invalid`, and `PUBLIC_APP_URL=https://app.rteqsolutions.com`; Traefik will then serve the domain over HTTPS and the temporary IP router will no longer match.
+Plain HTTP cannot retain the application's `Secure`, `__Host-` session cookies. The former public-only HTTP profile is unsuitable for admin/portal sign-in. Account forms now display HTTPS instructions on insecure public origins, and successful login/MFA must be followed by a matching persisted `/auth/session` response before the workspace opens. Expired sessions return to sign-in; transient session-service errors show a retry state instead of being treated as logout. A page render failure keeps the workspace menu and offers retry.
+
+After the domain transfer, set `APP_HOST=app.rteqsolutions.com` and `PUBLIC_APP_URL=https://app.rteqsolutions.com`; old IP bookmarks will redirect there. To discontinue IP redirects entirely, set `IP_HOST=staging.invalid` and remove the temporary Traefik priority override. Preserve all database credentials, encryption keys, owner data, source-key and database volumes throughout these changes.
+
+The admin-session repair was validated locally with 68 frontend suites (194 tests), a successful production frontend build, and four sensitive-logging regressions using Uvicorn's actual access formatter. The log redactor retains the formatter's five access arguments while redacting query secrets; this prevents the repeated access-log formatting tracebacks observed on the VPS. Live HTTPS/cookie/navigation verification is a separate deployment check, not implied by these local tests.
 
 ## Configure secrets on the VPS
 

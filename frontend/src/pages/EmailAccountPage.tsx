@@ -5,6 +5,8 @@ import {useApp} from '../context';
 import {publicApi} from '../api';
 import {Button,Field} from '../components/Elements';
 import {LanguageSwitch} from '../components/Layouts';
+import {secureBrowserSessionAvailable} from '../browser-session';
+import {SecureAccessRequired} from '../components/SecureAccessRequired';
 
 export default function EmailAccountPage({mode}:{mode:'verify'|'reset'}){
  const{config,t,language,error}=useApp();
@@ -14,8 +16,9 @@ export default function EmailAccountPage({mode}:{mode:'verify'|'reset'}){
  const[busy,setBusy]=useState(false),[sent,setSent]=useState(false),[deliveryAvailable,setDeliveryAvailable]=useState(true),[complete,setComplete]=useState(false),[failed,setFailed]=useState(false);
  useEffect(()=>{if(token)window.history.replaceState(null,'',window.location.pathname);},[token]);
  const verify=mode==='verify';
+ const transportAvailable=secureBrowserSessionAvailable();
  const submit=async(e:React.FormEvent)=>{
-  e.preventDefault();setBusy(true);
+  e.preventDefault();if(!transportAvailable)return;setBusy(true);
   try{
    if(verify){await publicApi('/auth/verify-email','POST',{token});setComplete(true);setToken('');return;}
    if(!token){const result=await publicApi('/auth/password-reset','POST',{email});setDeliveryAvailable(result.delivery_available!==false);setSent(true);return;}
@@ -25,6 +28,7 @@ export default function EmailAccountPage({mode}:{mode:'verify'|'reset'}){
  };
  const title=verify?t('verify_email_title'):t(token?'password_reset_confirm':'password_reset_title');
  const subtitle=verify?t('verify_email_subtitle'):t('password_reset_subtitle');
+ if(!transportAvailable)return <main className="boot-screen"><section className="auth-form-wrap"><Link to="/" aria-label={config.brand.name}><img src={config.brand.logo} alt={config.brand.name} style={{height:52,maxWidth:'100%',objectFit:'contain',marginBottom:24}}/></Link><SecureAccessRequired/><Link className="btn secondary" to="/">{t('back_to_site')}</Link></section></main>;
  return <div className="auth-page"><div className="auth-visual" style={{backgroundImage:`url(${config.brand.hero_image})`}}><Link to="/"><img src={config.brand.logo} alt={config.brand.name}/></Link><div><span className="eyebrow">RTEQ SOLUTIONS</span><h2>{config.content[language].hero_title}<br/><span>{config.content[language].hero_highlight}</span></h2><p>{config.content[language].hero_subtitle}</p></div><span className="auth-visual-footer">{config.content[language].location}</span></div><div className="auth-panel"><div className="auth-top"><Link to="/login"><ArrowLeft size={17}/>{t('back_to_login')}</Link><LanguageSwitch/></div><div className="auth-form-wrap"><div className="auth-symbol">{verify?<ShieldCheck size={25}/>:<Mail size={25}/>}</div><span className="eyebrow">RTEQ OS</span><h1>{title}</h1><p>{subtitle}</p>
   {complete?<div className="auth-action-result" role="status" data-testid="email-action-success"><p>{t(verify?'email_verified_success':'password_reset_success')}</p><Button onClick={()=>navigate('/login')}>{t('back_to_login')}<ArrowRight size={16}/></Button></div>
    :verify?<form onSubmit={submit} data-testid="email-verification-form">{token?<Button data-testid="verify-email-submit" disabled={busy}>{t(busy?'loading':'verify_email_action')}<ArrowRight size={16}/></Button>:<p role="alert" data-testid="email-action-invalid">{t('invalid_email_action')}</p>}</form>

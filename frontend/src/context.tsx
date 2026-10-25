@@ -1,5 +1,5 @@
 import React,{createContext,useContext,useState,useEffect,useCallback} from 'react';
-import {api,setCsrf,ApiError} from './api';
+import {api,setCsrf,ApiError,onSessionInvalidated} from './api';
 import {toast} from 'sonner';
 type Language='en'|'el';
 interface AppContext {config:any; user:any; loading:boolean; language:Language; setLanguage:(v:Language)=>void; t:(key:string)=>string; local:(v:any)=>string; refreshConfig:()=>Promise<void>; refreshUser:()=>Promise<void>; signIn:(data:any)=>void; signOut:()=>Promise<void>; error:(e:any)=>void;}
@@ -10,7 +10,8 @@ export const AppProvider=({children}:{children:React.ReactNode})=>{
  const [language,changeLanguage]=useState<Language>((localStorage.getItem('rteq-language') as Language)==='el'?'el':'en');
  const [failure,setFailure]=useState(false);
  const refreshConfig=useCallback(async()=>{setConfig(await api('/public/config'));},[]);
- const refreshUser=useCallback(async()=>{try{const d=await api('/auth/session');setUser(d.user);setCsrf(d.csrf);}catch{setUser(null);setCsrf('');}},[]);
+ const refreshUser=useCallback(async()=>{try{const d=await api('/auth/session');setUser(d.user);setCsrf(d.csrf||'');}catch(e){if(e instanceof ApiError&&e.status===401){setUser(null);setCsrf('');}else throw e;}},[]);
+ useEffect(()=>onSessionInvalidated(()=>setUser(null)),[]);
  useEffect(()=>{Promise.all([refreshConfig(),refreshUser()]).catch(()=>setFailure(true)).finally(()=>setLoading(false));},[refreshConfig,refreshUser]);
  useEffect(()=>{document.documentElement.lang=language;localStorage.setItem('rteq-language',language);},[language]);
  useEffect(()=>{if(config)document.documentElement.style.setProperty('--accent',config.brand.accent);},[config]);

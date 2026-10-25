@@ -1,5 +1,6 @@
 import React,{useState} from 'react';
-import {NavLink,Link,Outlet,useLocation,Navigate} from 'react-router-dom';
+import {NavLink,Link,useLocation,Navigate} from 'react-router-dom';
+import {WorkspaceOutlet as Outlet} from './WorkspacePageBoundary';
 import {ArrowUpRight,Menu,X,LogOut,ShieldCheck,Globe2,UserRound} from 'lucide-react';
 import {useApp} from '../context';
 import {Icon} from './Elements';

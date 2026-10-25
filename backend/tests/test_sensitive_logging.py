@@ -5,6 +5,42 @@ from pathlib import Path
 
 import logging_security
 
+
+def test_uvicorn_access_formatter_keeps_its_structured_arguments_and_redacts_query_secrets():
+    from uvicorn.logging import AccessFormatter
+    record = logging.LogRecord('uvicorn.access', logging.INFO, '', 1,
+        '%s - "%s %s HTTP/%s" %d',
+        ('127.0.0.1:1234', 'GET', '/api/check?token=secret-access-value&safe=yes', '1.1', 200), None)
+    redactor = logging_security.RedactionFilter()
+    redactor.filter(record)
+    redactor.filter(record)  # Factory and handler filters may both see the record.
+    assert len(record.args) == 5
+    output = AccessFormatter('%(client_addr)s - "%(request_line)s" %(status_code)s', use_colors=False).format(record)
+    assert 'secret-access-value' not in output
+    assert 'token=[REDACTED]&safe=yes' in output
+    assert 'GET /api/check' in output
+    assert '200 OK' in output
+
+
+def test_installed_log_factory_works_with_actual_uvicorn_access_handler():
+    from io import StringIO
+    from uvicorn.logging import AccessFormatter
+    previous = logging.getLogRecordFactory()
+    logger = logging.getLogger('uvicorn.access')
+    previous_handlers, previous_level, previous_propagate = logger.handlers, logger.level, logger.propagate
+    output = StringIO()
+    handler = logging.StreamHandler(output)
+    handler.setFormatter(AccessFormatter('%(client_addr)s - "%(request_line)s" %(status_code)s', use_colors=False))
+    try:
+        logging.setLogRecordFactory(logging_security._redacting_factory(previous))
+        logger.handlers, logger.propagate, logger.level = [handler], False, logging.INFO
+        logger.info('%s - "%s %s HTTP/%s" %d', '127.0.0.1:42', 'GET', '/api/health', '1.1', 200)
+        assert 'GET /api/health HTTP/1.1' in output.getvalue()
+        assert '200 OK' in output.getvalue()
+    finally:
+        logging.setLogRecordFactory(previous)
+        logger.handlers, logger.level, logger.propagate = previous_handlers, previous_level, previous_propagate
+
 BACKEND = Path(__file__).resolve().parents[1]
 LOG_METHODS = {'debug', 'info', 'warning', 'error', 'exception', 'critical', 'log'}
 SENSITIVE_REFERENCES = {

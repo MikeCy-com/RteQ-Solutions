@@ -64,12 +64,19 @@ def _redact_value(value, field_name=''):
 
 
 def _redact_record(record):
-    try:
-        rendered = record.getMessage()
-    except Exception:
-        rendered = '[LOG_MESSAGE_REDACTED]'
-    record.msg = redact_text(rendered)
-    record.args = ()
+    # Uvicorn's AccessFormatter unpacks this tuple before rendering its message.
+    # Flattening it, as for ordinary application logs, breaks every access log.
+    access_record = (record.name == 'uvicorn.access' and isinstance(record.args, tuple)
+        and len(record.args) == 5 and record.msg == '%s - "%s %s HTTP/%s" %d')
+    if access_record:
+        record.args = _redact_value(record.args)
+    else:
+        try:
+            rendered = record.getMessage()
+        except Exception:
+            rendered = '[LOG_MESSAGE_REDACTED]'
+        record.msg = redact_text(rendered)
+        record.args = ()
     if record.exc_info:
         try:
             record.exc_text = redact_text(logging.Formatter().formatException(record.exc_info))
