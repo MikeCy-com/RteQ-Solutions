@@ -355,7 +355,51 @@ class SiteDraft(Input):
     revision:int
     data:dict
 
-def validate_site(data):
+SERVICE_CATEGORY_IDS_RESERVED={'ecu-file-service','remote-technician-support','tools-software'}
+SERVICE_CATEGORY_ICONS={'car','ship','truck','wrench'}
+KNOWN_SERVICE_CATEGORY_IDS={'cars','marine','motorcycles','trucks','agricultural'}
+
+def validate_service_categories(categories,publishing=False):
+    if not isinstance(categories,list) or len(categories)>50:
+        fail(422,'INVALID_SERVICE_CATEGORIES','Add no more than 50 service categories.')
+    seen=set()
+    for category in categories:
+        if not isinstance(category,dict) or set(category)-{'id','name','title','summary','details','image','icon','enabled'}:
+            fail(422,'INVALID_SERVICE_CATEGORY','Each service category must use supported fields.')
+        category_id=category.get('id','')
+        if not isinstance(category_id,str) or not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,99}',category_id) or category_id in seen or category_id in SERVICE_CATEGORY_IDS_RESERVED:
+            fail(422,'INVALID_SERVICE_CATEGORY_ID','Use a unique category ID made of lowercase letters, numbers and hyphens.')
+        seen.add(category_id)
+        if 'enabled' in category and not isinstance(category['enabled'],bool):
+            fail(422,'INVALID_SERVICE_CATEGORY','Category visibility must be true or false.')
+        name_field='name' if 'name' in category else 'title'
+        validate_localized(category,(name_field,'summary'),False)
+        image=category.get('image','')
+        if not isinstance(image,str):fail(422,'INVALID_IMAGE','Use a site image path or HTTPS image URL.')
+        safe_url(image)
+        icon=category.get('icon','')
+        if icon and (not isinstance(icon,str) or icon not in SERVICE_CATEGORY_ICONS):fail(422,'INVALID_SERVICE_CATEGORY_ICON','Choose a supported category icon.')
+        details=category.get('details',[])
+        if not isinstance(details,list) or len(details)>12:fail(422,'INVALID_SERVICE_CATEGORY_DETAILS','Each category can contain up to 12 support points.')
+        for detail in details:validate_localized({'detail':detail},('detail',),False)
+        if publishing and category.get('enabled',True):
+            name=category.get(name_field,{})
+            if any(not name.get(language,'').strip() for language in ('en','el')):
+                fail(422,'SERVICE_CATEGORY_TRANSLATIONS_REQUIRED','Visible service categories need English and Greek names.')
+            if category_id not in KNOWN_SERVICE_CATEGORY_IDS:
+                summary=category.get('summary',{})
+                if any(not summary.get(language,'').strip() for language in ('en','el')) or not details:
+                    fail(422,'SERVICE_CATEGORY_CONTENT_REQUIRED','New visible categories need English and Greek summaries and at least one support point.')
+                for detail in details:
+                    if any(not detail.get(language,'').strip() for language in ('en','el')):
+                        fail(422,'SERVICE_CATEGORY_TRANSLATIONS_REQUIRED','Complete every support point in English and Greek before publishing.')
+            elif category.get('summary') and any(not category['summary'].get(language,'').strip() for language in ('en','el')):
+                fail(422,'SERVICE_CATEGORY_TRANSLATIONS_REQUIRED','Complete the category summary in English and Greek before publishing.')
+            for detail in details:
+                if any(not detail.get(language,'').strip() for language in ('en','el')):
+                    fail(422,'SERVICE_CATEGORY_TRANSLATIONS_REQUIRED','Complete every support point in English and Greek before publishing.')
+
+def validate_site(data,publishing=False):
     allowed={'id','version','brand','content','labels','public_nav','admin_nav','portal_nav','categories','public_services','composition','updated_at'}
     if set(data)-allowed:fail(422,'INVALID_FIELDS','Unsupported site settings.')
     validate_text_tree(data)
@@ -375,6 +419,7 @@ def validate_site(data):
     for item in nav:
         safe_url(item.get('path',''),True)
         if not item.get('path') or item.get('permission'):fail(422,'INVALID_NAVIGATION','Public navigation cannot assign permissions.')
+    validate_service_categories(data.get('categories',[]),publishing)
     sections=data.get('composition',{}).get('sections',[])
     if len({s.get('id') for s in sections})!=len(sections):fail(422,'INVALID_SECTION','Section IDs must be unique.')
     for s in sections:
@@ -424,6 +469,7 @@ async def review_site(body:Review,user=Depends(current_user)):
     elif body.action=='publish':
         await require(user,'cms.publish')
         if draft['workflow']!='in_review':fail(409,'REVIEW_REQUIRED','Submit the site draft for review first.')
+        validate_site(draft['data'],publishing=True)
         live=await db.settings.find_one({'id':'site'},{'_id':0})
         await db.site_history.insert_one(document(snapshot=live,reviewed_by=user['id'],reason=body.reason))
         data={**draft['data'],'id':'site','version':max(live['version']+1,draft['revision']+1),'updated_at':now()}
