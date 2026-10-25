@@ -15,9 +15,6 @@ services:
       - mongo_data:/data/db
     networks:
       - database
-    secrets:
-      - source: mongo_keyfile
-        target: mongo-keyfile
     healthcheck:
       test:
         - CMD-SHELL
@@ -137,3 +134,4 @@ networks:
     name: rteq_database
     driver: bridge
     internal: true
+
