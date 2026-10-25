@@ -2,19 +2,20 @@ import React, {act} from 'react';
 import {createRoot} from 'react-dom/client';
 import {api} from '../api';
 import PublicLayoutV2 from '../components/PublicLayoutV2';
-import {ContactLandingPage, EventDetailPage, EventsPage, LegalPage, PartnerCentresPage} from './PublicExpansion';
+import {ContactLandingPage, EventDetailPage, EventsPage, LegalPage, PartnerCentresPage, TrainingPage} from './PublicExpansion';
 
 let mockLanguage = 'en';
 let mockLocation = {pathname: '/', search: ''};
 let mockParams = {};
 let mockStaticPages = {};
+let mockModulePages = {};
 let mockContactMethods = [];
 
 jest.mock('../context', () => ({useApp: () => ({
   config: {
     brand: {logo: '/brand/logo.svg', name: 'RTEQ'},
     public_nav: [],
-    composition: {contact: {address: ''}, static_pages: {...mockStaticPages, contact:{contact_methods:mockContactMethods}}, footer: {
+    composition: {contact: {address: ''}, static_pages: {...mockStaticPages, contact:{contact_methods:mockContactMethods}}, module_pages: mockModulePages, footer: {
       description: {en: 'RTEQ', el: 'RTEQ'},
       columns: [], legal_links: [], socials: [],
       newsletter_title: {en: 'Newsletter', el: 'Ενημερώσεις'},
@@ -80,6 +81,7 @@ afterEach(() => {
   mockLocation = {pathname: '/', search: ''};
   mockParams = {};
   mockStaticPages = {};
+  mockModulePages = {};
   mockContactMethods = [];
   api.mockReset();
   window.scrollTo = jest.fn();
@@ -139,6 +141,30 @@ test.each(['/training', '/events', '/partner-centres'])('dedicated CMS route %s 
 
   expect(container.querySelector('[data-testid^="static-page-content-"]')).toBeNull();
   expect(container.textContent).not.toContain('Duplicate route content');
+
+  await act(async () => root.unmount());
+  container.remove();
+});
+
+test.each([
+  ['/training', 'training', <TrainingPage/>],
+  ['/events', 'events', <EventsPage/>],
+  ['/partner-centres', 'partner_centres', <PartnerCentresPage/>],
+])('standalone %s page renders its dedicated CMS landing content', async (path, pageKey, component) => {
+  mockLocation = {pathname: path, search: ''};
+  mockModulePages = {[pageKey]: {
+    title: {en: 'CMS landing title', el: 'Τίτλος CMS'},
+    description: {en: 'CMS landing introduction', el: 'Εισαγωγή CMS'},
+    sections: [{id: 'extra-info', kind: 'text', title: {en: 'Extra information'}, body: {en: 'Additional standalone content.'}}],
+  }};
+  api.mockResolvedValue([]);
+  const {container, root} = await render(component);
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+
+  expect(container.textContent).toContain('CMS landing title');
+  expect(container.textContent).toContain('CMS landing introduction');
+  expect(container.querySelector('[data-testid="public-page-section-extra-info"]')?.textContent)
+    .toContain('Additional standalone content.');
 
   await act(async () => root.unmount());
   container.remove();

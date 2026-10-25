@@ -9,7 +9,7 @@ os.environ.setdefault('ENCRYPTION_KEY', 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 import pytest
 from fastapi import HTTPException
 
-from editorial import EDITABLE, Entry, validate_entry, validate_page_sections
+from editorial import EDITABLE, Entry, validate_entry, validate_page_sections, validate_site
 from shop_catalog import Product, localized_validate
 
 
@@ -80,4 +80,44 @@ def test_published_image_and_call_to_action_require_bilingual_accessible_content
         validate_page_sections([
             {'id': 'cta', 'kind': 'call_to_action', 'title': {'en': 'Contact', 'el': 'Επικοινωνία'}, 'body': {'en': 'Ask us', 'el': 'Ρωτήστε μας'}, 'button': {'en': 'Contact us', 'el': ''}, 'link': '/contact'}
         ], publishing=True)
+    assert error.value.status_code == 422
+
+
+def test_standalone_module_pages_accept_bilingual_landing_content_without_becoming_static_pages():
+    validate_site({
+        'brand': {'accent': '#F97316', 'logo': '/brand/logo.png', 'hero_image': '/brand/hero.jpg'},
+        'public_nav': [], 'categories': [],
+        'composition': {
+            'sections': [], 'static_pages': {},
+            'module_pages': {
+                'events': {
+                    'title': {'en': 'Events', 'el': 'Εκδηλώσεις'},
+                    'description': {'en': 'Meet the RTEQ team.', 'el': 'Γνωρίστε την ομάδα RTEQ.'},
+                    'sections': text_block() + [
+                        {'id': 'registration', 'kind': 'call_to_action',
+                         'title': {'en': 'Register', 'el': 'Εγγραφή'},
+                         'body': {'en': 'Open event registration.', 'el': 'Ανοίξτε την εγγραφή εκδήλωσης.'},
+                         'button': {'en': 'Register', 'el': 'Εγγραφή'},
+                         'link': 'https://events.example/register'},
+                    ],
+                },
+                'training': {'title': {'en': '', 'el': ''}, 'description': {'en': '', 'el': ''}, 'sections': []},
+                'partner_centres': {'title': {'en': '', 'el': ''}, 'description': {'en': '', 'el': ''}, 'sections': []},
+            },
+        },
+    })
+
+
+@pytest.mark.parametrize('module_pages', [
+    {'press': {'title': {}, 'description': {}, 'sections': []}},
+    {'events': {'title': {}, 'description': {}, 'sections': [], 'contact_methods': []}},
+    {'training': {'title': {}, 'description': {}, 'sections': [{'id': 'bad', 'kind': 'call_to_action', 'title': {}, 'body': {}, 'button': {}, 'link': 'javascript:alert(1)'}]}},
+])
+def test_standalone_module_page_settings_reject_unsupported_shape_or_unsafe_links(module_pages):
+    with pytest.raises(HTTPException) as error:
+        validate_site({
+            'brand': {'accent': '#F97316', 'logo': '/brand/logo.png', 'hero_image': '/brand/hero.jpg'},
+            'public_nav': [], 'categories': [],
+            'composition': {'sections': [], 'static_pages': {}, 'module_pages': module_pages},
+        })
     assert error.value.status_code == 422

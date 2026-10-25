@@ -406,7 +406,8 @@ def validate_site(data,publishing=False):
     def validate_links(value):
         if isinstance(value,dict):
             for key,item in value.items():
-                if key in ('link','path'):safe_url(item,True)
+                if key=='path':safe_url(item,True)
+                elif key=='link':safe_url(item)
                 elif key in ('image','logo','hero_image','og_image','url'):safe_url(item)
                 else:validate_links(item)
         elif isinstance(value,list):
@@ -441,6 +442,14 @@ def validate_site(data,publishing=False):
                 fail(422,'INVALID_CONTACT_METHOD','Choose a supported contact method type.')
             validate_localized(method,('label','value','details'),False)
             safe_url(method.get('url',''))
+    module_pages=data.get('composition',{}).get('module_pages',{})
+    if not isinstance(module_pages,dict) or set(module_pages)-{'events','training','partner_centres'}:
+        fail(422,'INVALID_MODULE_PAGES','Standalone module pages must use the events, training or partner centres key.')
+    for page in module_pages.values():
+        if not isinstance(page,dict) or set(page)-{'title','description','sections'}:
+            fail(422,'INVALID_MODULE_PAGE','Each standalone module page must contain only title, description and sections.')
+        validate_localized(page,('title','description'),False)
+        validate_page_sections(page.get('sections',[]),False)
 
 @router.put('/cms/site',response_model=Result)
 async def save_site(body:SiteDraft,user=Depends(current_user)):

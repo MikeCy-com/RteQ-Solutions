@@ -1,0 +1,115 @@
+import React, {act} from 'react';
+import {createRoot} from 'react-dom/client';
+import {api} from '../api';
+import CmsV2 from './CmsV2';
+
+jest.mock('../context', () => ({useApp: () => ({
+  t: key => key,
+  local: value => typeof value === 'string' ? value : value?.en || value?.el || '',
+  error: jest.fn(),
+  user: {permissions: ['cms.write', 'cms.publish']},
+  refreshConfig: jest.fn(),
+  language: 'en',
+})}));
+
+jest.mock('react-router-dom', () => {
+  const ReactLib = jest.requireActual('react');
+  return {Link: ({to, children, ...props}) => ReactLib.createElement('a', {href: to, ...props}, children)};
+});
+
+jest.mock('../api', () => ({api: jest.fn(), uploadFile: jest.fn()}));
+jest.mock('../hooks', () => ({useResourceEffect: (effect, deps) => require('react').useEffect(effect, deps)}));
+jest.mock('../components/CmsFields', () => ({
+  StructuredFields: () => null,
+  LocaleField: ({label, value, onChange, id}) => <label>{label}<input data-testid={id} value={value?.en || ''} onChange={event => onChange({...value, en: event.target.value})}/></label>,
+}));
+jest.mock('../components/CmsContentBlocks', () => ({ContentBlocksEditor: () => <div data-testid="content-block-editor"/>, ContentBlocksPreview: () => null}));
+jest.mock('../components/shop/PresentationPanel', () => () => null);
+jest.mock('../components/PartnerLocationsAdmin', () => () => <div data-testid="partner-location-admin"/>);
+jest.mock('../components/Elements', () => {
+  const ReactLib = jest.requireActual('react');
+  return {
+    PageHeading: ({title}) => ReactLib.createElement('h1', null, title),
+    Button: ({children, ...props}) => ReactLib.createElement('button', props, children),
+    Field: ({label, children}) => ReactLib.createElement('label', null, label, children),
+    Modal: ({open, children}) => open ? ReactLib.createElement('div', null, children) : null,
+    FormActions: () => null,
+    Badge: ({value}) => ReactLib.createElement('span', null, value),
+    Empty: () => ReactLib.createElement('div', null, 'Empty'),
+    SearchInput: props => ReactLib.createElement('input', props),
+    Notice: ({children}) => ReactLib.createElement('div', null, children),
+    DateText: () => null,
+  };
+});
+
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+function siteDraft() {
+  return {
+    id: 'site', revision: 1, workflow: 'draft',
+    data: {
+      brand: {name: 'RTEQ', logo: '/brand/logo.svg', accent: '#F97316', hero_image: ''},
+      content: {}, labels: {en: {}, el: {}}, public_nav: [], admin_nav: [], portal_nav: [], categories: [],
+      composition: {
+        sections: [], footer: {socials: []}, contact: {}, static_pages: {},
+        module_pages: {
+          events: {title: {en: '', el: ''}, description: {en: '', el: ''}, sections: []},
+          training: {title: {en: '', el: ''}, description: {en: '', el: ''}, sections: []},
+          partner_centres: {title: {en: '', el: ''}, description: {en: '', el: ''}, sections: []},
+        },
+      },
+    },
+  };
+}
+
+async function render(element) {
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  await act(async () => { root.render(element); await Promise.resolve(); });
+  return {container, root};
+}
+
+beforeEach(() => {
+  api.mockImplementation((path, method) => {
+    if (path === '/cms/site' && !method) return Promise.resolve(siteDraft());
+    if (path.startsWith('/cms/entries/')) return Promise.resolve([]);
+    if (path === '/cms/site' && method === 'PUT') return Promise.resolve(siteDraft());
+    return Promise.resolve([]);
+  });
+});
+
+afterEach(() => api.mockReset());
+
+test('standalone landing editors stay in their module tabs and save through the site workflow', async () => {
+  const {container, root} = await render(<CmsV2/>);
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+
+  await act(async () => { container.querySelector('[data-testid="cms-tab-events"]').click(); });
+  expect(container.querySelector('[data-testid="cms-module-landing-events"]')).not.toBeNull();
+  expect(container.querySelector('[data-testid="cms-static-page-events"]')).toBeNull();
+  expect(container.querySelector('[data-testid="cms-save-draft"]')).not.toBeNull();
+
+  await act(async () => {
+    const input = container.querySelector('[data-testid="module-page-title-events"]');
+    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(input, 'Community events');
+    input.dispatchEvent(new Event('input', {bubbles: true}));
+    input.dispatchEvent(new Event('change', {bubbles: true}));
+  });
+  await act(async () => { container.querySelector('[data-testid="cms-save-draft"]').click(); await Promise.resolve(); });
+  expect(api).toHaveBeenCalledWith('/cms/site', 'PUT', expect.objectContaining({
+    data: expect.objectContaining({composition: expect.objectContaining({module_pages: expect.objectContaining({
+      events: expect.objectContaining({title: expect.objectContaining({en: 'Community events'})}),
+    })})}),
+  }));
+
+  await act(async () => { container.querySelector('[data-testid="cms-tab-training"]').click(); await new Promise(resolve => setTimeout(resolve, 0)); });
+  expect(container.querySelector('[data-testid="cms-module-landing-training"]')).not.toBeNull();
+
+  await act(async () => { container.querySelector('[data-testid="cms-tab-partner_centres"]').click(); });
+  expect(container.querySelector('[data-testid="cms-module-landing-partner_centres"]')).not.toBeNull();
+  expect(container.querySelector('[data-testid="partner-location-admin"]')).not.toBeNull();
+
+  await act(async () => root.unmount());
+  container.remove();
+});

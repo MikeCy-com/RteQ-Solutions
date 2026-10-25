@@ -36,6 +36,24 @@ def composition():
           {'title':tr('Company','Εταιρεία'),'links':[{'label':tr('About RTEQ','Σχετικά με την RTEQ'),'path':'/company'},{'label':tr('Technology brands','Μάρκες τεχνολογίας'),'path':'/partners'},{'label':tr('Knowledge Base','Βάση γνώσεων'),'path':'/knowledge'},{'label':tr('Contact','Επικοινωνία'),'path':'/contact'}]}]},
       'seo':{'site_title':'RTEQ Solutions','title_suffix':' | RTEQ Solutions','default_description':tr('Professional automotive diagnostic tools, file services and technical support in Cyprus.','Επαγγελματικά διαγνωστικά εργαλεία, υπηρεσίες αρχείων και τεχνική υποστήριξη στην Κύπρο.'),'index_enabled':False,'og_image':'/brand/workshop-hero.jpg'},
       'contact':{'email':'','phone':'','address':tr('Limassol, Cyprus','Λεμεσός, Κύπρος')},
+      'module_pages':module_page_defaults(),
+    }
+
+def module_page_defaults():
+    # Standalone modules keep their editorial content in the matching CMS tab.
+    return {
+      'events':{
+        'title':tr('Meet. Learn. Move forward.','Συναντηθείτε. Μάθετε. Προχωρήστε.'),
+        'description':tr('Discover events, training sessions and technology showcases from the RTEQ team.','Ανακαλύψτε εκδηλώσεις, εκπαιδεύσεις και παρουσιάσεις τεχνολογίας από την ομάδα της RTEQ.'),
+        'sections':[]},
+      'training':{
+        'title':tr('Better knowledge. Stronger capabilities.','Καλύτερη γνώση. Πιο δυνατές δυνατότητες.'),
+        'description':tr('Build your skills in vehicle technology through practical learning opportunities and technical knowledge shaped around workshop needs.','Εξελίξτε τις δεξιότητές σας στην τεχνολογία οχημάτων με εκπαιδευτικές ευκαιρίες και τεχνική γνώση προσανατολισμένη στις ανάγκες του συνεργείου.'),
+        'sections':[]},
+      'partner_centres':{
+        'title':tr('Find your nearest partner centre','Βρείτε το κοντινότερο κέντρο'),
+        'description':tr('Locate partner repair and technical support centres across Cyprus. Select a map pin to see contact details.','Εντοπίστε συνεργαζόμενα κέντρα επισκευής και τεχνικής υποστήριξης στην Κύπρο. Επιλέξτε ένα σημείο στον χάρτη για στοιχεία επικοινωνίας.'),
+        'sections':[]},
     }
 
 def static_page_defaults():
@@ -69,6 +87,27 @@ async def migrate_static_pages():
         for page_id,default in defaults.items(): draft_pages.setdefault(page_id,default)
         await db.site_drafts.update_one({'id':'site','revision':draft['revision']},
             {'$set':{'data.composition.static_pages':draft_pages},'$inc':{'revision':1}})
+    await db.schema_versions.insert_one({'id':migration_id,'applied_at':now()})
+
+async def migrate_module_pages():
+    migration_id='website-module-pages-v1'
+    if await db.schema_versions.find_one({'id':migration_id}): return
+    defaults=module_page_defaults()
+    cfg=await db.settings.find_one({'id':'site'},{'_id':0})
+    composition_data=(cfg or {}).get('composition') or {}
+    pages=composition_data.get('module_pages')
+    if not isinstance(pages,dict): pages={}
+    for page_id,default in defaults.items(): pages.setdefault(page_id,default)
+    await db.settings.update_one({'id':'site'},{'$set':{'composition.module_pages':pages}})
+    draft=await db.site_drafts.find_one({'id':'site'},{'_id':0})
+    if draft:
+        draft_data=draft.get('data',{})
+        draft_composition=draft_data.get('composition') or {}
+        draft_pages=draft_composition.get('module_pages')
+        if not isinstance(draft_pages,dict): draft_pages={}
+        for page_id,default in defaults.items(): draft_pages.setdefault(page_id,default)
+        await db.site_drafts.update_one({'id':'site','revision':draft['revision']},
+            {'$set':{'data.composition.module_pages':draft_pages},'$inc':{'revision':1}})
     await db.schema_versions.insert_one({'id':migration_id,'applied_at':now()})
 
 async def migrate_site():

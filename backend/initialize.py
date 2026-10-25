@@ -259,6 +259,8 @@ async def initialize():
     await migrate_site()
     from site_v2 import migrate_static_pages
     await migrate_static_pages()
+    from site_v2 import migrate_module_pages
+    await migrate_module_pages()
     from editorial import COLLECTIONS
     for name in COLLECTIONS.values():
         await db[name].create_index('publication.slug',unique=True,partialFilterExpression={'publication.slug':{'$type':'string'}})
