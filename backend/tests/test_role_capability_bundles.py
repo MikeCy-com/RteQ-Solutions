@@ -48,7 +48,9 @@ def test_auth_loads_only_the_signed_in_users_editable_role_policies(monkeypatch)
     user={'id':'staff-1','roles':['technician','customer']}
     asyncio.run(auth.attach_role_capability_overrides(user))
     assert seen=={'role':{'$in':['technician']}}
-    assert permissions(user)=={'support.read'}
+    assert user['_role_capability_overrides']=={'technician':{'support.read'}}
+    # The editable technician bundle must not replace the locked customer role.
+    assert permissions(user)=={'support.read'} | PERMISSIONS['customer']
 
 
 class PolicyCollection:

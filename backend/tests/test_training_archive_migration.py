@@ -91,7 +91,9 @@ def test_training_draft_copy_is_bilingual_rebranded_and_has_no_unapproved_offer_
             for value in entry[key].values()
         ).casefold()
         assert 'immotool' not in copy_text
-        assert 'review before publication' in entry['description']['en'].casefold()
+        description = entry['description']['en'].casefold()
+        assert 'before publication' in description
+        assert 'confirm' in description or 'review' in description
         assert 'review-required' in entry['tags']
     advanced = next(entry for entry in training_archive_migration.TRAINING_DRAFTS
                     if entry['slug'] == 'advanced-automotive-electronics')

@@ -70,7 +70,7 @@ jobs:
           stripe==14.4.1
           pymongo==4.6.3 python-dotenv==1.2.4 PyOTP==2.10.0 argon2-cffi==25.1.0
           cryptography==50.0.2 email-validator==2.3.0 python-multipart==0.0.32
-          httpx==0.28.1 requests==2.34.2
+          httpx==0.28.1 requests==2.34.2 uvicorn==0.25.0
           pillow==12.3.0
       - name: Compile backend Python sources
         run: python -m compileall -q backend
