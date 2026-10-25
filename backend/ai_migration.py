@@ -1,6 +1,7 @@
 from core import db,document,now
 from ai_settings import initialize_settings
 from id_index_migration import ensure_unique_sparse_id_index
+from collection_validation import ensure_collection_validators
 
 LABELS={
  'ai_dimension_customer':('Customer data','Στοιχεία πελάτη'),'ai_dimension_tools':('Tool & device data','Στοιχεία εργαλείων & συσκευών'),
@@ -92,11 +93,7 @@ async def migrate_ai():
     await db.outbox_events.create_index([('consumers.ai.status',1),('consumers.ai.lease_until',1)],name='ai_event_lease_queue')
     await db.outbox_events.create_index([('consumers.ai.status',1),('consumers.ai.failed_at',-1)],name='ai_event_dead_letter_queue')
     await db.tickets.create_index('ai_request_key',unique=True,partialFilterExpression={'ai_request_key':{'$type':'string'}})
-    await db.command({'collMod':'ai_provider_configs','validator':{'$jsonSchema':{'bsonType':'object','required':['id','protocol','model','validated','revision'],
-        'properties':{'protocol':{'enum':['openai','anthropic','gemini','compatible']},'validated':{'bsonType':'bool'},'revision':{'bsonType':['int','long']},
-            'encrypted_key':{'anyOf':[{'bsonType':'null'},{'bsonType':'string','pattern':'^gAAAA','minLength':80}]}}}},'validationLevel':'strict','validationAction':'error'})
-    await db.command({'collMod':'ai_settings','validator':{'$jsonSchema':{'bsonType':'object','required':['id','active_provider','enabled','revision'],
-        'properties':{'enabled':{'bsonType':'bool'},'revision':{'bsonType':['int','long']},'daily_limit':{'bsonType':['int','long'],'minimum':1},'max_output_tokens':{'bsonType':['int','long'],'minimum':300}}}},'validationLevel':'strict','validationAction':'error'})
+    await ensure_collection_validators(db, ('ai_provider_configs', 'ai_settings'))
     # Existing populated records and published articles are NEVER implicitly AI verified.
     async for row in db.knowledge_articles.find({'content':{'$exists':False}},{'_id':0}):
         await db.knowledge_articles.update_one({'id':row['id']},{'$set':{'content':row.get('body',''),'category':row.get('category','general'),

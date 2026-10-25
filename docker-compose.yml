@@ -57,6 +57,12 @@ services:
       BOOTSTRAP_TOKEN: ${BOOTSTRAP_TOKEN:?Set BOOTSTRAP_TOKEN in .env}
       OWNER_EMAIL: ${OWNER_EMAIL:?Set OWNER_EMAIL in .env}
       TRUSTED_DEVICE_ROLES: ${TRUSTED_DEVICE_ROLES:-customer,dealer}
+      RTEQ_AI_DAILY_REQUESTS: ${RTEQ_AI_DAILY_REQUESTS:-100}
+      RTEQ_AI_MAX_OUTPUT_TOKENS: ${RTEQ_AI_MAX_OUTPUT_TOKENS:-2000}
+      RTEQ_AI_TIMEOUT_SECONDS: ${RTEQ_AI_TIMEOUT_SECONDS:-30}
+      AI_OPENAI_BASE_URL: ${AI_OPENAI_BASE_URL:-https://api.openai.com/v1}
+      AI_ANTHROPIC_BASE_URL: ${AI_ANTHROPIC_BASE_URL:-https://api.anthropic.com/v1}
+      AI_GEMINI_BASE_URL: ${AI_GEMINI_BASE_URL:-https://generativelanguage.googleapis.com/v1beta}
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}
       SMTP_SECURITY: ${SMTP_SECURITY:-starttls}
@@ -134,4 +140,3 @@ networks:
     name: rteq_database
     driver: bridge
     internal: true
-

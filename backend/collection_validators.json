@@ -1062,5 +1062,78 @@
         "bsonType": "date"
       }
     }
+  },
+  "ai_provider_configs": {
+    "required": [
+      "id",
+      "protocol",
+      "model",
+      "validated",
+      "revision"
+    ],
+    "properties": {
+      "protocol": {
+        "enum": [
+          "openai",
+          "anthropic",
+          "gemini",
+          "compatible"
+        ]
+      },
+      "validated": {
+        "bsonType": "bool"
+      },
+      "revision": {
+        "bsonType": [
+          "int",
+          "long"
+        ]
+      },
+      "encrypted_key": {
+        "anyOf": [
+          {
+            "bsonType": "null"
+          },
+          {
+            "bsonType": "string",
+            "pattern": "^gAAAA",
+            "minLength": 80
+          }
+        ]
+      }
+    }
+  },
+  "ai_settings": {
+    "required": [
+      "id",
+      "active_provider",
+      "enabled",
+      "revision"
+    ],
+    "properties": {
+      "enabled": {
+        "bsonType": "bool"
+      },
+      "revision": {
+        "bsonType": [
+          "int",
+          "long"
+        ]
+      },
+      "daily_limit": {
+        "bsonType": [
+          "int",
+          "long"
+        ],
+        "minimum": 1
+      },
+      "max_output_tokens": {
+        "bsonType": [
+          "int",
+          "long"
+        ],
+        "minimum": 300
+      }
+    }
   }
 }
