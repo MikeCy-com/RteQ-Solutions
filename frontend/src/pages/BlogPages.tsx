@@ -6,6 +6,7 @@ import {api} from '../api';
 import {useResourceEffect} from '../hooks';
 import {PublicLink as A} from '../public-links';
 import {Empty} from '../components/Elements';
+import {PageSectionsView} from '../components/CmsPageContent';
 import {ArticleCard,NotFound,PublicSEO} from './PublicV2';
 
 function BlogContent({categorySlug=''}:{categorySlug?:string}){
@@ -23,7 +24,7 @@ function BlogContent({categorySlug=''}:{categorySlug?:string}){
   api('/public/content/blog_posts'+query).then(setPosts).catch(error);
  },[category?.id,categorySlug]);
  if(missing)return <NotFound/>;
- return <div className="v2-content-page" data-testid="blog-page"><PublicSEO/><span className="ref-eyebrow">RTEQ SOLUTIONS · {t('blog')}</span><h1 data-testid="blog-title">{category?local(category.title):t('blog')}</h1><p className="library-description">{category?local(category.description):language==='el'?'Νέα, οδηγοί και ενημερώσεις από την RTEQ.':'News, guides and updates from RTEQ.'}</p>
+ return <div className="v2-content-page" data-testid="blog-page"><PublicSEO/><span className="ref-eyebrow">RTEQ SOLUTIONS · {t('blog')}</span><h1 data-testid="blog-title">{category?local(category.title):t('blog')}</h1><p className="library-description">{category?local(category.description):language==='el'?'Νέα, οδηγοί και ενημερώσεις από την RTEQ.':'News, guides and updates from RTEQ.'}</p>{category?.sections?.length>0&&<PageSectionsView sections={category.sections} local={local}/ >}
   {categories.length>0&&<div className="knowledge-category-links"><A to="/blog" data-testid="blog-category-all" className={!category?'active':''}>{language==='el'?'Όλα':'All posts'}</A>{categories.map(c=><A key={c.id} data-testid={`blog-category-${c.slug}`} to={'/blog/category/'+c.slug} className={category?.id===c.id?'active':''}>{local(c.title)}</A>)}</div>}
   {posts.length?<div className="library-grid">{posts.map(post=>{const selected=categories.find(c=>c.id===post.category_id);return <ArticleCard key={post.id} article={{...post,category:selected?local(selected.title):''}}/>;})}</div>:<Empty title={language==='el'?'Δεν υπάρχουν ακόμη άρθρα':'No blog posts yet'} detail={language==='el'?'Επιστρέψτε σύντομα για νέες ενημερώσεις.':'Check back soon for updates.'} action={<A className="ref-button" to="/contact">{t('contact')}<ArrowRight size={15}/></A>}/>}
  </div>;

@@ -47,6 +47,7 @@ class Product(Input):
     image:str=''
     gallery:list[str]=Field(default_factory=list,max_length=15)
     alt:dict=Field(default_factory=dict)
+    sections:list[dict]=Field(default_factory=list,max_length=20)
     specifications:list[dict]=Field(default_factory=list,max_length=50)
     package_contents:dict=Field(default_factory=dict)
     price_minor:int=Field(default=0,ge=0,le=100000000)
@@ -167,6 +168,8 @@ def _record_barcode_assignments(product):
     return values
 
 def localized_validate(data,publish=False):
+    from editorial import validate_page_sections
+    validate_page_sections(data.get('sections',[]),publish)
     if not any(data.get('title',{}).get(lang,'').strip() for lang in ('en','el')):fail(422,'TITLE_REQUIRED','Enter a product name.')
     for key in ('title','description','body','alt','seo_title','seo_description','warranty_terms','package_contents'):
         value=data.get(key,{})

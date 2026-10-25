@@ -74,10 +74,7 @@ def validate_entry(data,publishing=False):
         if any(not (data.get('description',{}).get(l) or data.get('body',{}).get(l)) for l in ('en','el')):fail(422,'TRANSLATIONS_REQUIRED','English and Greek content is required.')
         if data.get('image') and any(not data.get('alt',{}).get(l) for l in ('en','el')):fail(422,'ALT_REQUIRED','English and Greek image descriptions are required.')
         if data.get('kind')=='products' and data.get('purchase_mode')=='purchase' and data.get('price_minor',0)<=0:fail(422,'PRICE_REQUIRED','A positive approved price is required for purchasing.')
-    if data.get('kind')=='pages':
-        validate_page_sections(data.get('sections',[]),publishing)
-    elif data.get('sections'):
-        fail(422,'PAGE_SECTIONS_UNSUPPORTED','Structured page sections are available only for website pages.')
+    validate_page_sections(data.get('sections',[]),publishing)
     if data.get('kind')=='events' and publishing:
         start=data.get('event_starts_at','')
         end=data.get('event_ends_at','')

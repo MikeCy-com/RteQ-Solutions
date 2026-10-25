@@ -198,6 +198,7 @@ test('event detail page shows its event facts and scheduled registration link', 
   api.mockResolvedValue({
     id: 'event-1', slug: 'motor-show', title: {en: 'RTEQ Motor Show'},
     description: {en: 'A workshop technology showcase.'}, body: {en: 'Join our team in Peyia.'},
+    sections: [{id:'event-details',kind:'feature_grid',title:{en:'What to expect'},features:[{title:{en:'Live demos'},description:{en:'See the tools in action.'}}]}],
     venue: {en: 'Peyia'}, event_organizer: {en: 'RTEQ'}, event_status: 'scheduled',
     event_starts_at: '2027-06-15T09:00:00Z', registration_url: 'https://events.example/register',
   });
@@ -207,6 +208,7 @@ test('event detail page shows its event facts and scheduled registration link', 
   expect(api).toHaveBeenCalledWith('/public/content/events/motor-show');
   expect(container.textContent).toContain('A workshop technology showcase.');
   expect(container.textContent).toContain('Join our team in Peyia.');
+  expect(container.textContent).toContain('See the tools in action.');
   expect(container.querySelector('a[href="https://events.example/register"]')?.textContent).toContain('Register for this event');
 
   await act(async () => root.unmount());

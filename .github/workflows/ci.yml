@@ -124,5 +124,6 @@ jobs:
           tests/test_sales_social.py
           tests/test_sales_tasks.py
           tests/test_email_security.py
+          tests/test_editorial_page_sections.py
         working-directory: backend
 

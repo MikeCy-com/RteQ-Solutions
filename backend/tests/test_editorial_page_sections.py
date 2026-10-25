@@ -9,13 +9,37 @@ os.environ.setdefault('ENCRYPTION_KEY', 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 import pytest
 from fastapi import HTTPException
 
-from editorial import EDITABLE, Entry, validate_page_sections
+from editorial import EDITABLE, Entry, validate_entry, validate_page_sections
+from shop_catalog import Product, localized_validate
+
+
+def text_block():
+    return [{'id': 'details', 'kind': 'text', 'title': {'en': 'Details', 'el': 'Λεπτομέρειες'},
+             'body': {'en': 'More information', 'el': 'Περισσότερες πληροφορίες'}}]
 
 
 def test_page_entry_carries_typed_sections_in_publication_snapshot_fields():
     entry = Entry(title={'en': 'Services', 'el': 'Υπηρεσίες'}, slug='services', sections=[])
     assert entry.sections == []
     assert 'sections' in EDITABLE
+
+
+@pytest.mark.parametrize('kind', ['pages', 'training', 'events', 'categories', 'blog_posts', 'blog_categories', 'articles'])
+def test_any_editorial_cms_entry_can_carry_safe_content_blocks(kind):
+    validate_entry({
+        'kind': kind, 'title': {'en': 'Title', 'el': 'Τίτλος'}, 'slug': 'content-record',
+        'description': {'en': 'Summary', 'el': 'Περίληψη'}, 'body': {'en': 'Body', 'el': 'Κείμενο'},
+        'sections': text_block(), 'image': '', 'alt': {}, 'seo_title': {}, 'seo_description': {},
+        'source_url': '', 'registration_url': '', 'venue': {}, 'event_organizer': {},
+    })
+
+
+def test_shop_product_cms_accepts_and_validates_public_content_blocks():
+    product = Product(title={'en': 'Tool', 'el': 'Εργαλείο'}, slug='tool', sku='TOOL-01',
+                      description={'en': 'Summary', 'el': 'Περίληψη'}, body={'en': 'Overview', 'el': 'Επισκόπηση'},
+                      sections=text_block())
+    localized_validate(product.model_dump(), publish=True)
+    assert product.sections == text_block()
 
 
 def test_valid_feature_and_faq_sections_are_accepted_for_publication():
