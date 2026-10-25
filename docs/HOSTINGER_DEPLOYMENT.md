@@ -6,7 +6,18 @@ The repository root now has a Docker deployment: `docker-compose.yml`, `Dockerfi
 
 ## Hostname and DNS
 
-Use `app.rteqsolutions.com` for both frontend and API. The frontend serves normal paths; Traefik sends `/api` paths to FastAPI. The public root `rteqsolutions.com` remains on its current website host. Add an A record for `app.rteqsolutions.com` pointing to the VPS IP `187.126.13.247` at the domain's current DNS provider. The logged-in Hostinger account has no managed DNS domains, so this DNS change must be made where the RTEQ domain is managed. Wait until DNS resolves to the VPS before starting the stack; then Traefik can issue a valid Let's Encrypt certificate over HTTP-01.
+Use `app.rteqsolutions.com` for both frontend and API after the domain transfer. The frontend serves normal paths; Traefik sends `/api` paths to FastAPI. The public root `rteqsolutions.com` remains on its current website host until the DNS transfer is complete. Add an A record for `app.rteqsolutions.com` pointing to the VPS IP `187.126.13.247` at the active DNS provider. Wait until DNS resolves to the VPS before enabling the domain stack; then Traefik can issue a valid Let's Encrypt certificate over HTTP-01.
+
+### Temporary IP access
+
+While waiting for the domain transfer, set `PUBLIC_APP_URL=http://187.126.13.247` in the private VPS `.env`, then start with the IP-only overlay:
+
+```sh
+docker compose -p rteq -f docker-compose.yml -f docker-compose.ip.yml config --quiet
+docker compose -p rteq -f docker-compose.yml -f docker-compose.ip.yml up -d --build
+```
+
+This temporary profile uses plain HTTP. Use it only to view public pages; do not log in or enter passwords, payment details, or other private information. Once DNS points to the VPS, set `PUBLIC_APP_URL=https://app.rteqsolutions.com` and start with `docker-compose.yml` alone; Traefik will then serve the domain over HTTPS.
 
 ## Configure secrets on the VPS
 
@@ -32,7 +43,7 @@ chown 999:999 deployment/secrets/mongo-keyfile
 chmod 400 deployment/secrets/mongo-keyfile
 ```
 
-Use the random values for the Mongo root password and one-time bootstrap token; use the Fernet output for `ENCRYPTION_KEY`. The Mongo password should remain hexadecimal so it is safe in the MongoDB connection URI. Fill SMTP values only after the approved relay settings are available; email verification and password reset remain unavailable until SMTP is configured. `REACT_APP_GOOGLE_MAPS_API_KEY` is optional and is embedded in the public browser bundle; restrict it to the app hostname and the Maps JavaScript API.
+Use separate random values for the Mongo root password, Mongo application password, and one-time bootstrap token; use the Fernet output for `ENCRYPTION_KEY`. Both Mongo passwords should remain hexadecimal so they are safe in the connection URI. The Mongo root account is limited to MongoDB initialization; the API uses an application account scoped to the `rteq` database. Fill SMTP values only after the approved relay settings are available; email verification and password reset remain unavailable until SMTP is configured. `REACT_APP_GOOGLE_MAPS_API_KEY` is optional and is embedded in the public browser bundle; restrict it to the app hostname and the Maps JavaScript API.
 
 ## Validate and start
 

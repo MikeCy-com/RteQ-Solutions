@@ -31,7 +31,10 @@ services:
       mongo:
         condition: service_healthy
     environment:
-      MONGO_URL: mongodb://${MONGO_ROOT_USERNAME:?Set MONGO_ROOT_USERNAME in .env}:${MONGO_ROOT_PASSWORD:?Set MONGO_ROOT_PASSWORD in .env}@mongo:27017/admin?authSource=admin
+      MONGO_ROOT_URL: mongodb://${MONGO_ROOT_USERNAME:?Set MONGO_ROOT_USERNAME in .env}:${MONGO_ROOT_PASSWORD:?Set MONGO_ROOT_PASSWORD in .env}@mongo:27017/admin?authSource=admin
+      MONGO_APP_USERNAME: ${MONGO_APP_USERNAME:?Set MONGO_APP_USERNAME in .env}
+      MONGO_APP_PASSWORD: ${MONGO_APP_PASSWORD:?Set MONGO_APP_PASSWORD in .env}
+      DB_NAME: ${DB_NAME:-rteq}
     entrypoint: ["bash", "/scripts/mongo-init.sh"]
     volumes:
       - ./deployment/mongo-init.sh:/scripts/mongo-init.sh:ro
@@ -47,10 +50,10 @@ services:
       mongo-init:
         condition: service_completed_successfully
     environment:
-      MONGO_URL: mongodb://${MONGO_ROOT_USERNAME:?Set MONGO_ROOT_USERNAME in .env}:${MONGO_ROOT_PASSWORD:?Set MONGO_ROOT_PASSWORD in .env}@mongo:27017/?authSource=admin&replicaSet=rs0
+      MONGO_URL: mongodb://${MONGO_APP_USERNAME:?Set MONGO_APP_USERNAME in .env}:${MONGO_APP_PASSWORD:?Set MONGO_APP_PASSWORD in .env}@mongo:27017/${DB_NAME:-rteq}?authSource=${DB_NAME:-rteq}&replicaSet=rs0
       DB_NAME: ${DB_NAME:-rteq}
-      APP_ORIGIN: https://${APP_HOST:?Set APP_HOST to a DNS name pointed at this VPS}
-      PUBLIC_APP_URL: https://${APP_HOST:?Set APP_HOST to a DNS name pointed at this VPS}
+      APP_ORIGIN: ${PUBLIC_APP_URL:?Set PUBLIC_APP_URL to the public app URL}
+      PUBLIC_APP_URL: ${PUBLIC_APP_URL:?Set PUBLIC_APP_URL to the public app URL}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?Set ENCRYPTION_KEY in .env}
       BOOTSTRAP_TOKEN: ${BOOTSTRAP_TOKEN:?Set BOOTSTRAP_TOKEN in .env}
       OWNER_EMAIL: ${OWNER_EMAIL:?Set OWNER_EMAIL in .env}
@@ -85,7 +88,7 @@ services:
       context: .
       dockerfile: Dockerfile.frontend
       args:
-        REACT_APP_BACKEND_URL: https://${APP_HOST:?Set APP_HOST to a DNS name pointed at this VPS}
+        REACT_APP_BACKEND_URL: ${PUBLIC_APP_URL:?Set PUBLIC_APP_URL to the public app URL}
         REACT_APP_GOOGLE_MAPS_API_KEY: ${REACT_APP_GOOGLE_MAPS_API_KEY:-}
     restart: unless-stopped
     depends_on:
@@ -94,7 +97,7 @@ services:
     environment:
       NODE_ENV: production
       PORT: "3000"
-      REACT_APP_BACKEND_URL: https://${APP_HOST:?Set APP_HOST to a DNS name pointed at this VPS}
+      REACT_APP_BACKEND_URL: ${PUBLIC_APP_URL:?Set PUBLIC_APP_URL to the public app URL}
     networks:
       - proxy
     healthcheck:

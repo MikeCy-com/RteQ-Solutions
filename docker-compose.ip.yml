@@ -1,0 +1,20 @@
+# Temporary HTTP-only access by VPS IP. Use only for public-page review; never
+# enter credentials or payment data until the HTTPS domain deployment is active.
+services:
+  api:
+    labels: !override
+      - "traefik.enable=true"
+      - "traefik.docker.network=rteq_proxy"
+      - "traefik.http.routers.rteq-api.rule=Host(`187.126.13.247`) && PathPrefix(`/api`)"
+      - "traefik.http.routers.rteq-api.priority=100"
+      - "traefik.http.routers.rteq-api.entrypoints=web"
+      - "traefik.http.services.rteq-api.loadbalancer.server.port=8000"
+
+  frontend:
+    labels: !override
+      - "traefik.enable=true"
+      - "traefik.docker.network=rteq_proxy"
+      - "traefik.http.routers.rteq-web.rule=Host(`187.126.13.247`)"
+      - "traefik.http.routers.rteq-web.priority=10"
+      - "traefik.http.routers.rteq-web.entrypoints=web"
+      - "traefik.http.services.rteq-web.loadbalancer.server.port=3000"
