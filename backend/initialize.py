@@ -222,7 +222,7 @@ async def initialize():
     await db.site_drafts.update_many({'data.admin_nav':{'$type':'array'}},{'$pull':{'data.admin_nav':{'id':{'$in':['pos','dealer_access','reports','sales_quotes','sales_orders']}}}})
     await db.settings.update_one({'id':'site'},{'$pull':{'admin_nav':{'id':'tuning_services'}}})
     await db.settings.update_one({'id':'site','admin_nav.id':'files'},{'$set':{'admin_nav.$.permission':None,'admin_nav.$.permissions':['file.read','tuning.orders.read']}})
-    await db.settings.update_one({'id':'site'},{'$set':{
+    label_updates = {
         'labels.en.pos':'Point of Sale','labels.el.pos':'Ταμείο',
         'labels.en.sales_access':'Sales access','labels.el.sales_access':'Πρόσβαση πωλήσεων',
         'labels.en.sales_manager':'Sales Manager','labels.el.sales_manager':'Υπεύθυνος Πωλήσεων',
@@ -329,7 +329,17 @@ async def initialize():
         'labels.en.status.rejected':'Rejected','labels.el.status.rejected':'Απορρίφθηκε',
         'labels.en.review':'Review','labels.el.review':'Έλεγχος',
         'labels.en.review_note':'Review note','labels.el.review_note':'Σημείωση ελέγχου',
-    }})
+    }
+    label_patches = {}
+    for path, value in label_updates.items():
+        _, language, key = path.split('.', 2)
+        label_patches.setdefault(language, {})[key] = value
+    await db.settings.update_one({'id': 'site'}, [{'$set': {
+        f'labels.{language}': {'$mergeObjects': [
+            {'$ifNull': [f'$labels.{language}', {}]}, {'$literal': patch}
+        ]}
+        for language, patch in label_patches.items()
+    }}])
     if not await db.schema_versions.find_one({'id':'public-v2-taxonomy-metadata'}):
         from site_v2 import tr
         from core import now
