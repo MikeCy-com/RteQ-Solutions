@@ -2,7 +2,7 @@
 
 The RTEQ repository is a monorepo. Its root contains the `frontend/` and `backend/` directories. Always deploy the repository root so the Node website and FastAPI backend are both included. This resolves the previous “no backend folder” deployment error.
 
-The repository root now has a Docker deployment: `docker-compose.yml`, `Dockerfile.frontend`, and `Dockerfile.backend`. It runs the React/SEO website, FastAPI API, and MongoDB as a single-node replica set. MongoDB is isolated on a private Docker network and persistent volume; the website/API use the VPS's existing Traefik reverse proxy with Let's Encrypt TLS. Financial posting remains fail-closed until signed launch approvals are configured.
+The repository root now has a Docker deployment: `docker-compose.yml` and three Dockerfiles. It runs the React/SEO website, FastAPI API, and MongoDB as a single-node replica set. MongoDB is isolated on a private Docker network and persistent volume; the website/API use the VPS's existing Traefik reverse proxy. Financial posting remains fail-closed until signed launch approvals are configured.
 
 ## Hostname and DNS
 
@@ -10,14 +10,14 @@ Use `app.rteqsolutions.com` for both frontend and API after the domain transfer.
 
 ### Temporary IP access
 
-While waiting for the domain transfer, set `PUBLIC_APP_URL=http://187.126.13.247` in the private VPS `.env`, then start with the IP-only overlay:
+The Compose file exposes temporary HTTP routers on the VPS IP and HTTPS routers on `APP_HOST`. While waiting for the domain transfer, set `PUBLIC_APP_URL=http://187.126.13.247` and `APP_HOST=staging.invalid`. The `IP_HOST` default is already `187.126.13.247`. For Hostinger Docker Manager's manual Compose editor, set `RTEQ_SOURCE_CONTEXT=https://github.com/MikeCy-com/RteQ-Solutions.git#main` so it builds from the repository instead of the VPS directory.
 
 ```sh
-docker compose -p rteq -f docker-compose.yml -f docker-compose.ip.yml config --quiet
-docker compose -p rteq -f docker-compose.yml -f docker-compose.ip.yml up -d --build
+docker compose -p rteq -f docker-compose.yml config --quiet
+docker compose -p rteq -f docker-compose.yml up -d --build
 ```
 
-This temporary profile uses plain HTTP. Use it only to view public pages; do not log in or enter passwords, payment details, or other private information. Once DNS points to the VPS, set `PUBLIC_APP_URL=https://app.rteqsolutions.com` and start with `docker-compose.yml` alone; Traefik will then serve the domain over HTTPS.
+This temporary profile uses plain HTTP. Use it only to view public pages; do not log in or enter passwords, payment details, or other private information. Once DNS points to the VPS, set `APP_HOST=app.rteqsolutions.com`, `IP_HOST=staging.invalid`, and `PUBLIC_APP_URL=https://app.rteqsolutions.com`; Traefik will then serve the domain over HTTPS and the temporary IP router will no longer match.
 
 ## Configure secrets on the VPS
 
@@ -31,19 +31,17 @@ cp .env.example .env
 chmod 600 .env
 ```
 
-In `.env`, set `APP_HOST=app.rteqsolutions.com`, the authorized `OWNER_EMAIL`, a unique random `BOOTSTRAP_TOKEN`, a Fernet `ENCRYPTION_KEY`, and a long hexadecimal `MONGO_ROOT_PASSWORD`. Generate secret values on the VPS and keep them out of chat, source control, screenshots, and logs:
+In `.env`, set the authorized `OWNER_EMAIL`, a unique random `BOOTSTRAP_TOKEN`, a Fernet `ENCRYPTION_KEY`, long hexadecimal `MONGO_ROOT_PASSWORD` and `MONGO_APP_PASSWORD` values, and a random `MONGO_REPLICA_KEY`. Generate secret values on the VPS and keep them out of chat, source control, screenshots, and logs:
 
 ```sh
 openssl rand -hex 32
 openssl rand -base64 32 | tr '/+' '_-' | tr -d '\n'
 openssl rand -hex 32
-mkdir -p deployment/secrets
-openssl rand -base64 756 | tr -d '\n' > deployment/secrets/mongo-keyfile
-chown 999:999 deployment/secrets/mongo-keyfile
-chmod 400 deployment/secrets/mongo-keyfile
+openssl rand -hex 32
+openssl rand -hex 32
 ```
 
-Use separate random values for the Mongo root password, Mongo application password, and one-time bootstrap token; use the Fernet output for `ENCRYPTION_KEY`. Both Mongo passwords should remain hexadecimal so they are safe in the connection URI. The Mongo root account is limited to MongoDB initialization; the API uses an application account scoped to the `rteq` database. Fill SMTP values only after the approved relay settings are available; email verification and password reset remain unavailable until SMTP is configured. `REACT_APP_GOOGLE_MAPS_API_KEY` is optional and is embedded in the public browser bundle; restrict it to the app hostname and the Maps JavaScript API.
+Use separate random values for the Mongo root password, Mongo application password, Mongo replica key, and one-time bootstrap token; use the Fernet output for `ENCRYPTION_KEY`. Both Mongo passwords should remain hexadecimal so they are safe in the connection URI. The Mongo root account is limited to MongoDB initialization; the API uses a `readWrite` account scoped to the `rteq` database. Fill SMTP values only after the approved relay settings are available; email verification and password reset remain unavailable until SMTP is configured. `REACT_APP_GOOGLE_MAPS_API_KEY` is optional and is embedded in the public browser bundle; restrict it to the app hostname and the Maps JavaScript API.
 
 ## Validate and start
 

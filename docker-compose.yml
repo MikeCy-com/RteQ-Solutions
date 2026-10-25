@@ -3,11 +3,14 @@ name: rteq
 services:
   mongo:
     image: mongo:7.0
-    command: ["mongod", "--replSet", "rs0", "--bind_ip_all", "--keyFile", "/run/secrets/mongo-keyfile"]
+    entrypoint: ["/bin/bash", "-ec"]
+    command:
+      - 'printf "%s" "$$MONGO_REPLICA_KEY" > /tmp/mongo-keyfile && chown mongodb:mongodb /tmp/mongo-keyfile && chmod 0400 /tmp/mongo-keyfile && exec /usr/local/bin/docker-entrypoint.sh mongod --replSet rs0 --bind_ip_all --keyFile /tmp/mongo-keyfile'
     restart: unless-stopped
     environment:
       MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USERNAME:?Set MONGO_ROOT_USERNAME in .env}
       MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?Set MONGO_ROOT_PASSWORD in .env}
+      MONGO_REPLICA_KEY: ${MONGO_REPLICA_KEY:?Set MONGO_REPLICA_KEY in .env}
     volumes:
       - mongo_data:/data/db
     networks:
@@ -25,7 +28,9 @@ services:
       start_period: 30s
 
   mongo-init:
-    image: mongo:7.0
+    build:
+      context: ${RTEQ_SOURCE_CONTEXT:-.}
+      dockerfile: Dockerfile.mongo-init
     restart: "no"
     depends_on:
       mongo:
@@ -35,15 +40,12 @@ services:
       MONGO_APP_USERNAME: ${MONGO_APP_USERNAME:?Set MONGO_APP_USERNAME in .env}
       MONGO_APP_PASSWORD: ${MONGO_APP_PASSWORD:?Set MONGO_APP_PASSWORD in .env}
       DB_NAME: ${DB_NAME:-rteq}
-    entrypoint: ["bash", "/scripts/mongo-init.sh"]
-    volumes:
-      - ./deployment/mongo-init.sh:/scripts/mongo-init.sh:ro
     networks:
       - database
 
   api:
     build:
-      context: .
+      context: ${RTEQ_SOURCE_CONTEXT:-.}
       dockerfile: Dockerfile.backend
     restart: unless-stopped
     depends_on:
@@ -77,6 +79,10 @@ services:
     labels:
       - "traefik.enable=true"
       - "traefik.docker.network=rteq_proxy"
+      - "traefik.http.routers.rteq-api-ip.rule=Host(`${IP_HOST:-187.126.13.247}`) && PathPrefix(`/api`)"
+      - "traefik.http.routers.rteq-api-ip.priority=110"
+      - "traefik.http.routers.rteq-api-ip.entrypoints=web"
+      - "traefik.http.routers.rteq-api-ip.service=rteq-api"
       - "traefik.http.routers.rteq-api.rule=Host(`${APP_HOST}`) && PathPrefix(`/api`)"
       - "traefik.http.routers.rteq-api.priority=100"
       - "traefik.http.routers.rteq-api.entrypoints=websecure"
@@ -85,7 +91,7 @@ services:
 
   frontend:
     build:
-      context: .
+      context: ${RTEQ_SOURCE_CONTEXT:-.}
       dockerfile: Dockerfile.frontend
       args:
         REACT_APP_BACKEND_URL: ${PUBLIC_APP_URL:?Set PUBLIC_APP_URL to the public app URL}
@@ -109,6 +115,10 @@ services:
     labels:
       - "traefik.enable=true"
       - "traefik.docker.network=rteq_proxy"
+      - "traefik.http.routers.rteq-web-ip.rule=Host(`${IP_HOST:-187.126.13.247}`)"
+      - "traefik.http.routers.rteq-web-ip.priority=20"
+      - "traefik.http.routers.rteq-web-ip.entrypoints=web"
+      - "traefik.http.routers.rteq-web-ip.service=rteq-web"
       - "traefik.http.routers.rteq-web.rule=Host(`${APP_HOST}`)"
       - "traefik.http.routers.rteq-web.priority=10"
       - "traefik.http.routers.rteq-web.entrypoints=websecure"
@@ -127,7 +137,3 @@ networks:
     name: rteq_database
     driver: bridge
     internal: true
-
-secrets:
-  mongo_keyfile:
-    file: ./deployment/secrets/mongo-keyfile

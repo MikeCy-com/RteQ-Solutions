@@ -1,0 +1,6 @@
+FROM mongo:7.0
+
+COPY deployment/mongo-init.sh /scripts/mongo-init.sh
+RUN chmod 0555 /scripts/mongo-init.sh
+
+ENTRYPOINT ["/bin/bash", "/scripts/mongo-init.sh"]
