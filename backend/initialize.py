@@ -139,6 +139,7 @@ async def initialize():
     await db.inbound_support_emails.create_index('provider_message_id',unique=True,name='inbound_support_provider_message_unique')
     await db.inbound_support_emails.create_index([('status',1),('created_at',-1),('id',-1)],name='inbound_support_review_queue')
     await db.inbound_support_emails.create_index([('matched_customer_id',1),('created_at',-1),('id',-1)],name='inbound_support_customer_history')
+    await db.ticket_messages.create_index([('customer_id',1),('created_at',-1),('id',-1)],name='ticket_messages_customer_history')
     await db.ticket_messages.create_index('request_key',unique=True,
         partialFilterExpression={'request_key':{'$type':'string'}},name='ticket_message_request_key_unique')
     # Defense in depth beyond request schemas. Relationships remain server-enforced;

@@ -13,6 +13,7 @@ import {FinancePanel,money} from '../components/customer360/FinancePanel';
 import LoyaltyPoints from '../components/LoyaltyPoints';
 import {SettingsPanel,ConsentPanel,DocumentsPanel} from '../components/customer360/SettingsPanels';
 import {LinkedPanel} from '../components/customer360/LinkedPanel';
+import {CommunicationsPanel} from '../components/customer360/CommunicationsPanel';
 import {cLabel} from '../customer360-labels';
 import '../customer360.css';
 
@@ -38,7 +39,8 @@ export default function Customer360(){
  {active==='business'&&<><div className="c360-section-top"><h2>{L('business')}</h2>{can('customer.write')&&<Button variant="secondary small" data-testid="c360-edit-business" onClick={()=>setEdit(true)}><Pencil size={15}/>{L('edit')}</Button>}</div><dl className="c360-business-grid">{['legal_name','name','email','phone','vat_number','tax_identification','country_code','region','city','postal_code','address','billing_address','shipping_address','website','internal_reference','internal_description'].map(k=><div key={k}><dt>{L(k)}</dt><dd data-testid={`c360-business-${k}`}>{c[k]||'—'}</dd></div>)}</dl><RecordsPanel cid={cid!} kind="contacts" version={version} canWrite={can('customer.write')} onEdit={onEdit} refresh={refresh}/></>}
  {['tools','vehicles','notes'].includes(active)&&<RecordsPanel cid={cid!} kind={active} version={version} canWrite={can(active==='notes'?'customer.notes.write':'tools.write')} onEdit={onEdit} refresh={refresh} options={options} onAssign={active==='tools'&&can('licenses.write')?tool=>{setOptions({...options,selectedTool:tool.id});setEditor({kind:'updates',initial:null});}:undefined}/>}
  {active==='licenses'&&<><div className="c360-subnav">{['updates','support-licenses','subscriptions'].map(k=><button key={k} className={licenseTab===k?'active':''} data-testid={`c360-license-tab-${k}`} onClick={()=>setLicenseTab(k)}>{L(k)}</button>)}</div><RecordsPanel cid={cid!} kind={licenseTab} version={version} canWrite={can('licenses.write')} onEdit={onEdit} refresh={refresh}/></>}
- {['support','remote','files','communications'].includes(active)&&<LinkedPanel key={active} cid={cid!} domain={active} version={version} options={options} refresh={refresh}/>}
+ {['support','remote','files'].includes(active)&&<LinkedPanel key={active} cid={cid!} domain={active} version={version} options={options} refresh={refresh}/>}
+ {active==='communications'&&<CommunicationsPanel cid={cid!} version={version} options={options} refresh={refresh}/>}
  {active==='accounting'&&<FinancePanel cid={cid!} version={version} refresh={refresh}/>}
  {active==='loyalty'&&<LoyaltyPoints customerId={cid!} staffView/>}
  {active==='documents'&&<DocumentsPanel cid={cid!} version={version} refresh={refresh} canWrite={can('customer.documents.write')} vehicles={options.vehicles||[]}/>}

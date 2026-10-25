@@ -5,8 +5,10 @@ from core import db,Result,now,fail,staff,permissions,customer_record,customer_s
 from customer360_policy import authorize,allowed,DOMAINS,customer_view,technical_view
 from customer360_records import effective_status
 from customer360_finance import wallet_totals,accounting_totals
+from customer360_communications import router as communications_router
 
 router=APIRouter(prefix='/customers/{cid}/360')
+router.include_router(communications_router)
 COLLECTIONS={'files':('file_orders','file.read'),'support':('tickets','support.read'),
  'remote':('remote_authorizations','remote.read'),'communications':('conversations','message.read'),
  'consent':('customer_consents','customer.consent.read'),'migration':('customer_migration_review','customer.settings.write')}

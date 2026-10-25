@@ -652,6 +652,13 @@ class Conversation(Input):
 async def conversations(user=Depends(current_user)):
     return await scoped_rows(user,'conversations','message.read')
 
+@router.get('/conversations/accounts',response_model=list[Result])
+async def conversation_accounts(user=Depends(current_user)):
+    if staff(user):await require(user,'message.read')
+    scope=await customer_scope(user,'message.read')
+    return await db.customers.find({'$and':[scope,{'onboarding_state':{'$ne':'pending'}}]},
+        {'_id':0,'id':1,'business_name':1}).sort([('business_name',1),('id',1)]).limit(1000).to_list(1000)
+
 @router.post('/conversations',response_model=Result)
 async def create_conversation(body:Conversation,user=Depends(current_user)):
     if staff(user):await require(user,'message.write')

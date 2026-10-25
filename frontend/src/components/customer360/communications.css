@@ -1,0 +1,8 @@
+.c360-communication-list{list-style:none;padding:0;margin:20px 0;display:grid;gap:12px}
+.c360-communication-list>li{padding:18px;background:#fff;border:1px solid #dde1e5;border-left:3px solid var(--accent);border-radius:4px;min-width:0}
+.c360-communication-meta{display:flex;flex-wrap:wrap;gap:8px 16px;margin-bottom:12px;font-size:12px;color:#596570}
+.c360-communication-meta>span:first-child{font-weight:700;color:#23272b}
+.c360-communication-meta time{margin-left:auto}
+.c360-communication-list summary{cursor:pointer;font-weight:600;overflow-wrap:anywhere;line-height:1.6}
+.c360-communication-body{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7;margin:16px 0}
+@media(max-width:480px){.c360-communication-meta time{margin-left:0;flex-basis:100%}.c360-communication-list>li{padding:14px}}

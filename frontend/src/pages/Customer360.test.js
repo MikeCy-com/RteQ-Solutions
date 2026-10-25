@@ -31,6 +31,7 @@ jest.mock('../components/customer360/FinancePanel',()=>({FinancePanel:()=>null,m
 jest.mock('../components/LoyaltyPoints',()=>()=>null);
 jest.mock('../components/customer360/SettingsPanels',()=>({SettingsPanel:()=>null,ConsentPanel:()=>null,DocumentsPanel:()=>null}));
 jest.mock('../components/customer360/LinkedPanel',()=>({LinkedPanel:()=>null}));
+jest.mock('../components/customer360/CommunicationsPanel',()=>({CommunicationsPanel:()=>null}));
 
 globalThis.IS_REACT_ACT_ENVIRONMENT=true;
 
