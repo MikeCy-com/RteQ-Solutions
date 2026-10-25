@@ -157,7 +157,7 @@ services:
         cp -a /src/frontend/. /tmp/rteq-frontend/
         cd /tmp/rteq-frontend
         export HOME=/tmp/rteq-home
-        corepack yarn@1.22.22 install --non-interactive
+        corepack yarn@1.22.22 install --non-interactive --production=false
         corepack yarn@1.22.22 build
         exec node website-server.cjs
     restart: unless-stopped
