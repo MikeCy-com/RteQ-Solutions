@@ -100,6 +100,8 @@ jobs:
           tests/test_mobile_push.py
           tests/test_mobile_wallet_accounts.py
           tests/test_mobile_vehicle_accounts.py
+          tests/test_event_archive_migration.py
+          tests/test_training_archive_migration.py
           tests/test_mobile_support_accounts.py
           tests/test_support_ticket_idempotency.py
           tests/test_inbound_support.py
