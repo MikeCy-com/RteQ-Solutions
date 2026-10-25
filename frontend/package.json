@@ -40,6 +40,8 @@
     "cmdk": "1.1.1",
     "cra-template": "1.2.0",
     "date-fns": "4.1.0",
+    "dotenv": "16.4.5",
+    "express": "4.22.3",
     "dayjs": "1.11.13",
     "embla-carousel-react": "8.6.0",
     "framer-motion": "11.18.0",
@@ -66,6 +68,7 @@
   },
   "scripts": {
     "start": "craco start",
+    "start:production": "node website-server.cjs",
     "build": "craco build",
     "test": "craco test"
   },
@@ -90,7 +93,6 @@
     "@types/node": "18.19.0",
     "@types/lodash": "4.17.24",
     "autoprefixer": "10.4.20",
-    "dotenv": "16.4.5",
     "eslint": "9.23.0",
     "eslint-plugin-import": "2.31.0",
     "eslint-plugin-jsx-a11y": "6.10.2",
