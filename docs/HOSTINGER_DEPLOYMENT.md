@@ -18,6 +18,8 @@ The first source run generates an Ed25519 deployment key in `rteq_source_keys` a
 
 The Compose file exposes temporary HTTP routers on the VPS IP and HTTPS routers on `APP_HOST`. While waiting for the domain transfer, set `PUBLIC_APP_URL=http://187.126.13.247` and `APP_HOST=staging.invalid`. The `IP_HOST` default is already `187.126.13.247`.
 
+Hostinger's default Traefik project redirects HTTP to HTTPS before application routers. For the approved IP staging profile, add `--entrypoints.web.http.redirections.entrypoint.priority=1` to Traefik's command list. The explicit RTEQ IP routers at priorities 20 and 110 can then serve HTTP, while other hosts still use the default HTTPS redirect. Traefik excludes unhealthy application containers, so the redirect can remain visible while the application is starting. After enabling the real HTTPS hostname and disabling the IP router, remove this temporary priority override. See [Traefik entrypoint redirection priority](https://doc.traefik.io/traefik/reference/install-configuration/entrypoints/).
+
 ```sh
 docker compose -p rteq -f docker-compose.yml config --quiet
 docker compose -p rteq -f docker-compose.yml up -d --build
