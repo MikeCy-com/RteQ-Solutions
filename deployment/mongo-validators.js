@@ -2,6 +2,9 @@
 const schemas = JSON.parse(require('fs').readFileSync(process.env.RTEQ_SCHEMA_FILE, 'utf8'));
 const appDb = db.getSiblingDB(process.env.DB_NAME || 'rteq');
 const existing = new Set(appDb.getCollectionNames());
+function commandWorked(result) {
+  if (result.ok !== 1) throw new Error(result.errmsg || 'MongoDB validator initialization failed');
+}
 for (const [name, schema] of Object.entries(schemas)) {
   const options = {
     validator: {$jsonSchema: {bsonType: 'object', ...schema}},
@@ -9,9 +12,9 @@ for (const [name, schema] of Object.entries(schemas)) {
     validationAction: 'error',
   };
   if (existing.has(name)) {
-    assert.commandWorked(appDb.runCommand({collMod: name, ...options}));
+    commandWorked(appDb.runCommand({collMod: name, ...options}));
   } else {
-    assert.commandWorked(appDb.createCollection(name, options));
+    commandWorked(appDb.createCollection(name, options));
   }
 }
 print(`Installed strict validators for ${Object.keys(schemas).length} collections.`);
