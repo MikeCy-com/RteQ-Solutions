@@ -1,0 +1,130 @@
+name: rteq
+
+services:
+  mongo:
+    image: mongo:7.0
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all", "--keyFile", "/run/secrets/mongo-keyfile"]
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USERNAME:?Set MONGO_ROOT_USERNAME in .env}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?Set MONGO_ROOT_PASSWORD in .env}
+    volumes:
+      - mongo_data:/data/db
+    networks:
+      - database
+    secrets:
+      - source: mongo_keyfile
+        target: mongo-keyfile
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - 'mongosh --quiet --username "$${MONGO_INITDB_ROOT_USERNAME}" --password "$${MONGO_INITDB_ROOT_PASSWORD}" --authenticationDatabase admin --eval "db.adminCommand({ ping: 1 }).ok"'
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  mongo-init:
+    image: mongo:7.0
+    restart: "no"
+    depends_on:
+      mongo:
+        condition: service_healthy
+    environment:
+      MONGO_URL: mongodb://${MONGO_ROOT_USERNAME:?Set MONGO_ROOT_USERNAME in .env}:${MONGO_ROOT_PASSWORD:?Set MONGO_ROOT_PASSWORD in .env}@mongo:27017/admin?authSource=admin
+    entrypoint: ["bash", "/scripts/mongo-init.sh"]
+    volumes:
+      - ./deployment/mongo-init.sh:/scripts/mongo-init.sh:ro
+    networks:
+      - database
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    restart: unless-stopped
+    depends_on:
+      mongo-init:
+        condition: service_completed_successfully
+    environment:
+      MONGO_URL: mongodb://${MONGO_ROOT_USERNAME:?Set MONGO_ROOT_USERNAME in .env}:${MONGO_ROOT_PASSWORD:?Set MONGO_ROOT_PASSWORD in .env}@mongo:27017/?authSource=admin&replicaSet=rs0
+      DB_NAME: ${DB_NAME:-rteq}
+      APP_ORIGIN: https://${APP_HOST:?Set APP_HOST to a DNS name pointed at this VPS}
+      PUBLIC_APP_URL: https://${APP_HOST:?Set APP_HOST to a DNS name pointed at this VPS}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?Set ENCRYPTION_KEY in .env}
+      BOOTSTRAP_TOKEN: ${BOOTSTRAP_TOKEN:?Set BOOTSTRAP_TOKEN in .env}
+      OWNER_EMAIL: ${OWNER_EMAIL:?Set OWNER_EMAIL in .env}
+      TRUSTED_DEVICE_ROLES: ${TRUSTED_DEVICE_ROLES:-customer,dealer}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURITY: ${SMTP_SECURITY:-starttls}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      REACT_APP_GOOGLE_MAPS_API_KEY: ${REACT_APP_GOOGLE_MAPS_API_KEY:-}
+    networks:
+      - proxy
+      - database
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=5)"]
+      interval: 15s
+      timeout: 8s
+      retries: 12
+      start_period: 90s
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=rteq_proxy"
+      - "traefik.http.routers.rteq-api.rule=Host(`${APP_HOST}`) && PathPrefix(`/api`)"
+      - "traefik.http.routers.rteq-api.priority=100"
+      - "traefik.http.routers.rteq-api.entrypoints=websecure"
+      - "traefik.http.routers.rteq-api.tls.certresolver=letsencrypt"
+      - "traefik.http.services.rteq-api.loadbalancer.server.port=8000"
+
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+      args:
+        REACT_APP_BACKEND_URL: https://${APP_HOST:?Set APP_HOST to a DNS name pointed at this VPS}
+        REACT_APP_GOOGLE_MAPS_API_KEY: ${REACT_APP_GOOGLE_MAPS_API_KEY:-}
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      REACT_APP_BACKEND_URL: https://${APP_HOST:?Set APP_HOST to a DNS name pointed at this VPS}
+    networks:
+      - proxy
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://127.0.0.1:3000/', r => process.exit(r.statusCode < 500 ? 0 : 1)).on('error', () => process.exit(1))"]
+      interval: 15s
+      timeout: 8s
+      retries: 12
+      start_period: 30s
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=rteq_proxy"
+      - "traefik.http.routers.rteq-web.rule=Host(`${APP_HOST}`)"
+      - "traefik.http.routers.rteq-web.priority=10"
+      - "traefik.http.routers.rteq-web.entrypoints=websecure"
+      - "traefik.http.routers.rteq-web.tls.certresolver=letsencrypt"
+      - "traefik.http.services.rteq-web.loadbalancer.server.port=3000"
+
+volumes:
+  mongo_data:
+    name: rteq_mongo_data
+
+networks:
+  proxy:
+    name: rteq_proxy
+    driver: bridge
+  database:
+    name: rteq_database
+    driver: bridge
+    internal: true
+
+secrets:
+  mongo_keyfile:
+    file: ./deployment/secrets/mongo-keyfile
