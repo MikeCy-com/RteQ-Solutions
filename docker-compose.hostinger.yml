@@ -1,24 +1,43 @@
 # Image-only profile for Hostinger Docker Manager, which pulls images but does
-# not build `build:` services. App code is cloned into a private named volume.
+# not build `build:` services. A repository-only deploy key stays on the VPS.
 name: rteq
 
 services:
   source:
     image: alpine/git:latest
+    user: "0:0"
     entrypoint: ["/bin/sh", "-ec"]
     command:
       - |
+        umask 077
+        mkdir -p /run/rteq-git
+        chmod 0700 /run/rteq-git
+        if [ ! -f /run/rteq-git/id_ed25519 ]; then
+          ssh-keygen -q -t ed25519 -N "" -C "rteq-hostinger-source" -f /run/rteq-git/id_ed25519
+        fi
+        printf '%s\n' '[ssh.github.com]:443 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > /run/rteq-git/known_hosts
+        printf 'Add this public key as a READ-ONLY deploy key for MikeCy-com/RteQ-Solutions:\n'
+        cat /run/rteq-git/id_ed25519.pub
+        ssh-keygen -lf /run/rteq-git/id_ed25519.pub
+        export GIT_SSH_COMMAND='ssh -i /run/rteq-git/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o HostKeyAlgorithms=ssh-ed25519 -o UserKnownHostsFile=/run/rteq-git/known_hosts -o BatchMode=yes -o ConnectTimeout=15'
+        umask 022
         if [ ! -d /src/.git ]; then
           git init /src
-          git -C /src remote add origin https://github.com/MikeCy-com/RteQ-Solutions.git
+        fi
+        if git -C /src remote get-url origin >/dev/null 2>&1; then
+          git -C /src remote set-url origin ssh://git@ssh.github.com:443/MikeCy-com/RteQ-Solutions.git
+        else
+          git -C /src remote add origin ssh://git@ssh.github.com:443/MikeCy-com/RteQ-Solutions.git
         fi
         git -C /src fetch --depth 1 origin "$$RTEQ_SOURCE_REF"
         git -C /src reset --hard FETCH_HEAD
     restart: "no"
     environment:
       RTEQ_SOURCE_REF: ${RTEQ_SOURCE_REF:-main}
+      GIT_TERMINAL_PROMPT: "0"
     volumes:
       - source_data:/src
+      - source_keys:/run/rteq-git
 
   mongo:
     image: mongo:7.0
@@ -172,6 +191,8 @@ volumes:
     name: rteq_mongo_data
   source_data:
     name: rteq_source_data
+  source_keys:
+    name: rteq_source_keys
 
 networks:
   proxy:
