@@ -219,6 +219,19 @@ test('events page lists published events and links to the event detail page', as
   container.remove();
 });
 
+test('past events are listed newest first', async () => {
+  api.mockResolvedValue([
+    {id: 'past-2023', slug: 'seminar-2023', title: {en: 'Seminar 2023'}, description: {en: 'Past event.'}, venue: {en: 'Nicosia'}, event_status: 'completed', event_starts_at: '2023-04-15T09:00:00Z', event_ends_at: '2023-04-15T17:00:00Z'},
+    {id: 'past-2024', slug: 'show-2024', title: {en: 'Show 2024'}, description: {en: 'Past event.'}, venue: {en: 'Peyia'}, event_status: 'completed', event_starts_at: '2024-05-12T09:00:00Z', event_ends_at: '2024-05-12T17:00:00Z'},
+  ]);
+  const {container, root} = await render(<EventsPage/>);
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+
+  expect(container.textContent.indexOf('Show 2024')).toBeLessThan(container.textContent.indexOf('Seminar 2023'));
+
+  await act(async () => root.unmount());
+  container.remove();
+});
 test('event detail page shows its event facts and scheduled registration link', async () => {
   mockParams = {slug: 'motor-show'};
   api.mockResolvedValue({
