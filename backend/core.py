@@ -85,6 +85,7 @@ PERMISSIONS = {
  'customer': {'self.read','self.write'}, 'dealer': {'self.read','self.write','dealer.read'}
 }
 ACCOUNTANT_READ_ONLY_PERMISSIONS = frozenset({'finance.read', 'pos.read', 'pos.report.read'})
+ROLE_CAPABILITY_LOCKED = frozenset({'super_admin','admin','customer','dealer','accountant_read_only'})
 for _role in ('super_admin','admin'):
     PERMISSIONS[_role].update({'operations.alerts.read','operations.alerts.manage'})
 for _role in ('super_admin','admin','customer_support'):
@@ -110,7 +111,10 @@ PERMISSIONS['finance'].update({'finance.write','customer.documents.read','custom
 PERMISSIONS['technician'].update({'tools.read','licenses.read','remote.read','customer.notes.read','customer.notes.write'})
 
 def permissions(user):
-    grants = set().union(*(PERMISSIONS.get(role, set()) for role in user.get('roles', [])))
+    role_overrides=user.get('_role_capability_overrides',{})
+    grants=set()
+    for role in user.get('roles',[]):
+        grants.update(role_overrides[role] if role in role_overrides else PERMISSIONS.get(role,set()))
     effective = (grants | set(user.get('grants', []))) - set(user.get('denials', []))
     if 'accountant_read_only' in user.get('roles', []):
         return effective & ACCOUNTANT_READ_ONLY_PERMISSIONS

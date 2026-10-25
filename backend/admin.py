@@ -1,10 +1,11 @@
 import os,io,csv,asyncio,logging,re
 from datetime import date,datetime,timezone,timedelta
 from fastapi import APIRouter,Depends,HTTPException,Query,Response
-from pydantic import Field
+from pydantic import Field, field_validator
 from typing import Literal
 from pymongo import ReturnDocument
-from core import db,client,Input,Result,document,now,fail,audit,require,customer_scope,permissions,staff,customer_record,rate_limit,PERMISSIONS,ACCOUNTANT_READ_ONLY_PERMISSIONS
+from pymongo.errors import DuplicateKeyError
+from core import db,client,Input,Result,document,now,fail,audit,require,customer_scope,permissions,staff,customer_record,rate_limit,PERMISSIONS,ACCOUNTANT_READ_ONLY_PERMISSIONS,ROLE_CAPABILITY_LOCKED
 from auth import current_user,safe_user
 from operations import dashboard_appointments,unread_conversation_summary,_day_window,_user_zone
 from role_admin_policy import roles_requiring_super_admin
@@ -174,11 +175,85 @@ async def users(user=Depends(current_user)):
 async def role_capabilities(user=Depends(current_user)):
     await require(user,'users.write')
     if 'super_admin' not in user.get('roles',[]):fail(403,'SUPER_ADMIN_REQUIRED','Only a Super Admin can inspect the role capability matrix.')
-    return {'roles':[{'role':role,'permissions':sorted(capabilities)} for role,capabilities in sorted(PERMISSIONS.items())]}
+    saved=await db.role_capability_policies.find({},{'_id':0,'role':1,'permissions':1,'record_version':1}).to_list(100)
+    policies={row['role']:row for row in saved}
+    roles=[]
+    for role,default in sorted(PERMISSIONS.items()):
+        policy=policies.get(role) or {}
+        raw_permissions=policy.get('permissions',sorted(default))
+        if (not isinstance(raw_permissions,list)
+                or any(not isinstance(permission,str) for permission in raw_permissions)):
+            fail(503,'ROLE_POLICY_UNAVAILABLE','A role capability policy could not be verified.')
+        selected=set(raw_permissions)
+        if not selected.issubset(default):
+            fail(503,'ROLE_POLICY_UNAVAILABLE','A role capability policy is outside its approved permission set.')
+        roles.append({'role':role,'default_permissions':sorted(default),
+            'permissions':sorted(selected),'allowed_permissions':sorted(default),
+            'record_version':policy.get('record_version',0),'editable':role not in ROLE_CAPABILITY_LOCKED})
+    return {'roles':roles}
 
 
 def _permission_catalog():
     return {permission for role_permissions in PERMISSIONS.values() for permission in role_permissions}
+
+
+class RoleCapabilitiesChange(Input):
+    record_version:int=Field(ge=0)
+    permissions:list[str]=Field(default_factory=list,max_length=200)
+    reason:str=Field(min_length=5,max_length=500)
+
+    @field_validator('reason')
+    @classmethod
+    def normalize_reason(cls,value):
+        value=value.strip()
+        if len(value)<5:raise ValueError('Enter a reason of at least five characters.')
+        return value
+
+
+@router.put('/admin/role-capabilities/{role}',response_model=Result)
+async def update_role_capabilities(role:str,body:RoleCapabilitiesChange,user=Depends(current_user)):
+    if role not in PERMISSIONS:fail(404,'ROLE_NOT_FOUND','Role not found.')
+    if role in ROLE_CAPABILITY_LOCKED:fail(403,'ROLE_LOCKED','This system role cannot be edited.')
+    await _require_super_admin_permission_management(user)
+    selected=sorted(set(body.permissions))
+    if len(selected)!=len(body.permissions):fail(422,'DUPLICATE_PERMISSION','Choose each capability only once.')
+    unknown=set(selected)-_permission_catalog()
+    if unknown:fail(422,'UNKNOWN_PERMISSION','Select capabilities from the server-defined list.')
+    if not set(selected).issubset(PERMISSIONS[role]):
+        fail(422,'ROLE_PERMISSION_NOT_ALLOWED','This role can only use capabilities assigned to its approved role set.')
+    existing=await db.role_capability_policies.find_one({'role':role},{'_id':0,'permissions':1,'record_version':1})
+    current_version=(existing or {}).get('record_version',0)
+    if not isinstance(current_version,int) or current_version<0:
+        fail(503,'ROLE_POLICY_UNAVAILABLE','The saved role capability version could not be verified.')
+    raw_current=(existing or {}).get('permissions',sorted(PERMISSIONS[role]))
+    if not isinstance(raw_current,list) or any(not isinstance(permission,str) for permission in raw_current):
+        fail(503,'ROLE_POLICY_UNAVAILABLE','The saved role capability policy could not be verified.')
+    current_permissions=sorted(set(raw_current))
+    if not set(current_permissions).issubset(PERMISSIONS[role]):
+        fail(503,'ROLE_POLICY_UNAVAILABLE','The saved role capability policy is outside its approved permission set.')
+    if body.record_version!=current_version:fail(409,'VERSION_CONFLICT','Role capabilities changed. Reload before saving.')
+    if selected==current_permissions:return {'ok':True,'role':role,'permissions':selected,'record_version':current_version}
+    timestamp=now()
+    if existing:
+        updated=await db.role_capability_policies.update_one({'role':role,'record_version':current_version},
+            {'$set':{'permissions':selected,'updated_at':timestamp,'updated_by':user['id'],'reason':body.reason},'$inc':{'record_version':1}})
+        if not updated.matched_count:fail(409,'VERSION_CONFLICT','Role capabilities changed. Reload before saving.')
+        next_version=current_version+1
+    else:
+        try:
+            await db.role_capability_policies.insert_one(document(role=role,permissions=selected,record_version=1,
+                created_by=user['id'],updated_by=user['id'],reason=body.reason))
+        except DuplicateKeyError:fail(409,'VERSION_CONFLICT','Role capabilities changed. Reload before saving.')
+        next_version=1
+    user_ids=await db.users.distinct('id',{'roles':role})
+    if user_ids:
+        await db.sessions.update_many({'user_id':{'$in':user_ids},'revoked':{'$ne':True}},
+            {'$set':{'revoked':True,'revoked_at':timestamp}})
+    await audit(user,'admin.role_capabilities_changed','role',role,
+        before={'permissions':current_permissions,'record_version':current_version},
+        after={'permissions':selected,'record_version':next_version,'reason':body.reason,'revoked_user_count':len(user_ids)})
+    return {'ok':True,'role':role,'permissions':selected,'record_version':next_version,
+        'revoked_user_count':len(user_ids)}
 
 
 def _permission_override_rows(target):

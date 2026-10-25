@@ -73,7 +73,7 @@ Source IDs below are preserved exactly; they are not the same IDs as the earlier
 | V3 section/pages | MongoDB replacement | Implementation state |
 |---|---|---|
 | §1 p2 standards | UUID strings, UTC ISO dates, created/updated/version envelope; integer minor units; no ObjectId response | Applied to current models |
-| §2 p3 identity/permissions | users, organizations, role capability bundles, grants/denials, hashed sessions | Basic identity live; full role/membership administration pending |
+| §2 p3 identity/permissions | users, organizations, role capability bundles, grants/denials, hashed sessions | MFA-protected, audited editing of approved built-in staff-role capability bundles and per-user grants/denials are live; custom-named roles and full membership administration remain pending |
 | §3 pp3–4 CRM | customers, contacts, consent/status events, explicit owner_org_id; contacts/reference queries scoped | Customer 360 and private note/document workflows are implemented; merge/import/ownership transfer remain pending |
 | §4 pp4–5 assets | vehicles, products, customer_tools, devices; UUID customer references | Basic scoped creation/read; full edit/serial uniqueness/link policy pending |
 | §5 pp5–6 entitlements | entitlements dates/status; authoritative support check | Customer-wide support implemented; tool/product/tier event lifecycle pending |

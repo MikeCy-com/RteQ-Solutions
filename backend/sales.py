@@ -23,7 +23,6 @@ DEFAULT_STAGE_DEFINITIONS = [
     {'key': 'lost', 'label_en': 'Lost', 'label_el': 'Χαμένη', 'outcome': 'lost'},
 ]
 SALES_ROLES = {'super_admin', 'admin', 'sales_manager', 'sales_rep'}
-MANAGER_ROLES = {'super_admin', 'admin', 'sales_manager'}
 SALES_SOURCES = {'website', 'social', 'email', 'phone', 'referral', 'event', 'campaign', 'partner', 'affiliate', 'manual'}
 
 
@@ -40,7 +39,7 @@ def validate_stage_transition(old_stage, next_stage, manager):
 
 
 def is_manager(user):
-    return bool(set(user.get('roles', [])) & MANAGER_ROLES or 'sales.opportunities.assign' in permissions(user))
+    return 'sales.opportunities.assign' in permissions(user)
 
 
 async def scoped_query(user):

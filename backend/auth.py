@@ -13,7 +13,7 @@ from pymongo.errors import DuplicateKeyError
 from pymongo import ReturnDocument
 from fastapi import APIRouter, Depends, Request, Response, HTTPException
 from pydantic import EmailStr, Field
-from core import db, Input, Result, document, digest, now, fail, audit, permissions, rate_limit, require, transaction, customer_scope, ORIGIN, ALLOWED_ORIGINS
+from core import db, Input, Result, document, digest, now, fail, audit, permissions, rate_limit, require, transaction, customer_scope, ORIGIN, ALLOWED_ORIGINS, PERMISSIONS, ROLE_CAPABILITY_LOCKED
 from mfa_recovery import generate_recovery_codes, recovery_code_hash
 from email_delivery import EmailDeliveryError, account_action_link, account_email_content, public_app_url, send_account_email, smtp_configured
 from email_tokens import email_action_token_digest, new_email_action_token
@@ -68,6 +68,23 @@ def safe_user(user):
         avatar_url='/api/v1/auth/profile/avatar?v='+user['avatar_version'] if user.get('avatar_version') else None)
     return public
 
+async def attach_role_capability_overrides(user):
+    roles=[role for role in user.get('roles',[]) if role in PERMISSIONS and role not in ROLE_CAPABILITY_LOCKED]
+    if not roles:
+        user['_role_capability_overrides']={}
+        return user
+    rows=await db.role_capability_policies.find({'role':{'$in':roles}},{'_id':0,'role':1,'permissions':1}).to_list(len(roles))
+    overrides={}
+    for row in rows:
+        values=row.get('permissions')
+        if (row.get('role') not in PERMISSIONS or not isinstance(values,list)
+                or any(not isinstance(value,str) for value in values)
+                or not set(values).issubset(PERMISSIONS[row['role']])):
+            fail(503,'ROLE_POLICY_UNAVAILABLE','Your account permissions could not be verified. Please try again.')
+        overrides[row['role']]=set(values)
+    user['_role_capability_overrides']=overrides
+    return user
+
 async def current_user(request: Request):
     authorization=request.headers.get('authorization')
     is_mobile=authorization is not None
@@ -91,6 +108,7 @@ async def current_user(request: Request):
         fail(401,'SESSION_REVOKED','Account security changed. Please sign in again.')
     if is_mobile and (not user.get('roles') or not set(user['roles']).issubset({'customer','dealer'})):
         fail(401,'AUTH_REQUIRED','Please sign in to continue.')
+    await attach_role_capability_overrides(user)
     privileged = any(r not in ('customer','dealer') for r in user['roles'])
     if not privileged and user.get('customer_ids'):
         disabled=await db.customer_contacts.distinct('customer_id',{'portal_user_id':user['id'],'portal_enabled':False})
@@ -111,6 +129,7 @@ async def current_user(request: Request):
     return user
 
 async def issue_session(user, response, mfa=False, trusted_device_id=None):
+    await attach_role_capability_overrides(user)
     token, csrf = secrets.token_urlsafe(40), secrets.token_urlsafe(24)
     hours = 4 if any(r not in ('customer','dealer') for r in user['roles']) else 12
     session=document(user_id=user['id'], token_hash=digest(token), csrf=csrf,

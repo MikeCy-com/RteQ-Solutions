@@ -11,6 +11,16 @@ from fastapi import HTTPException
 import admin
 
 
+class _PolicyCursor:
+    async def to_list(self, _limit):
+        return []
+
+
+class _RolePolicies:
+    def find(self, _query, _projection):
+        return _PolicyCursor()
+
+
 def test_role_capability_matrix_requires_user_management_permission(monkeypatch):
     checked=[]
 
@@ -18,12 +28,14 @@ def test_role_capability_matrix_requires_user_management_permission(monkeypatch)
         checked.append((user['id'],permission))
 
     monkeypatch.setattr(admin,'require',require)
+    monkeypatch.setattr(admin,'db',type('DB',(),{'role_capability_policies':_RolePolicies()})())
     result=asyncio.run(admin.role_capabilities({'id':'root','roles':['super_admin']}))
     assert checked==[('root','users.write')]
     assert result['roles']==sorted(result['roles'],key=lambda role:role['role'])
     roles={row['role']:set(row['permissions']) for row in result['roles']}
     assert {'customer.read','users.write'}<=roles['super_admin']
     assert 'users.write' not in roles['technician']
+    assert result['roles'][0]['allowed_permissions']
 
 
 def test_role_capability_matrix_is_super_admin_only(monkeypatch):

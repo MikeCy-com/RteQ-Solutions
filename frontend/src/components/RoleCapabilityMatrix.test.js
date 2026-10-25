@@ -9,8 +9,11 @@ jest.mock('../hooks',()=>({useResourceEffect:(effect,deps)=>require('react').use
 jest.mock('./Elements',()=>{
  const ReactLib=jest.requireActual('react');
  return {
+  Button:({children,...props})=>ReactLib.createElement('button',props,children),
   Empty:({title})=>ReactLib.createElement('div',null,title),
   Field:({label,children})=>ReactLib.createElement('label',null,label,children),
+  FormActions:({busy,onClose})=>ReactLib.createElement('div',null,ReactLib.createElement('button',{type:'button',onClick:onClose},'cancel'),ReactLib.createElement('button',{type:'submit',disabled:busy,'data-testid':'save-role-capabilities'},'save')),
+  Modal:({open,children})=>open?ReactLib.createElement('div',{'data-testid':'role-capability-modal'},children):null,
   Notice:({children})=>ReactLib.createElement('aside',null,children),
  };
 });
@@ -38,5 +41,30 @@ test('shows server-defined role capabilities and filters without issuing mutatio
  expect(container.querySelector('[data-testid="role-capability-admin"]')).toBeNull();
  expect(container.querySelector('[data-testid="role-capability-technician"]')).not.toBeNull();
  expect(api).toHaveBeenCalledTimes(1);
+ await act(async()=>root.unmount());
+});
+
+test('edits an unlocked role bundle with a reason while leaving protected roles locked',async()=>{
+ const initial={roles:[
+  {role:'technician',permissions:['support.read'],default_permissions:['file.read','support.read'],allowed_permissions:['file.read','support.read'],record_version:4,editable:true},
+  {role:'super_admin',permissions:['support.read','file.read'],default_permissions:['support.read','file.read'],record_version:0,editable:false},
+ ]};
+ api.mockImplementation((path,method)=>path==='/admin/role-capabilities'&&method===undefined?Promise.resolve(initial):Promise.resolve({ok:true}));
+ const container=document.createElement('div'),root=createRoot(container);
+ await act(async()=>{root.render(<RoleCapabilityMatrix/>);await Promise.resolve();});
+ expect(container.querySelector('[data-testid="role-capability-edit-super_admin"]')).toBeNull();
+ await act(async()=>{container.querySelector('[data-testid="role-capability-edit-technician"]').click();});
+ const permission=container.querySelector('[data-testid="role-permission-file.read"]');
+ await act(async()=>permission.click());
+ const reason=container.querySelector('[data-testid="role-capability-reason"]');
+ await act(async()=>{
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(reason,'Align workshop support access');
+  reason.dispatchEvent(new Event('input',{bubbles:true}));
+  reason.dispatchEvent(new Event('change',{bubbles:true}));
+ });
+ await act(async()=>{container.querySelector('[data-testid="role-capability-editor"]').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));await Promise.resolve();});
+ expect(api).toHaveBeenCalledWith('/admin/role-capabilities/technician','PUT',{
+  record_version:4,permissions:['file.read','support.read'],reason:'Align workshop support access',
+ });
  await act(async()=>root.unmount());
 });

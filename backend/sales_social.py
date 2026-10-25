@@ -15,7 +15,6 @@ from auth import current_user
 from core import db, Input, Result, document, now, fail, require, audit, permissions
 
 router = APIRouter(prefix='/sales/social')
-MANAGER_ROLES = {'super_admin', 'admin', 'sales_manager', 'marketing'}
 SALES_ROLES = {'super_admin', 'admin', 'sales_manager', 'sales_rep', 'marketing'}
 
 
@@ -84,7 +83,7 @@ class SocialPostCancel(Input):
 
 
 def is_manager(user):
-    return bool(set(user.get('roles', [])) & MANAGER_ROLES or 'sales.social.manage' in permissions(user))
+    return 'sales.social.manage' in permissions(user)
 
 
 async def social_scope(user):

@@ -86,6 +86,7 @@ jobs:
           tests/test_customer360_relationship_history.py
           tests/test_dealer_access_admin.py
           tests/test_role_capability_matrix.py
+          tests/test_role_capability_bundles.py
           tests/test_admin_permission_overrides.py
           tests/test_emergency_session_revocation.py
           tests/test_sensitive_logging.py

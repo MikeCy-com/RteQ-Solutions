@@ -1,6 +1,6 @@
 # Hostinger and Emergent deployment layout
 
-The RTEQ repository is a monorepo. Its root contains sibling `frontend/` and `backend/` folders. The backend is present in Git at `backend/server.py`; a deployment configured with `frontend/` as its source root cannot see that sibling directory.
+The RTEQ repository is a monorepo. Its root contains sibling `frontend/` and `backend/` folders. The backend is present in Git at `backend/server.py`; a deployment configured with `frontend/` as its source root cannot see that sibling directory. If an installer reports “no backend folder,” first check the selected Git source root or uploaded archive. The complete repository root must contain both folders.
 
 ## Hostinger
 
@@ -35,7 +35,7 @@ Configure the API's secrets and deployment values outside Git. At minimum, `MONG
 
 ## Emergent deployment
 
-Import the repository root, not `frontend/` alone. Before starting a deployment, confirm the selected source contains both `frontend/package.json` and `backend/server.py`. If `backend/server.py` is absent from the selected source, the deployment is using a subdirectory or incomplete archive; change its source to the repository root. Hostinger's current GitHub Node.js deployment flow is documented [here](https://www.hostinger.com/support/how-to-deploy-a-nodejs-website-in-hostinger/).
+Import the repository root, not `frontend/` alone. Before starting a deployment, confirm the selected source contains both `frontend/package.json` and `backend/server.py`. If `backend/server.py` is absent from the selected source, the deployment is using a subdirectory or incomplete archive; change its source to the repository root. Hostinger's managed GitHub Web App flow deploys Node.js applications. This FastAPI service needs a separate Linux VPS service; a Node.js-only application root cannot start Python by copying the backend folder into it. The exact app-root and build settings must be selected in the Hostinger dashboard. Hostinger's current GitHub Node.js deployment flow is documented [here](https://www.hostinger.com/support/how-to-deploy-a-nodejs-website-in-hostinger/).
 
 ## Verify the selected source
 
