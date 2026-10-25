@@ -46,4 +46,7 @@ def technical_view(row,user):
     if staff(user) and 'finance.read' not in permissions(user) and 'licenses.write' not in permissions(user):
         r.pop('renewal_price_minor',None)
     if staff(user) and 'remote.read' not in permissions(user):r.pop('remote_endpoints',None)
+    if not (staff(user) and 'customer.settings.write' in permissions(user)):
+        for key in ('portal_user_id','portal_permissions','portal_enabled','portal_access'):
+            r.pop(key,None)
     return r
