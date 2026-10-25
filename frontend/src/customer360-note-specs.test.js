@@ -9,3 +9,9 @@ test('private note editor exposes the specified optional workflow fields',()=>{
  expect(specs.find(spec=>spec.key==='reminder_at')?.type).toBe('datetime-local');
  expect(specs.find(spec=>spec.key==='mention_user_id')?.type).toBe('note-staff');
 });
+
+test('new contact editor defaults to customer read only',()=>{
+ const specs=recordSpecs('contacts');
+ expect(specs.find(spec=>spec.key==='portal_enabled')?.value).toBe(false);
+ expect(specs.find(spec=>spec.key==='portal_permissions')?.value).toEqual(['customer.read']);
+});
