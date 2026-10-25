@@ -9,6 +9,24 @@ from knowledge_store import public_article,public_slugs
 
 router=APIRouter()
 STATIC={'/':('Home','Αρχική'),'/products':('Products','Προϊόντα'),'/shop':('Shop','Κατάστημα'),'/services':('Services','Υπηρεσίες'),'/support':('Technical support','Τεχνική υποστήριξη'),'/training':('Training','Εκπαίδευση'),'/knowledge':('Knowledge Base','Βάση γνώσεων'),'/blog':('Blog','Ιστολόγιο'),'/assistant':('RTEQ AI Assistant','Βοηθός AI RTEQ'),'/partners':('Technology brands','Μάρκες τεχνολογίας'),'/company':('About RTEQ','Σχετικά με την RTEQ'),'/contact':('Contact','Επικοινωνία'),'/search':('Search','Αναζήτηση'),'/cart':('Your cart','Το καλάθι σας')}
+STATIC.update({
+    '/brands': ('Technology brands', 'Μάρκες τεχνολογίας'),
+    '/products/compare': ('Compare products', 'Σύγκριση προϊόντων'),
+    '/events': ('Events', 'Εκδηλώσεις'),
+    '/partner-centres': ('Partner centres', 'Κέντρα συνεργατών'),
+    '/privacy-policy': ('Privacy Policy', 'Πολιτική απορρήτου'),
+    '/terms-and-conditions': ('Terms and Conditions', 'Όροι και προϋποθέσεις'),
+    '/refund-returns': ('Refund and Returns Policy', 'Πολιτική επιστροφών'),
+    '/rights-reserved': ('RTEQ brand and intellectual property rights', 'Δικαιώματα επωνυμίας και πνευματικής ιδιοκτησίας RTEQ'),
+    '/services/cars': ('Car services', 'Υπηρεσίες αυτοκινήτων'),
+    '/services/marine': ('Marine services', 'Υπηρεσίες θαλάσσης'),
+    '/services/motorcycles': ('Motorcycle services', 'Υπηρεσίες μοτοσικλετών'),
+    '/services/trucks': ('Truck services', 'Υπηρεσίες φορτηγών'),
+    '/services/agricultural': ('Agricultural vehicle services', 'Υπηρεσίες αγροτικών οχημάτων'),
+    '/services/ecu-file-service': ('ECU file services', 'Υπηρεσίες αρχείων ECU'),
+    '/services/remote-technician-support': ('Remote technician support', 'Απομακρυσμένη τεχνική υποστήριξη'),
+    '/services/tools-software': ('Tools and software', 'Εργαλεία και λογισμικό'),
+})
 
 def loc(value,lang):return value.get(lang,value.get('en','')) if isinstance(value,dict) else str(value or '')
 def esc(value):return html.escape(str(value),quote=True)
@@ -31,6 +49,8 @@ async def metadata(path):
     if not path.startswith('/') or path.startswith('//'):fail(422,'INVALID_PATH','Invalid path.')
     if path!='/' and path.endswith('/'):return {'status':301,'location':path.rstrip('/')}
     if path=='/en' or path.startswith('/en/'):return {'status':301,'location':path[3:] or '/'}
+    if path in ('/partners', '/el/partners'):
+        return {'status': 301, 'location': '/el/partner-centres' if path.startswith('/el/') else '/partner-centres'}
     redirect=await db.redirects.find_one({'old_path':path,'active':{'$ne':False}},{'_id':0})
     if redirect:
         target=re.fullmatch(r'/(?:el/)?knowledge/([^/]+)',urlsplit(redirect['destination']).path)
@@ -47,11 +67,19 @@ async def metadata(path):
             title=loc(hero.get('title',''),lang)+' '+loc(hero.get('highlight',''),lang)
             body='\n\n'.join(loc(s.get('title',''),lang)+'\n'+loc(s.get('description',''),lang) for s in cfg['composition']['sections'] if s['enabled'])
         else:body=description
-        kind={'/products':'products','/shop':'products','/knowledge':'articles','/blog':'blog_posts','/training':'training','/partners':'brands'}.get(bare)
+        module_key = {'/events': 'events', '/training': 'training', '/partner-centres': 'partner_centres'}.get(bare)
+        page_key = 'service-' + bare[len('/services/'):] if bare.startswith('/services/') else bare.lstrip('/')
+        page = cfg['composition'].get('module_pages', {}).get(module_key, {}) if module_key else cfg['composition'].get('static_pages', {}).get(page_key, {})
+        if page:
+            title = loc(page.get('title'), lang) or title
+            description = loc(page.get('description'), lang) or description
+            image = page.get('hero_image') or image
+            body = '\n\n'.join(value for value in (description, page_sections_text(page.get('sections', []), lang)) if value.strip())
+        kind={'/products':'products','/shop':'products','/knowledge':'articles','/blog':'blog_posts','/training':'training','/brands':'brands','/events':'events'}.get(bare)
         if kind:
             items=await public_list(kind,limit=100)
             links=[{'title':loc(i['title'],lang),'description':loc(i['description'],lang),'path':local_path(i['path'],lang)} for i in items]
-        if bare in ('/search','/cart','/assistant'):noindex=True
+        if bare in ('/search','/cart','/assistant','/products/compare'):noindex=True
     else:
         found=None
         for kind,prefix in PREFIX.items():
@@ -97,7 +125,7 @@ async def resolve(path:str=Query('/',max_length=500)):return await metadata(path
 async def sitemap():
     cfg=await db.settings.find_one({'id':'site'},{'_id':0})
     overrides=cfg['composition']['seo'].get('page_metadata',{})
-    paths=[p for p in STATIC if p not in ('/search','/cart','/assistant') and not overrides.get(p,{}).get('noindex',False)]
+    paths=[p for p in STATIC if p not in ('/search','/cart','/assistant','/products/compare','/partners') and not overrides.get(p,{}).get('noindex',False)]
     for kind,coll in COLLECTIONS.items():
         if kind=='articles':
             paths.extend('/knowledge/'+slug for slug in await public_slugs());continue
