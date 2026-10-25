@@ -44,13 +44,14 @@ export default function Administration(){
  const canManageDealerAccess=user.permissions.includes('dealer.relationships.manage');
  const canUsePos=['pos.read','pos.manage','pos.sell'].some(permission=>user.permissions.includes(permission));
  const[cap,setCap]=useState<any>(null),[ai,setAi]=useState<any>(null),[rows,setRows]=useState<any[]>([]),[confirm,setConfirm]=useState<any>(null),[permissionTarget,setPermissionTarget]=useState<any>(null);
- const tabs=['security','users','audit','integrations',...(canManageDealerAccess?['dealer_access']:[]),...(canManagePrivilegedRoles?['role_capabilities']:[]),...(user.permissions.includes('tuning.promotions.manage')?['loyalty']:[])];
+ const tabs=['security','users','audit','integrations',...(user.permissions.includes('operations.alerts.read')?['operations_alerts']:[]),...(canManageDealerAccess?['dealer_access']:[]),...(canManagePrivilegedRoles?['role_capabilities']:[]),...(user.permissions.includes('tuning.promotions.manage')?['loyalty']:[])];
  const integrationTabs=['overview',...(user.permissions.includes('settings.write')?['email_outbox','ai_outbox','file_scans','file_retention']:[]),...(canUsePos?['pos']:[])];
  const selectedIntegrationTab=integrationTabs.includes(integrationTab)?integrationTab:'overview';
  const tabLabel=(key:string)=>{
   if(key==='users')return language==='el'?'Άτομα και πρόσβαση':'People & access';
   if(key==='audit')return language==='el'?'Ιστορικό ελέγχου':'Audit trail';
   if(key==='integrations')return language==='el'?'Ενσωματώσεις':'Integrations';
+   if(key==='operations_alerts')return language==='el'?'Ειδοποιήσεις λειτουργίας':'Operations alerts';
   if(key==='dealer_access')return language==='el'?'Πρόσβαση συνεργατών':'Dealer access';
   if(key==='role_capabilities')return language==='el'?'Δικαιώματα ρόλων':'Role capabilities';
   if(key==='loyalty')return language==='el'?'Πόντοι επιβράβευσης':'Loyalty points';
@@ -70,7 +71,7 @@ export default function Administration(){
   <PageHeading title={language==='el'?'Διαχείριση':'Administration'} subtitle={t('settings_subtitle')}/>
   <Tabs items={tabs.map(key=>({id:key,label:tabLabel(key)}))} value={tab} onChange={value=>setParams(value==='integrations'?{tab:value,integration:'overview'}:{tab:value})}/>
   {tab==='security'?<><div className="security-banner"><ShieldCheck size={36}/><div><h2 data-testid="mfa-security-title">{t('mfa_enabled')}</h2><p data-testid="security-owner">{user.email}</p></div><Check size={22}/></div>{canManagePrivilegedRoles&&<EmergencySessionRevocation/>}<Sessions/><section className="detail-section"><h2>{t('launch_gates')}</h2><Notice>{t('financial_gate')}</Notice><Notice>{t('remote_unavailable')}</Notice><Notice>{t('email_gate')}</Notice></section></>:
-  tab==='integrations'?<><Tabs items={integrationTabs.map(key=>({id:key,label:integrationLabel(key)}))} value={selectedIntegrationTab} onChange={value=>setParams({tab:'integrations',integration:value})}/>
+   tab==='operations_alerts'?(user.permissions.includes('operations.alerts.read')?<OperationalAlerts/>:<Notice>{language==='el'?'Δεν επιτρέπεται η πρόσβαση.':'Access denied.'}</Notice>):tab==='integrations'?<><Tabs items={integrationTabs.map(key=>({id:key,label:integrationLabel(key)}))} value={selectedIntegrationTab} onChange={value=>setParams({tab:'integrations',integration:value})}/>
    {selectedIntegrationTab==='overview'?<div className="integration-grid">
     <article className="rteq-ai-integration" data-testid="integration-rteq-ai-assistant"><div className="integration-icon"><BrainCircuit size={25}/></div><h3>RTEQ AI Assistant</h3><Badge value={ai?.enabled?'active':'inactive'}/><p>{t('knowledge_review_note')}</p><div><Link className="btn secondary small" data-testid="integration-open-rteq-ai" to={AI_ADMIN_ROOT}>{t('ai_open_assistant')}<ArrowUpRight size={15}/></Link>{user.permissions.includes('ai.manage')&&<Link className="text-link" data-testid="integration-ai-provider-settings" to={AI_PROVIDER_SETTINGS}><Settings2 size={14}/>{t('ai_provider_settings')}</Link>}<Link className="text-link" data-testid="integration-ai-knowledge-base" to={KNOWLEDGE_BASE}><BookOpen size={14}/>{t('knowledge_open_library')}</Link></div></article>
     {[{name:'MongoDB transactions',on:cap?.transactions},{name:'Private object storage',on:cap?.private_storage},{name:'Malware scanner',on:cap?.scanner},{name:'TeamViewer',on:cap?.remote},{name:'Card payments',on:cap?.card_payments},{name:'Email',on:cap?.email}].map(x=><article key={x.name} data-testid={'integration-'+x.name.toLowerCase().replaceAll(' ','-')}><div className="integration-icon"><LockKeyhole size={22}/></div><h3>{x.name}</h3><Badge value={x.on?'active':'pending'}/></article>)}
@@ -109,3 +110,28 @@ function EmergencySessionRevocation(){
 }
 
 function Sessions(){const{t,error}=useApp();const[rows,setRows]=useState<any[]>([]);const load=()=>api('/auth/sessions').then(setRows).catch(error);useResourceEffect(()=>{load();},[]);return <section className="detail-section"><h2>{t('active_sessions')}</h2>{rows.map(session=><div className="session-row" key={session.id} data-testid={'session-'+session.id}><ShieldCheck size={21}/><div><strong>{session.current?t('current_session'):t('active_sessions')}</strong><small><DateText value={session.created_at}/></small></div>{!session.current&&<Button variant="secondary small" data-testid={'revoke-session-'+session.id} onClick={async()=>{try{await api('/auth/sessions/'+session.id,'DELETE');load();}catch(e){error(e);}}}>{t('revoke')}</Button>}</div>)}</section>;}
+
+function OperationalAlerts(){
+ const{error,language}=useApp();
+ const[rows,setRows]=useState<any[]>([]),[target,setTarget]=useState<any>(null),[reason,setReason]=useState(''),[busy,setBusy]=useState(false);
+ const load=(reportError=false)=>api('/admin/operational-alerts').then(setRows).catch(exception=>{if(reportError)error(exception);});
+ useResourceEffect(()=>{let active=true;load(true);const timer=window.setInterval(()=>{if(active)load();},30000);return()=>{active=false;window.clearInterval(timer);};},[]);
+ const acknowledge=async(event:React.FormEvent)=>{event.preventDefault();if(!target)return;setBusy(true);try{await api(`/admin/operational-alerts/${target.id}/acknowledge`,'POST',{reason});setTarget(null);setReason('');await load();}catch(exception){error(exception);}finally{setBusy(false);}};
+ const text=(en:string,el:string)=>language==='el'?el:en;
+ return <>
+  <section className="detail-section" data-testid="operations-alerts">
+   <header><div><h2>{text('Operational alerts','Ειδοποιήσεις λειτουργίας')}</h2><p>{text('API errors, authentication anomalies, payment webhooks and work queues are checked every 30 seconds.','Τα σφάλματα API, οι ασυνήθιστες αποτυχίες σύνδεσης, οι ειδοποιήσεις πληρωμών και οι ουρές εργασιών ελέγχονται κάθε 30 δευτερόλεπτα.')}</p></div><Button variant="secondary small" data-testid="refresh-operations-alerts" onClick={()=>load(true)}>{text('Refresh','Ανανέωση')}</Button></header>
+   {rows.length?<div className="operations-alert-list">{rows.map(alert=><article className="detail-section" key={alert.id} data-testid={`operations-alert-${alert.alert_key}`}>
+    <div className="provider-summary"><strong>{alert.title}</strong><Badge value={alert.status}/><small><DateText value={alert.last_observed_at||alert.updated_at}/></small></div>
+    <p>{alert.summary}</p><p>{text('Incident','Περιστατικό')} #{alert.incident_number} · {text('Observed','Μετρήθηκαν')}: {alert.observed_value}{alert.threshold?` / ${alert.threshold}`:''}</p>
+    {alert.status==='acknowledged'&&alert.acknowledged_by&&<p>{text('Acknowledged by','Αναγνώριση από')}: {alert.acknowledged_by}</p>}
+    <div className="form-actions"><Link className="text-link" data-testid={`operations-alert-action-${alert.id}`} to={alert.action_path}>{text('Open the relevant workflow','Άνοιγμα σχετικής εργασίας')}<ArrowUpRight size={15}/></Link>{alert.status==='open'&&<Button variant="secondary small" data-testid={`acknowledge-alert-${alert.id}`} onClick={()=>setTarget(alert)}>{text('Acknowledge','Αναγνώριση')}</Button>}</div>
+   </article>)}</div>:<Empty/>}
+  </section>
+  <Modal open={!!target} onClose={()=>!busy&&setTarget(null)} title={text('Acknowledge operational alert','Αναγνώριση ειδοποίησης')} description={target?.title||''}>
+   <form onSubmit={acknowledge}><Field label={text('Action taken or incident reference','Ενέργεια ή αναφορά περιστατικού')}><textarea required minLength={5} maxLength={500} rows={3} value={reason} onChange={event=>setReason(event.target.value)} data-testid="operations-alert-acknowledgement-reason"/></Field>
+    <div className="form-actions"><Button type="button" variant="secondary" disabled={busy} onClick={()=>setTarget(null)}>{text('Cancel','Ακύρωση')}</Button><Button type="submit" disabled={busy||reason.trim().length<5} data-testid="operations-alert-acknowledgement-submit">{text('Save acknowledgement','Αποθήκευση')}</Button></div>
+   </form>
+  </Modal>
+ </>;
+}

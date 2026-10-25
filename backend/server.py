@@ -27,6 +27,7 @@ import file_scan_admin
 import file_retention_admin
 import loyalty
 import partner_locations
+import operational_alerts
 
 @asynccontextmanager
 async def lifespan(app):
@@ -38,11 +39,12 @@ async def lifespan(app):
     account_email_worker=asyncio.create_task(auth.account_email_worker())
     ai_outbox_worker=asyncio.create_task(outbox_worker.run_ai_event_worker())
     file_scan_worker_task=asyncio.create_task(file_scan_worker.run_file_scan_worker())
+    operational_alert_worker=asyncio.create_task(operational_alerts.run_monitor_worker())
     try:
         yield
     finally:
-        for worker in (payment_worker,report_export_worker,account_email_worker,ai_outbox_worker,file_scan_worker_task):worker.cancel()
-        for worker in (payment_worker,report_export_worker,account_email_worker,ai_outbox_worker,file_scan_worker_task):
+        for worker in (payment_worker,report_export_worker,account_email_worker,ai_outbox_worker,file_scan_worker_task,operational_alert_worker):worker.cancel()
+        for worker in (payment_worker,report_export_worker,account_email_worker,ai_outbox_worker,file_scan_worker_task,operational_alert_worker):
             try:await worker
             except asyncio.CancelledError:pass
         client.close()
@@ -62,6 +64,9 @@ def error_response(request,status,code,message):
 
 @app.exception_handler(HTTPException)
 async def http_error(request,exc):
+    if exc.status_code>=500:
+        try:await operational_alerts.record_api_error()
+        except Exception as metric_error:logging.warning('api_error_metric_write_failed error_type=%s',type(metric_error).__name__)
     detail=exc.detail if isinstance(exc.detail,dict) else {'code':'REQUEST_FAILED','message':str(exc.detail)}
     return error_response(request,exc.status_code,detail.get('code','REQUEST_FAILED'),detail.get('message','Request failed.'))
 
@@ -77,11 +82,13 @@ async def duplicate_error(request,exc):
 
 @app.exception_handler(Exception)
 async def unexpected_error(request,exc):
+    try:await operational_alerts.record_api_error()
+    except Exception as metric_error:logging.warning('api_error_metric_write_failed error_type=%s',type(metric_error).__name__)
     logging.error('request_failed type=%s request_id=%s',type(exc).__name__,getattr(request.state,'request_id',''))
     return error_response(request,500,'INTERNAL_ERROR','The request could not be completed. Please try again.')
 
 api=APIRouter(prefix='/api/v1')
-for module in (auth,cms,crm,support,support_attachments,finance_files,accounting,storage,admin,editorial,seo,payments,remote_workflow,file_workflow,vies,profile,ai_data,ai_settings,ai_knowledge,ai_gateway,tuning_catalog,email_outbox_ops,ai_outbox_admin,file_scan_admin,file_retention_admin,loyalty):api.include_router(module.router)
+for module in (auth,cms,crm,support,support_attachments,finance_files,accounting,storage,admin,editorial,seo,payments,remote_workflow,file_workflow,vies,profile,ai_data,ai_settings,ai_knowledge,ai_gateway,tuning_catalog,email_outbox_ops,ai_outbox_admin,file_scan_admin,file_retention_admin,loyalty,operational_alerts):api.include_router(module.router)
 api.include_router(dealer_access_admin.router)
 for module in (customer360,customer360_records,customer360_finance,customer360_documents):api.include_router(module.router)
 api.include_router(customer360_notifications.router)

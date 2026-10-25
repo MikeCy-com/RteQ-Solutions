@@ -10,6 +10,9 @@ async def initialize():
     for name in DOMAIN_COLLECTIONS:
         if name not in existing:await db.create_collection(name)
         await ensure_unique_sparse_id_index(db[name])
+    for name in ('operational_error_buckets','operational_alerts'):
+        if name not in existing:await db.create_collection(name)
+        await ensure_unique_sparse_id_index(db[name])
     await db.support_routing_policies.create_index('rule_key',unique=True,sparse=True,name='support_routing_rule_unique')
     await db.support_routing_policies.create_index([('category',1),('enabled',1)],name='support_routing_category_enabled')
     await db.users.create_index('email',unique=True)
@@ -18,6 +21,10 @@ async def initialize():
     await db.account_email_outbox.create_index([('state',1),('next_attempt_at',1),('created_at',1)],name='account_email_worker_queue')
     await db.account_email_outbox.create_index('delivery_key',unique=True,sparse=True,name='account_email_outbox_idempotency')
     await db.account_email_outbox.create_index('purge_at',expireAfterSeconds=0,name='account_email_outbox_expiry')
+    await db.operational_error_buckets.create_index('bucket_start',unique=True,name='operational_error_bucket_minute')
+    await db.operational_error_buckets.create_index('purge_at',expireAfterSeconds=0,name='operational_error_bucket_expiry')
+    await db.operational_alerts.create_index('alert_key',unique=True,name='operational_alert_key_unique')
+    await db.operational_alerts.create_index([('status',1),('updated_at',-1)],name='operational_alerts_status_updated')
     await db.notification_deliveries.create_index('delivery_key',unique=True,sparse=True,name='notification_delivery_idempotency')
     await db.users.create_index('bootstrap_owner',unique=True,partialFilterExpression={'bootstrap_owner':True})
     await db.wallets.create_index('customer_id',unique=True)
@@ -76,6 +83,7 @@ async def initialize():
     await db.file_order_messages.create_index([('order_id',1),('created_at',1),('id',1)])
     await db.file_order_messages.create_index('request_key',unique=True,partialFilterExpression={'request_key':{'$type':'string'}},name='file_order_message_idempotency')
     await db.audit_events.create_index([('entity_id',1),('created_at',-1),('id',-1)])
+    await db.audit_events.create_index([('action',1),('created_at',-1)],name='audit_action_created')
     await db.file_order_messages.create_index('reply_to_id',unique=True,partialFilterExpression={'reply_to_id':{'$type':'string'}})
     await db.file_asset_sequences.create_index([('order_id',1),('role',1),('item_id',1)],unique=True)
     await db.file_assets.create_index([('order_id',1),('created_at',1),('id',1)])

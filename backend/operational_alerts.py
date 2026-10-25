@@ -1,0 +1,261 @@
+"""Internal monitoring alerts for API, authentication and durable work queues."""
+import asyncio
+import logging
+from datetime import datetime, timedelta, timezone
+
+from fastapi import APIRouter, Depends
+from pydantic import Field
+from pymongo.errors import DuplicateKeyError
+
+from auth import current_user
+from core import db, document, now, require, fail, audit, Input, Result
+
+router = APIRouter()
+POLL_SECONDS = 30
+API_ERROR_WINDOW_MINUTES = 5
+API_ERROR_THRESHOLD = 5
+AUTH_FAILURE_WINDOW_MINUTES = 10
+AUTH_FAILURE_THRESHOLD = 10
+QUEUE_BACKLOG_THRESHOLD = 25
+QUEUE_AGE_MINUTES = 5
+
+
+def _now_dt():
+    return datetime.now(timezone.utc)
+
+
+async def record_api_error():
+    """Increment a privacy-safe minute bucket; request data is deliberately omitted."""
+    moment = _now_dt()
+    bucket = moment.replace(second=0, microsecond=0).isoformat()
+    row = {
+        'id': f'api-errors:{bucket}',
+        'bucket_start': bucket,
+        'created_at': bucket,
+        'purge_at': moment + timedelta(days=8),
+    }
+    try:
+        await db.operational_error_buckets.update_one(
+            {'bucket_start': bucket},
+            {'$inc': {'count': 1}, '$setOnInsert': row},
+            upsert=True,
+        )
+    except DuplicateKeyError:
+        # Another API worker created this minute bucket concurrently.
+        await db.operational_error_buckets.update_one(
+            {'bucket_start': bucket}, {'$inc': {'count': 1}}
+        )
+
+
+async def _queue_metric(collection_name, query):
+    collection = db[collection_name]
+    count = await collection.count_documents(query)
+    oldest = None
+    if count:
+        rows = await collection.find(query, {'_id': 0, 'created_at': 1}).sort('created_at', 1).limit(1).to_list(1)
+        oldest = rows[0].get('created_at') if rows else None
+    return {'count': count, 'oldest_at': oldest}
+
+
+async def gather_metrics(moment=None):
+    moment = moment or _now_dt()
+    iso_now = moment.isoformat()
+    error_start = (moment - timedelta(minutes=API_ERROR_WINDOW_MINUTES)).isoformat()
+    auth_start = (moment - timedelta(minutes=AUTH_FAILURE_WINDOW_MINUTES)).isoformat()
+    buckets = await db.operational_error_buckets.find(
+        {'bucket_start': {'$gte': error_start, '$lte': iso_now}}, {'_id': 0, 'count': 1}
+    ).to_list(API_ERROR_WINDOW_MINUTES + 2)
+    auth_failures = await db.audit_events.count_documents({
+        'action': {'$in': ['auth.login_failed', 'auth.mfa_failed']},
+        'created_at': {'$gte': auth_start, '$lte': iso_now},
+    })
+    queues = {
+        'email': await _queue_metric('account_email_outbox', {'state': {'$in': ['pending', 'retry', 'sending']}}),
+        'ai': await _queue_metric('outbox_events', {'$or': [
+            {'consumers.ai.status': {'$in': ['pending', 'pending_retry', 'processing']}},
+            {'consumers.ai.status': {'$exists': False}},
+        ]}),
+        'file_scans': await _queue_metric('file_scan_jobs', {'state': {'$in': ['pending', 'pending_retry', 'processing']}}),
+        'report_exports': await _queue_metric('report_exports', {'status': {'$in': ['queued', 'processing']}}),
+        'payment_webhooks': await _queue_metric('payment_events', {'status': {'$in': ['queued', 'processing']}}),
+    }
+    return {
+        'api_errors': sum(int(row.get('count') or 0) for row in buckets),
+        'auth_failures': auth_failures,
+        'failed_payments': await db.payment_events.count_documents({'status': 'failed'}),
+        'queues': queues,
+    }
+
+
+def active_alerts(metrics, moment=None):
+    """Return currently actionable alert definitions without user or request data."""
+    moment = moment or _now_dt()
+    results = []
+    if metrics.get('api_errors', 0) >= API_ERROR_THRESHOLD:
+        results.append({
+            'alert_key': 'api_5xx_rate', 'title': 'Elevated API error rate',
+            'summary': f"{metrics['api_errors']} unexpected API errors in the last {API_ERROR_WINDOW_MINUTES} minutes.",
+            'observed_value': metrics['api_errors'], 'threshold': API_ERROR_THRESHOLD,
+            'window_minutes': API_ERROR_WINDOW_MINUTES, 'action_path': '/workspace/reports',
+        })
+    if metrics.get('auth_failures', 0) >= AUTH_FAILURE_THRESHOLD:
+        results.append({
+            'alert_key': 'authentication_anomaly', 'title': 'Authentication failures increased',
+            'summary': f"{metrics['auth_failures']} failed login or MFA checks in the last {AUTH_FAILURE_WINDOW_MINUTES} minutes.",
+            'observed_value': metrics['auth_failures'], 'threshold': AUTH_FAILURE_THRESHOLD,
+            'window_minutes': AUTH_FAILURE_WINDOW_MINUTES, 'action_path': '/workspace/settings?tab=security',
+        })
+    if metrics.get('failed_payments', 0):
+        results.append({
+            'alert_key': 'payment_webhook_failures', 'title': 'Payment webhook delivery failed',
+            'summary': f"{metrics['failed_payments']} payment webhook event(s) currently need review.",
+            'observed_value': metrics['failed_payments'], 'threshold': 0,
+            'window_minutes': None, 'action_path': '/workspace/payments',
+        })
+    queue_destinations = {
+        'email': ('Email delivery queue is backing up', '/workspace/settings?tab=integrations&integration=email_outbox'),
+        'ai': ('AI outbox queue is backing up', '/workspace/settings?tab=integrations&integration=ai_outbox'),
+        'file_scans': ('File scan queue is backing up', '/workspace/settings?tab=integrations&integration=file_scans'),
+        'report_exports': ('Report export queue is backing up', '/workspace/reports'),
+        'payment_webhooks': ('Payment webhook queue is backing up', '/workspace/payments'),
+    }
+    stale_before = (moment - timedelta(minutes=QUEUE_AGE_MINUTES)).isoformat()
+    for queue_key, metric in (metrics.get('queues') or {}).items():
+        count = int(metric.get('count') or 0)
+        oldest_at = metric.get('oldest_at')
+        stale = isinstance(oldest_at, str) and oldest_at <= stale_before
+        if count < QUEUE_BACKLOG_THRESHOLD and not stale:
+            continue
+        if queue_key not in queue_destinations:
+            continue
+        title, action_path = queue_destinations[queue_key]
+        results.append({
+            'alert_key': f'queue_backlog:{queue_key}', 'title': title,
+            'summary': f"{count} queued job(s); oldest queued job: {oldest_at or 'not available'}.",
+            'observed_value': count, 'threshold': QUEUE_BACKLOG_THRESHOLD,
+            'oldest_at': oldest_at, 'window_minutes': QUEUE_AGE_MINUTES,
+            'action_path': action_path,
+        })
+    return results
+
+
+async def _notify_admins(alert):
+    """Persist deduplicated in-app notices for active administrators."""
+    admins = await db.users.find(
+        {'status': 'active', 'roles': {'$in': ['admin', 'super_admin']}},
+        {'_id': 0, 'id': 1},
+    ).to_list(500)
+    for admin in admins:
+        key = f"operational-alert:{alert['alert_key']}:{alert['incident_number']}:{admin['id']}"
+        notice = document(
+            recipient_user_id=admin['id'], customer_id=None, kind='operational_alert',
+            channel='in_app', status='available', read_at=None, dedupe_key=key,
+            operational_alert_id=alert['id'], title=alert['title'], summary=alert['summary'],
+            action_path=alert['action_path'],
+        )
+        await db.staff_notifications.update_one({'dedupe_key': key}, {'$setOnInsert': notice}, upsert=True)
+
+
+async def _reconcile_alert(definition, detected_at):
+    key = definition['alert_key']
+    current = await db.operational_alerts.find_one({'alert_key': key}, {'_id': 0})
+    if current and current.get('status') != 'resolved':
+        await db.operational_alerts.update_one(
+            {'alert_key': key, 'status': {'$in': ['open', 'acknowledged']}},
+            {'$set': {**definition, 'last_observed_at': detected_at, 'updated_at': detected_at}},
+        )
+        return
+
+    incident_number = int((current or {}).get('incident_number') or 0) + 1
+    incident = document(
+        **definition, status='open', incident_number=incident_number,
+        first_seen_at=detected_at, last_observed_at=detected_at,
+        acknowledged_at=None, acknowledged_by=None, resolution_at=None,
+    )
+    if current:
+        incident['id'] = current['id']
+    if not current:
+        try:
+            await db.operational_alerts.insert_one(incident.copy())
+        except DuplicateKeyError:
+            return
+    else:
+        changed = await db.operational_alerts.update_one(
+            {'alert_key': key, 'status': 'resolved'},
+            {'$set': {**incident, 'updated_at': detected_at}},
+        )
+        if not getattr(changed, 'modified_count', 0):
+            return
+    await _notify_admins(incident)
+
+
+async def monitor_once(moment=None):
+    moment = moment or _now_dt()
+    detected_at = moment.isoformat()
+    metrics = await gather_metrics(moment)
+    definitions = active_alerts(metrics, moment)
+    active_keys = {definition['alert_key'] for definition in definitions}
+    async for current in db.operational_alerts.find({'status': {'$in': ['open', 'acknowledged']}}, {'_id': 0, 'alert_key': 1}):
+        if current.get('alert_key') not in active_keys:
+            await db.operational_alerts.update_one(
+                {'alert_key': current['alert_key'], 'status': {'$in': ['open', 'acknowledged']}},
+                {'$set': {'status': 'resolved', 'resolution_at': detected_at, 'updated_at': detected_at}},
+            )
+    for definition in definitions:
+        await _reconcile_alert(definition, detected_at)
+    return {'metrics': metrics, 'active_alert_count': len(definitions)}
+
+
+async def run_monitor_worker():
+    while True:
+        try:
+            await monitor_once()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logging.warning('operational_alert_monitor_failed error_type=%s', type(exc).__name__)
+        await asyncio.sleep(POLL_SECONDS)
+
+
+async def _authorize_read(user):
+    if not set(user.get('roles') or []) & {'admin', 'super_admin'}:
+        fail(403, 'ADMIN_ONLY', 'Operations alerts are available to administrators only.')
+    await require(user, 'operations.alerts.read')
+    if not user.get('_session', {}).get('mfa_verified'):
+        fail(403, 'MFA_REQUIRED', 'A verified staff MFA session is required to view operations alerts.')
+
+
+@router.get('/admin/operational-alerts', response_model=list[Result])
+async def list_operational_alerts(user=Depends(current_user)):
+    await _authorize_read(user)
+    return await db.operational_alerts.find({}, {'_id': 0}).sort([('updated_at', -1), ('id', -1)]).limit(100).to_list(100)
+
+
+class AlertAcknowledgement(Input):
+    reason: str = Field(min_length=5, max_length=500)
+
+
+@router.post('/admin/operational-alerts/{alert_id}/acknowledge')
+async def acknowledge_operational_alert(alert_id: str, body: AlertAcknowledgement, user=Depends(current_user)):
+    await _authorize_read(user)
+    await require(user, 'operations.alerts.manage')
+    alert = await db.operational_alerts.find_one({'id': alert_id}, {'_id': 0})
+    if not alert:
+        fail(404, 'NOT_FOUND', 'Operations alert not found.')
+    if alert.get('status') == 'resolved':
+        fail(409, 'ALERT_RESOLVED', 'A resolved alert cannot be acknowledged.')
+    timestamp = now()
+    reason = body.reason.strip()
+    if len(reason) < 5:
+        fail(422, 'INVALID_REASON', 'Provide a reason of at least 5 characters.')
+    result = await db.operational_alerts.update_one(
+        {'id': alert_id, 'status': 'open'},
+        {'$set': {'status': 'acknowledged', 'acknowledged_at': timestamp,
+                  'acknowledged_by': user.get('id'), 'acknowledgement_reason': reason,
+                  'updated_at': timestamp}},
+    )
+    if not getattr(result, 'modified_count', 0):
+        fail(409, 'ALERT_CHANGED', 'This alert changed before it could be acknowledged.')
+    await audit(user, 'operations.alert_acknowledged', 'operational_alert', alert_id,
+                before={'status': 'open'}, after={'status': 'acknowledged', 'reason': reason})
+    return await db.operational_alerts.find_one({'id': alert_id}, {'_id': 0})

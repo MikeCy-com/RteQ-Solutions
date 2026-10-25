@@ -85,6 +85,8 @@ PERMISSIONS = {
  'customer': {'self.read','self.write'}, 'dealer': {'self.read','self.write','dealer.read'}
 }
 ACCOUNTANT_READ_ONLY_PERMISSIONS = frozenset({'finance.read', 'pos.read', 'pos.report.read'})
+for _role in ('super_admin','admin'):
+    PERMISSIONS[_role].update({'operations.alerts.read','operations.alerts.manage'})
 for _role in ('super_admin','admin','customer_support'):
     PERMISSIONS[_role].add('support.assign')
 for _role in ('super_admin','admin'):

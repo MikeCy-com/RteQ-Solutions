@@ -89,6 +89,7 @@ jobs:
           tests/test_admin_permission_overrides.py
           tests/test_emergency_session_revocation.py
           tests/test_sensitive_logging.py
+          tests/test_operational_alerts.py
           tests/test_mobile_auth.py
           tests/test_support_sla.py
           tests/test_support_sla_policy_models.py
