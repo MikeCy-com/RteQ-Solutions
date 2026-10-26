@@ -20,6 +20,7 @@ import sales,sales_quotes,sales_social,sales_partners,campaign_tracking
 import pos
 import tuning_catalog
 import email_outbox_ops
+import shop_suppliers
 import outbox_worker
 import ai_outbox_admin
 import file_scan_worker
@@ -98,7 +99,7 @@ api.include_router(customer360_notifications.router)
 api.include_router(mobile_push.router)
 api.include_router(customer360_review.router)
 api.include_router(customer360_mobile.router)
-for module in (shop_catalog,shop_taxonomy,shop_presentation,shop_pricing,shop_promotions,shop_management,shop_inventory,shop_returns,shop_fulfilment,shop_licenses,operations):api.include_router(module.router)
+for module in (shop_catalog,shop_taxonomy,shop_presentation,shop_pricing,shop_promotions,shop_management,shop_inventory,shop_returns,shop_fulfilment,shop_licenses,shop_suppliers,operations):api.include_router(module.router)
 api.include_router(shop_fulfilment.customer_router)
 api.include_router(sales.router)
 api.include_router(sales_quotes.router)

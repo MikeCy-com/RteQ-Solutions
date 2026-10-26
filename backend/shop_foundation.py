@@ -6,6 +6,8 @@ from id_index_migration import ensure_unique_sparse_id_index
 from inventory_migration import ensure_stock_location_index
 
 async def initialize_shop():
+    from shop_suppliers import initialize_suppliers
+    await initialize_suppliers()
     PERMISSIONS['super_admin'].update(SHOP_PERMISSIONS)
     PERMISSIONS['admin'].update(PROFILES['shop_manager'])
     PERMISSIONS['finance'].update(PROFILES['finance'])

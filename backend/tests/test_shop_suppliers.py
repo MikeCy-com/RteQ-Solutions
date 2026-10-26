@@ -1,0 +1,336 @@
+"""Supplier API, transaction and privacy checks on a disposable local replica set."""
+import asyncio
+import os
+import socket
+import subprocess
+import time
+from types import SimpleNamespace
+from uuid import uuid4
+from urllib.parse import urlsplit
+
+os.environ.setdefault('MONGO_URL', 'mongodb://127.0.0.1:27017')
+os.environ.setdefault('DB_NAME', 'rteq_supplier_tests')
+os.environ.setdefault('APP_ORIGIN', 'http://localhost')
+os.environ.setdefault('ENCRYPTION_KEY', 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')
+
+import httpx
+import pytest
+from fastapi import FastAPI, HTTPException
+from motor.motor_asyncio import AsyncIOMotorClient
+from pydantic import ValidationError
+from pymongo import MongoClient
+from pymongo.errors import WriteError
+
+import core
+import shop_policy
+import shop_suppliers as suppliers
+from collection_validation import ensure_collection_validators
+
+MANAGER = {'id': 'manager', 'name': 'Manager', 'roles': ['warehouse'],
+           'grants': ['shop.suppliers.view', 'shop.suppliers.manage']}
+BUYER = {**MANAGER, 'id': 'buyer', 'grants': [*MANAGER['grants'], 'shop.cost.view']}
+VIEWER = {'id': 'viewer', 'roles': ['warehouse'], 'grants': ['shop.suppliers.view']}
+PROFILE = {'organization_id': 'org1', 'code': 'vendor-1', 'contact_email': 'procurement@example.com',
+           'lead_time_days': 7, 'reason': 'Set up procurement profile'}
+ITEM = {'product_id': 'p1', 'variant_id': 'v1', 'supplier_sku': 'SUP-123',
+        'minimum_order_quantity': 2, 'reason': 'Supplier catalogue confirmed'}
+
+
+def test_supplier_models_require_one_company_source_and_exact_cost_data():
+    assert suppliers.SupplierCreate(**{**PROFILE, 'code': ' VENDOR-1 '}).code == 'vendor-1'
+    with pytest.raises(ValidationError):
+        suppliers.SupplierCreate(**PROFILE, company_name='Duplicate company')
+    with pytest.raises(ValidationError):
+        suppliers.SupplierCreate(code='vendor-1', reason='Test setup')
+    for cost in (True, 1.5, -1):
+        with pytest.raises(ValidationError):
+            suppliers.SupplierProductCreate(**ITEM, quoted_cost_minor=cost, cost_currency='EUR')
+    with pytest.raises(ValidationError):
+        suppliers.SupplierProductCreate(**ITEM, quoted_cost_minor=12345)
+
+
+def test_supplier_writes_refuse_standalone_database_before_mutation(monkeypatch):
+    async def hello(_): return {'ok': 1}
+    monkeypatch.setattr(suppliers, 'client', SimpleNamespace(admin=SimpleNamespace(command=hello)))
+    async def callback(_): pytest.fail('A standalone database must not begin the write.')
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(suppliers._write(callback))
+    assert error.value.detail['code'] == 'TRANSACTIONS_REQUIRED'
+
+
+@pytest.fixture(scope='module')
+def mongo_uri(tmp_path_factory):
+    configured = os.environ.get('RTEQ_TEST_MONGO_URI')
+    if configured:
+        parsed = urlsplit(configured)
+        assert parsed.scheme == 'mongodb' and parsed.hostname in {'localhost', '127.0.0.1'}
+        assert not parsed.username and not parsed.password and parsed.path in {'', '/'}
+        probe = MongoClient(configured, serverSelectionTimeoutMS=3000)
+        try:
+            assert probe.admin.command('hello').get('isWritablePrimary')
+            assert probe.admin.command('hello').get('setName')
+        finally:
+            probe.close()
+        yield configured
+        return
+    binary = os.environ.get('RTEQ_TEST_MONGOD')
+    if not binary:
+        pytest.skip('Set RTEQ_TEST_MONGOD to run the disposable supplier replica-set tests.')
+    directory = tmp_path_factory.mktemp('supplier-replica')
+    with socket.socket() as sock:
+        sock.bind(('127.0.0.1', 0))
+        port = sock.getsockname()[1]
+    process = subprocess.Popen([binary, '--bind_ip', '127.0.0.1', '--port', str(port), '--replSet', 'supplier_tests',
+        '--dbpath', str(directory), '--logpath', str(directory / 'mongo.log')],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+    uri = f'mongodb://127.0.0.1:{port}/?directConnection=true'
+    client = MongoClient(uri, serverSelectionTimeoutMS=500)
+    try:
+        for _ in range(80):
+            try:
+                client.admin.command('ping')
+                break
+            except Exception:
+                if process.poll() is not None:
+                    pytest.fail('Disposable MongoDB exited during startup.')
+                time.sleep(.2)
+        else:
+            pytest.fail('Disposable MongoDB did not start.')
+        client.admin.command('replSetInitiate', {'_id': 'supplier_tests', 'members': [{'_id': 0, 'host': f'127.0.0.1:{port}'}]})
+        for _ in range(100):
+            if client.admin.command('hello').get('isWritablePrimary'):
+                break
+            time.sleep(.2)
+        else:
+            pytest.fail('Disposable replica set did not elect its primary.')
+        yield uri
+    finally:
+        client.close()
+        process.terminate()
+        process.wait(timeout=15)
+
+
+@pytest.fixture
+def run_api(mongo_uri, monkeypatch):
+    name = 'rteq_supplier_tests_' + uuid4().hex
+
+    def run(callback):
+        async def invoke():
+            client = AsyncIOMotorClient(mongo_uri)
+            database = client[name]
+            for module in (suppliers, core, shop_policy):
+                monkeypatch.setattr(module, 'db', database)
+            monkeypatch.setattr(suppliers, 'client', client)
+            try:
+                await database.organizations.create_index('id', unique=True)
+                await database.shop_supplier_products.create_index('id', unique=True)
+                await suppliers.initialize_suppliers()
+                await ensure_collection_validators(database, ['shop_supplier_products'])
+                await database.organizations.insert_one({'id': 'org1', 'name': 'Canonical Partner Company',
+                    'type': 'dealer', 'status': 'active', 'record_version': 4, 'private_company_data': 'never return'})
+                await database.products.insert_many([
+                    {'id': 'p1', 'sku': 'RTEQ-1', 'title': {'en': 'Diagnostic tool', 'el': 'Διαγνωστικό εργαλείο'},
+                     'status': 'draft', 'price_minor': 50000, 'cost_price_minor': 12000,
+                     'variants': [{'id': 'v1', 'name': {'en': 'Pro'}, 'status': 'active', 'cost_price_minor': 13000},
+                                  {'id': 'v2', 'name': {'en': 'Old'}, 'status': 'archived'}]},
+                    {'id': 'p2', 'sku': 'RTEQ-2', 'title': {'en': 'Retired tool'}, 'status': 'archived'},
+                ])
+                app = FastAPI()
+                app.include_router(suppliers.router)
+                principal = dict(BUYER)
+                app.dependency_overrides[suppliers.current_user] = lambda: principal
+                async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as http:
+                    return await callback(http, database, principal)
+            finally:
+                await client.drop_database(name)
+                client.close()
+        return asyncio.run(invoke())
+    return run
+
+
+async def create(http, payload=None, key='supplier-create-001'):
+    response = await http.post('/shop/management/suppliers', json=payload or PROFILE, headers={'Idempotency-Key': key})
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_link_existing_company_is_idempotent_and_preserves_canonical_identity(run_api):
+    async def check(http, db, _):
+        first = await create(http)
+        assert first['id'] == 'org1' and first['company_name'] == 'Canonical Partner Company'
+        assert await create(http) == first
+        assert await db.organizations.count_documents({}) == 1
+        company = await db.organizations.find_one({'id': 'org1'})
+        assert company['type'] == 'dealer' and company['record_version'] == 5
+        assert company['private_company_data'] == 'never return'
+        assert 'request_hash' not in str(first) and 'private_company_data' not in str(first)
+        assert await db.audit_events.count_documents({'action': 'shop.supplier.created'}) == 1
+        conflict = await http.post('/shop/management/suppliers', json={**PROFILE, 'code': 'other'}, headers={'Idempotency-Key': 'supplier-create-001'})
+        assert conflict.status_code == 409
+    run_api(check)
+
+
+def test_new_supplier_creates_one_shared_company_and_rejects_duplicate_identity(run_api):
+    async def check(http, db, _):
+        payload = {key: value for key, value in PROFILE.items() if key != 'organization_id'}
+        created = await create(http, {**payload, 'company_name': 'New Supplier Ltd'})
+        company = await db.organizations.find_one({'id': created['id']})
+        assert company['name'] == 'New Supplier Ltd' and company['type'] == 'supplier'
+        duplicate = await http.post('/shop/management/suppliers', json={**payload, 'code': 'second', 'company_name': 'NEW SUPPLIER LTD'}, headers={'Idempotency-Key': 'duplicate-company-002'})
+        assert duplicate.status_code == 409
+        assert await db.organizations.count_documents({}) == 2
+    run_api(check)
+
+
+def test_concurrent_create_retries_produce_one_profile_and_audit(run_api):
+    async def check(http, db, _):
+        rows = await asyncio.gather(create(http), create(http))
+        assert rows[0]['id'] == rows[1]['id'] == 'org1'
+        assert await db.audit_events.count_documents({'action': 'shop.supplier.created'}) == 1
+    run_api(check)
+
+
+def test_profile_stale_edit_fails_and_deactivation_preserves_company_and_links(run_api):
+    async def check(http, db, _):
+        await create(http)
+        assert (await http.post('/shop/management/suppliers/org1/products', json=ITEM, headers={'Idempotency-Key': 'product-create-001'})).status_code == 200
+        payload = {key: value for key, value in PROFILE.items() if key != 'organization_id'}
+        response = await http.patch('/shop/management/suppliers/org1', json={**payload, 'status': 'inactive', 'revision': 1})
+        assert response.status_code == 200 and response.json()['revision'] == 2
+        assert (await db.organizations.find_one({'id': 'org1'}))['status'] == 'active'
+        assert await db.shop_supplier_products.count_documents({'supplier_id': 'org1'}) == 1
+        stale = await http.patch('/shop/management/suppliers/org1', json={**payload, 'status': 'active', 'revision': 1})
+        assert stale.status_code == 409
+        new_link = await http.post('/shop/management/suppliers/org1/products', json={**ITEM, 'variant_id': None}, headers={'Idempotency-Key': 'inactive-create-001'})
+        assert new_link.status_code == 404
+    run_api(check)
+
+
+def test_costs_are_hidden_and_metadata_edit_preserves_them_without_cost_access(run_api):
+    async def check(http, db, principal):
+        await create(http)
+        created = await http.post('/shop/management/suppliers/org1/products', json={**ITEM, 'quoted_cost_minor': 12345, 'cost_currency': 'EUR'}, headers={'Idempotency-Key': 'product-create-001'})
+        row = created.json()
+        assert created.status_code == 200 and row['quoted_cost_minor'] == 12345
+        principal.update(MANAGER)
+        listing = (await http.get('/shop/management/suppliers/org1/products')).json()
+        public = listing['items'][0]
+        assert public['can_view_cost'] is False
+        assert not {'quoted_cost_minor', 'cost_currency', 'cost_updated_at', 'request_hash', 'supplier_sku_key'} & public.keys()
+        update = {key: value for key, value in ITEM.items() if key not in ('product_id', 'variant_id')}
+        edited = await http.patch(f"/shop/management/suppliers/org1/products/{row['id']}", json={**update, 'lead_time_days': 12, 'revision': 1})
+        assert edited.status_code == 200 and 'quoted_cost_minor' not in edited.json()
+        stored = await db.shop_supplier_products.find_one({'id': row['id']})
+        assert stored['quoted_cost_minor'] == 12345 and stored['cost_currency'] == 'EUR'
+        denied = await http.patch(f"/shop/management/suppliers/org1/products/{row['id']}", json={**update, 'revision': 2, 'quoted_cost_minor': None, 'cost_currency': None})
+        assert denied.status_code == 403
+        assert (await db.products.find_one({'id': 'p1'}))['price_minor'] == 50000
+        assert await db.inventory_accounts.count_documents({}) == 0
+        assert await db.payments.count_documents({}) == 0
+        assert '12345' not in str(await db.audit_events.find({}).to_list(50))
+    run_api(check)
+
+
+def test_product_links_reject_mismatched_archived_and_duplicate_skus(run_api):
+    async def check(http, db, _):
+        await create(http)
+        for item in ({**ITEM, 'variant_id': 'foreign'}, {**ITEM, 'variant_id': 'v2'}, {**ITEM, 'product_id': 'p2', 'variant_id': None}):
+            response = await http.post('/shop/management/suppliers/org1/products', json=item, headers={'Idempotency-Key': uuid4().hex})
+            assert response.status_code == 404
+        one = await http.post('/shop/management/suppliers/org1/products', json=ITEM, headers={'Idempotency-Key': 'product-create-001'})
+        replay = await http.post('/shop/management/suppliers/org1/products', json=ITEM, headers={'Idempotency-Key': 'product-create-001'})
+        assert one.status_code == replay.status_code == 200
+        assert one.json()['id'] == replay.json()['id']
+        for item in ({**ITEM, 'variant_id': None}, {**ITEM, 'supplier_sku': 'DIFFERENT'}):
+            duplicate = await http.post('/shop/management/suppliers/org1/products', json=item, headers={'Idempotency-Key': uuid4().hex})
+            assert duplicate.status_code == 409
+        assert await db.shop_supplier_products.count_documents({}) == 1
+    run_api(check)
+
+
+def test_permission_and_staff_gates_apply_to_every_route(run_api):
+    async def check(http, db, principal):
+        await create(http)
+        principal.clear()
+        principal.update({'id': 'portal', 'roles': ['customer'], 'grants': [*BUYER['grants']]})
+        for path in ('', '/options/companies', '/options/products', '/org1/products'):
+            assert (await http.get('/shop/management/suppliers' + path)).status_code == 403
+        assert (await http.post('/shop/management/suppliers', json=PROFILE, headers={'Idempotency-Key': uuid4().hex})).status_code == 403
+        principal.clear()
+        principal.update(VIEWER)
+        assert (await http.get('/shop/management/suppliers')).status_code == 200
+        assert (await http.get('/shop/management/suppliers/options/products')).status_code == 403
+        payload = {key: value for key, value in PROFILE.items() if key != 'organization_id'}
+        assert (await http.patch('/shop/management/suppliers/org1', json={**payload, 'revision': 1, 'status': 'inactive'})).status_code == 403
+    run_api(check)
+
+
+def test_directory_pagination_search_and_option_projections(run_api):
+    async def check(http, db, _):
+        await create(http)
+        payload = {key: value for key, value in PROFILE.items() if key != 'organization_id'}
+        await create(http, {**payload, 'code': 'vendor-2', 'company_name': 'Bracket [ Supplier'}, key='supplier-create-002')
+        pages = [(await http.get('/shop/management/suppliers', params={'page': page, 'page_size': 1})).json() for page in (1, 2)]
+        assert pages[0]['total'] == pages[1]['total'] == 2
+        assert pages[0]['items'][0]['id'] != pages[1]['items'][0]['id']
+        search = (await http.get('/shop/management/suppliers', params={'q': '['})).json()
+        assert search['total'] == 1 and search['items'][0]['code'] == 'vendor-2'
+        products = (await http.get('/shop/management/suppliers/options/products')).json()
+        assert len(products) == 1
+        assert products[0]['variants'] == [{'id': 'v1', 'name': {'en': 'Pro'}, 'status': 'active'}]
+        assert not {'cost_price_minor', 'price_minor'} & products[0].keys()
+    run_api(check)
+
+
+def test_audit_failure_rolls_back_supplier_and_company_changes(run_api, monkeypatch):
+    async def broken_audit(*_args, **_kwargs): raise RuntimeError('Audit unavailable')
+    monkeypatch.setattr(suppliers, 'audit', broken_audit)
+    async def check(http, db, _):
+        with pytest.raises(RuntimeError, match='Audit unavailable'):
+            await create(http)
+        assert 'supplier_profile' not in await db.organizations.find_one({'id': 'org1'})
+        payload = {key: value for key, value in PROFILE.items() if key != 'organization_id'}
+        with pytest.raises(RuntimeError, match='Audit unavailable'):
+            await create(http, {**payload, 'company_name': 'Rolled back supplier'})
+        assert await db.organizations.count_documents({}) == 1
+    run_api(check)
+
+
+def test_database_validator_rejects_corrupt_cost_pairs_and_fractional_quantities(run_api):
+    async def check(http, db, _):
+        await create(http)
+        response = await http.post('/shop/management/suppliers/org1/products', json=ITEM, headers={'Idempotency-Key': 'product-create-001'})
+        assert response.status_code == 200
+        identity = {'id': response.json()['id']}
+        for invalid in ({'quoted_cost_minor': 500}, {'minimum_order_quantity': 1.5}, {'quoted_cost_minor': -1, 'cost_currency': 'EUR'}):
+            with pytest.raises(WriteError):
+                await db.shop_supplier_products.update_one(identity, {'$set': invalid})
+        saved = await db.shop_supplier_products.find_one(identity)
+        assert saved['quoted_cost_minor'] is None and saved['minimum_order_quantity'] == 2
+    run_api(check)
+
+
+def test_archived_company_blocks_new_links_and_preserves_existing_history(run_api):
+    async def check(http, db, _):
+        await create(http)
+        await db.organizations.update_one({'id': 'org1'}, {'$set': {'status': 'archived'}})
+        response = await http.post('/shop/management/suppliers/org1/products', json=ITEM, headers={'Idempotency-Key': 'product-create-001'})
+        assert response.status_code == 404
+        assert (await http.get('/shop/management/suppliers/org1/products')).status_code == 200
+    run_api(check)
+
+
+def test_metadata_edit_with_unchanged_cost_keeps_the_original_cost_timestamp(run_api):
+    async def check(http, db, _):
+        await create(http)
+        cost = {'quoted_cost_minor': 12345, 'cost_currency': 'EUR'}
+        response = await http.post('/shop/management/suppliers/org1/products', json={**ITEM, **cost}, headers={'Idempotency-Key': 'product-create-001'})
+        original = response.json()
+        body = {key: value for key, value in ITEM.items() if key not in ('product_id', 'variant_id')}
+        edited = await http.patch(f"/shop/management/suppliers/org1/products/{original['id']}", json={**body, **cost, 'revision': 1, 'lead_time_days': 14})
+        assert edited.status_code == 200
+        assert edited.json()['cost_updated_at'] == original['cost_updated_at']
+        audit = await db.audit_events.find_one({'action': 'shop.supplier_product.updated'})
+        assert audit['after']['quoted_cost_changed'] is False
+    run_api(check)
