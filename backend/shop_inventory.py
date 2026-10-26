@@ -13,8 +13,9 @@ from pydantic import Field, field_validator, model_validator
 from pymongo.errors import DuplicateKeyError
 
 from auth import current_user
-from core import Input, Result, audit, client, db, digest, document, fail, now
+from core import Input, Result, audit, client, db, digest, document, fail, now, permissions
 from shop_policy import action
+from shop_suppliers import inventory_supplier_snapshot
 
 router = APIRouter(prefix='/shop/management')
 DEFAULT_LOCATION_ID = 'main'
@@ -88,6 +89,18 @@ class InventoryReceipt(Input):
     revision: int = Field(ge=0)
     reference: str | None = Field(default=None, max_length=120)
     reason: str = Field(min_length=5, max_length=500)
+    supplier_product_id: str | None = Field(default=None, min_length=1, max_length=100)
+    supplier_product_revision: int | None = Field(default=None, ge=1, strict=True)
+    supplier_revision: int | None = Field(default=None, ge=1, strict=True)
+
+    @model_validator(mode='after')
+    def supplier_reference_is_complete(self):
+        if self.supplier_product_id:
+            if self.supplier_product_revision is None or self.supplier_revision is None:
+                raise ValueError('Reload the supplier reference before receiving stock.')
+        elif self.supplier_product_revision is not None or self.supplier_revision is not None:
+            raise ValueError('Choose a supplier item before specifying its revision.')
+        return self
 
     @field_validator('reference')
     @classmethod
@@ -108,8 +121,11 @@ def stock_key(product_id, variant_id=None):
     return f'{product_id}:variant:{variant_id}' if variant_id else f'{product_id}:base'
 
 
-def _movement_projection(row):
-    return {key: value for key, value in row.items() if key not in ('request_key', 'request_hash')}
+def _movement_projection(row, user=None):
+    result = {key: value for key, value in row.items() if key not in ('request_key', 'request_hash')}
+    if 'shop.suppliers.view' not in permissions(user or {}):
+        result.pop('supplier_snapshot', None)
+    return result
 
 
 def _stock_status(available, threshold):
@@ -302,7 +318,37 @@ async def inventory_movements(product_id: str, variant_id: str | None = None,
     await action(user, 'shop.inventory.view')
     query = {'stock_key': stock_key(product_id, variant_id), 'location_id': location_id}
     rows = await db.inventory_movements.find(query, {'_id': 0, 'request_key': 0, 'request_hash': 0}).sort('created_at', -1).limit(limit).to_list(limit)
-    return rows
+    return [_movement_projection(row, user) for row in rows]
+
+
+@router.get('/inventory/supplier-options', response_model=Result)
+async def inventory_supplier_options(product_id: str = Query(..., min_length=1, max_length=100),
+                                     variant_id: str | None = Query(None, min_length=1, max_length=100),
+                                     q: str = Query('', max_length=100), page: int = Query(1, ge=1, le=10000),
+                                     page_size: int = Query(25, ge=1, le=100), user=Depends(current_user)):
+    await action(user, 'shop.inventory.adjust')
+    await action(user, 'shop.suppliers.view')
+    pipeline = [
+        {'$match': {'product_id': product_id, 'variant_key': variant_id or '', 'status': 'active'}},
+        {'$project': {'_id': 0, 'id': 1, 'supplier_id': 1, 'supplier_sku': 1, 'revision': 1}},
+        {'$lookup': {'from': 'organizations', 'let': {'supplier_id': '$supplier_id'}, 'pipeline': [
+            {'$match': {'$expr': {'$eq': ['$id', '$$supplier_id']}, 'supplier_profile.status': 'active',
+                        'status': {'$nin': ['archived', 'inactive']}}},
+            {'$project': {'_id': 0, 'name': 1, 'supplier_profile.code': 1, 'supplier_profile.revision': 1}},
+        ], 'as': 'company'}},
+        {'$unwind': '$company'},
+        {'$project': {'_id': 0, 'id': 1, 'supplier_id': 1, 'supplier_sku': 1,
+            'supplier_product_revision': '$revision', 'supplier_revision': '$company.supplier_profile.revision',
+            'company_name': '$company.name', 'supplier_code': '$company.supplier_profile.code'}},
+    ]
+    if q.strip():
+        term = {'$regex': re.escape(q.strip()), '$options': 'i'}
+        pipeline.append({'$match': {'$or': [{field: term} for field in ('company_name', 'supplier_code', 'supplier_sku')]}})
+    pipeline.append({'$facet': {'items': [{'$sort': {'company_name': 1, 'id': 1}},
+        {'$skip': (page - 1) * page_size}, {'$limit': page_size}], 'count': [{'$count': 'total'}]}})
+    result = (await db.shop_supplier_products.aggregate(pipeline).to_list(1))[0]
+    return {'items': result['items'], 'total': result['count'][0]['total'] if result['count'] else 0,
+        'page': page, 'page_size': page_size}
 
 
 @router.post('/inventory/transfers', response_model=Result)
@@ -580,8 +626,22 @@ async def adjust_inventory(body: InventoryAdjustment, key: str | None = Header(d
 async def receive_inventory(body: InventoryReceipt, key: str | None = Header(default=None, alias='Idempotency-Key'), user=Depends(current_user)):
     """Record an audited, idempotent inbound stock receipt without financial posting."""
     await action(user, 'shop.inventory.adjust')
+    if body.supplier_product_id:
+        await action(user, 'shop.suppliers.view')
     if not key or not 8 <= len(key) <= 120:
         fail(422, 'IDEMPOTENCY_REQUIRED', 'A valid request identifier is required.')
+
+    request_key = digest(user['id'] + ':shop-inventory-receipt:' + key)
+    # Preserve the hash of historical manual-receipt requests, which did not
+    # contain the newly added optional supplier fields.
+    payload = body.model_dump(exclude={'supplier_product_id', 'supplier_product_revision', 'supplier_revision'}
+        if body.supplier_product_id is None else set())
+    request_hash = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    existing = await db.inventory_receipts.find_one({'request_key': request_key}, {'_id': 0})
+    if existing:
+        if existing.get('request_hash') != request_hash:
+            fail(409, 'REQUEST_CONFLICT', 'This request identifier was used for a different stock receipt.')
+        return _movement_projection(existing, user)
 
     product = await db.products.find_one({'id': body.product_id},
         {'_id': 0, 'id': 1, 'title': 1, 'sku': 1, 'product_type': 1, 'stock_tracking': 1, 'variants': 1})
@@ -606,34 +666,24 @@ async def receive_inventory(body: InventoryReceipt, key: str | None = Header(def
         fail(409, 'INVENTORY_LOCATION_INACTIVE', 'Choose an active inventory location.')
 
     stock_id = stock_key(body.product_id, body.variant_id)
-    request_key = digest(user['id'] + ':shop-inventory-receipt:' + key)
-    payload = body.model_dump()
-    request_hash = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
-    existing = await db.inventory_receipts.find_one({'request_key': request_key}, {'_id': 0})
-    if existing:
-        if existing.get('request_hash') != request_hash:
-            fail(409, 'REQUEST_CONFLICT', 'This request identifier was used for a different stock receipt.')
-        return {field: value for field, value in existing.items() if field not in ('request_key', 'request_hash')}
-
-    label = product.get('title', {}).get('en') or product.get('title', {}).get('el') or product['id']
-    sku = product.get('sku', '')
-    if variant:
-        label = f"{label} · {variant.get('name', {}).get('en') or variant.get('name', {}).get('el') or variant.get('sku', '')}"
-        sku = variant.get('sku', sku)
-
     async def commit(session):
         replay = await db.inventory_receipts.find_one({'request_key': request_key}, {'_id': 0}, session=session)
         if replay:
             if replay.get('request_hash') != request_hash:
                 fail(409, 'REQUEST_CONFLICT', 'This request identifier was used for a different stock receipt.')
-            return {field: value for field, value in replay.items() if field not in ('request_key', 'request_hash')}
+            return _movement_projection(replay, user)
+
+        supplier = None
+        if body.supplier_product_id:
+            supplier = await inventory_supplier_snapshot(body.supplier_product_id, body.product_id, body.variant_id,
+                body.supplier_product_revision, body.supplier_revision, session)
 
         current_location = await db.inventory_locations.find_one(
             {'id': body.location_id, 'status': 'active'}, {'_id': 0, 'id': 1, 'name': 1}, session=session)
         if not current_location:
             fail(409, 'INVENTORY_LOCATION_INACTIVE', 'The inventory location must remain active while receiving stock.')
         current_product = await db.products.find_one({'id': body.product_id},
-            {'_id': 0, 'id': 1, 'revision': 1, 'product_type': 1, 'stock_tracking': 1, 'variants': 1}, session=session)
+            {'_id': 0, 'id': 1, 'revision': 1, 'title': 1, 'sku': 1, 'product_type': 1, 'stock_tracking': 1, 'variants': 1}, session=session)
         if not current_product or current_product.get('product_type') not in ('physical', 'accessory'):
             fail(409, 'PRODUCT_CHANGED', 'Product changed. Reload inventory before receiving stock.')
         if body.variant_id:
@@ -642,6 +692,12 @@ async def receive_inventory(body: InventoryReceipt, key: str | None = Header(def
                 fail(409, 'PRODUCT_CHANGED', 'Stock tracking changed. Reload inventory before receiving stock.')
         elif not current_product.get('stock_tracking'):
             fail(409, 'PRODUCT_CHANGED', 'Stock tracking changed. Reload inventory before receiving stock.')
+
+        label = current_product.get('title', {}).get('en') or current_product.get('title', {}).get('el') or current_product['id']
+        sku = current_product.get('sku', '')
+        if body.variant_id:
+            label = f"{label} · {current_variant.get('name', {}).get('en') or current_variant.get('name', {}).get('el') or current_variant.get('sku', '')}"
+            sku = current_variant.get('sku', sku)
 
         account = await db.inventory_accounts.find_one(
             {'stock_key': stock_id, 'location_id': body.location_id}, {'_id': 0}, session=session)
@@ -684,13 +740,16 @@ async def receive_inventory(body: InventoryReceipt, key: str | None = Header(def
             revision_before=current_revision, revision_after=revision_after, reason=body.reason,
             receipt_id=receipt['id'], receipt_reference=body.reference, actor_user_id=user['id'],
             request_key=digest(request_key + ':movement'), request_hash=request_hash)
+        if supplier:
+            receipt['supplier_snapshot'] = supplier
+            movement['supplier_snapshot'] = supplier
         await db.inventory_receipts.insert_one(receipt.copy(), session=session)
         await db.inventory_movements.insert_one(movement, session=session)
         await audit(user, 'shop.inventory.received', 'inventory_receipt', receipt['id'],
             before={'on_hand': before, 'revision': current_revision},
             after={'on_hand': after, 'quantity': body.quantity, 'location_id': body.location_id,
-                   'reference': body.reference, 'reason': body.reason}, session=session)
-        return {field: value for field, value in receipt.items() if field not in ('request_key', 'request_hash')}
+                   'reference': body.reference, 'reason': body.reason, 'supplier_linked': supplier is not None}, session=session)
+        return _movement_projection(receipt, user)
 
     hello = await client.admin.command('hello')
     if not hello.get('setName') and hello.get('msg') != 'isdbgrid':
@@ -701,5 +760,5 @@ async def receive_inventory(body: InventoryReceipt, key: str | None = Header(def
     except DuplicateKeyError:
         replay = await db.inventory_receipts.find_one({'request_key': request_key}, {'_id': 0})
         if replay and replay.get('request_hash') == request_hash:
-            return {field: value for field, value in replay.items() if field not in ('request_key', 'request_hash')}
+            return _movement_projection(replay, user)
         fail(409, 'VERSION_CONFLICT', 'Stock changed. Reload the inventory count before receiving stock.')

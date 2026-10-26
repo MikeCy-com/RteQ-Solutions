@@ -4,7 +4,7 @@
 
 Updated 2026-10-25 (workspace local date). **This is an internal build, not first-public-release completion.**
 
-2026-10-26 supplier increment: [Supplier management](SUPPLIER_MANAGEMENT.md) adds the Shop supplier directory and product/variant procurement references on canonical company/catalogue records, with protected quoted costs, transaction-backed audit, idempotent creates and a strict link validator. Purchase orders, supplier-linked receipts and purchase valuation remain outstanding. This increment is not yet verified on the VPS.
+2026-10-26 supplier increment: [Supplier management](SUPPLIER_MANAGEMENT.md) adds the Shop supplier directory and product/variant procurement references on canonical company/catalogue records, with protected quoted costs, transaction-backed audit, idempotent creates and a strict link validator. Inventory receipts can retain revision-checked supplier company/SKU snapshots without copying costs; history respects supplier access, and retry keys preserve both duplicate protection and older manual receipts. Purchase orders, incoming stock and purchase valuation remain outstanding. This increment is not yet verified on the VPS.
 
 Administration integration navigation repair (2026-10-25): Integrations Overview again lists the existing AI/knowledge, SMTP delivery, file scanner, private storage, TeamViewer, payment and database-transaction capabilities. Cards open the existing workflows; AI provider/gateway configuration lives in the single **AI & Knowledge** tab alongside links to knowledge content, the assistant and connectors. Old provider/settings bookmarks redirect to that tab. Existing permissions and MFA step-up requirements remain enforced.
 

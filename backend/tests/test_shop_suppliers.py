@@ -1,5 +1,7 @@
 """Supplier API, transaction and privacy checks on a disposable local replica set."""
 import asyncio
+import hashlib
+import json
 import os
 import socket
 import subprocess
@@ -24,11 +26,12 @@ from pymongo.errors import WriteError
 import core
 import shop_policy
 import shop_suppliers as suppliers
+import shop_inventory as inventory
 from collection_validation import ensure_collection_validators
 
 MANAGER = {'id': 'manager', 'name': 'Manager', 'roles': ['warehouse'],
            'grants': ['shop.suppliers.view', 'shop.suppliers.manage']}
-BUYER = {**MANAGER, 'id': 'buyer', 'grants': [*MANAGER['grants'], 'shop.cost.view']}
+BUYER = {**MANAGER, 'id': 'buyer', 'grants': [*MANAGER['grants'], 'shop.cost.view', 'shop.inventory.view', 'shop.inventory.adjust']}
 VIEWER = {'id': 'viewer', 'roles': ['warehouse'], 'grants': ['shop.suppliers.view']}
 PROFILE = {'organization_id': 'org1', 'code': 'vendor-1', 'contact_email': 'procurement@example.com',
            'lead_time_days': 7, 'reason': 'Set up procurement profile'}
@@ -119,25 +122,34 @@ def run_api(mongo_uri, monkeypatch):
         async def invoke():
             client = AsyncIOMotorClient(mongo_uri)
             database = client[name]
-            for module in (suppliers, core, shop_policy):
+            for module in (suppliers, core, shop_policy, inventory):
                 monkeypatch.setattr(module, 'db', database)
             monkeypatch.setattr(suppliers, 'client', client)
+            monkeypatch.setattr(inventory, 'client', client)
             try:
                 await database.organizations.create_index('id', unique=True)
                 await database.shop_supplier_products.create_index('id', unique=True)
                 await suppliers.initialize_suppliers()
-                await ensure_collection_validators(database, ['shop_supplier_products'])
+                for collection in ('inventory_accounts', 'inventory_receipts', 'inventory_movements'):
+                    await database[collection].create_index('id', unique=True)
+                await database.inventory_accounts.create_index([('stock_key', 1), ('location_id', 1)], unique=True)
+                await database.inventory_receipts.create_index('request_key', unique=True)
+                await database.inventory_movements.create_index('request_key', unique=True, sparse=True)
+                await ensure_collection_validators(database, ['shop_supplier_products', 'inventory_accounts', 'inventory_receipts', 'inventory_movements'])
+                await database.inventory_locations.insert_one({'id': 'main', 'name': 'Main shop', 'status': 'active', 'revision': 1})
                 await database.organizations.insert_one({'id': 'org1', 'name': 'Canonical Partner Company',
                     'type': 'dealer', 'status': 'active', 'record_version': 4, 'private_company_data': 'never return'})
                 await database.products.insert_many([
                     {'id': 'p1', 'sku': 'RTEQ-1', 'title': {'en': 'Diagnostic tool', 'el': 'Διαγνωστικό εργαλείο'},
-                     'status': 'draft', 'price_minor': 50000, 'cost_price_minor': 12000,
-                     'variants': [{'id': 'v1', 'name': {'en': 'Pro'}, 'status': 'active', 'cost_price_minor': 13000},
+                     'status': 'draft', 'price_minor': 50000, 'cost_price_minor': 12000, 'revision': 1,
+                     'product_type': 'physical', 'stock_tracking': True,
+                     'variants': [{'id': 'v1', 'sku': 'RTEQ-PRO', 'name': {'en': 'Pro'}, 'status': 'active', 'stock_tracking': True, 'cost_price_minor': 13000},
                                   {'id': 'v2', 'name': {'en': 'Old'}, 'status': 'archived'}]},
                     {'id': 'p2', 'sku': 'RTEQ-2', 'title': {'en': 'Retired tool'}, 'status': 'archived'},
                 ])
                 app = FastAPI()
                 app.include_router(suppliers.router)
+                app.include_router(inventory.router)
                 principal = dict(BUYER)
                 app.dependency_overrides[suppliers.current_user] = lambda: principal
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as http:
@@ -278,7 +290,7 @@ def test_directory_pagination_search_and_option_projections(run_api):
         assert search['total'] == 1 and search['items'][0]['code'] == 'vendor-2'
         products = (await http.get('/shop/management/suppliers/options/products')).json()
         assert len(products) == 1
-        assert products[0]['variants'] == [{'id': 'v1', 'name': {'en': 'Pro'}, 'status': 'active'}]
+        assert products[0]['variants'] == [{'id': 'v1', 'sku': 'RTEQ-PRO', 'name': {'en': 'Pro'}, 'status': 'active'}]
         assert not {'cost_price_minor', 'price_minor'} & products[0].keys()
     run_api(check)
 
@@ -333,4 +345,180 @@ def test_metadata_edit_with_unchanged_cost_keeps_the_original_cost_timestamp(run
         assert edited.json()['cost_updated_at'] == original['cost_updated_at']
         audit = await db.audit_events.find_one({'action': 'shop.supplier_product.updated'})
         assert audit['after']['quoted_cost_changed'] is False
+    run_api(check)
+
+
+async def receipt_setup(http):
+    await create(http)
+    response = await http.post('/shop/management/suppliers/org1/products',
+        json={**ITEM, 'quoted_cost_minor': 12345, 'cost_currency': 'EUR'}, headers={'Idempotency-Key': 'product-create-001'})
+    assert response.status_code == 200, response.text
+    return {'product_id': 'p1', 'variant_id': 'v1', 'location_id': 'main', 'quantity': 3, 'revision': 0,
+        'reference': 'DEL-100', 'reason': 'Actual supplier delivery received', 'supplier_product_id': response.json()['id'],
+        'supplier_product_revision': 1, 'supplier_revision': 1}
+
+
+def test_supplier_receipt_records_stock_and_immutable_safe_references(run_api):
+    async def check(http, db, _):
+        payload = await receipt_setup(http)
+        response = await http.post('/shop/management/inventory/receipts', json=payload, headers={'Idempotency-Key': 'receipt-create-001'})
+        assert response.status_code == 200, response.text
+        receipt = response.json()
+        snapshot = receipt['supplier_snapshot']
+        assert snapshot == {'organization_id': 'org1', 'company_name': 'Canonical Partner Company', 'supplier_code': 'vendor-1',
+            'supplier_product_id': payload['supplier_product_id'], 'supplier_sku': 'SUP-123',
+            'supplier_revision': 1, 'supplier_product_revision': 1}
+        assert receipt['sku'] == 'RTEQ-PRO' and receipt['quantity_after'] == 3
+        assert (await db.inventory_accounts.find_one({'stock_key': 'p1:variant:v1'}))['on_hand'] == 3
+        movement = await db.inventory_movements.find_one({'receipt_id': receipt['id']})
+        assert movement['supplier_snapshot'] == snapshot
+        await db.organizations.update_one({'id': 'org1'}, {'$set': {'name': 'Renamed Company'}})
+        await db.shop_supplier_products.update_one({'id': payload['supplier_product_id']}, {'$set': {'supplier_sku': 'LATER-SKU'}})
+        history = (await http.get('/shop/management/inventory/movements', params={'product_id': 'p1', 'variant_id': 'v1'})).json()
+        assert history[0]['supplier_snapshot'] == snapshot
+        assert '12345' not in json.dumps(history)
+        assert 'request_hash' not in json.dumps(history)
+        with pytest.raises(WriteError):
+            await db.inventory_receipts.update_one({'id': receipt['id']}, {'$set': {'supplier_snapshot.quoted_cost_minor': 12345}})
+        assert await db.payments.count_documents({}) == 0
+        assert (await db.products.find_one({'id': 'p1'}))['price_minor'] == 50000
+    run_api(check)
+
+
+def test_concurrent_receipt_retries_add_stock_once(run_api):
+    async def check(http, db, _):
+        payload = await receipt_setup(http)
+        async def receive():
+            return await http.post('/shop/management/inventory/receipts', json=payload, headers={'Idempotency-Key': 'receipt-create-001'})
+        first, second = await asyncio.gather(receive(), receive())
+        assert first.status_code == second.status_code == 200
+        assert first.json()['id'] == second.json()['id']
+        assert await db.inventory_receipts.count_documents({}) == 1
+        assert await db.inventory_movements.count_documents({}) == 1
+        assert (await db.inventory_accounts.find_one({'stock_key': 'p1:variant:v1'}))['on_hand'] == 3
+        assert await db.audit_events.count_documents({'action': 'shop.inventory.received'}) == 1
+        conflict = await http.post('/shop/management/inventory/receipts', json={**payload, 'quantity': 4}, headers={'Idempotency-Key': 'receipt-create-001'})
+        assert conflict.status_code == 409
+    run_api(check)
+
+
+def test_distinct_concurrent_receipts_require_current_stock_revision(run_api):
+    async def check(http, db, _):
+        payload = await receipt_setup(http)
+        async def receive(key):
+            return await http.post('/shop/management/inventory/receipts', json=payload, headers={'Idempotency-Key': key})
+        responses = await asyncio.gather(receive('receipt-create-001'), receive('receipt-create-002'))
+        assert sorted(row.status_code for row in responses) == [200, 409]
+        assert (await db.inventory_accounts.find_one({'stock_key': 'p1:variant:v1'}))['on_hand'] == 3
+        assert await db.inventory_receipts.count_documents({}) == 1
+    run_api(check)
+
+
+def test_changed_supplier_sku_requires_reload_before_receiving(run_api):
+    async def check(http, db, _):
+        payload = await receipt_setup(http)
+        await db.shop_supplier_products.update_one({'id': payload['supplier_product_id']},
+            {'$set': {'supplier_sku': 'UPDATED-SKU'}, '$inc': {'revision': 1}})
+        failed = await http.post('/shop/management/inventory/receipts', json=payload, headers={'Idempotency-Key': 'receipt-create-001'})
+        assert failed.status_code == 409
+        assert await db.inventory_accounts.count_documents({}) == 0
+        options = (await http.get('/shop/management/inventory/supplier-options', params={'product_id': 'p1', 'variant_id': 'v1'})).json()
+        assert options['items'][0]['supplier_product_revision'] == 2
+        received = await http.post('/shop/management/inventory/receipts', json={**payload, 'supplier_product_revision': 2}, headers={'Idempotency-Key': 'receipt-create-001'})
+        assert received.status_code == 200
+        assert received.json()['supplier_snapshot']['supplier_sku'] == 'UPDATED-SKU'
+    run_api(check)
+
+
+def test_supplier_reference_must_match_the_received_variant_and_current_profile(run_api):
+    async def check(http, db, _):
+        payload = await receipt_setup(http)
+        wrong_variant = await http.post('/shop/management/inventory/receipts', json={**payload, 'variant_id': None}, headers={'Idempotency-Key': 'receipt-create-001'})
+        assert wrong_variant.status_code == 404
+        await db.organizations.update_one({'id': 'org1'}, {'$inc': {'supplier_profile.revision': 1}})
+        stale = await http.post('/shop/management/inventory/receipts', json=payload, headers={'Idempotency-Key': 'receipt-create-001'})
+        assert stale.status_code == 409
+        await db.organizations.update_one({'id': 'org1'}, {'$set': {'supplier_profile.status': 'inactive'}})
+        inactive = await http.post('/shop/management/inventory/receipts', json={**payload, 'supplier_revision': 2}, headers={'Idempotency-Key': 'receipt-create-001'})
+        assert inactive.status_code == 404
+        assert await db.inventory_receipts.count_documents({}) == 0
+        assert await db.inventory_accounts.count_documents({}) == 0
+    run_api(check)
+
+
+def test_supplier_options_are_paginated_exact_match_and_cost_free(run_api):
+    async def check(http, db, _):
+        payload = await receipt_setup(http)
+        company = await create(http, {'company_name': 'Second Company', 'code': 'second', 'reason': 'Add second vendor'}, key='supplier-create-002')
+        assert (await http.post(f"/shop/management/suppliers/{company['id']}/products", json={**ITEM, 'supplier_sku': 'SUP-[SECOND]'}, headers={'Idempotency-Key': 'product-create-002'})).status_code == 200
+        pages = [(await http.get('/shop/management/inventory/supplier-options', params={'product_id': 'p1', 'variant_id': 'v1', 'page_size': 1, 'page': page})).json() for page in (1, 2)]
+        assert pages[0]['total'] == pages[1]['total'] == 2
+        assert pages[0]['items'][0]['id'] != pages[1]['items'][0]['id']
+        allowed = {'id', 'supplier_id', 'supplier_sku', 'supplier_product_revision', 'supplier_revision', 'company_name', 'supplier_code'}
+        assert all(set(item) == allowed for page in pages for item in page['items'])
+        searched = (await http.get('/shop/management/inventory/supplier-options', params={'product_id': 'p1', 'variant_id': 'v1', 'q': '['})).json()
+        assert searched['total'] == 1 and searched['items'][0]['supplier_sku'] == 'SUP-[SECOND]'
+        base = (await http.get('/shop/management/inventory/supplier-options', params={'product_id': 'p1'})).json()
+        assert base['total'] == 0
+        await db.organizations.update_one({'id': company['id']}, {'$set': {'status': 'inactive'}})
+        active = (await http.get('/shop/management/inventory/supplier-options', params={'product_id': 'p1', 'variant_id': 'v1'})).json()
+        assert active['total'] == 1 and active['items'][0]['id'] == payload['supplier_product_id']
+    run_api(check)
+
+
+def test_inventory_permission_does_not_disclose_supplier_references(run_api):
+    async def check(http, db, principal):
+        payload = await receipt_setup(http)
+        assert (await http.post('/shop/management/inventory/receipts', json=payload, headers={'Idempotency-Key': 'receipt-create-001'})).status_code == 200
+        principal.update({'grants': ['shop.inventory.view', 'shop.inventory.adjust']})
+        assert (await http.get('/shop/management/inventory/supplier-options', params={'product_id': 'p1', 'variant_id': 'v1'})).status_code == 403
+        assert (await http.post('/shop/management/inventory/receipts', json=payload, headers={'Idempotency-Key': 'receipt-create-002'})).status_code == 403
+        history = (await http.get('/shop/management/inventory/movements', params={'product_id': 'p1', 'variant_id': 'v1'})).json()
+        assert len(history) == 1 and 'supplier_snapshot' not in history[0]
+        assert 'supplier_snapshot' in await db.inventory_movements.find_one({})
+    run_api(check)
+
+
+def test_receipt_audit_failure_rolls_back_stock_and_supplier_locks(run_api, monkeypatch):
+    async def check(http, db, _):
+        payload = await receipt_setup(http)
+        async def broken_audit(*_args, **_kwargs): raise RuntimeError('Receipt audit unavailable')
+        monkeypatch.setattr(inventory, 'audit', broken_audit)
+        with pytest.raises(RuntimeError, match='Receipt audit unavailable'):
+            await http.post('/shop/management/inventory/receipts', json=payload, headers={'Idempotency-Key': 'receipt-create-001'})
+        assert await db.inventory_accounts.count_documents({}) == 0
+        assert await db.inventory_movements.count_documents({}) == 0
+        assert await db.inventory_receipts.count_documents({}) == 0
+        assert 'receipt_revision' not in await db.shop_supplier_products.find_one({})
+    run_api(check)
+
+
+def test_legacy_manual_receipt_hash_and_replay_survive_catalogue_changes(run_api):
+    async def check(http, db, _):
+        legacy_payload = {'product_id': 'p1', 'variant_id': None, 'location_id': 'main', 'quantity': 3,
+            'revision': 0, 'reference': None, 'reason': 'Legacy delivery received'}
+        request_hash = hashlib.sha256(json.dumps(legacy_payload, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+        row = core.document(stock_key='p1:base', product_id='p1', location_id='main', quantity=3,
+            quantity_before=0, quantity_after=3, reason=legacy_payload['reason'], actor_user_id='buyer',
+            request_key=core.digest('buyer:shop-inventory-receipt:legacy-receipt-001'), request_hash=request_hash, received_at=core.now())
+        await db.inventory_receipts.insert_one(row.copy())
+        await db.products.update_one({'id': 'p1'}, {'$set': {'stock_tracking': False}})
+        await db.inventory_locations.update_one({'id': 'main'}, {'$set': {'status': 'inactive'}})
+        response = await http.post('/shop/management/inventory/receipts', json=legacy_payload, headers={'Idempotency-Key': 'legacy-receipt-001'})
+        assert response.status_code == 200 and response.json()['id'] == row['id']
+        assert 'supplier_snapshot' not in response.json()
+        assert await db.inventory_receipts.count_documents({}) == 1
+        assert await db.inventory_accounts.count_documents({}) == 0
+    run_api(check)
+
+
+def test_manual_receipts_and_incomplete_supplier_references_are_independent(run_api):
+    async def check(http, db, principal):
+        principal.update({'grants': ['shop.inventory.adjust']})
+        manual = {'product_id': 'p1', 'variant_id': None, 'quantity': 2, 'revision': 0, 'reason': 'Manual delivery received'}
+        partial = await http.post('/shop/management/inventory/receipts', json={**manual, 'supplier_product_id': 'missing'}, headers={'Idempotency-Key': 'receipt-create-001'})
+        assert partial.status_code == 422
+        received = await http.post('/shop/management/inventory/receipts', json=manual, headers={'Idempotency-Key': 'receipt-create-001'})
+        assert received.status_code == 200 and 'supplier_snapshot' not in received.json()
+        assert (await db.inventory_accounts.find_one({'stock_key': 'p1:base'}))['on_hand'] == 2
     run_api(check)

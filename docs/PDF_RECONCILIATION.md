@@ -23,7 +23,7 @@ Updated 2026-10-22. Sources/hashes: [implementation status](IMPLEMENTATION_STATU
 
 ## Functional requirement ID coverage
 
-2026-10-26 Sales & Commerce supplement §§4.1/11: the supplier directory, shared company identities, supplier SKUs, product/variant links, lead-time/minimum-order references and protected quoted costs are implemented in `shop_suppliers.py` and `SuppliersPanel.tsx`. Transactional API/database and frontend tests are detailed in [Supplier management](SUPPLIER_MANAGEMENT.md). Purchase orders, supplier-linked receipts and historical purchase-cost/valuation remain incomplete; this does not close all inventory/procurement requirements.
+2026-10-26 Sales & Commerce supplement §§4.1/11: the supplier directory, shared company identities, supplier SKUs, product/variant links, lead-time/minimum-order references and protected quoted costs are implemented in `shop_suppliers.py` and `SuppliersPanel.tsx`. Inventory receipts additionally support immutable supplier/SKU snapshots, exact variant/revision checks, permission-aware history and stable duplicate-request recovery. Transactional API/database and frontend tests are detailed in [Supplier management](SUPPLIER_MANAGEMENT.md). Purchase orders, incoming stock and historical purchase-cost/valuation remain incomplete; this does not close all inventory/procurement requirements.
 
 Source IDs below are preserved exactly; they are not the same IDs as the earlier provisional acceptance checklist (e.g. `FIL-001` versus `FIL-01`). “Partial” means the whole requirement has NOT passed release acceptance.
 

@@ -470,6 +470,50 @@
       },
       "actor_user_id": {
         "bsonType": "string"
+      },
+      "supplier_snapshot": {
+        "bsonType": "object",
+        "required": [
+          "organization_id",
+          "company_name",
+          "supplier_code",
+          "supplier_product_id",
+          "supplier_sku",
+          "supplier_revision",
+          "supplier_product_revision"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "organization_id": {
+            "bsonType": "string"
+          },
+          "company_name": {
+            "bsonType": "string"
+          },
+          "supplier_code": {
+            "bsonType": "string"
+          },
+          "supplier_product_id": {
+            "bsonType": "string"
+          },
+          "supplier_sku": {
+            "bsonType": "string"
+          },
+          "supplier_revision": {
+            "bsonType": [
+              "int",
+              "long"
+            ],
+            "minimum": 1
+          },
+          "supplier_product_revision": {
+            "bsonType": [
+              "int",
+              "long"
+            ],
+            "minimum": 1
+          }
+        }
       }
     }
   },
@@ -697,6 +741,50 @@
       },
       "updated_at": {
         "bsonType": "string"
+      },
+      "supplier_snapshot": {
+        "bsonType": "object",
+        "required": [
+          "organization_id",
+          "company_name",
+          "supplier_code",
+          "supplier_product_id",
+          "supplier_sku",
+          "supplier_revision",
+          "supplier_product_revision"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "organization_id": {
+            "bsonType": "string"
+          },
+          "company_name": {
+            "bsonType": "string"
+          },
+          "supplier_code": {
+            "bsonType": "string"
+          },
+          "supplier_product_id": {
+            "bsonType": "string"
+          },
+          "supplier_sku": {
+            "bsonType": "string"
+          },
+          "supplier_revision": {
+            "bsonType": [
+              "int",
+              "long"
+            ],
+            "minimum": 1
+          },
+          "supplier_product_revision": {
+            "bsonType": [
+              "int",
+              "long"
+            ],
+            "minimum": 1
+          }
+        }
       }
     }
   },

@@ -94,6 +94,7 @@ async def initialize_suppliers():
         unique=True, name='supplier_sku_unique')
     await db.shop_supplier_products.create_index('request_key', unique=True, name='supplier_product_request_unique')
     await db.shop_supplier_products.create_index([('supplier_id', 1), ('updated_at', -1), ('id', -1)], name='supplier_catalogue')
+    await db.shop_supplier_products.create_index([('product_id', 1), ('variant_key', 1), ('status', 1), ('supplier_id', 1)], name='supplier_receipt_options')
 
 
 def supplier_view(company):
@@ -306,6 +307,31 @@ async def _touch_supplier(supplier_id, session, active=True):
     await _supplier(supplier_id, session, active=active)
     await db.organizations.update_one({'id': supplier_id},
         {'$inc': {'supplier_profile.catalogue_revision': 1}}, session=session)
+
+
+async def inventory_supplier_snapshot(link_id, product_id, variant_id, link_revision, supplier_revision, session):
+    """Validate the selected procurement identity inside the stock transaction.
+
+    Both source documents are written so concurrent deactivation/SKU changes
+    cause a transaction retry and cannot pass using stale snapshots. Costs and
+    supplier contact/internal notes are never copied into inventory history.
+    """
+    link = await db.shop_supplier_products.find_one({'id': link_id, 'product_id': product_id,
+        'variant_key': variant_id or ''}, {'_id': 0, 'id': 1, 'supplier_id': 1, 'supplier_sku': 1,
+        'status': 1, 'revision': 1}, session=session)
+    if not link:
+        fail(404, 'SUPPLIER_PRODUCT_NOT_FOUND', 'Choose a supplier item matching the received product and variant.')
+    if link['status'] != 'active' or link['revision'] != link_revision:
+        fail(409, 'SUPPLIER_PRODUCT_CHANGED', 'The supplier item changed. Reload its reference before receiving stock.')
+    company = await _supplier(link['supplier_id'], session, active=True)
+    profile = company['supplier_profile']
+    if profile['revision'] != supplier_revision:
+        fail(409, 'SUPPLIER_CHANGED', 'The supplier changed. Reload its reference before receiving stock.')
+    await db.shop_supplier_products.update_one({'id': link_id}, {'$inc': {'receipt_revision': 1}}, session=session)
+    await db.organizations.update_one({'id': company['id']}, {'$inc': {'supplier_profile.catalogue_revision': 1}}, session=session)
+    return {'organization_id': company['id'], 'company_name': company.get('name', ''), 'supplier_code': profile['code'],
+        'supplier_product_id': link_id, 'supplier_sku': link['supplier_sku'],
+        'supplier_revision': supplier_revision, 'supplier_product_revision': link_revision}
 
 
 @router.post('/{supplier_id}/products', response_model=Result)
