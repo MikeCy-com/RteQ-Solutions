@@ -7,7 +7,7 @@ from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from typing import Literal
 from fastapi import APIRouter, Depends, Query, Header
-from pydantic import Field, EmailStr, field_validator
+from pydantic import Field, EmailStr, field_validator, model_validator
 from pymongo.errors import DuplicateKeyError
 import hashlib,json
 from auth import current_user
@@ -18,9 +18,10 @@ router=APIRouter()
 class Customer(Input):
     business_name:str=Field(min_length=2,max_length=180)
     name:str=Field(min_length=2,max_length=120)
-    email:EmailStr
+    email:EmailStr|Literal['']=''
     phone:str=Field(default='',max_length=40)
-    country_code:str=Field(default='CY',pattern=r'^[A-Z]{2}$')
+    secondary_phone:str=Field(default='',max_length=40)
+    country_code:str=Field(default='CY',pattern=r'^(?:[A-Z]{2})?$')
     city:str=Field(default='',max_length=100)
     vat_number:str=Field(default='',max_length=40)
     legal_name:str=Field(default='',max_length=250)
@@ -33,7 +34,7 @@ class Customer(Input):
     website:str=Field(default='',max_length=250)
     internal_reference:str=Field(default='',max_length=120)
     internal_description:str=Field(default='',max_length=5000)
-    customer_type:Literal['business','individual']='business'
+    customer_type:Literal['business','individual','unclassified']='business'
     status:Literal['active','inactive','suspended','blocked']='active'
     reason:str=Field(default='',max_length=1000)
     creation_method:Literal['manual','vies']='manual'
@@ -44,9 +45,17 @@ class Customer(Input):
     def normalize_country(cls,v):
         if isinstance(v,str):return v.strip().upper()
         return v
+    @field_validator('email',mode='before')
+    @classmethod
+    def strip_contact_email(cls,v):return v.strip() if isinstance(v,str) else v
     @field_validator('email',mode='after')
     @classmethod
     def normalize_email(cls,v):return str(v).lower()
+    @model_validator(mode='after')
+    def vat_country_required(self):
+        if self.vat_number and not self.country_code:
+            raise ValueError('A country is required when entering a VAT number.')
+        return self
 
 def normalized_customer(data):
     vat=re.sub(r'[\s.\-/]','',data['vat_number']).upper();country=data['country_code']
@@ -57,6 +66,7 @@ def normalized_customer(data):
         elif not vat.startswith(prefix):vat=prefix+vat
     data['vat_number']=vat
     data['phone_normalized']=re.sub(r'\D','',data.get('phone',''))
+    data['secondary_phone_normalized']=re.sub(r'\D','',data.get('secondary_phone',''))
     return data
 
 def _crm_filters(status,owner_org_id,country_code,assigned_technician_id,customer_type):
@@ -101,7 +111,9 @@ def _customer_search_conditions(search):
     if len(digits)>=4:
         conditions.extend([
             {'phone_normalized':{'$regex':re.escape(digits)}},
+            {'secondary_phone_normalized':{'$regex':re.escape(digits)}},
             {'phone':{'$regex':r'\D*'.join(re.escape(digit) for digit in digits),'$options':'i'}},
+            {'secondary_phone':{'$regex':r'\D*'.join(re.escape(digit) for digit in digits),'$options':'i'}},
         ])
     return conditions
 
@@ -197,7 +209,7 @@ async def customer_search_options(user=Depends(current_user)):
     technician_ids=await db.customers.distinct('assigned_technician_id',{**visible,'assigned_technician_id':{'$type':'string','$ne':''}})
     tech_rows=await db.users.find({'id':{'$in':technician_ids}},{'_id':0,'id':1,'name':1}).sort('name',1).to_list(200) if technician_ids else []
     countries=await db.customers.distinct('country_code',{**visible,'country_code':{'$type':'string'}})
-    return {'owners':owners,'technicians':tech_rows,'countries':sorted(countries)}
+    return {'owners':owners,'technicians':tech_rows,'countries':sorted(country for country in countries if country)}
 
 @router.get('/customers',response_model=list[Result])
 async def customers(
@@ -208,7 +220,7 @@ async def customers(
     owner_org_id:str|None=Query(default=None,max_length=120),
     country_code:str|None=Query(default=None,min_length=2,max_length=2,pattern=r'^[A-Za-z]{2}$'),
     assigned_technician_id:str|None=Query(default=None,max_length=120),
-    customer_type:Literal['business','individual']|None=None,
+    customer_type:Literal['business','individual','unclassified']|None=None,
     license_expiry_days:Literal['7','30','60','90','expired_today']|None=None,
     user=Depends(current_user),
 ):
@@ -225,7 +237,7 @@ async def crm_customer_search(
     owner_org_id:str|None=Query(default=None,max_length=120),
     country_code:str|None=Query(default=None,min_length=2,max_length=2,pattern=r'^[A-Za-z]{2}$'),
     assigned_technician_id:str|None=Query(default=None,max_length=120),
-    customer_type:Literal['business','individual']|None=None,
+    customer_type:Literal['business','individual','unclassified']|None=None,
     license_expiry_days:Literal['7','30','60','90','expired_today']|None=None,
     user=Depends(current_user),
 ):
@@ -354,6 +366,8 @@ async def update_customer(customer_id:str,body:Customer,user=Depends(current_use
     data=normalized_customer(body.model_dump(exclude={'creation_method','vies_lookup_id','vies_fallback_acknowledged'}));reason=data.pop('reason')
     for key in ('region','tax_identification','billing_address','shipping_address','website','internal_reference','internal_description'):
         if key not in body.model_fields_set:data.pop(key,None)
+    if 'secondary_phone' not in body.model_fields_set:
+        data.pop('secondary_phone',None);data.pop('secondary_phone_normalized',None)
     if body.vies_lookup_id:
         from vies import evidence_for_save
         data['vat_validation']=await evidence_for_save(user,body.vies_lookup_id,data['country_code'],data['vat_number'],body.creation_method)
