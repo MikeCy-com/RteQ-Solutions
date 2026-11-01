@@ -44,7 +44,7 @@
   "seed_data_creation": "Temporary QA owner/session, QA marketing user, QA customers, QA articles, QA media, QA redirects, QA entitlement/device/ticket/remote request created during tests. Cleanup executed, and /api/v1/auth/setup-status restored to setup_required=true.",
   "retest_needed": false,
   "should_main_agent_self_test": true,
-  "context_for_next_testing_agent": "Verified mandatory scope on https://rteq-preview.preview.emergentagent.com using real APIs (no MOCKED APIs). CMS UI screenshots captured for Layout and Review Queue. Source-import TOPDON draft was not published/deleted. Stripe sandbox remains intentionally non-completable for live tax/legal gates; no successful charge claimed.",
+  "context_for_next_testing_agent": "Verified mandatory scope on https://run-project-43--8c00zdn5.preview.emergentagent.com using real APIs (no MOCKED APIs). CMS UI screenshots captured for Layout and Review Queue. Source-import TOPDON draft was not published/deleted. Stripe sandbox remains intentionally non-completable for live tax/legal gates; no successful charge claimed.",
   "rca of the issue": "Iteration4-reported shop hydration/CSP regressions are not reproducible now: /shop and /el/shop loaded without option/span hydration warnings, CSP header includes per-response nonce, and reviewed CMS/site workflows behave as expected. Remaining noisy abort logs are edge/in-flight request interruptions, not functional route failures in this run.",
   "test_credentials": "Read /app/memory/test_credentials.md. /app/auth_testing.md is missing in workspace (path not found)."
 }

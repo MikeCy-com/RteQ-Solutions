@@ -42,7 +42,7 @@
     "backend": "100% (16/16; iteration14 extension 8/8 + iteration13 regression 8/8)",
     "frontend": "88% (core persisted CRUD/integration paths passed; one env-gated file-service flow blocked; remaining matrix partially uncovered)"
   },
-  "seed_data_creation": "Created isolated API fixtures via pytest (qa-it14-* users/customers) and one browser QA customer id=f2d20e89-bc0f-4f13-bd03-62ee37813f5e for reproducible UI flows.",
+  "seed_data_creation": "Created isolated API fixtures via pytest (qa-it14-* users/customers) and one browser QA customer id=run-project-43--8c00zdn5 for reproducible UI flows.",
   "retest_needed": true,
   "should_main_agent_self_test": true,
   "context_for_next_testing_agent": "Reusable suite added: /app/backend/tests/test_iteration14_customer360_extensions.py. UI run validated persisted create/edit actions for tools (2 endpoints windows/android), licenses (renew/suspend/reactivate/cancel), contacts, vehicles, notes, finance draft/payment/token-request, settings persistence, communications create/reply, support ticket status/priority/internal note, document upload metadata/quarantine listing. File-order browser flow is currently blocked by no active file services in this environment.",

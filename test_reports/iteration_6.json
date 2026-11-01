@@ -41,7 +41,7 @@
   "seed_data_creation": "None",
   "retest_needed": false,
   "should_main_agent_self_test": true,
-  "context_for_next_testing_agent": "Final verification executed against https://rteq-preview.preview.emergentagent.com with no mutations. Homepage hero and lower sections captured; /shop and /knowledge (EN/EL) verified; unknown route returns 404 page; sitemap/robots live and QA-free; DB checks confirm QA users=0 and QA redirects=0; source-import TOPDON product remains non-public draft and public products remain empty.",
+  "context_for_next_testing_agent": "Final verification executed against https://run-project-43--8c00zdn5.preview.emergentagent.com with no mutations. Homepage hero and lower sections captured; /shop and /knowledge (EN/EL) verified; unknown route returns 404 page; sitemap/robots live and QA-free; DB checks confirm QA users=0 and QA redirects=0; source-import TOPDON product remains non-public draft and public products remain empty.",
   "rca of the issue": "User-reported missing Shop/Knowledge and QA-content residue are not reproducible after restoration. Current state indicates prior QA cleanup side effects were corrected by snapshot restore + targeted data cleanup. Remaining net::ERR_ABORTED lines match benign navigation/request cancellation behavior and do not indicate functional regression.",
   "test_credentials": "Read /app/memory/test_credentials.md. No auth credentials used (public/read-only scope only).",
   "screenshots": [
