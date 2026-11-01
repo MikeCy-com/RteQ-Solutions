@@ -2,7 +2,7 @@ from datetime import datetime,timezone
 from fastapi import APIRouter,Depends,Query
 from pydantic import ValidationError
 from auth import current_user
-from core import db,Result,document,now,uid,digest,fail,audit,event,permissions,staff,customer_scope
+from core import db,Result,document,now,uid,digest,fail,audit,event,permissions,staff,customer_scope,require
 from customer360_models import Tool,License,LicenseAction,Contact,Vehicle,Note,Settings,ConsentRecord
 from customer360_policy import authorize,technical_view,allowed
 from sensitive_data import SensitiveDataError,decrypt_identifier,protect_vehicle_identifiers

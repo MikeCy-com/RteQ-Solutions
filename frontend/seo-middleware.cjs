@@ -3,7 +3,7 @@ const {randomBytes}=require('crypto');
 function secureHTML(html,res){
  const nonce=randomBytes(24).toString('base64');
  const dev=process.env.NODE_ENV!=='production'?" 'unsafe-eval'":'';
- const policy=`default-src 'self'; script-src 'self' 'nonce-${nonce}'${dev}; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' ${process.env.REACT_APP_BACKEND_URL} wss:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; worker-src 'self' blob:`;
+ const policy=`default-src 'self'; script-src 'self' 'nonce-${nonce}'${dev}; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' ${process.env.REACT_APP_BACKEND_URL} wss:; object-src 'none'; frame-src https://www.google.com https://maps.google.com; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; worker-src 'self' blob:`;
  // The nonce is in the HTTP header so the trusted edge can also nonce its security challenge.
  res.set('Content-Security-Policy',policy).set('Cache-Control','no-cache, no-transform').set('X-Content-Type-Options','nosniff').set('Referrer-Policy','no-referrer');
  return html.replace(/<meta\s+http-equiv="Content-Security-Policy"[^>]*>/i,'')

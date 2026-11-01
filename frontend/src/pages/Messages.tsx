@@ -35,7 +35,7 @@ export default function Messages(){
  },[location.search,rows,tab,selected?.id,select]);
  return <>
   <PageHeading title={t('messages')} subtitle={t('support_subtitle')} action={<Button data-testid="new-conversation" onClick={()=>setOpen(true)}><Plus size={17}/>{t('new_message')}</Button>}/>
-  <Tabs items={[{id:'messages',label:t('messages')},{id:'timeline',label:language==='el'?'Ιστορικό επικοινωνίας':'Communication timeline'},...(!portal?[{id:'website',label:t('website')}]:[])]} value={tab} onChange={setTab}/>
+  <Tabs items={[{id:'messages',label:language==='el'?'Συνομιλίες':'Conversations'},{id:'timeline',label:language==='el'?'Ιστορικό επικοινωνίας':'Communication timeline'},...(!portal?[{id:'website',label:t('website')}]:[])]} value={tab} onChange={setTab}/>
   {tab==='timeline'?<section>
    <Field label={t('customer')}><select aria-label={t('customer')} data-testid="communication-account" value={timelineCid} onChange={e=>setTimelineCid(e.target.value)}>{accounts.map(row=><option key={row.id} value={row.id}>{row.business_name}</option>)}</select></Field>
    {timelineCid?<CommunicationsTimeline key={timelineCid} cid={timelineCid} portal={portal} version={timelineVersion}/>:<Empty/>}

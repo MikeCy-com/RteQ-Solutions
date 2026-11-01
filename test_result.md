@@ -101,3 +101,39 @@
 #====================================================================================================
 # Testing Data - Main Agent and testing sub agent both should log testing data below this section
 #====================================================================================================
+user_problem_statement: "Inspect frontend+backend; normalize fonts, font sizes and branding identity; remove duplicated links; fix anything not working as expected. User choices: keep current RTEQ fonts (Chakra Petch headings + Manrope text) everywhere; scope = public website + staff workspace; duplicates -> keep one copy in best place; temporary QA accounts allowed in preview DB."
+
+frontend:
+  - task: "Brand normalisation (fonts, type scale, accent colours)"
+    implemented: true
+    working: "NA"
+    file: "frontend/src/App.css (+41 css files via scripts/normalize_brand_css.py)"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: true
+    status_history:
+        -working: "NA"
+        -agent: "main"
+        -comment: "Single Google Fonts import (Chakra Petch + Manrope + Noto Sans). --heading now Chakra Petch in workspace too (was Barlow); Rajdhani removed. All font-size px snapped to --fs-* tokens (min 11px). ~100 ad-hoc oranges mapped to --accent / --accent-ink. Uniform sidebar item size; eyebrow tracking unified."
+  - task: "Duplicate link removal"
+    implemented: true
+    working: "NA"
+    file: "components/PublicLayoutV2.tsx, public-navigation.js, components/Layouts.tsx, pages/PublicV2.tsx, backend/site_v2.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: true
+    status_history:
+        -working: "NA"
+        -agent: "main"
+        -comment: "Footer dedupes repeated paths across columns (Support twice, Training twice). Workspace sidebar bottom 'My profile' removed (user card + header avatar remain). /products second 'Your cart' button removed. Messages tab renamed Conversations. Backend default footer seed no longer has duplicate Remote assistance->/support."
+  - task: "Bug fixes"
+    implemented: true
+    working: "NA"
+    file: "pages/Dashboard.tsx, pages/Support.tsx, seo-middleware.cjs, public/index.html, pages/PublicV2.tsx, components/Elements.tsx, backend/payments.py, backend/customer360_records.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: true
+    status_history:
+        -working: "NA"
+        -agent: "main"
+        -comment: "Staff opening /portal no longer calls customer-only /portal/notifications (403 + red toast). CSP frame-src allows Google Maps embed on /partner-centres. /brands title 'Technology brands' (was 'Partners'). Missing icons (cart/share/ship...) no longer fall back to shield. Breadcrumb matches nav label (Direct Sales). Backend NameErrors fixed: payments.py digest import (invoice payment link), customer360_records.py require import (vehicle identifiers)."

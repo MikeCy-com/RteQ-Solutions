@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 import stripe
 from pymongo.errors import DuplicateKeyError
 from auth import current_user
-from core import db,Input,Result,document,now,fail,require,audit,customer_record,customer_scope,scoped_rows,ORIGIN,transaction,rate_limit,permissions,staff
+from core import db,Input,Result,document,now,fail,require,audit,customer_record,customer_scope,scoped_rows,ORIGIN,transaction,rate_limit,permissions,staff,digest
 from payment_gateway import gateway,GATEWAYS
 from shop_pricing import resolve_price
 from shop_promotions import apply_coupon, reserve_coupon, set_claim_status, release_expired_claims

@@ -1,6 +1,6 @@
 .crm-search-toolbar .search-input{flex:1;max-width:680px;min-width:260px}
 .crm-search-filters{display:grid;grid-template-columns:repeat(5,minmax(140px,1fr));gap:12px;margin:0 0 22px}
-.crm-search-filter{display:grid;gap:6px;min-width:0;color:#626d7a;font-size:10px}
+.crm-search-filter{display:grid;gap:6px;min-width:0;color:#626d7a;font-size:var(--fs-xs)}
 .crm-search-filter select{width:100%;min-width:0;min-height:38px;padding:8px 10px;border:1px solid var(--line);border-radius:4px;background:#fff;color:var(--ink);font:inherit}
 .crm-match-hint{color:var(--accent)!important;font-weight:600}
 @media(max-width:980px){.crm-search-filters{grid-template-columns:repeat(3,minmax(0,1fr))}}

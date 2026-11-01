@@ -6,7 +6,7 @@ import {api,publicApi} from '../api';
 import {PublicLink,localizedPath} from '../public-links';
 import {Icon} from './Elements';
 import {StaticPageContent} from './CmsPageContent';
-import {visiblePublicNavigation} from '../public-navigation';
+import {visiblePublicNavigation,dedupeFooterColumns} from '../public-navigation';
 import {useCart} from '../shop-context';
 import {CAMPAIGN_CONSENT_KEY,campaignReferralPayload,campaignSessionStartPayload,campaignSessionVisitPayload,clearCampaignSession,clearLegacyCampaignSession,newCampaignSessionId,readCampaignConsent,readCampaignSession,registerCampaignSessionStart,saveCampaignConsent,saveCampaignSession} from '../campaign-tracking';
 import '../public-v2.css';
@@ -38,7 +38,8 @@ export default function PublicLayoutV2(){
  const publicNav=visiblePublicNavigation(config.public_nav||[]);
  if(!publicNav.some((item:any)=>item.path==='/events'))publicNav.push({id:'events',label_key:'events',path:'/events',icon:'calendar',visible:true});
  if(!publicNav.some((item:any)=>item.path==='/partner-centres'))publicNav.push({id:'partner_centres',label_key:'partner_centres',path:'/partner-centres',icon:'map_pin',visible:true});
- const footerColumns=[...(footer?.columns||[]),{title:{en:'Network & events',el:'Δίκτυο & εκδηλώσεις'},links:[{label:{en:'Partner centres',el:'Κέντρα συνεργατών'},path:'/partner-centres'},{label:{en:'Events',el:'Εκδηλώσεις'},path:'/events'},{label:{en:'Training',el:'Εκπαίδευση'},path:'/training'}]}];
+ // Each destination is listed once across the footer: CMS columns win, the network column only adds what is missing.
+ const footerColumns=dedupeFooterColumns([...(footer?.columns||[]),{title:{en:'Network & events',el:'Δίκτυο & εκδηλώσεις'},links:[{label:{en:'Partner centres',el:'Κέντρα συνεργατών'},path:'/partner-centres'},{label:{en:'Events',el:'Εκδηλώσεις'},path:'/events'},{label:{en:'Training',el:'Εκπαίδευση'},path:'/training'}]}]);
  useEffect(()=>{setOpen(false);window.scrollTo(0,0);setLanguage(location.pathname.startsWith('/el')?'el':'en');},[location.pathname,setLanguage]);
  useEffect(()=>{
   const refreshCopyrightYear=()=>{
