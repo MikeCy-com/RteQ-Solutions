@@ -363,6 +363,8 @@ async def customer_detail(customer_id:str,user=Depends(current_user)):
 async def update_customer(customer_id:str,body:Customer,user=Depends(current_user)):
     await require(user,'customer.write');old=await customer_record(user,customer_id)
     if body.status!=old['status']:await require(user,'customer.settings.write')
+    if body.customer_type!=old.get('customer_type','business'):
+        fail(409,'ACCOUNT_TYPE_WORKFLOW_REQUIRED','Use the audited business account conversion workflow.')
     data=normalized_customer(body.model_dump(exclude={'creation_method','vies_lookup_id','vies_fallback_acknowledged'}));reason=data.pop('reason')
     for key in ('region','tax_identification','billing_address','shipping_address','website','internal_reference','internal_description'):
         if key not in body.model_fields_set:data.pop(key,None)
@@ -375,12 +377,86 @@ async def update_customer(customer_id:str,body:Customer,user=Depends(current_use
         data['vat_validation']={'state':'unverified','source':'manual','previous_verification_superseded':True}
     if old['status']!=body.status and body.status in ('suspended','blocked') and not reason:
         fail(422,'REASON_REQUIRED','A reason is required to suspend a customer.')
+    vat_changed=(old.get('vat_number','')!=data.get('vat_number','') or old.get('country_code')!=data.get('country_code'))
+    if vat_changed and old.get('customer_type')=='business' and old.get('business_approval_state')=='approved':
+        data['business_approval_state']='pending'
     await db.customers.update_one({'id':customer_id},{'$set':{**data,'updated_at':now()},'$inc':{'record_version':1}})
+    if data.get('business_approval_state')=='pending':
+        await db.users.update_many({'customer_ids':customer_id,'account_type':'business'},
+                                   {'$set':{'business_approval_state':'pending'}})
     if old['status']!=body.status:
         await db.customer_status_history.insert_one(document(customer_id=customer_id,old_status=old['status'],new_status=body.status,reason=reason,actor_id=user['id']))
     await audit(user,'customer.updated','customer',customer_id,before={'status':old['status']},after={'status':body.status,'reason':reason})
     await event('customer.updated',customer_id,customer_id)
     return await customer_detail(customer_id,user)
+
+class BusinessAccountDecision(Input):
+    action: Literal['convert', 'approve', 'reject', 'individual']
+    reason: str = Field(min_length=8, max_length=1000)
+    business_name: str = Field(default='', max_length=180)
+    country_code: str = Field(default='', max_length=2)
+    vat_number: str = Field(default='', max_length=40)
+
+@router.post('/customers/{customer_id}/business-approval', response_model=Result)
+async def business_approval(customer_id: str, body: BusinessAccountDecision, user=Depends(current_user)):
+    """Staff-only, reasoned business conversion and approval; no client-side role toggles."""
+    await require(user, 'customer.settings.write')
+    if not staff(user):
+        fail(403, 'STAFF_ONLY', 'Business account approval is restricted to authorized staff.')
+    row = await customer_record(user, customer_id)
+    if row.get('onboarding_state') not in (None, 'ready'):
+        fail(409, 'ONBOARDING_PENDING', 'Customer onboarding is not complete.')
+    new_type = row.get('customer_type', 'individual')
+    new_state = row.get('business_approval_state','not_required')
+    details = {}
+    if body.action == 'convert':
+        if new_type == 'business':
+            fail(409, 'ALREADY_BUSINESS', 'This customer is already a business.')
+        if len(body.business_name.strip()) < 2 or not body.vat_number:
+            fail(422, 'BUSINESS_DETAILS_REQUIRED', 'Company name and VAT number are required.')
+        from vies import normalize_vat, check_provider
+        country, vat = normalize_vat(body.country_code, body.vat_number)
+        import os
+        evidence = await check_provider(country, vat) if os.environ.get('VIES_API_URL') else {'state':'unavailable'}
+        details = {'business_name':body.business_name.strip(), 'country_code':body.country_code.upper(),
+                   'vat_number':country+vat, 'vat_validation':{'state':evidence['state'],'source':'EC_VIES',
+                       'checked_at':now(),'request_identifier':evidence.get('request_identifier','')}}
+        new_type, new_state = 'business', 'pending'
+    elif body.action == 'approve':
+        if new_type != 'business':
+            fail(409, 'BUSINESS_REQUIRED', 'Only business accounts can be approved.')
+        if row.get('vat_validation',{}).get('state') != 'valid':
+            fail(409, 'VIES_REQUIRED', 'A current valid VIES result is required before approval.')
+        if row.get('status') != 'active':
+            fail(409, 'ACCOUNT_INACTIVE', 'The customer account must be active.')
+        linked = await db.users.find({'customer_ids':customer_id,'account_type':'business'},
+                                     {'_id':0,'email_verified':1}).to_list(100)
+        if not linked or not any(v.get('email_verified') for v in linked):
+            fail(409, 'EMAIL_VERIFICATION_REQUIRED', 'A linked account must verify its email before approval.')
+        new_state = 'approved'
+    elif body.action == 'reject':
+        if new_type != 'business':
+            fail(409, 'BUSINESS_REQUIRED', 'Only business accounts can be rejected.')
+        new_state = 'rejected'
+    elif body.action == 'individual':
+        if new_type != 'business':
+            fail(409, 'BUSINESS_REQUIRED', 'The account is already individual.')
+        new_type, new_state = 'individual', 'not_required'
+        details = {'vat_validation':{'state':'not_required'},'vat_number':''}
+    if new_type == row.get('customer_type') and new_state == row.get('business_approval_state'):
+        fail(409, 'NO_ACCOUNT_CHANGE', 'The requested account state is already set.')
+    await db.customers.update_one(
+        {'id':customer_id,'record_version':row.get('record_version',1)},
+        {'$set':{**details,'customer_type':new_type,'business_approval_state':new_state,
+                 'business_approval_actor_id':user['id'],'business_approval_at':now(),'updated_at':now()},
+         '$inc':{'record_version':1}})
+    await db.users.update_many({'customer_ids':customer_id},
+                               {'$set':{'account_type':new_type,'business_approval_state':new_state}})
+    await audit(user,'customer.business_account_decision','customer',customer_id,
+                before={'customer_type':row.get('customer_type'),'state':row.get('business_approval_state')},
+                after={'customer_type':new_type,'state':new_state,'action':body.action,'reason':body.reason})
+    await event('customer.updated',customer_id,customer_id)
+    return {'customer_id':customer_id,'account_type':new_type,'business_approval_state':new_state}
 
 @router.get('/customers/{customer_id}/records/{kind}',response_model=list[Result])
 async def records(customer_id:str,kind:str,user=Depends(current_user)):
