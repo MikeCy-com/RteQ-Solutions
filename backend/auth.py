@@ -64,7 +64,7 @@ async def trusted_mobile_device_for_login(user,token):
 
 def safe_user(user):
     public={k:user.get(k) for k in ('id','name','email','phone','job_title','bio','country_code','city','address','postal_code','timezone','roles','status','language','customer_ids','organization_id','mfa_enabled')}
-    public.update(permissions=sorted(permissions(user)),email_verified=bool(user.get('email_verified')),
+    public.update(account_type=user.get('account_type'),business_approval_state=user.get('business_approval_state'),permissions=sorted(permissions(user)),email_verified=bool(user.get('email_verified')),
         avatar_url='/api/v1/auth/profile/avatar?v='+user['avatar_version'] if user.get('avatar_version') else None)
     return public
 
@@ -227,8 +227,15 @@ class MobileCredentials(Credentials):
 
 class Registration(Credentials):
     name: str = Field(min_length=2, max_length=120)
-    business_name: str = Field(min_length=2, max_length=180)
+    account_type: Literal['individual', 'business'] = 'individual'
+    business_name: str = Field(default='', max_length=180)
+    country_code: str = Field(default='CY', min_length=2, max_length=2)
+    vat_number: str = Field(default='', max_length=40)
     language: str = Field(default='en', pattern='^(en|el)$')
+
+class RegistrationVatCheck(Input):
+    country_code: str = Field(min_length=2, max_length=2)
+    vat_number: str = Field(min_length=2, max_length=40)
 
 class Setup(Input):
     token: str
@@ -293,6 +300,17 @@ async def setup(body: Setup, request: Request, response: Response):
     response.headers['Pragma']='no-cache'
     return await challenge_for(user, True)
 
+@router.post('/registration/vies-check', response_model=Result)
+async def registration_vies_check(body: RegistrationVatCheck, request: Request):
+    """Public, rate-limited VIES preview. Only the server can create verification evidence."""
+    from vies import normalize_vat, check_provider
+    await rate_limit('registration-vies:'+request.client.host, 5, 300)
+    country, vat = normalize_vat(body.country_code, body.vat_number)
+    result = await check_provider(country, vat) if os.environ.get('VIES_API_URL') else {'state':'unavailable'}
+    return {'country_code': country, 'vat_number': country+vat,
+            'state': result['state'], 'business_name': result.get('business_name',''),
+            'checked_at': now()}
+
 @router.post('/register', response_model=Result)
 async def register(body: Registration, request: Request, response: Response):
     await rate_limit('register:'+request.client.host, 5, 300)
@@ -300,10 +318,28 @@ async def register(body: Registration, request: Request, response: Response):
     email = body.email.lower()
     if email == os.environ['OWNER_EMAIL'].lower() or await db.users.find_one({'email': email}, {'_id': 0, 'id': 1}):
         fail(409, 'REGISTRATION_UNAVAILABLE', 'Registration is unavailable for this address. Please sign in.')
-    customer = document(business_name=body.business_name, name=body.name, email=email, phone='', country_code='CY',
-        city='', customer_type='business', status='active', owner_org_id='rteq', source='website', vat_number='', marketing_consent=False)
+    is_business = body.account_type == 'business'
+    if is_business and (len(body.business_name.strip()) < 2 or not body.vat_number.strip()):
+        fail(422, 'BUSINESS_DETAILS_REQUIRED', 'Business registration requires a company name and VAT number.')
+    if not is_business and (body.vat_number or body.business_name):
+        fail(422, 'INDIVIDUAL_DETAILS_ONLY', 'Individual registration does not accept business fields.')
+    vat_number = ''
+    vat_evidence = {'state':'not_required'}
+    if is_business:
+        from vies import normalize_vat, check_provider
+        country, vat = normalize_vat(body.country_code, body.vat_number)
+        vat_number = country + vat
+        result = await check_provider(country, vat) if os.environ.get('VIES_API_URL') else {'state':'unavailable'}
+        vat_evidence = {'state':result['state'], 'source':'EC_VIES', 'checked_at':now(),
+                        'request_identifier':result.get('request_identifier','')}
+    customer = document(business_name=body.business_name if is_business else body.name, name=body.name,
+        email=email, phone='', country_code=body.country_code.upper(), city='',
+        customer_type=body.account_type, status='active', owner_org_id='rteq', source='website',
+        vat_number=vat_number, vat_validation=vat_evidence, marketing_consent=False,
+        business_approval_state='pending' if is_business else 'not_required')
     user = document(name=body.name, email=email, password_hash=hasher.hash(body.password), roles=['customer'],
         grants=[], denials=[], status='active', language=body.language, customer_ids=[customer['id']], organization_id=customer['id'], mfa_enabled=False,
+        account_type=body.account_type, business_approval_state=customer['business_approval_state'],
         email_verified=False,email_verification_status='unverified')
     # Non-financial onboarding is a compensating workflow on a standalone dev DB.
     # Financial posting never uses this fallback (see core.transaction).
@@ -711,6 +747,22 @@ async def complete_mfa(body:MFA,request:Request,response:Response,client_type:st
     result['trusted_device_saved']=bool(trusted_device_id)
     if recovery_codes:result['recovery_codes']=recovery_codes
     return result
+
+@router.get('/business-account', response_model=Result)
+async def business_account(user=Depends(current_user)):
+    """Business management data is withheld until authorized staff approve the account."""
+    if user.get('account_type') != 'business' or user.get('business_approval_state') != 'approved':
+        fail(403, 'BUSINESS_APPROVAL_REQUIRED', 'Your business account must be approved first.')
+    customer_ids = user.get('customer_ids') or []
+    if not customer_ids:
+        fail(404, 'BUSINESS_NOT_FOUND', 'No business customer record is linked.')
+    row = await db.customers.find_one({'id':{'$in':customer_ids},'customer_type':'business',
+                                      'business_approval_state':'approved','status':'active'},
+                                     {'_id':0,'id':1,'business_name':1,'legal_name':1,'country_code':1,
+                                      'vat_number':1,'vat_validation.state':1,'city':1,'address':1})
+    if not row:
+        fail(403, 'BUSINESS_APPROVAL_REQUIRED', 'This business account is not currently approved.')
+    return row
 
 @router.get('/me', response_model=Result)
 async def me(user=Depends(current_user)):
