@@ -78,3 +78,83 @@
 .company-story .story-last-section .story-actions{margin:0;min-width:200px}
 @media(max-width:1080px){.company-story .story-hero{grid-template-columns:1fr}.company-story .story-hero-brand{min-height:300px}.company-story .story-feature-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:750px){.company-story .story-section{padding:55px 22px}.company-story .story-hero-content{padding:75px 22px 55px}.company-story .story-hero-brand{min-height:220px;gap:25px}.company-story .story-hero-brand img{max-height:115px}.company-story .story-split,.company-story .story-brand-intro,.company-story .story-founder,.company-story .story-benefits,.company-story .story-compare{grid-template-columns:1fr}.company-story .story-transition{grid-template-columns:1fr;gap:15px;margin-top:35px}.company-story .story-transition>svg{transform:rotate(90deg);margin:auto}.company-story .story-transition-logo{min-height:145px}.company-story .story-expertise,.company-story .story-last-section{flex-direction:column;align-items:stretch}.company-story .story-feature-grid{grid-template-columns:1fr}.company-story .story-founder-monogram{min-height:230px}.company-story .story-brand-identity{min-height:260px}.company-story .story-compare-card{min-height:initial}.company-story .story-last-section .story-actions{margin-top:0}}
+
+
+/* Editorial refresh: black/orange RTEQ design with photographic sections */
+.company-story{--story-orange:#ffa51b;--story-ink:#f4f6f7;--story-muted:#bdc6cc;--story-border:#30373d;background:#0b0e11;color:#f4f6f7}
+.company-story p{color:#bfc8cd}
+.company-story h1,.company-story h2,.company-story h3{color:inherit}
+.company-story .story-kicker{color:#ffae27}
+.company-story .story-button-secondary{color:#f7f8fa;border-color:#515b63}
+.company-story .story-button-secondary:hover{background:#1c252b}
+.company-story .story-text-link{color:#ffae27}
+.about-story .about-new-hero{min-height:490px;background:radial-gradient(circle at 32% 55%,#1c252b,#080a0c 68%);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.98fr);align-items:stretch;border-bottom:1px solid #2b3337}
+.about-story .about-new-copy{padding:clamp(75px,7vw,135px) 30px clamp(65px,7vw,120px) clamp(24px,6vw,108px);position:relative;z-index:1}
+.about-story .about-new-copy h1{font-size:clamp(2.8rem,5.1vw,5.6rem);max-width:740px;line-height:1.06;margin:18px 0 26px}
+.about-story .about-new-copy .story-lead{color:#cbd3d7;max-width:710px}
+.about-story .about-new-image{position:relative;min-height:450px;overflow:hidden;clip-path:polygon(17% 0,100% 0,100% 100%,0 100%);border-left:8px solid #ee9819}
+.about-story .about-new-image:after{content:"";position:absolute;inset:0;background:linear-gradient(120deg,rgba(5,10,14,.25),transparent 55%,rgba(6,9,12,.32))}
+.about-story .about-new-image>img{width:100%;height:100%;object-fit:cover;object-position:center;display:block}
+.about-story .about-new-image>span{position:absolute;bottom:26px;right:28px;z-index:2;color:#fff;font-size:.69rem;font-weight:800;letter-spacing:.17em;padding:12px;background:#0b1218be}
+.about-story .about-new-identity{background:#11161a}
+.about-story .about-identity-header{max-width:800px}
+.about-story .about-identity-header p{max-width:850px;font-size:1.03rem}
+.about-story .about-pillars{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:34px}
+.about-story .about-pillar{background:#192127;border:1px solid #2b353c;border-top:2px solid #ed9619;padding:28px;min-height:194px}
+.about-story .about-pillar svg{color:#ffa51b}
+.about-story .about-pillar h3{margin-top:16px;margin-bottom:10px}
+.about-story .about-pillar p{font-size:.95rem;margin:0;line-height:1.7}
+.about-story .about-founder-feature{display:grid;grid-template-columns:minmax(230px,.8fr) minmax(0,1.2fr);gap:clamp(30px,7vw,110px);align-items:center;background:radial-gradient(circle at 7% 55%,#2b2521,#0e1317 55%)}
+.about-story .about-founder-photo{position:relative;background:#1f282f;min-height:460px;max-width:500px;overflow:hidden;border-left:6px solid #ff9d12}
+.about-story .about-founder-photo img{width:100%;height:100%;min-height:460px;object-fit:cover;object-position:center 22%;display:block;filter:contrast(1.02)}
+.about-story .about-founder-photo span{position:absolute;bottom:0;left:0;background:#ff9c18;color:#121518;padding:12px 20px;font-size:.68rem;font-weight:850;letter-spacing:.17em}
+.about-story .about-founder-copy{max-width:800px}
+.about-story .about-founder-copy>p{font-size:1.07rem}
+.about-story .about-founder-vision{margin-top:26px;padding:20px 24px;border-left:3px solid #ff9b19;background:#151b20}
+.about-story .about-founder-vision span{display:block;color:#f0a128;font-size:.68rem;font-weight:800;letter-spacing:.14em;margin-bottom:6px}
+.about-story .about-founder-vision p{font-size:1rem;font-style:italic;margin:0}
+.about-story .about-rebrand-preview{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:clamp(30px,6vw,100px);align-items:center;background:linear-gradient(125deg,#1a2228,#0c1014)}
+.about-story .about-rebrand-logos{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:14px;padding:30px 22px;border:1px solid #344049;background:#10161b}
+.about-story .about-rebrand-logos img{display:block;width:100%;height:76px;object-fit:contain}
+.about-story .about-old-brand{background:#f6f8fa;padding:8px 10px}
+.about-story .about-new-brand{background:#0a0d0f;padding:8px 10px}
+.about-story .about-rebrand-logos svg{color:#ffac26}
+.about-story .about-rebrand-copy>p{font-size:1.02rem;margin-bottom:25px}
+.rebrand-story .story-rebrand-hero{background:radial-gradient(circle at 50% 5%,#202d35 0%,#0d1318 55%,#0a0d11 100%);border-bottom:1px solid #313d43}
+.rebrand-story .story-back{color:#abb6bd}
+.rebrand-story .story-transition-logo{border-color:#384148}
+.rebrand-story .story-transition-logo.story-old{background:#f2f6f8}
+.rebrand-story .story-transition-logo.story-new{background:#0b1015}
+.rebrand-story .story-split{background:#0f151a;border-bottom:1px solid #303b42}
+.rebrand-story .story-split.story-light{background:#171e24}
+.rebrand-story .story-compare{background:#11171c}
+.rebrand-story .story-compare-card.story-before{background:#20272d;color:#f6f7f8;border-color:#65717a}
+.rebrand-story .story-compare-card.story-after{background:#1a2028}
+.rebrand-story .story-os-features{background:#10161c}
+.rebrand-story .story-feature{background:#1b242a;border-color:#344047;color:#fff}
+.rebrand-story .story-feature-icon{background:#302215;color:#ffad2e}
+.rebrand-story .story-benefits{background:#151c22}
+.rebrand-story .story-benefits li{color:#d8dfe2}
+.rebrand-story .story-pathway div{background:#202b31;border-color:#3b474f;color:#f7fafb}
+.rebrand-story .story-last-section{background:linear-gradient(120deg,#17232c,#080c10)}
+.rebrand-story .story-ceo-decision{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(210px,.55fr);gap:clamp(28px,6vw,90px);align-items:center;background:linear-gradient(120deg,#171d24,#0b0f14);border-top:1px solid #38434a;border-bottom:1px solid #38434a}
+.rebrand-story .story-ceo-decision blockquote{border-left:3px solid #ff9f18;background:#222a30;margin:24px 0 13px;padding:22px 26px;font-size:1.13rem;font-style:italic;line-height:1.65;color:#fff}
+.rebrand-story .story-ceo-decision small{color:#f0a128;font-size:.79rem;font-weight:700}
+.rebrand-story .story-ceo-decision>img{width:100%;max-width:350px;max-height:435px;aspect-ratio:4/5;object-fit:cover;object-position:center 22%;display:block;border-left:5px solid #ffa51b}
+@media(max-width:900px){
+ .about-story .about-new-hero,.about-story .about-founder-feature,.about-story .about-rebrand-preview,.rebrand-story .story-ceo-decision{grid-template-columns:1fr}
+ .about-story .about-new-copy{padding:72px 24px 55px}
+ .about-story .about-new-image{min-height:280px;max-height:400px;clip-path:none;border-left:0;border-top:6px solid #ee9819}
+ .about-story .about-pillars{grid-template-columns:1fr}
+ .about-story .about-founder-photo{min-height:initial;width:min(100%,450px)}
+ .about-story .about-founder-photo img{min-height:300px;max-height:480px}
+ .rebrand-story .story-ceo-decision>img{max-width:340px}
+}
+@media(max-width:550px){
+ .about-story .about-new-copy h1{font-size:clamp(2.45rem,10vw,3.4rem)}
+ .about-story .about-rebrand-logos{padding:12px 10px;gap:8px}
+ .about-story .about-rebrand-logos img{height:52px}
+ .about-story .about-new-image>span{font-size:.55rem;right:10px;bottom:10px}
+ .about-story .about-founder-feature{gap:25px}
+ .rebrand-story .story-ceo-decision blockquote{font-size:1rem}
+}
