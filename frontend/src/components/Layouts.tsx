@@ -11,7 +11,7 @@ import {buildWorkspaceNavigation} from '../workspace-navigation';
 import '../workspace-navigation.css';
 
 export const LanguageSwitch=()=>{const{language,setLanguage}=useApp();return <div className="language-switch" data-testid="language-switch"><button data-testid="language-en" className={language==='en'?'selected':''} onClick={()=>setLanguage('en')}>EN</button><span>/</span><button data-testid="language-el" className={language==='el'?'selected':''} onClick={()=>setLanguage('el')}>ΕΛ</button></div>;};
-const Branding=()=>{const{config}=useApp();return <Link data-testid="brand-home-link" className="brand" to="/"><img src={config.brand.logo} alt={config.brand.name} data-testid="brand-logo"/><span>AUTOMOTIVE SOLUTIONS</span></Link>;};
+const Branding=()=>{const{config}=useApp();return <Link data-testid="brand-home-link" className="brand" to="/"><img src={config.brand.logo && config.brand.logo!=="/brand/logo.png"?config.brand.logo:"/brand/rteq-logo.svg"} alt={config.brand.name} data-testid="brand-logo"/><span>AUTOMOTIVE SOLUTIONS</span></Link>;};
 const Avatar=({user,small=false}:{user:any;small?:boolean})=><span className={`avatar ${small?'avatar-small':''}`}>{user.avatar_url?<img src={user.avatar_url} alt={user.name}/>:user.name.split(' ').map((x:string)=>x[0]).slice(0,small?1:2).join('')}</span>;
 
 export const WorkspaceLayout=()=>{

@@ -1,4 +1,4 @@
-const PUBLIC_PREFIXES=['/products','/shop','/services','/support','/training','/knowledge','/partners','/company','/contact','/search','/cart','/pages','/brands','/el','/en'];
+const PUBLIC_PREFIXES=['/products','/shop','/services','/support','/training','/knowledge','/partners','/company','/our-evolution','/rebrand','/contact','/search','/cart','/pages','/brands','/el','/en'];
 const {randomBytes}=require('crypto');
 function secureHTML(html,res){
  const nonce=randomBytes(24).toString('base64');
