@@ -31,7 +31,7 @@ export default function WebsiteChat(){
   if(!contact.name.trim()||!(contact.email.trim()||contact.phone.replace(/\D/g,'').length>=7)){setFailure(l.required);return;}
   if(!contact.privacy_accepted){setFailure(l.consent);return;}
   setBusy(true);
-  try{const r=await publicApi<any>('/public/chat/start','POST',{...contact,language:lang});const next={id:r.chat.id,token:r.token};sessionStorage.setItem(SESSION_KEY,JSON.stringify(next));setSession(next);setMessages(r.messages||[]);setNeedsContact(false);if(pendingQuestion){const q=pendingQuestion;setPendingQuestion('');await sendQuestion(q,next);}}
+  try{const r=await publicApi<any>('/public/chat/start','POST',{...contact,language:lang});const next={id:r.chat.id,token:r.token};sessionStorage.setItem(SESSION_KEY,JSON.stringify(next));setSession(next);setMessages(r.messages||[]);setNeedsContact(false);if(pendingQuestion){const q=pendingQuestion;setPendingQuestion('');setDraft(q);}}
   catch(e:any){setFailure(e.message||l.error);}finally{setBusy(false);}
  };
  const sendQuestion=async(text:string,current:Session|null=session)=>{const q=text.trim();if(!q||busy)return;setFailure('');
@@ -49,7 +49,7 @@ export default function WebsiteChat(){
   }catch(e:any){setFailure(e.message||l.error);}finally{setBusy(false);}
  };
  if(config?.enabled===false)return null;
- const choices=config?.suggestions?.length>=3&&config?.suggestions?.length<=4?config.suggestions:[l.hours,l.location,l.product,l.key];
+ const suggestedCount=Number(config?.suggestions?.length||0);const choices=suggestedCount>=3&&suggestedCount<=4?config.suggestions:[l.hours,l.location,l.product,l.key];
  return <div className="rteq-website-chat" data-testid="rteq-website-chat">
   {!open&&<button ref={launcher} type="button" className="rteq-chat-launcher" data-testid="chat-open" onClick={()=>setOpen(true)} aria-label={l.open}><MessageCircle size={23}/><span>{lang==='el'?'Βοήθεια':'Chat with us'}</span></button>}
   {open&&<section role="dialog" aria-modal="false" aria-label={l.header} className="rteq-chat-panel" data-testid="chat-panel">
