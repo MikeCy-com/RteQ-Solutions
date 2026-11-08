@@ -1,0 +1,68 @@
+import React,{useEffect,useRef,useState} from 'react';
+import {ArrowRight,ChevronDown,Headphones,ImagePlus,MessageCircle,Send,ShieldCheck,X} from 'lucide-react';
+import {publicApi} from '../api';
+import {useApp} from '../context';
+import {PublicLink} from '../public-links';
+import './WebsiteChat.css';
+
+type Turn={id:string;role:'user'|'assistant'|'agent';body:string;created_at?:string;mode?:string;links?:{title:string;path:string}[];agent_name?:string};
+type Session={id:string;token:string};
+const SESSION_KEY='rteq-website-chat-session';
+const labels={
+ en:{header:'RTEQ Online Assistant',subtitle:'How can we help?',greeting:"Hi! Welcome to RTEQ Solutions. I'm your virtual assistant. How can I help you today?",name:'Your name',email:'Email address',phone:'Phone number (optional if email provided)',privacy:'I understand my contact details and conversation will be recorded so RTEQ can respond.',start:'Start conversation',type:'Write your message…',send:'Send message',close:'Close chat',open:'Chat with us',contact:'First, how can we reach you?',contactNote:'Please provide your name and an email or phone number before the conversation begins.',agent:'A live RTEQ agent will continue this conversation.',hours:'What are your business hours?',location:'Where is your store?',product:'I am looking for a product',key:'I need a car key quote',make:'Vehicle make',model:'Vehicle model',year:'Year',photo:'A clear photo of the key',notes:'Notes (optional)',quote:'Send request for quote',keyTitle:'Car key quotation',waiting:'Sending…',required:'A name and email or phone number are required.',imageError:'Please select a JPG, PNG or WebP image under 4 MB.',error:'Connection unavailable. Your message was not sent; please try again.',consent:'Please accept conversation recording to continue.',secured:'Your chat is recorded for customer support.',powered:'RTEQ Automotive Solutions'},
+ el:{header:'Βοηθός RTEQ',subtitle:'Πώς μπορούμε να βοηθήσουμε;',greeting:'Γεια σας! Καλώς ήρθατε στη RTEQ Solutions. Είμαι ο ψηφιακός σας βοηθός. Πώς μπορώ να σας εξυπηρετήσω;',name:'Ονοματεπώνυμο',email:'Διεύθυνση email',phone:'Τηλέφωνο (προαιρετικό αν δώσετε email)',privacy:'Κατανοώ ότι τα στοιχεία επικοινωνίας και η συνομιλία καταγράφονται ώστε η RTEQ να απαντήσει.',start:'Έναρξη συνομιλίας',type:'Γράψτε το μήνυμά σας…',send:'Αποστολή μηνύματος',close:'Κλείσιμο συνομιλίας',open:'Μιλήστε μαζί μας',contact:'Πώς μπορούμε να επικοινωνήσουμε;',contactNote:'Συμπληρώστε όνομα και email ή τηλέφωνο πριν ξεκινήσουμε.',agent:'Εκπρόσωπος της RTEQ θα συνεχίσει τη συνομιλία.',hours:'Ποιο είναι το ωράριό σας;',location:'Πού βρίσκεται το κατάστημά σας;',product:'Ψάχνω ένα προϊόν',key:'Θέλω προσφορά για κλειδί αυτοκινήτου',make:'Μάρκα οχήματος',model:'Μοντέλο',year:'Έτος',photo:'Καθαρή φωτογραφία του κλειδιού',notes:'Σχόλια (προαιρετικά)',quote:'Αποστολή αιτήματος προσφοράς',keyTitle:'Προσφορά για κλειδί αυτοκινήτου',waiting:'Αποστολή…',required:'Απαιτείται όνομα και email ή τηλέφωνο.',imageError:'Επιλέξτε εικόνα JPG, PNG ή WebP έως 4 MB.',error:'Η σύνδεση δεν είναι διαθέσιμη. Το μήνυμα δεν στάλθηκε. Δοκιμάστε ξανά.',consent:'Αποδεχθείτε την καταγραφή συνομιλίας για να συνεχίσετε.',secured:'Η συνομιλία καταγράφεται για την εξυπηρέτησή σας.',powered:'RTEQ Automotive Solutions'}
+};
+function cachedSession():Session|null{try{const value=sessionStorage.getItem(SESSION_KEY);const parsed=value?JSON.parse(value):null;return parsed&&typeof parsed.id==='string'&&typeof parsed.token==='string'?parsed:null;}catch{return null;}}
+async function fileToDataUrl(file:File):Promise<string>{
+ return await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=()=>reject(new Error('FILE_READ_FAILED'));reader.readAsDataURL(file);});
+}
+export default function WebsiteChat(){
+ const{language}=useApp();const lang=language==='el'?'el':'en';const l=labels[lang];
+ const[open,setOpen]=useState(false),[config,setConfig]=useState<any>(null),[session,setSession]=useState<Session|null>(()=>cachedSession()),[messages,setMessages]=useState<Turn[]>([]),[draft,setDraft]=useState(''),[pendingQuestion,setPendingQuestion]=useState(''),[needsContact,setNeedsContact]=useState(false);
+ const[contact,setContact]=useState({name:'',email:'',phone:'',privacy_accepted:false});
+ const[quoteMode,setQuoteMode]=useState(false),[quote,setQuote]=useState({make:'',model:'',year:'',notes:''}),[photo,setPhoto]=useState<File|null>(null);
+ const[busy,setBusy]=useState(false),[failure,setFailure]=useState('');const bottom=useRef<HTMLDivElement>(null),input=useRef<HTMLTextAreaElement>(null),launcher=useRef<HTMLButtonElement>(null);
+ useEffect(()=>{let active=true;publicApi('/public/chat/config?language='+lang).then(c=>{if(active)setConfig(c);}).catch(()=>{if(active)setConfig({enabled:true});});return()=>{active=false;};},[lang]);
+ useEffect(()=>{if(!session||!open)return;let alive=true;const refresh=()=>publicApi<any>('/public/chat/'+session.id+'/history','POST',{token:session.token}).then(r=>{if(!alive)return;setMessages(r.messages||[]);}).catch((err:any)=>{if(err.status===404){sessionStorage.removeItem(SESSION_KEY);setSession(null);setMessages([]);}});
+ refresh();const interval=window.setInterval(refresh,9000);return()=>{alive=false;window.clearInterval(interval);};},[session,open]);
+ useEffect(()=>{if(open)bottom.current?.scrollIntoView({behavior:'smooth',block:'nearest'});},[messages,open,needsContact,quoteMode]);
+ useEffect(()=>{if(!open)return;const onKey=(event:KeyboardEvent)=>{if(event.key==='Escape'){setOpen(false);launcher.current?.focus();}};window.addEventListener('keydown',onKey);return()=>window.removeEventListener('keydown',onKey);},[open]);
+ const startChat=async(e:React.FormEvent)=>{e.preventDefault();if(busy)return;setFailure('');
+  if(!contact.name.trim()||!(contact.email.trim()||contact.phone.replace(/\D/g,'').length>=7)){setFailure(l.required);return;}
+  if(!contact.privacy_accepted){setFailure(l.consent);return;}
+  setBusy(true);
+  try{const r=await publicApi<any>('/public/chat/start','POST',{...contact,language:lang});const next={id:r.chat.id,token:r.token};sessionStorage.setItem(SESSION_KEY,JSON.stringify(next));setSession(next);setMessages(r.messages||[]);setNeedsContact(false);if(pendingQuestion){const q=pendingQuestion;setPendingQuestion('');await sendQuestion(q,next);}}
+  catch(e:any){setFailure(e.message||l.error);}finally{setBusy(false);}
+ };
+ const sendQuestion=async(text:string,current:Session|null=session)=>{const q=text.trim();if(!q||busy)return;setFailure('');
+  if(!current){setPendingQuestion(q);setNeedsContact(true);return;}
+  setBusy(true);try{const response=await publicApi<any>('/public/chat/'+current.id+'/messages','POST',{token:current.token,text:q,language:lang});
+    setMessages(old=>{const ids=new Set(old.map(m=>m.id));return [...old,...(response.messages||[]).filter((m:Turn)=>!ids.has(m.id))];});
+    setDraft('');if(response.key_quote_requested)setQuoteMode(true);
+  }catch(e:any){setFailure(e.message||l.error);}finally{setBusy(false);}
+ };
+ const send=(e:React.FormEvent)=>{e.preventDefault();void sendQuestion(draft);};
+ const sendQuote=async(e:React.FormEvent)=>{e.preventDefault();if(!session||!photo||busy){setFailure(l.imageError);return;}
+  if(photo.size>4*1024*1024||!['image/jpeg','image/png','image/webp'].includes(photo.type)){setFailure(l.imageError);return;}
+  setBusy(true);setFailure('');try{const image=await fileToDataUrl(photo);const result=await publicApi<any>('/public/chat/'+session.id+'/key-quote','POST',{token:session.token,make:quote.make,model:quote.model,year:Number(quote.year),notes:quote.notes,key_photo_data_url:image});
+   if(result.message)setMessages(old=>[...old,result.message]);setQuoteMode(false);setQuote({make:'',model:'',year:'',notes:''});setPhoto(null);
+  }catch(e:any){setFailure(e.message||l.error);}finally{setBusy(false);}
+ };
+ if(config?.enabled===false)return null;
+ const choices=config?.suggestions?.length===4?config.suggestions:[l.hours,l.location,l.product,l.key];
+ return <div className="rteq-website-chat" data-testid="rteq-website-chat">
+  {!open&&<button ref={launcher} type="button" className="rteq-chat-launcher" data-testid="chat-open" onClick={()=>setOpen(true)} aria-label={l.open}><MessageCircle size={23}/><span>{lang==='el'?'Βοήθεια':'Chat with us'}</span></button>}
+  {open&&<section role="dialog" aria-modal="false" aria-label={l.header} className="rteq-chat-panel" data-testid="chat-panel">
+   <header className="rteq-chat-header"><div className="rteq-chat-avatar"><img src="/brand/rteq-icon.svg" alt="RTEQ"/></div><div><strong>{l.header}</strong><small><span className="rteq-chat-status"/>{l.subtitle}</small></div><button type="button" onClick={()=>{setOpen(false);launcher.current?.focus();}} aria-label={l.close}><X size={20}/></button></header>
+   <div className="rteq-chat-body" aria-live="polite"><div className="rteq-chat-day">RTEQ SOLUTIONS</div>
+   {messages.length===0&&<div className="rteq-chat-message assistant">{config?.greeting||l.greeting}</div>}
+   {messages.map(msg=><div className={'rteq-chat-message '+(msg.role==='user'?'visitor':'assistant')} key={msg.id} data-testid={'chat-turn-'+msg.role}><div>{msg.body}</div>{(msg.links||[]).map(link=><PublicLink key={link.path} className="rteq-chat-link" to={link.path} onClick={()=>setOpen(false)}>{link.title}<ArrowRight size={14}/></PublicLink>)}{msg.role==='agent'&&<small>{msg.agent_name||'RTEQ team'}</small>}</div>)}
+   {!session&&!needsContact&&<div className="rteq-chat-suggestions">{choices.map((choice:string,i:number)=><button type="button" key={choice} onClick={()=>void sendQuestion(choice)} data-testid={'chat-suggestion-'+i}>{choice}<ArrowRight size={13}/></button>)}</div>}
+   {needsContact&&!session&&<form className="rteq-chat-form" onSubmit={startChat}><h3>{l.contact}</h3><p>{l.contactNote}</p><input required maxLength={120} placeholder={l.name} aria-label={l.name} value={contact.name} onChange={e=>setContact({...contact,name:e.target.value})}/><input type="email" placeholder={l.email} aria-label={l.email} value={contact.email} onChange={e=>setContact({...contact,email:e.target.value})}/><input type="tel" maxLength={35} placeholder={l.phone} aria-label={l.phone} value={contact.phone} onChange={e=>setContact({...contact,phone:e.target.value})}/><label className="rteq-chat-consent"><input type="checkbox" checked={contact.privacy_accepted} onChange={e=>setContact({...contact,privacy_accepted:e.target.checked})}/><span>{l.privacy}</span></label><button className="rteq-chat-submit" disabled={busy} type="submit">{busy?l.waiting:l.start}<ArrowRight size={15}/></button></form>}
+   {quoteMode&&session&&<form className="rteq-chat-form" onSubmit={sendQuote}><h3>{l.keyTitle}</h3><input required maxLength={80} placeholder={l.make} aria-label={l.make} value={quote.make} onChange={e=>setQuote({...quote,make:e.target.value})}/><input required maxLength={100} placeholder={l.model} aria-label={l.model} value={quote.model} onChange={e=>setQuote({...quote,model:e.target.value})}/><input required type="number" min="1950" max="2100" placeholder={l.year} aria-label={l.year} value={quote.year} onChange={e=>setQuote({...quote,year:e.target.value})}/><label className="rteq-chat-upload"><ImagePlus size={16}/>{l.photo}<input required type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>setPhoto(e.target.files?.[0]||null)}/></label><textarea maxLength={1000} rows={2} placeholder={l.notes} aria-label={l.notes} value={quote.notes} onChange={e=>setQuote({...quote,notes:e.target.value})}/><button className="rteq-chat-submit" disabled={busy} type="submit">{busy?l.waiting:l.quote}<ArrowRight size={15}/></button></form>}
+   {failure&&<p className="rteq-chat-error" role="alert">{failure}</p>}<div ref={bottom}/></div>
+   {!needsContact&&<form className="rteq-chat-composer" onSubmit={send}><textarea ref={input} aria-label={l.type} maxLength={2000} rows={2} placeholder={l.type} value={draft} onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();void sendQuestion(draft);}}}/><button type="submit" disabled={busy||!draft.trim()} aria-label={l.send}><Send size={19}/></button></form>}
+   <footer className="rteq-chat-footer"><ShieldCheck size={13}/><span>{l.secured}</span></footer>
+  </section>}
+ </div>;
+}
