@@ -26,7 +26,7 @@ export default function WebsiteChat({portalMode=false}:{portalMode?:boolean}){
  const[busy,setBusy]=useState(false),[failure,setFailure]=useState('');const bottom=useRef<HTMLDivElement>(null),input=useRef<HTMLTextAreaElement>(null),launcher=useRef<HTMLButtonElement>(null);
  useEffect(()=>{let active=true;Promise.resolve().then(()=>publicApi('/public/chat/config?language='+lang)).then(c=>{if(active)setConfig(c);}).catch(()=>{if(active)setConfig({enabled:true});});return()=>{active=false;};},[lang]);
  useEffect(()=>{if(!session||!open)return;let alive=true;const refresh=()=>publicApi<any>('/public/chat/'+session.id+'/history','POST',{token:session.token}).then(r=>{if(!alive)return;setMessages(r.messages||[]);}).catch((err:any)=>{if(err.status===404){sessionStorage.removeItem(sessionKey);setSession(null);setMessages([]);}});
- refresh();const interval=window.setInterval(refresh,9000);return()=>{alive=false;window.clearInterval(interval);};},[session,open]);
+ refresh();const interval=window.setInterval(refresh,9000);return()=>{alive=false;window.clearInterval(interval);};},[session,open,sessionKey]);
  useEffect(()=>{if(open)bottom.current?.scrollIntoView({behavior:'smooth',block:'nearest'});},[messages,open,needsContact,quoteMode]);
  useEffect(()=>{if(!open)return;const onKey=(event:KeyboardEvent)=>{if(event.key==='Escape'){setOpen(false);launcher.current?.focus();}};window.addEventListener('keydown',onKey);return()=>window.removeEventListener('keydown',onKey);},[open]);
  const startChat=async(e:React.FormEvent)=>{e.preventDefault();if(busy)return;setFailure('');
