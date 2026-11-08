@@ -151,6 +151,19 @@ async def checkout_customer_context(user):
     customer_type='dealer' if dealer_org_id else customer.get('customer_type')
     return cid,customer,dealer_org_id,customer_type
 
+@router.get('/payments/checkout-options',response_model=Result)
+async def checkout_options():
+    """Public display-only information. No credentials, provider mode or secrets."""
+    settings=await db.payment_settings.find_one({'id':'gateways'},{'_id':0,'active_provider':1,'enabled':1,'tax_mode':1}) or {}
+    provider=settings.get('active_provider','stripe')
+    methods=await db.shop_settings.find_one({'id':'shop'},{'_id':0,'shipping_methods':1}) or {}
+    countries=checkout_shipping_countries(methods)
+    return {'active_provider':provider if provider in ('stripe','revolut') else 'stripe',
+            'provider_name':'Revolut Business' if provider=='revolut' else 'Stripe',
+            'enabled':bool(settings.get('enabled')),'requires_shipping_address':provider=='revolut',
+            'shipping_countries':countries,
+            'tax_is_external':settings.get('tax_mode')=='diy'}
+
 @router.post('/payments/quote',response_model=Result)
 async def customer_quote(body:Cart,user=Depends(current_user)):
     await rate_limit('shop-coupon-quote:'+user['id'],20,300)
