@@ -11,6 +11,7 @@ router=APIRouter()
 STATIC={'/':('Home','Αρχική'),'/products':('Products','Προϊόντα'),'/shop':('Shop','Κατάστημα'),'/services':('Services','Υπηρεσίες'),'/support':('Technical support','Τεχνική υποστήριξη'),'/training':('Training','Εκπαίδευση'),'/knowledge':('Knowledge Base','Βάση γνώσεων'),'/blog':('Blog','Ιστολόγιο'),'/assistant':('RTEQ AI Assistant','Βοηθός AI RTEQ'),'/partners':('Technology brands','Μάρκες τεχνολογίας'),'/company':('About RTEQ','Σχετικά με την RTEQ'),'/contact':('Contact','Επικοινωνία'),'/search':('Search','Αναζήτηση'),'/cart':('Your cart','Το καλάθι σας')}
 STATIC.update({
     '/brands': ('Technology brands', 'Μάρκες τεχνολογίας'),
+    '/our-evolution': ('From ImmoTools Cyprus to RTEQ Solutions | RTEQ OS', 'Από την ImmoTools Cyprus στη RTEQ Solutions | RTEQ OS'),
     '/products/compare': ('Compare products', 'Σύγκριση προϊόντων'),
     '/events': ('Events', 'Εκδηλώσεις'),
     '/partner-centres': ('Partner centres', 'Κέντρα συνεργατών'),
@@ -49,6 +50,8 @@ async def metadata(path):
     if not path.startswith('/') or path.startswith('//'):fail(422,'INVALID_PATH','Invalid path.')
     if path!='/' and path.endswith('/'):return {'status':301,'location':path.rstrip('/')}
     if path=='/en' or path.startswith('/en/'):return {'status':301,'location':path[3:] or '/'}
+    if path in ('/rebrand', '/el/rebrand'):
+        return {'status': 301, 'location': '/el/our-evolution' if path.startswith('/el/') else '/our-evolution'}
     if path in ('/partners', '/el/partners'):
         return {'status': 301, 'location': '/el/partner-centres' if path.startswith('/el/') else '/partner-centres'}
     redirect=await db.redirects.find_one({'old_path':path,'active':{'$ne':False}},{'_id':0})
@@ -99,6 +102,13 @@ async def metadata(path):
                     break
         if not found:
             status=404;title='Η σελίδα δεν βρέθηκε' if lang=='el' else 'Page not found';body='';noindex=True
+    if bare=='/our-evolution':
+        description = ('Η ImmoTools Cyprus εξελίσσεται σε RTEQ Solutions. Μάθετε γιατί επενδύουμε στο RTEQ OS και πώς συνδέει τις υπηρεσίες και τους πελάτες μας.' if lang=='el' else 'Discover why ImmoTools Cyprus became RTEQ Solutions and how our investment in RTEQ OS brings automotive services into one connected platform.')
+        body = description
+        image='/brand/rteq-logo.svg'
+    elif bare=='/company':
+        description = ('Γνωρίστε τη RTEQ Automotive Solutions Ltd, την εξέλιξή μας από την ImmoTools Cyprus και τον ιδρυτή Αντώνη Αρέστη.' if lang=='el' else 'Meet RTEQ Automotive Solutions Ltd, discover our roots in ImmoTools Cyprus and learn about founder Antonis Aresti.')
+        body = description
     canonical=ORIGIN+local_path(bare,lang)
     if bare in STATIC:
         override=seo.get('page_metadata',{}).get(bare,{})
