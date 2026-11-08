@@ -58,12 +58,28 @@ async def my_notifications(user=Depends(current_user)):
     rows=await db.staff_event_notifications.find({'recipient_user_ids':user['id']},
         {'_id':0,'recipient_user_ids':0,'customer_id':0}).sort('created_at',-1).limit(60).to_list(60)
     for row in rows:row['unread']=user['id'] not in row.get('read_by',[])
+    # Surface existing assigned support-reply and note-reminder alerts in the
+    # same header feed instead of hiding them in a separate notification area.
+    legacy=await db.staff_notifications.find({'recipient_user_id':user['id']},
+        {'_id':0,'id':1,'kind':1,'created_at':1,'read_at':1,'ticket_id':1,'note_id':1}).sort('created_at',-1).limit(50).to_list(50)
+    for notice in legacy:
+        rows.append({'id':'staff:'+notice['id'],'kind':notice.get('kind','staff.message'),
+            'entity_id':notice.get('ticket_id') or notice.get('note_id'),
+            'summary':notice.get('kind','Staff notification').replace('_',' ').capitalize(),
+            'created_at':notice['created_at'],'unread':not bool(notice.get('read_at'))})
+    rows.sort(key=lambda item:item.get('created_at') or '',reverse=True)
+    rows=rows[:60]
     return {'items':rows,'unread':sum(row['unread'] for row in rows)}
 
 @router.post('/staff/event-notifications/{notification_id}/read')
 async def mark_read(notification_id:str,user=Depends(current_user)):
     if not staff(user):fail(403,'STAFF_ONLY','Staff only.')
-    result=await db.staff_event_notifications.update_one({'id':notification_id,'recipient_user_ids':user['id']},
-        {'$addToSet':{'read_by':user['id']}})
+    if notification_id.startswith('staff:'):
+        result=await db.staff_notifications.update_one(
+            {'id':notification_id[6:],'recipient_user_id':user['id']},
+            {'$set':{'read_at':now()}})
+    else:
+        result=await db.staff_event_notifications.update_one({'id':notification_id,'recipient_user_ids':user['id']},
+            {'$addToSet':{'read_by':user['id']}})
     if not result.matched_count:fail(404,'NOT_FOUND','Notification not found.')
     return {'ok':True}
