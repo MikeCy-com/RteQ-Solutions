@@ -1,0 +1,19 @@
+.rteq-cart-flight{position:fixed;z-index:1000;width:64px;height:64px;border:2px solid var(--rteq-signal,#ff9a1a);border-radius:12px;
+ background:#fff;box-shadow:0 11px 33px #0005,0 0 19px #ff9a1a55;pointer-events:none;overflow:hidden;display:grid;place-items:center;will-change:transform,opacity}
+.rteq-cart-flight img{display:block;width:100%;height:100%;object-fit:contain}
+.rteq-cart-flight-count{font:800 24px/1 'Chakra Petch',sans-serif;color:#d46e12}
+.rteq-public .v2-cart-destination{position:relative;display:flex;align-items:center;gap:10px;border:1px solid #384345;
+ color:#f6f8f8;padding:11px 12px;min-height:42px;margin-top:-13px;margin-bottom:18px;border-radius:4px;
+ background:linear-gradient(110deg,#182226,#111719);font-weight:700;font-size:var(--fs-sm)}
+.rteq-public .v2-cart-destination>svg{color:var(--rteq-signal,#ff9a1a)}
+.rteq-public .v2-cart-destination .v2-cart-count{margin-left:auto;min-width:25px;padding:4px 6px;text-align:center;
+ color:#12181d;background:var(--rteq-signal,#ff9a1a);border-radius:12px;font-size:var(--fs-xs)}
+.rteq-public .v2-cart-destination:hover{border-color:var(--rteq-signal,#ff9a1a);background:#293335}
+.rteq-public .v2-cart-destination.rteq-cart-received,.rteq-public [data-cart-dropzone].rteq-cart-received{
+ animation:rteq-cart-arrival .65s cubic-bezier(.2,.8,.2,1)}
+@keyframes rteq-cart-arrival{
+ 0%,100%{transform:scale(1);box-shadow:0 0 0 0 transparent}
+ 30%{transform:scale(1.08);box-shadow:0 0 0 7px color-mix(in srgb,var(--rteq-signal,#ff9a1a) 28%,transparent)}
+ 58%{transform:scale(.97)}
+}
+@media(prefers-reduced-motion:reduce){.rteq-cart-flight{display:none}.rteq-public .v2-cart-destination.rteq-cart-received{animation:none}}
