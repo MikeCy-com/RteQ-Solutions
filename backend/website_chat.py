@@ -4,7 +4,7 @@ capture, human handoff, private key-quote images, and staff-only live replies.
 This is independent of authenticated customer support requests: anonymous visitors
 must never be allowed to open entitled portal sessions or see account records.
 """
-import asyncio,base64,binascii,hashlib,io,re,secrets
+import asyncio,base64,binascii,hashlib,io,json,re,secrets
 from datetime import datetime,timezone
 from typing import Literal
 from zoneinfo import ZoneInfo
@@ -71,7 +71,7 @@ def allowed_origin(request):
         fail(403,'ORIGIN_REJECTED','This chat is available only from the RTEQ website.')
 
 def session_view(row):
-    return {key:row.get(key) for key in ('id','name','email','phone','language','status','category','subject','updated_at','created_at','assigned_user_id','key_quote_id')}
+    return {key:row.get(key) for key in ('id','name','email','phone','language','status','category','subject','updated_at','created_at','assigned_user_id','key_quote_id','product_interest','last_message_at')}
 
 def chat_view(row):
     return {**session_view(row),'messages':[]}
@@ -231,8 +231,8 @@ async def history(id:str,body:GuestToken,request:Request):
     messages=await db.website_chat_messages.find({'chat_id':id},{'_id':0}).sort('created_at',1).limit(180).to_list(180)
     return {'chat':session_view(row),'messages':[safe_message(msg) for msg in messages]}
 
-async def auto_answer(question,lang):
-    templates=PROMPTS[lang];cat=intent(question);config=await settings_view(lang)
+async def auto_answer(question,lang,category=None):
+    templates=PROMPTS[lang];cat=category or intent(question);config=await settings_view(lang)
     if cat=='hours':
         value=config['hours'];return (templates['hours'].format(value=value),False,[],[]) if value else (templates['hours_missing'],True,[],[])
     if cat=='location':
@@ -261,12 +261,13 @@ async def send_guest(id:str,body:PublicSend,request:Request):
     if row['message_count']>=150:fail(429,'CHAT_LIMIT','This conversation has reached its message limit.')
     question=body.text.strip()
     category=intent(question)
+    if category=='general' and row.get('category')=='product':category='product'
     message=document(chat_id=id,role='user',body=question,mode='visitor',language=body.language)
     await db.website_chat_messages.insert_one(message.copy())
     if row['status'] in ('waiting_agent','human'):
         answer='',needs_agent=True,links=[],sources=[]
     else:
-        try:answer,needs_agent,links,sources=await auto_answer(question,body.language)
+        try:answer,needs_agent,links,sources=await auto_answer(question,body.language,category)
         except Exception:
             answer,needs_agent,links,sources=PROMPTS[body.language]['handoff'],True,[],[]
     if needs_agent:
@@ -303,7 +304,7 @@ def decode_key_photo(value):
             clean=ImageOps.exif_transpose(image).convert('RGB')
             buffer=io.BytesIO();clean.save(buffer,format='JPEG',quality=84,optimize=True)
             return buffer.getvalue()
-    except (UnidentifiedImageError,OSError,ValueError):fail(422,'INVALID_IMAGE','The image could not be verified.')
+    except (UnidentifiedImageError,OSError,ValueError,Image.DecompressionBombError):fail(422,'INVALID_IMAGE','The image could not be verified.')
 
 @router.post('/public/chat/{id}/key-quote')
 async def create_key_quote(id:str,body:KeyQuote,request:Request):
@@ -342,7 +343,9 @@ async def staff_chats(user=Depends(current_user)):
         query={'$or':[{'recipient_roles':{'$in':user.get('roles',[])}},{'assigned_user_id':user['id']}]}
         query={'$and':[query,{'$or':[{'assigned_user_id':None},{'assigned_user_id':user['id']}]}]}
     items=await db.website_chats.find(query,{'_id':0,'token_hash':0}).sort('updated_at',-1).limit(120).to_list(120)
-    return [session_view(row) for row in items]
+    reads=await db.website_chat_reads.find({'user_id':user['id'],'chat_id':{'$in':[item['id'] for item in items]}},{'_id':0,'chat_id':1,'read_at':1}).to_list(120) if items else []
+    markers={item['chat_id']:item['read_at'] for item in reads}
+    return [{**session_view(row),'unread':bool(row.get('last_message_at') and row['last_message_at']>markers.get(row['id'],''))} for row in items]
 
 @router.get('/staff/website-chats/settings')
 async def settings_for_staff(user=Depends(current_user)):
