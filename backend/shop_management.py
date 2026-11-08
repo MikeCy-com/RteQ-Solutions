@@ -123,7 +123,7 @@ def _add_dealer_revenue(totals,order,currency):
 async def dashboard(start:date|None=None,end:date|None=None,user=Depends(current_user)):
     await action(user,'shop.view');zone=_report_zone(user);end=end or datetime.now(zone).date();start=start or end-timedelta(days=29)
     if start>end:fail(422,'INVALID_PERIOD','Start date must not follow the end date.')
-    data={'period':{'start':start.isoformat(),'end':end.isoformat()},'products':{},'orders':{},'inventory':None,'best_sellers':None,'taxonomy_sales':None,'finance':None,'dealer_revenue':[]}
+    data={'period':{'start':start.isoformat(),'end':end.isoformat()},'products':{},'orders':{},'inventory':None,'best_sellers':None,'taxonomy_sales':None,'finance':None,'dealer_revenue':[],'provider_collections':[]}
     if 'shop.products.view' in permissions(user):
         for status in ('published','draft','archived','discontinued'):data['products'][status]=await db.products.count_documents({'status':status})
         data['products']['unclassified']=await db.products.count_documents({'product_type':'unclassified'})
@@ -132,14 +132,27 @@ async def dashboard(start:date|None=None,end:date|None=None,user=Depends(current
         query={'$and':[scope,period]};data['orders']['total']=await db.checkout_orders.count_documents(query)
         for status in ('pending','paid','failed','expired','refunded','partially_refunded'):data['orders'][status]=await db.checkout_orders.count_documents({'$and':[query,{'payment_status':status}]})
         if 'shop.pricing.view' in permissions(user):
-            totals={};dealer_totals={}
+            totals={};dealer_totals={};provider_totals={}
             async for row in db.checkout_orders.find({'$and':[query,{'payment_status':{'$in':['paid','refunded','partially_refunded']}}]},{'_id':0}):
                 currency=row.get('currency','EUR').upper();v=totals.setdefault(currency,{'gross_merchandise_minor':0,'discount_minor':0,'tax_minor':0,'refunded_minor':0,'net_collected_minor':0})
                 net_collected=_net_collected_minor(row)
                 v['gross_merchandise_minor']+=row.get('subtotal_minor',0);v['discount_minor']+=row.get('discount_minor',0);v['tax_minor']+=row.get('tax_minor',0);v['refunded_minor']+=row.get('refunded_minor',0)
                 v['net_collected_minor']+=net_collected
                 _add_dealer_revenue(dealer_totals,row,currency)
+                provider=row.get('provider')
+                if provider in ('stripe','revolut'):
+                    key=(provider,currency)
+                    bucket=provider_totals.setdefault(key,{
+                        'provider':provider,'provider_name':'Revolut Business' if provider=='revolut' else 'Stripe',
+                        'currency':currency,'orders':0,'gross_collected_minor':0,
+                        'refunded_minor':0,'net_collected_minor':0,
+                    })
+                    bucket['orders']+=1
+                    bucket['gross_collected_minor']+=row.get('amount_total_minor') or row.get('checkout_subtotal_minor',0)
+                    bucket['refunded_minor']+=row.get('refunded_minor',0) or 0
+                    bucket['net_collected_minor']+=net_collected
             data['finance']=totals
+            data['provider_collections']=[item for _,item in sorted(provider_totals.items())]
             dealer_ids=list({dealer_id for dealer_id,_currency in dealer_totals})
             organizations=await db.organizations.find({'id':{'$in':dealer_ids}},{'_id':0,'id':1,'name':1}).to_list(len(dealer_ids)) if dealer_ids else []
             organization_names={organization['id']:organization.get('name') or organization['id'] for organization in organizations}
@@ -158,7 +171,7 @@ async def dashboard(start:date|None=None,end:date|None=None,user=Depends(current
                 ).to_list(None)
     if 'shop.inventory.view' in permissions(user):
         data['inventory']=await inventory_status_counts()
-    data['definitions']={'gross_merchandise':'Sum of immutable merchandise subtotals on verified-paid/refunded orders created in the selected period.','net_collected':'Verified collected total including tax and shipping, less provider-confirmed refunds. Not a tax-exclusive net-sales figure.','dealer_revenue':'Net collected on verified-paid/refunded dealer-channel orders. Includes tax and shipping and is not a dealer payout, commission, or revenue-share calculation.','best_sellers':'Top items by units on provider-verified paid online-shop orders in the selected period. Fully or partially refunded orders are excluded; product quantities and merchandise value use immutable checkout line snapshots and are not adjusted by product-level returns. Currency amounts are shown separately.','taxonomy_sales':'Sales by brand or product category on provider-verified paid online-shop orders. Brand and category IDs come from the checkout line snapshot. Older lines without taxonomy IDs appear as unassigned. Current directory labels are displayed. Products assigned to multiple categories count once in each category, so category totals are not additive. Fully or partially refunded orders are excluded. Currency amounts are shown separately.','currency':'Currencies are never added together.'}
+    data['definitions']={'gross_merchandise':'Sum of immutable merchandise subtotals on verified-paid/refunded orders created in the selected period.','net_collected':'Verified collected total including tax and shipping, less provider-confirmed refunds. Not a tax-exclusive net-sales figure.','dealer_revenue':'Net collected on verified-paid/refunded dealer-channel orders. Includes tax and shipping and is not a dealer payout, commission, or revenue-share calculation.','best_sellers':'Top items by units on provider-verified paid online-shop orders in the selected period. Fully or partially refunded orders are excluded; product quantities and merchandise value use immutable checkout line snapshots and are not adjusted by product-level returns. Currency amounts are shown separately.','taxonomy_sales':'Sales by brand or product category on provider-verified paid online-shop orders. Brand and category IDs come from the checkout line snapshot. Older lines without taxonomy IDs appear as unassigned. Current directory labels are displayed. Products assigned to multiple categories count once in each category, so category totals are not additive. Fully or partially refunded orders are excluded. Currency amounts are shown separately.','currency':'Currencies are never added together.','provider_collections':'Verified online Shop collections by Stripe or Revolut; excludes invoice links and POS sales. Amounts are order totals less confirmed refunds, not payouts or merchant settlement.'}
     data['gates']={'checkout':False,'financial_posting':False,'paid_fulfilment':False,'guest_checkout':False}
     return data
 
