@@ -134,3 +134,20 @@ def test_public_registration_cannot_duplicate_a_legacy_customer_before_invitatio
         assert await db.customers.count_documents({})==before
         assert await db.users.count_documents({})==0
     import_account(check)
+
+
+def test_super_admin_can_generate_a_manual_single_use_invitation_without_smtp(import_account,monkeypatch):
+    async def check(db):
+        monkeypatch.setattr(invites,'smtp_configured',lambda:False)
+        actor={'id':'owner','name':'RTEQ Owner','roles':['super_admin'],'status':'active'}
+        item=await invites.issue('imported-business',actor,delivery='manual')
+        assert item['delivery']=='manual'
+        assert item['one_time_link'].startswith('https://rteqsolutions.com/accept-invitation#token=')
+        assert await db.account_email_outbox.count_documents({})==0
+        token=parse_qs(urlsplit(item['one_time_link']).fragment)['token'][0]
+        assert (await invites.preview_invitation(invites.InvitationToken(token=token),browser_request()))['customer_name']=='Legacy Workshop'
+        accepted=await invites.accept_invitation(invites.AcceptInvitation(token=token,name='Owner',
+            password='Unique!StrongPassword#2026',confirm_password='Unique!StrongPassword#2026'),browser_request())
+        assert accepted['customer_id']=='imported-business'
+        assert await db.customers.count_documents({})==1
+    import_account(check)
