@@ -1,31 +1,78 @@
-import React from 'react';
+import React,{useEffect,useState} from 'react';
+import {ChevronDown,ChevronRight,X} from 'lucide-react';
+import {PublicLink as A} from '../../public-links';
 
-type Props={categories:any[];selected:string;onSelect:(id:string)=>void;local:(value:any)=>string;language:string};
-function selectedPath(nodes:any[],id:string,trail:any[]=[]):any[]{
- for(const node of nodes){
-  const next=[...trail,node];
-  if(node.id===id)return next;
-  const found=selectedPath(node.children||[],id,next);
-  if(found.length)return found;
- }
- return [];
+type Category={id:string;slug:string;title:any;description?:any;image?:string;children?:Category[]};
+type Props={categories:Category[];selected:string;onSelect:(id:string)=>void;local:(value:any)=>string;language:string};
+
+function activeRoot(categories:Category[],selected:string):string{
+ const find=(nodes:Category[]):boolean=>nodes.some(row=>row.id===selected||find(row.children||[]));
+ return categories.find(row=>row.id===selected||find(row.children||[]))?.id||'';
 }
 
-/** Category levels stay visible in the dark Shop hero; subcategories are children, not peers. */
+/** Clickable, keyboard-accessible mega navigation with nested landing-page links. */
 export default function ShopCategoryMenu({categories,selected,onSelect,local,language}:Props){
- const trail=selectedPath(categories,selected);
- const levels=[categories,...trail.map(row=>row.children||[]).filter(children=>children.length)];
+ const [opened,setOpened]=useState<string>(()=>activeRoot(categories,selected));
+ const selectedRoot=activeRoot(categories,selected);
+ useEffect(()=>{if(selectedRoot)setOpened(selectedRoot);},[selectedRoot]);
  const txt=(en:string,el:string)=>language==='el'?el:en;
- return <nav className="shop-category-menu" aria-label={txt('Shop categories','Κατηγορίες καταστήματος')} data-testid="shop-category-menu">
-  <div className="shop-category-caption">{txt('Browse categories','Περιήγηση κατηγοριών')}</div>
-  {levels.map((level:any[],depth:number)=><div className="shop-category-level" key={depth} data-testid={`shop-category-level-${depth}`}>
-   {depth===0&&<button type="button" className={!selected?'active':''} aria-current={!selected?'page':undefined} onClick={()=>onSelect('')}>{txt('All products','Όλα τα προϊόντα')}</button>}
-   {level.map(category=><button type="button" key={category.id}
-      className={(trail.some(x=>x.id===category.id)?'active ':'')+(category.children?.length?'has-children':'')}
-      aria-current={selected===category.id?'page':undefined}
-      data-testid={`shop-category-link-${category.id}`} onClick={()=>onSelect(category.id)}>
-      {local(category.title)}{category.children?.length>0&&<span className="shop-category-arrow" aria-hidden="true">▾</span>}
-    </button>)}
-  </div>)}
+ const active=categories.find(row=>row.id===opened);
+ const choose=(id:string)=>{onSelect(id);setOpened('');};
+ return <nav className="shop-category-menu shop-mega-menu"
+  data-testid="shop-category-menu" aria-label={txt('Shop categories','Κατηγορίες καταστήματος')}
+  onKeyDown={e=>{if(e.key==='Escape')setOpened('');}}>
+  <div className="shop-category-caption">{txt('Shop categories','Κατηγορίες καταστήματος')}</div>
+  <div className="shop-mega-topline" data-testid="shop-mega-topline">
+   <button type="button" className={!selected?'active':''}
+    data-testid="shop-category-all" onClick={()=>choose('')}>
+    {txt('All products','Όλα τα προϊόντα')}
+   </button>
+   {categories.map(row=><button key={row.id} type="button"
+    data-testid={`shop-category-link-${row.id}`}
+    className={opened===row.id||selectedRoot===row.id?'active':''}
+    aria-expanded={opened===row.id}
+    aria-controls={`shop-mega-panel-${row.id}`}
+    onClick={()=>setOpened(current=>current===row.id?'':row.id)}>
+    {local(row.title)}<ChevronDown size={15} aria-hidden="true"/>
+   </button>)}
+  </div>
+  {active&&<div className="shop-mega-panel" id={`shop-mega-panel-${active.id}`}
+    data-testid="shop-mega-panel" role="region"
+    aria-label={local(active.title)}>
+   <div className="shop-mega-panel-head">
+    <div>
+     <span>{txt('Explore category','Εξερευνήστε την κατηγορία')}</span>
+     <h2>{local(active.title)}</h2>
+     {local(active.description)&&<p>{local(active.description)}</p>}
+    </div>
+    <button type="button" className="shop-mega-close"
+      aria-label={txt('Close category menu','Κλείσιμο μενού κατηγοριών')}
+      onClick={()=>setOpened('')}><X size={20}/></button>
+   </div>
+   <div className="shop-mega-actions">
+    <A className="shop-mega-explore" to={`/shop/category/${active.slug}`}
+      data-testid={`shop-category-page-${active.id}`}>
+     {txt('View category page','Σελίδα κατηγορίας')}<ChevronRight size={16}/>
+    </A>
+    <button type="button" onClick={()=>choose(active.id)}>
+     {txt('Filter products in Shop','Φιλτράρισμα προϊόντων')}<ChevronRight size={16}/>
+    </button>
+   </div>
+   {active.children?.length? <div className="shop-mega-columns">
+    {active.children.map(child=><section key={child.id} className="shop-mega-column">
+     <A to={`/shop/category/${child.slug}`} className="shop-mega-column-heading"
+       data-testid={`shop-category-page-${child.id}`}>{local(child.title)}<ChevronRight size={15}/></A>
+     {child.children?.length?
+      <div className="shop-mega-subcategories">
+       {child.children.map(grandchild=><A key={grandchild.id}
+        to={`/shop/category/${grandchild.slug}`} data-testid={`shop-category-page-${grandchild.id}`}>
+        {local(grandchild.title)}
+       </A>)}
+      </div>:null}
+    </section>)}
+   </div>:<p className="shop-mega-no-children">
+    {txt('Explore the products in this category.','Δείτε τα προϊόντα αυτής της κατηγορίας.')}
+   </p>}
+  </div>}
  </nav>;
 }
