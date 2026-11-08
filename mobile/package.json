@@ -29,7 +29,12 @@
     "test": "node --test scripts/api.test.cjs",
     "typecheck": "tsc --noEmit",
     "lint": "expo lint",
-    "export:android": "expo export --platform android"
+    "export:android": "expo export --platform android",
+    "postinstall": "node scripts/generate-brand-assets.cjs",
+    "prestart": "node scripts/generate-brand-assets.cjs",
+    "preandroid": "node scripts/generate-brand-assets.cjs",
+    "preexport:android": "node scripts/generate-brand-assets.cjs",
+    "branding:refresh": "node scripts/generate-brand-assets.cjs"
   },
   "private": true
 }
