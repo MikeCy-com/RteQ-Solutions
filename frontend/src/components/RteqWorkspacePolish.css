@@ -1,0 +1,53 @@
+/* RTEQ OS + customer portal: warm signal tone between the configured brand
+   orange and the amber R logo, with no replacement of the existing identity. */
+.workspace-shell{
+ --rteq-signal:color-mix(in srgb,var(--accent) 56%,#ffa51b 44%);
+ --rteq-signal-ink:color-mix(in srgb,var(--rteq-signal) 66%,#11171b);
+ --rteq-gradient:linear-gradient(110deg,var(--rteq-signal),color-mix(in srgb,var(--rteq-signal) 72%,#f87216));
+ font-family:var(--font);
+}
+.workspace-shell .workspace-header{border-bottom:1px solid color-mix(in srgb,var(--rteq-signal) 25%,#d9e0e3)}
+.workspace-shell .workspace-header .breadcrumb>span:first-child{font-family:var(--heading);letter-spacing:.075em}
+.workspace-shell .workspace-sidebar nav a.active,
+.workspace-shell .workspace-sidebar nav .workspace-nav-parent.active{
+ border-left:2px solid var(--rteq-signal);color:var(--rteq-signal);
+}
+.workspace-shell :is(.btn,.workspace-nav-cta,.badge):focus-visible{outline-color:var(--rteq-signal)}
+.workspace-shell .workspace-user-link .online-dot{box-shadow:0 0 0 3px color-mix(in srgb,var(--rteq-signal) 25%,transparent)}
+.workspace-shell .workspace-content{font-family:var(--font);line-height:1.6}
+.workspace-shell .workspace-content h1,.workspace-shell .workspace-content h2,
+.workspace-shell .workspace-content h3{font-family:var(--heading);letter-spacing:-.012em}
+.workspace-shell :is(.card,.page-panel,.dashboard-panel,.workspace-widget){
+ transition:box-shadow .25s ease,border-color .25s ease,transform .3s ease;
+}
+@media(hover:hover) and (pointer:fine){
+ .workspace-shell :is(.card,.page-panel,.dashboard-panel,.workspace-widget):hover{
+  border-color:color-mix(in srgb,var(--rteq-signal) 22%,#e5e9ed);
+ }
+}
+.rteq-website-chat.rteq-portal-chat{position:relative;right:auto;bottom:auto;left:auto;z-index:60;flex:0 1 auto;min-width:0}
+.rteq-portal-chat .rteq-chat-launcher{
+ background:linear-gradient(125deg,#172126,#293238);
+ border:1px solid color-mix(in srgb,var(--rteq-signal) 62%,#26333b);
+ color:#f4f7fa;box-shadow:0 4px 14px #1d29311c,0 0 0 2px color-mix(in srgb,var(--rteq-signal) 12%,transparent);
+ min-height:40px;max-width:clamp(240px,33vw,455px);padding:9px 14px;border-radius:9px;justify-content:flex-start;text-align:left;
+ line-height:1.25;font-size:var(--fs-xs);font-family:var(--font);font-weight:700;
+}
+.rteq-portal-chat .rteq-chat-launcher span{display:block;min-width:0;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+.rteq-portal-chat .rteq-chat-launcher svg{color:var(--rteq-signal);flex:none}
+.rteq-portal-chat .rteq-chat-launcher:hover{border-color:var(--rteq-signal);box-shadow:0 6px 24px #19232a2a,0 0 0 3px color-mix(in srgb,var(--rteq-signal) 16%,transparent)}
+.rteq-portal-chat .rteq-chat-panel{position:fixed;right:22px;top:80px;bottom:auto;z-index:130;max-height:calc(100dvh - 96px);border-color:color-mix(in srgb,var(--rteq-signal) 55%,#33414a)}
+@media(max-width:1080px){
+ .rteq-portal-chat .rteq-chat-launcher{max-width:225px}
+ .rteq-portal-chat .rteq-chat-launcher span{font-size:0}
+ .rteq-portal-chat .rteq-chat-launcher span:after{content:'Ask RTEQ';font-size:var(--fs-sm);white-space:nowrap}
+}
+@media(max-width:660px){
+ .rteq-website-chat.rteq-portal-chat{display:block}
+ .rteq-portal-chat .rteq-chat-launcher{width:auto;min-width:40px;max-width:40px;height:40px;min-height:40px;padding:9px;border-radius:9px}
+ .rteq-portal-chat .rteq-chat-launcher span{display:none}
+ .rteq-portal-chat .rteq-chat-panel{top:8px;left:10px;right:10px;bottom:auto;width:calc(100vw - 20px);height:calc(100dvh - 16px);max-height:none}
+}
+@media(prefers-reduced-motion:reduce){
+ .workspace-shell :is(.card,.page-panel,.dashboard-panel,.workspace-widget){transition:none}
+}
