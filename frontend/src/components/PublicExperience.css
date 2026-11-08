@@ -96,7 +96,7 @@
 .rteq-signal-progress{height:3px;margin-top:19px;background:#40505a70;border-radius:3px;overflow:hidden;position:relative}
 .rteq-signal-progress span{position:absolute;left:0;top:0;width:33%;height:100%;background:linear-gradient(90deg,transparent,var(--rteq-signal),#fff0ba);box-shadow:0 0 12px var(--rteq-signal);animation:rteq-signal-scan 2.4s ease-in-out infinite}
 .rteq-signal-notice{margin:14px 0 0;padding-top:13px;border-top:1px solid #4b5d606b;color:#ffcf7a;font:600 12px/1.5 var(--font)}
-@keyframes rteq-signal-packet{0%{transform:translateX(-20px);opacity:0}14%,74%{opacity:1}88%,100%{transform:translateX(calc(100vw - 2px));opacity:0}}
+@keyframes rteq-signal-packet{0%{left:-18px;opacity:0}14%,74%{opacity:1}88%,100%{left:calc(100% + 18px);opacity:0}}
 @keyframes rteq-signal-scan{0%{left:-34%}55%{left:50%}100%{left:103%}}
 @keyframes rteq-signal-appear{from{opacity:0;transform:translateY(9px) scale(.975)}to{opacity:1;transform:none}}
 @keyframes rteq-hero-sweep{0%,20%{transform:rotate(23deg) translateX(-130%)}43%,100%{transform:rotate(23deg) translateX(650%)}}
