@@ -121,3 +121,28 @@ def test_standalone_module_page_settings_reject_unsupported_shape_or_unsafe_link
             'composition': {'sections': [], 'static_pages': {}, 'module_pages': module_pages},
         })
     assert error.value.status_code == 422
+
+
+
+def test_visual_block_presets_are_safe_and_support_four_card_columns():
+    sections=[{'id':'features','kind':'feature_grid','title':{'en':'Features','el':'Χαρακτηριστικά'},
+        'features':[{'title':{'en':'Tool','el':'Εργαλείο'},'description':{'en':'Diagnostics','el':'Διάγνωση'}}],
+        'design':{'background':'ink','alignment':'center','padding':'spacious',
+                  'heading_size':'large','body_size':'normal','columns':4}}]
+    validate_page_sections(sections,publishing=True)
+
+
+@pytest.mark.parametrize('design',[
+    {'background':'url(javascript:alert(1))'},
+    {'columns':0},
+    {'columns':True},
+    {'columns':50},
+    {'extra_html':'<img src=x>'},
+    ['paper'],
+])
+def test_visual_block_design_rejects_injection_or_unbounded_dimensions(design):
+    with pytest.raises(HTTPException) as error:
+        validate_page_sections([{'id':'copy','kind':'text',
+            'title':{'en':'Example','el':'Παράδειγμα'},
+            'body':{'en':'Content','el':'Περιεχόμενο'},'design':design}])
+    assert error.value.status_code==422
