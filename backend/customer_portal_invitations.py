@@ -69,9 +69,9 @@ async def put_settings(body:InvitationSettings,user=Depends(current_user)):
 async def eligible_recipient(cid,contact_id=None):
     customer=await db.customers.find_one({'id':cid},{'_id':0,
         'id':1,'business_name':1,'name':1,'email':1,'status':1,'customer_type':1,'portal_enabled':1,
-        'business_approval_state':1})
+        'business_approval_state':1,'source':1})
     if not customer:fail(404,'NOT_FOUND','Customer does not exist.')
-    if customer.get('status')!='active' or customer.get('portal_enabled') is False:
+    if customer.get('status')!='active' or (customer.get('portal_enabled') is False and customer.get('source')!='legacy_import'):
         fail(409,'CUSTOMER_NOT_ELIGIBLE','Activate the CRM customer and allow portal access before inviting.')
     if contact_id:
         contact=await db.customer_contacts.find_one({'id':contact_id,'customer_id':cid},{'_id':0,
@@ -181,8 +181,9 @@ async def preview_invitation(body:InvitationToken,request:Request):
         'expires_at':{'$gt':now()}},{'_id':0,'customer_id':1,'email':1,'language':1,'expires_at':1})
     if not row:fail(400,'INVITATION_INVALID','Invitation is expired or no longer valid. Ask RTEQ for a new link.')
     customer=await db.customers.find_one({'id':row['customer_id'],'status':'active',
-        'portal_enabled':{'$ne':False}},{'_id':0,'business_name':1,'name':1,'customer_type':1})
-    if not customer:fail(400,'INVITATION_INVALID','Invitation is expired or no longer valid.')
+        },{'_id':0,'business_name':1,'name':1,'customer_type':1,'portal_enabled':1,'source':1})
+    if not customer or (customer.get('portal_enabled') is False and customer.get('source')!='legacy_import'):
+        fail(400,'INVITATION_INVALID','Invitation is expired or no longer valid.')
     address=row['email'];parts=address.split('@',1)
     return {'customer_name':customer.get('business_name') or customer.get('name',''),
             'masked_email':parts[0][:2]+'***@'+parts[1],
@@ -201,9 +202,10 @@ async def accept_invitation(body:AcceptInvitation,request:Request):
                 'token_hash':token_hash,'status':'pending','expires_at':{'$gt':now()}},
                 {'_id':0},session=tx)
             if not row:fail(400,'INVITATION_INVALID','Invitation has expired or has already been used.')
-            customer=await db.customers.find_one({'id':row['customer_id'],'status':'active',
-                'portal_enabled':{'$ne':False}},{'_id':0},session=tx)
-            if not customer:fail(409,'CUSTOMER_NOT_ELIGIBLE','Customer portal access is unavailable.')
+            customer=await db.customers.find_one({'id':row['customer_id'],'status':'active'},
+                {'_id':0},session=tx)
+            if not customer or (customer.get('portal_enabled') is False and customer.get('source')!='legacy_import'):
+                fail(409,'CUSTOMER_NOT_ELIGIBLE','Customer portal access is unavailable.')
             if await db.users.find_one({'email':row['email']},{'_id':0,'id':1},session=tx):
                 fail(409,'ACCOUNT_ALREADY_EXISTS','This email is already registered. Contact RTEQ to link an existing account.')
             contact=None
@@ -243,6 +245,14 @@ async def accept_invitation(body:AcceptInvitation,request:Request):
                 if contact['primary']:
                     await db.customers.update_one({'id':row['customer_id'],'primary_contact_id':{'$exists':False}},
                         {'$set':{'primary_contact_id':contact['id']}},session=tx)
+            if customer.get('portal_enabled') is False and customer.get('source')=='legacy_import':
+                enabled=await db.customers.update_one({'id':row['customer_id'],'source':'legacy_import',
+                    'status':'active','portal_enabled':False},
+                    {'$set':{'portal_enabled':True,'portal_activated_at':now(),
+                             'portal_activated_by_invitation_id':row['id']},
+                     '$inc':{'record_version':1}},session=tx)
+                if not enabled.modified_count:
+                    fail(409,'CUSTOMER_CHANGED','Customer status changed. Ask RTEQ for a new invitation.')
             modified=await db.customer_portal_invitations.update_one({'id':row['id'],
                 'status':'pending','token_hash':token_hash,'expires_at':{'$gt':now()}},
                 {'$set':{'status':'accepted','accepted_at':now(),'accepted_user_id':user['id']},
