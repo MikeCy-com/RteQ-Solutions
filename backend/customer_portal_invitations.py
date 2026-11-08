@@ -143,7 +143,7 @@ async def create_invitation(cid:str,body:NewInvitation,request:Request,user=Depe
 @router.post('/admin/customer-invitations/bulk',response_model=Result)
 async def bulk_invitations(body:BulkInvitations,user=Depends(current_user)):
     await require_invite_admin(user)
-    await rate_limit('portal-invite-bulk:'+user['id'],4,3600)
+    await rate_limit('portal-invite-bulk:'+user['id'],20,3600)
     policy=await invitation_settings()
     if len(body.customer_ids)>policy['max_bulk'] or len(body.customer_ids)!=len(set(body.customer_ids)):
         fail(422,'BULK_LIMIT','Select unique customers within the configured batch limit.')
@@ -158,6 +158,20 @@ async def bulk_invitations(body:BulkInvitations,user=Depends(current_user)):
             reason=exc.detail.get('code','NOT_ELIGIBLE') if isinstance(exc,HTTPException) and isinstance(exc.detail,dict) else 'NOT_ELIGIBLE'
             results.append({'customer_id':cid,'status':'skipped','reason':reason})
     return {'results':results,'queued_count':sum(x['status']=='queued' for x in results)}
+
+class RevokeInvitation(Input):
+    reason:str=Field(min_length=5,max_length=500)
+
+@router.post('/customers/{cid}/portal-invitations/{invitation_id}/revoke',response_model=Result)
+async def revoke_invitation(cid:str,invitation_id:str,body:RevokeInvitation,user=Depends(current_user)):
+    await require_invite_admin(user)
+    changed=await db.customer_portal_invitations.update_one({'id':invitation_id,'customer_id':cid,'status':'pending'},
+        {'$set':{'status':'revoked','revoked_at':now(),'revoked_by':user['id'],'revocation_reason':body.reason},
+         '$unset':{'token_hash':''}})
+    if not changed.modified_count:fail(409,'INVITATION_NOT_PENDING','Only pending invitations can be revoked.')
+    await audit(user,'customer.portal_invitation_revoked','customer',cid,
+                after={'invitation_id':invitation_id,'reason':body.reason})
+    return {'ok':True,'status':'revoked'}
 
 @router.post('/auth/invitations/preview',response_model=Result)
 async def preview_invitation(body:InvitationToken,request:Request):
