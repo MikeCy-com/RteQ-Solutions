@@ -1,5 +1,5 @@
 import React from 'react';
-import {Link} from 'react-router-dom';
+import {PublicLink as Link} from '../public-links';
 import {ArrowRight,ArrowUpRight,Building2,CheckCircle2,Cpu,FileCog,Headset,MonitorCog,ShoppingBag,Users,Wallet,Workflow} from 'lucide-react';
 import {useApp} from '../context';
 import {PublicSEO} from './PublicV2';
