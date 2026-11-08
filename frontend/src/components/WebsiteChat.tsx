@@ -49,7 +49,7 @@ export default function WebsiteChat(){
   }catch(e:any){setFailure(e.message||l.error);}finally{setBusy(false);}
  };
  if(config?.enabled===false)return null;
- const choices=config?.suggestions?.length===4?config.suggestions:[l.hours,l.location,l.product,l.key];
+ const choices=config?.suggestions?.length>=3&&config?.suggestions?.length<=4?config.suggestions:[l.hours,l.location,l.product,l.key];
  return <div className="rteq-website-chat" data-testid="rteq-website-chat">
   {!open&&<button ref={launcher} type="button" className="rteq-chat-launcher" data-testid="chat-open" onClick={()=>setOpen(true)} aria-label={l.open}><MessageCircle size={23}/><span>{lang==='el'?'Βοήθεια':'Chat with us'}</span></button>}
   {open&&<section role="dialog" aria-modal="false" aria-label={l.header} className="rteq-chat-panel" data-testid="chat-panel">
