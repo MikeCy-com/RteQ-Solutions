@@ -60,7 +60,7 @@ export default function WebsiteChat({portalMode=false}:{portalMode?:boolean}){
   setSession(null);setMessages([]);setHistoryOpen(false);setSelectedPast(null);
   setPastMessages([]);setPastChats([]);setNeedsContact(false);setDraft('');
   setContact({name:String(user?.name||''),email:String(user?.email||''),phone:String(user?.phone||''),privacy_accepted:false});
- },[user?.id]);
+ },[user?.id,user?.name,user?.email,user?.phone]);
  useEffect(()=>{
   if(!isAccount||!open)return;
   let active=true;setHistoryError(false);
