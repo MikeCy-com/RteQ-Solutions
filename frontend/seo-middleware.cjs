@@ -53,7 +53,7 @@ module.exports=function createSeoMiddleware(readTemplate){
    const boot=`<div id="rteq-pre-react"><div class="rteq-first-paint-card" role="status" aria-label="${bootLabel}">
      <img src="/brand/rteq-logo.svg" alt="RTEQ Solutions" width="160" height="65">
      <div class="rteq-first-paint-bar" aria-hidden="true"></div><span>${bootLabel}</span>
-    </div><div class="rteq-seo-fallback" aria-hidden="true">${meta.body}</div></div>`;
+    </div><div class="rteq-seo-fallback">${meta.body}</div></div>`;
    const noJs=`<noscript><style>#rteq-pre-react{position:static;display:block;background:#fff;color:#14202a;text-align:left}
     #rteq-pre-react .rteq-first-paint-card{display:none}
     #rteq-pre-react .rteq-seo-fallback{position:static!important;width:auto!important;height:auto!important;clip:auto!important;white-space:normal!important;overflow:visible!important;padding:25px}

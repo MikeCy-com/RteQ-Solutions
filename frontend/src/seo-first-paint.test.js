@@ -3,6 +3,8 @@ const createMiddleware=require('../seo-middleware.cjs');
 
 test('first visit includes a styled RTEQ loading screen and the SEO fallback',async()=>{
  const oldFetch=global.fetch,oldBackend=process.env.REACT_APP_BACKEND_URL;
+ const oldTimeout=AbortSignal.timeout;
+ if(typeof AbortSignal.timeout!=='function')AbortSignal.timeout=()=>new AbortController().signal;
  process.env.REACT_APP_BACKEND_URL='https://example.invalid';
  global.fetch=jest.fn(async()=>({ok:true,json:async()=>({
   lang:'en',status:200,head:'<title>RTEQ</title>',body:'<main class="server-content">SEO SNAPSHOT</main>'
@@ -20,5 +22,5 @@ test('first visit includes a styled RTEQ loading screen and the SEO fallback',as
   expect(rendered).toContain('SEO SNAPSHOT');
   expect(rendered).not.toContain('<div id="root"><main class="server-content">');
   expect(rendered).toContain('<noscript><style>');
- }finally{global.fetch=oldFetch;process.env.REACT_APP_BACKEND_URL=oldBackend;}
+ }finally{global.fetch=oldFetch;process.env.REACT_APP_BACKEND_URL=oldBackend;AbortSignal.timeout=oldTimeout;}
 });

@@ -92,7 +92,7 @@ export default function WebsiteChat({portalMode=false}:{portalMode?:boolean}){
   const interval=window.setInterval(refresh,9000);
   return()=>{alive=false;window.clearInterval(interval);};
  },[session,open,historyOpen,isAccount]);
- useEffect(()=>{if(open)bottom.current?.scrollIntoView({behavior:'smooth',block:'nearest'});},[messages,open,needsContact,quoteMode]);
+ useEffect(()=>{if(open&&!historyOpen)bottom.current?.scrollIntoView?.({behavior:'smooth',block:'nearest'});},[messages,open,needsContact,quoteMode,historyOpen]);
  useEffect(()=>{if(!open)return;const onKey=(event:KeyboardEvent)=>{if(event.key==='Escape'){setOpen(false);launcher.current?.focus();}};window.addEventListener('keydown',onKey);return()=>window.removeEventListener('keydown',onKey);},[open]);
  const startChat=async(e:React.FormEvent)=>{e.preventDefault();if(busy)return;setFailure('');
   if(!contact.name.trim()||!(contact.email.trim()||contact.phone.replace(/\D/g,'').length>=7)){setFailure(l.required);return;}
