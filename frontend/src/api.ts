@@ -1,4 +1,9 @@
-export const API = `${process.env.REACT_APP_BACKEND_URL}/api/v1`;
+// The proxy serves /api for BOTH apex and www. Same-origin requests avoid
+// cross-origin cookie/CORS failures and keep session-bound CSRF checks intact.
+const devBackendOrigin = process.env.NODE_ENV === 'development'
+  ? (process.env.REACT_APP_BACKEND_URL || '').replace(/\/$/,'')
+  : '';
+export const API = devBackendOrigin ? `${devBackendOrigin}/api/v1` : '/api/v1';
 let csrf = '';
 export const setCsrf = (value: string) => { csrf = value; };
 const sessionInvalidationHandlers=new Set<()=>void>();

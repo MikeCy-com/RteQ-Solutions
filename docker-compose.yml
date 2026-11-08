@@ -53,6 +53,7 @@ services:
       DB_NAME: ${DB_NAME:-rteq}
       APP_ORIGIN: ${PUBLIC_APP_URL:?Set PUBLIC_APP_URL to the public app URL}
       PUBLIC_APP_URL: ${PUBLIC_APP_URL:?Set PUBLIC_APP_URL to the public app URL}
+      TRUSTED_PROXY_ORIGINS: ${TRUSTED_PROXY_ORIGINS:-https://www.rteqsolutions.com}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?Set ENCRYPTION_KEY in .env}
       BOOTSTRAP_TOKEN: ${BOOTSTRAP_TOKEN:?Set BOOTSTRAP_TOKEN in .env}
       OWNER_EMAIL: ${OWNER_EMAIL:?Set OWNER_EMAIL in .env}
@@ -87,9 +88,10 @@ services:
       - "traefik.http.routers.rteq-api-ip.entrypoints=web"
       - "traefik.http.routers.rteq-api-ip.service=rteq-api"
       - "traefik.http.routers.rteq-api-ip.middlewares=rteq-ip-canonical"
-      - "traefik.http.routers.rteq-api.rule=Host(`${APP_HOST}`) && PathPrefix(`/api`)"
+      - "traefik.http.routers.rteq-api.rule=(Host(`${APP_HOST}`) || Host(`www.rteqsolutions.com`)) && PathPrefix(`/api`)"
       - "traefik.http.routers.rteq-api.priority=100"
       - "traefik.http.routers.rteq-api.entrypoints=websecure"
+      - "traefik.http.routers.rteq-api.tls=true"
       - "traefik.http.routers.rteq-api.tls.certresolver=letsencrypt"
       - "traefik.http.services.rteq-api.loadbalancer.server.port=8000"
 
@@ -127,9 +129,10 @@ services:
       - "traefik.http.middlewares.rteq-ip-canonical.redirectregex.regex=^http://[^/]+/(.*)"
       - "traefik.http.middlewares.rteq-ip-canonical.redirectregex.replacement=https://${APP_HOST}/$${1}"
       - "traefik.http.middlewares.rteq-ip-canonical.redirectregex.permanent=true"
-      - "traefik.http.routers.rteq-web.rule=Host(`${APP_HOST}`)"
+      - "traefik.http.routers.rteq-web.rule=Host(`${APP_HOST}`) || Host(`www.rteqsolutions.com`)"
       - "traefik.http.routers.rteq-web.priority=10"
       - "traefik.http.routers.rteq-web.entrypoints=websecure"
+      - "traefik.http.routers.rteq-web.tls=true"
       - "traefik.http.routers.rteq-web.tls.certresolver=letsencrypt"
       - "traefik.http.services.rteq-web.loadbalancer.server.port=3000"
 

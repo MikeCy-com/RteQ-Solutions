@@ -6,7 +6,34 @@ The repository root now has a Docker deployment: `docker-compose.yml` and three 
 
 ## Hostname and DNS
 
-Use `app.rteqsolutions.com` for both frontend and API after the domain transfer. The frontend serves normal paths; Traefik sends `/api` paths to FastAPI. The public root `rteqsolutions.com` remains on its current website host until the DNS transfer is complete. Add an A record for `app.rteqsolutions.com` pointing to the VPS IP `187.126.13.247` at the active DNS provider. Wait until DNS resolves to the VPS before enabling the domain stack; then Traefik can issue a valid Let's Encrypt certificate over HTTP-01.
+Production uses `https://rteqsolutions.com` as the canonical origin. Both `rteqsolutions.com` and `www.rteqsolutions.com` must resolve to the deployed reverse proxy. The frontend serves both hostnames; Traefik routes their `/api` paths to FastAPI. Configure an apex A record pointing to the VPS IP `187.126.13.247` (if that is still the current VPS address) and a `www` CNAME to the apex or a matching A record. Wait for both DNS records before issuing or verifying Let's Encrypt certificates. A page loading at `www` does **not** prove the API route works.
+
+### Production apex + www routing
+
+Use these values in Hostinger Docker Manager's private environment editor (do not put credentials into Git):
+
+- `APP_HOST=rteqsolutions.com`
+- `PUBLIC_APP_URL=https://rteqsolutions.com`
+- `TRUSTED_PROXY_ORIGINS=https://www.rteqsolutions.com`
+- `IP_HOST=187.126.13.247` only if that remains the assigned VPS IP.
+
+Both Compose profiles configure matching public frontend **and** API routers:
+`Host(rteqsolutions.com) || Host(www.rteqsolutions.com)` for the website and the same host pair plus `PathPrefix(/api)` for FastAPI. The API router keeps priority 100, above the frontend router's priority 10. The browser uses same-origin `/api/v1` requests in production, retaining host-only Secure cookies, same-site CSRF, and avoiding cross-host CORS calls. The backend allows the exact additional `www` origin for CSRF checks; it does not allow `*`.
+
+Changing YAML in the repository is not sufficient: **update/reimport the Docker Manager Compose project and recreate the frontend and API services** so the new Traefik labels and backend origin allowlist take effect. On Hostinger's image-only profile, the `source` job must first fetch the new main branch. Confirm no existing external Traefik router claims either hostname and that TLS certificates cover both names.
+
+Validate both browser hosts **and** both API hosts:
+
+```sh
+curl -i https://rteqsolutions.com/api/health
+curl -i https://www.rteqsolutions.com/api/health
+curl -I https://rteqsolutions.com/
+curl -I https://www.rteqsolutions.com/
+```
+
+Expect HTTP 200 with the JSON health response at both API URLs and an HTTPS page at both website URLs. In DevTools → Network on either hostname, application calls should target **the same hostname** under `/api/v1/`. Sign in and test an authorized POST from the `www` hostname, too, because a successful health GET alone does not verify CSRF permissions. The browser uses host-only session cookies, so a sign-in on `rteqsolutions.com` will not automatically authenticate the separate `www.rteqsolutions.com` hostname. A canonical `www`-to-apex redirect can be added later if a single shared browser session is preferred.
+
+The initial staging profile may still use `APP_HOST=srv2094642.hstgr.cloud` and its corresponding `PUBLIC_APP_URL`. Do not point public `www` DNS at an unapproved staging instance. Local development continues to use a separately configured `REACT_APP_BACKEND_URL`, while production uses same-origin API paths.
 
 ### Hostinger Docker Manager deployment
 
@@ -27,7 +54,7 @@ docker compose -p rteq -f docker-compose.yml up -d --build
 
 Plain HTTP cannot retain the application's `Secure`, `__Host-` session cookies. The former public-only HTTP profile is unsuitable for admin/portal sign-in. Account forms now display HTTPS instructions on insecure public origins, and successful login/MFA must be followed by a matching persisted `/auth/session` response before the workspace opens. Expired sessions return to sign-in; transient session-service errors show a retry state instead of being treated as logout. A page render failure keeps the workspace menu and offers retry.
 
-After the domain transfer, set `APP_HOST=app.rteqsolutions.com` and `PUBLIC_APP_URL=https://app.rteqsolutions.com`; old IP bookmarks will redirect there. To discontinue IP redirects entirely, set `IP_HOST=staging.invalid` and remove the temporary Traefik priority override. Preserve all database credentials, encryption keys, owner data, source-key and database volumes throughout these changes.
+For production, set `APP_HOST=rteqsolutions.com`, `PUBLIC_APP_URL=https://rteqsolutions.com` and `TRUSTED_PROXY_ORIGINS=https://www.rteqsolutions.com`; old IP bookmarks will redirect to the apex domain. To discontinue IP redirects entirely, set `IP_HOST=staging.invalid` and remove the temporary Traefik priority override. Preserve all database credentials, encryption keys, owner data, source-key and database volumes throughout these changes.
 
 The admin-session repair was validated locally with 68 frontend suites (194 tests), a successful production frontend build, and four sensitive-logging regressions using Uvicorn's actual access formatter. The log redactor retains the formatter's five access arguments while redacting query secrets; this prevents the repeated access-log formatting tracebacks observed on the VPS. Live HTTPS/cookie/navigation verification is a separate deployment check, not implied by these local tests.
 
