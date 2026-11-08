@@ -47,3 +47,14 @@ A verified signed tax decision, payment gateway credentials/provider checks, tra
 6. Favourites are isolated per signed-in account and only reference currently published website products.
 7. Non-finalized Shop, POS and financial workflows remain gated. No test creates live charges, statutory receipts or entitlements.
 8. Full frontend/backend CI and manual two-language browser journeys pass.
+
+## Follow-on Shop catalogue editor improvements (8 November 2026)
+
+- Categories maintain real parent/child relationships in the canonical category records. The Shop admin now displays nested paths, supports adding a subcategory directly under its parent, and prevents selecting oneself or descendants as a parent.
+- The public Shop dark hero replaces the former slogan with an accessible English/Greek category navigation. Selecting a parent includes published products in all its active descendant categories. Invalid/archived category ancestors do not appear in the public menu.
+- The product form loads saved Brands from the authoritative directory, provides a quick bilingual brand creator for publishing-authorized staff, and displays hierarchical category options.
+- Reusable bilingual specification definitions and optional preset values are available under Shop → Specifications. The product editor can select a saved name and preset value, or enter a bilingual custom value; legacy free-text specifications remain supported.
+- Shop staff can upload sanitized JPEG, PNG or WebP images (each up to 10 MB and 30 MP) into the existing object storage/media endpoint. The product editor supports multiple image selection, a library picker, reordering by dragging, explicit primary-image selection, and removal. No external public image hosting is required. Category and brand editors support the same media uploader.
+- Product display and comparison use saved localized specification values and saved brand titles where available.
+
+Still required: live storage/browser verification, complete catalogue/SEO/localization acceptance, production backup and media retention testing, customer-group pricing and finalized payments/fulfilment. Draft edits continue through the existing reviewed publication flow.
