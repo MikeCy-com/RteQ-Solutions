@@ -135,10 +135,14 @@ class RevolutGateway(Gateway):
         except (ValueError,TypeError):
             return None
 
-    def _request(self,method,path,payload=None):
+    def _request(self,method,path,payload=None,idempotency_key=None):
         # Fixed API hosts and validated order IDs prevent SSRF. Never log API credentials.
         headers={'Authorization':'Bearer '+self.key(),'Content-Type':'application/json',
                  'Revolut-Api-Version':self.API_VERSION}
+        if idempotency_key:
+            if not isinstance(idempotency_key,str) or len(idempotency_key)>120:
+                fail(422,'INVALID_IDEMPOTENCY_KEY','Invalid provider request identifier.')
+            headers['Idempotency-Key']=idempotency_key
         try:
             r=requests.request(method,self._url(path),headers=headers,json=payload,timeout=(5,15),allow_redirects=False)
             if r.status_code<200 or r.status_code>=300 or len(r.content)>1000000:
@@ -151,17 +155,18 @@ class RevolutGateway(Gateway):
         live=self.is_live()
         if tax_mode!='diy':
             fail(409,'TAX_MODE_UNSUPPORTED','Revolut requires verified externally calculated VAT.')
-        if order.get('shipping_address_countries'):
-            fail(409,'SHIPPING_PROVIDER_UNVERIFIED','Physical product checkout needs a verified Revolut shipping flow.')
         amount=order.get('checkout_subtotal_minor',order['subtotal_minor'])
         if type(amount) is not int or amount<=0:
             fail(409,'AMOUNT_INVALID','Approved checkout amount is invalid.')
-        if order['currency'].upper()!='EUR':
-            fail(409,'CURRENCY_UNSUPPORTED','Revolut is currently supported for EUR checkout.')
+        currency=order['currency'].upper()
+        approved={x.strip().upper() for x in os.environ.get('REVOLUT_ALLOWED_CURRENCIES','EUR').split(',') if x.strip()}
+        if currency not in approved:
+            fail(409,'CURRENCY_UNSUPPORTED','The merchant has not approved this currency for Revolut checkout.')
         redirect=success_url.replace('{CHECKOUT_SESSION_ID}',order['id'])
-        payload={'amount':amount,'currency':'EUR','capture_mode':'automatic',
+        payload={'amount':amount,'currency':currency,'capture_mode':'automatic',
                  'description':('RTEQ order '+order['id'])[:100],
                  'redirect_url':redirect,
+                 'merchant_order_data':{'reference':order['id']},
                  'metadata':{'rteq_order_id':order['id'],'customer_id':order['customer_id']}}
         raw=await asyncio.to_thread(self._request,'POST','/orders',payload)
         url=self.safe_checkout_url(raw.get('checkout_url'))
@@ -170,6 +175,61 @@ class RevolutGateway(Gateway):
             raise PaymentProviderError('Revolut returned invalid order ID')
         if not url:raise PaymentProviderError('Revolut returned invalid hosted URL')
         return {'session_id':raw['id'],'checkout_url':url,'livemode':live}
+
+    async def checkout_payment_request(self,request,success_url,cancel_url):
+        """Collect the fixed balance on a legally issued invoice; never recalculate it."""
+        live=self.is_live()
+        expiry=datetime.fromisoformat(request['expires_at'])
+        if expiry.tzinfo is None or expiry.utcoffset() is None:
+            fail(422,'INVALID_EXPIRY','Invoice payment link expiry needs a timezone.')
+        minutes=int((expiry.astimezone(timezone.utc)-datetime.now(timezone.utc)).total_seconds()//60)
+        if not 20<=minutes<=1440:
+            fail(409,'PAYMENT_LINK_EXPIRED','Invoice payment link expiry is out of range.')
+        amount=request['amount_minor']
+        currency=request['currency'].upper()
+        approved={x.strip().upper() for x in os.environ.get('REVOLUT_ALLOWED_CURRENCIES','EUR').split(',') if x.strip()}
+        if type(amount) is not int or amount<=0 or currency not in approved:
+            fail(422,'AMOUNT_UNSUPPORTED','Invoice amount or currency is not approved for Revolut.')
+        payload={'amount':amount,'currency':currency,'capture_mode':'automatic',
+                 'description':('Invoice '+request['invoice_no'])[:100],
+                 'expire_pending_after':'PT'+str(minutes)+'M',
+                 'redirect_url':success_url.replace('{CHECKOUT_SESSION_ID}',request['id']),
+                 'merchant_order_data':{'reference':request['id']},
+                 'metadata':{'rteq_payment_link_id':request['id'],
+                             'invoice_id':request['invoice_id'],'customer_id':request['customer_id']}}
+        raw=await asyncio.to_thread(self._request,'POST','/orders',payload)
+        try:uuid.UUID(str(raw['id']))
+        except (ValueError,TypeError,KeyError):
+            raise PaymentProviderError('Invalid Revolut payment link reference')
+        url=self.safe_checkout_url(raw.get('checkout_url'))
+        if not url:raise PaymentProviderError('Invalid Revolut hosted payment link')
+        return {'session_id':raw['id'],'checkout_url':url,'livemode':live,
+                'expires_at':request['expires_at']}
+
+    async def refund_order(self,session_id,amount_minor,currency,request_id):
+        """Refund creates a NEW asynchronous refund order, never an immediate credit."""
+        self.is_live()
+        try:uuid.UUID(session_id)
+        except (ValueError,TypeError):
+            fail(422,'PAYMENT_NOT_FOUND','Invalid provider order reference.')
+        if type(amount_minor) is not int or amount_minor<=0:
+            fail(422,'INVALID_REFUND_AMOUNT','Invalid refund amount.')
+        original=await asyncio.to_thread(self._request,'GET','/orders/'+session_id)
+        if original.get('type') not in ('payment',None) or original.get('state')!='completed':
+            fail(409,'PAYMENT_NOT_REFUNDABLE','Only completed payment orders can be refunded.')
+        if original.get('currency','').upper()!=currency.upper() or original.get('amount',0)<amount_minor:
+            fail(409,'REFUND_AMOUNT_MISMATCH','The refund exceeds the original payment or uses a different currency.')
+        payload={'amount':amount_minor,'currency':currency.upper(),
+                 'merchant_order_data':{'reference':request_id},
+                 'metadata':{'rteq_refund_id':request_id}}
+        raw=await asyncio.to_thread(self._request,'POST','/orders/'+session_id+'/refund',
+                                    payload,'rteq-refund:'+request_id)
+        try:uuid.UUID(str(raw['id']))
+        except (ValueError,KeyError,TypeError):
+            raise PaymentProviderError('Invalid Revolut refund order reference')
+        if raw.get('type') not in ('refund',None) or raw.get('related_order_id',session_id)!=session_id:
+            raise PaymentProviderError('Provider refund reference mismatch')
+        return {'provider_refund_id':raw['id'],'status':'processing'}
 
     async def retrieve(self,session_id):
         try:uuid.UUID(session_id)
@@ -183,14 +243,17 @@ class RevolutGateway(Gateway):
         if type(amount) is not int or amount<=0:raise PaymentProviderError('Invalid Revolut amount')
         metadata=raw.get('metadata') or {}
         if not isinstance(metadata,dict):metadata={}
-        return {'id':session_id,'client_reference_id':metadata.get('rteq_order_id'),
-                'metadata':metadata,'currency':str(raw.get('currency','')).lower(),
+        return {'id':session_id,'client_reference_id':metadata.get('rteq_payment_link_id') or metadata.get('rteq_order_id'),
+                'metadata':metadata,'mode':'payment','currency':str(raw.get('currency','')).lower(),
                 'amount_subtotal':amount,'amount_total':amount,
                 'livemode':os.environ.get('REVOLUT_MODE')=='live',
                 'payment_status':'paid' if state=='completed' else 'unpaid',
                 'status':'complete' if state=='completed' else 'expired' if state in {'failed','cancelled'} else 'open',
                 'payment_intent':session_id,'total_details':{'amount_tax':0},
-                'provider_state':state,'url':self.safe_checkout_url(raw.get('checkout_url'))}
+                'provider_state':state,'provider_type':raw.get('type','payment'),
+                'related_order_id':raw.get('related_order_id'),
+                'refunded_amount':raw.get('refunded_amount',0),
+                'url':self.safe_checkout_url(raw.get('checkout_url'))}
 
     async def expire(self,session_id):
         try:uuid.UUID(session_id)
@@ -210,7 +273,7 @@ class RevolutGateway(Gateway):
         except (ValueError,UnicodeDecodeError):fail(400,'INVALID_EVENT','Invalid webhook body.')
         event=body.get('event')
         order_id=body.get('order_id')
-        if event not in {'ORDER_COMPLETED','ORDER_CANCELLED','ORDER_FAILED','ORDER_AUTHORISED','ORDER_PAYMENT_DECLINED'}:
+        if event not in {'ORDER_COMPLETED','ORDER_CANCELLED','ORDER_FAILED','ORDER_AUTHORISED','ORDER_PAYMENT_DECLINED','ORDER_PAYMENT_FAILED'}:
             fail(400,'INVALID_EVENT','Unsupported Revolut event.')
         try:uuid.UUID(str(order_id))
         except (ValueError,TypeError):fail(400,'INVALID_EVENT','Missing Revolut order ID.')
