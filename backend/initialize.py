@@ -21,6 +21,8 @@ async def initialize():
     await db.website_chat_reads.create_index([('chat_id',1),('user_id',1)],unique=True,name='website_chat_read_unique')
     await db.website_key_quotes.create_index('chat_id',unique=True,name='website_key_quote_one_per_chat')
     await db.staff_event_notifications.create_index([('recipient_user_ids',1),('created_at',-1)],name='staff_event_recipient_feed')
+    await db.staff_event_notifications.create_index('source_event_id',unique=True,sparse=True,name='staff_event_source_idempotency')
+    await db.outbox_events.create_index([('consumers.staff.status',1),('consumers.staff.retry_at',1),('created_at',1)],name='staff_notification_outbox_due')
     await db.staff_event_notifications.create_index([('kind',1),('entity_id',1),('created_at',-1)],name='staff_event_by_resource')
     await db.support_routing_policies.create_index('rule_key',unique=True,sparse=True,name='support_routing_rule_unique')
     await db.support_routing_policies.create_index([('category',1),('enabled',1)],name='support_routing_category_enabled')
