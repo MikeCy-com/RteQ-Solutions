@@ -2,7 +2,7 @@
 from core import db,permissions,require,staff,customer_scope,customer_record,fail
 
 SHOP_PERMISSIONS={
- 'shop.view','shop.products.view','shop.products.create','shop.products.edit','shop.products.publish',
+ 'shop.view','shop.products.view','shop.products.create','shop.products.edit','shop.products.delete','shop.products.publish',
  'shop.pricing.view','shop.pricing.edit','shop.pricing.override','shop.cost.view','shop.inventory.view','shop.inventory.adjust',
  'shop.orders.view','shop.orders.place','shop.orders.manage','shop.orders.cancel','shop.orders.fulfil',
  'shop.returns.view','shop.returns.create','shop.returns.manage',
