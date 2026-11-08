@@ -131,6 +131,7 @@ jobs:
           tests/test_sales_social.py
           tests/test_sales_tasks.py
           tests/test_email_security.py
+          tests/test_customer_portal_invitations.py
           tests/test_editorial_page_sections.py
           tests/test_service_category_cms.py
         working-directory: backend
@@ -148,7 +149,7 @@ jobs:
           done
           exit 1
       - name: Verify supplier transactions and audited customer imports
-        run: python -m pytest -c tests/pytest_ai.ini tests/test_shop_suppliers.py tests/test_customer_import.py
+        run: python -m pytest -c tests/pytest_ai.ini tests/test_shop_suppliers.py tests/test_customer_import.py tests/test_customer_portal_invitation_transactions.py
         working-directory: backend
         env:
           RTEQ_TEST_MONGO_URI: mongodb://127.0.0.1:27018/?directConnection=true
