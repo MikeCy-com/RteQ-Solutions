@@ -57,7 +57,7 @@ export default function Administration(){
    case 'file_scans':return user.permissions.includes('settings.write')?<FileScanReview/>:denied;
    case 'file_retention':return user.permissions.includes('settings.write')?<FileRetentionReview/>:denied;
    case 'pos':return canUsePos?<PosWorkspace embedded/>:denied;
-   case 'invitations':return user.roles.some(role=>['admin','super_admin'].includes(role))?<PortalInvitationSettings/>:denied;
+   case 'invitations':return (user.roles||[]).some(role=>['admin','super_admin'].includes(role))?<PortalInvitationSettings/>:denied;
    case 'downloads':return user.permissions.includes('customer.read')||canUsePos?<SoftwareDistributionSettings/>:denied;
    case 'role_capabilities':return canManagePrivilegedRoles?<RoleCapabilityMatrix/>:denied;
    case 'loyalty':return user.permissions.includes('tuning.promotions.manage')?<LoyaltyProgramSettings/>:denied;
