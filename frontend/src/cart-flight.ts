@@ -3,8 +3,14 @@
 export function animateProductToCart(button:HTMLElement){
  if(typeof window==='undefined'||typeof document==='undefined')return;
  if(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)return;
- const target=document.querySelector<HTMLElement>('[data-cart-dropzone]')||
-              document.querySelector<HTMLElement>('.shop-cart-link');
+ const candidates=[...document.querySelectorAll<HTMLElement>('[data-cart-dropzone]'),
+                    ...document.querySelectorAll<HTMLElement>('.shop-cart-link')];
+ const target=candidates.find(node=>{
+  const box=node.getBoundingClientRect();
+  return box.width>0&&box.height>0&&box.right>0&&box.bottom>0&&
+   box.left<window.innerWidth&&box.top<window.innerHeight&&
+   window.getComputedStyle(node).visibility!=='hidden'&&window.getComputedStyle(node).display!=='none';
+ });
  if(!target||typeof target.animate!=='function')return;
  const image=button.closest('.shop-product-card,.product-studio,.product-studio-main,.product-detail-page')
    ?.querySelector<HTMLImageElement>('img');
