@@ -7,7 +7,7 @@ import {WorkspaceLayout} from './components/Layouts';
 import PublicLayoutV2 from './components/PublicLayoutV2';
 import HomeV2,{CatalogV2,LibraryV2,ProductCompareV2,PublicDetailV2,SupportPublic,SearchV2,CartPage,PaymentResult,NotFound,PublicSEO} from './pages/PublicV2';
 import {BlogLibrary,BlogCategoryPage} from './pages/BlogPages';
-import {ServicesLandingPage,ServiceDetailPage,TrainingPage,EventsPage,EventDetailPage,PartnerCentresPage,LegalPage,AboutPage,ContactLandingPage} from './pages/PublicExpansion';
+import {ServicesLandingPage,ServiceDetailPage,TrainingPage,EventsPage,EventDetailPage,PartnerCentresPage,LegalPage,ContactLandingPage} from './pages/PublicExpansion';
 import AuthPage from './pages/AuthPage';
 import EmailAccountPage from './pages/EmailAccountPage';
 import QuoteResponsePage from './pages/QuoteResponsePage';
@@ -43,6 +43,7 @@ import AiConnectors from './pages/AiConnectors';
 import PublicAiAssistant from './pages/PublicAiAssistant';
 import AiLegacyRedirect from './components/AiLegacyRedirect';
 import {AI_ADMIN_ROOT,AI_PROVIDER_SETTINGS} from './ai-paths';
+import {AboutPage,RebrandPage} from './pages/CompanyStory';
 import './App.css';
 const withSEO=(element:React.ReactNode)=><><PublicSEO/>{element}</>;
 const LegacyProductsRedirect=()=>{const {pathname,search}=useLocation();return <Navigate to={`${pathname.startsWith('/el')?'/el':''}/shop${search}`} replace/>;};
@@ -50,7 +51,7 @@ const LegacyTuningOrderRedirect=()=>{const{id}=useParams();return <Navigate to={
 const publicRoutes=()=> <>
  <Route index element={<HomeV2/>}/><Route path="products" element={<LegacyProductsRedirect/>}/><Route path="shop" element={<CatalogV2 shop/>}/><Route path="products/compare" element={<ProductCompareV2/>}/><Route path="products/:slug" element={<PublicDetailV2 kind="products"/>}/><Route path="brands" element={<LibraryV2 kind="brands"/>}/><Route path="brands/:slug" element={<PublicDetailV2 kind="brands"/>}/><Route path="assistant" element={<PublicAiAssistant/>}/>
  <Route path="knowledge" element={<LibraryV2/>}/><Route path="knowledge/:slug" element={<PublicDetailV2 kind="articles"/>}/><Route path="knowledge/category/:slug" element={<LibraryV2/>}/><Route path="training" element={<TrainingPage/>}/><Route path="training/:slug" element={<PublicDetailV2 kind="training"/>}/><Route path="events" element={<EventsPage/>}/><Route path="events/:slug" element={<EventDetailPage/>}/><Route path="blog" element={<BlogLibrary/>}/><Route path="blog/category/:slug" element={<BlogCategoryPage/>}/><Route path="blog/:slug" element={<PublicDetailV2 kind="blog_posts"/>}/>
- <Route path="partners" element={<Navigate to="/partner-centres" replace/>}/><Route path="partner-centres" element={<PartnerCentresPage/>}/><Route path="services" element={<ServicesLandingPage/>}/><Route path="services/:serviceSlug" element={<ServiceDetailPage/>}/><Route path="support" element={<SupportPublic/>}/><Route path="company" element={<AboutPage/>}/><Route path="contact" element={<ContactLandingPage/>}/><Route path="privacy-policy" element={<LegalPage/>}/><Route path="terms-and-conditions" element={<LegalPage/>}/><Route path="refund-returns" element={<LegalPage/>}/><Route path="rights-reserved" element={<LegalPage/>}/><Route path="pages/:slug" element={<PublicDetailV2 kind="pages"/>}/><Route path="search" element={<SearchV2/>}/><Route path="cart" element={<CartPage/>}/><Route path="*" element={<NotFound/>}/>
+ <Route path="partners" element={<Navigate to="/partner-centres" replace/>}/><Route path="partner-centres" element={<PartnerCentresPage/>}/><Route path="services" element={<ServicesLandingPage/>}/><Route path="services/:serviceSlug" element={<ServiceDetailPage/>}/><Route path="support" element={<SupportPublic/>}/><Route path="company" element={<AboutPage/>}/><Route path="our-evolution" element={<RebrandPage/>}/><Route path="rebrand" element={<Navigate to="/our-evolution" replace/>}/><Route path="contact" element={<ContactLandingPage/>}/><Route path="privacy-policy" element={<LegalPage/>}/><Route path="terms-and-conditions" element={<LegalPage/>}/><Route path="refund-returns" element={<LegalPage/>}/><Route path="rights-reserved" element={<LegalPage/>}/><Route path="pages/:slug" element={<PublicDetailV2 kind="pages"/>}/><Route path="search" element={<SearchV2/>}/><Route path="cart" element={<CartPage/>}/><Route path="*" element={<NotFound/>}/>
  </>;
 export default function AppRouter(){return <BrowserRouter><AppProvider><CartProvider><Routes>
  <Route path="/" element={<PublicLayoutV2/>}>{publicRoutes()}</Route><Route path="/el" element={<PublicLayoutV2/>}>{publicRoutes()}</Route>
