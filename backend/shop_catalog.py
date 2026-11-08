@@ -221,7 +221,7 @@ async def prepare(data,user,old=None):
             entry={'label':label.strip(),'value':value.strip()}
         resolved.append(entry)
     data['specifications']=resolved
-    if data['brand_id'] and not await db.brands.find_one({'id':data['brand_id'],'status':'active'},{'_id':0,'id':1}):fail(422,'BRAND_NOT_FOUND','Select an active saved brand.')
+    if data['brand_id'] and not await db.brands.find_one({'id':data['brand_id'],'status':{'$ne':'archived'}},{'_id':0,'id':1}):fail(422,'BRAND_NOT_FOUND','Select an active saved brand.')
     for id in data['category_ids']:
         if not await db.product_categories.find_one({'id':id,'status':{'$ne':'archived'}},{'_id':0,'id':1}):fail(422,'CATEGORY_NOT_FOUND','Select valid product categories.')
     for id in set(data['related_ids']+data['cross_sell_ids']+data['upsell_ids']):
