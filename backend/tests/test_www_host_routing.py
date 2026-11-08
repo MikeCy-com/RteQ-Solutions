@@ -18,5 +18,7 @@ def test_www_routes_frontend_and_api(compose_file):
 
 def test_browser_api_is_relative_to_current_hostname():
     source=(ROOT/'frontend/src/api.ts').read_text(encoding='utf-8')
-    assert "export const API = '/api/v1';" in source
+    assert "export const API = devBackendOrigin ?" in source
+    assert ": '/api/v1';" in source
+    assert "process.env.NODE_ENV === 'development'" in source
     assert 'export const API = `${process.env.REACT_APP_BACKEND_URL}' not in source
