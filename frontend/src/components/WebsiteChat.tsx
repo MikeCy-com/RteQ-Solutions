@@ -31,7 +31,7 @@ export default function WebsiteChat(){
   if(!contact.name.trim()||!(contact.email.trim()||contact.phone.replace(/\D/g,'').length>=7)){setFailure(l.required);return;}
   if(!contact.privacy_accepted){setFailure(l.consent);return;}
   setBusy(true);
-  try{const r=await publicApi<any>('/public/chat/start','POST',{...contact,language:lang});const next={id:r.chat.id,token:r.token};sessionStorage.setItem(SESSION_KEY,JSON.stringify(next));setSession(next);setMessages(r.messages||[]);setNeedsContact(false);if(pendingQuestion){const q=pendingQuestion;setPendingQuestion('');setDraft(q);}}
+  try{const r=await publicApi<any>('/public/chat/start','POST',{...contact,language:lang});const next={id:r.chat.id,token:r.token};sessionStorage.setItem(SESSION_KEY,JSON.stringify(next));setSession(next);setMessages(r.messages||[]);setNeedsContact(false);if(pendingQuestion){const q=pendingQuestion;setPendingQuestion('');const response=await publicApi<any>('/public/chat/'+next.id+'/messages','POST',{token:next.token,text:q,language:lang});setMessages(old=>[...old,...(response.messages||[])]);if(response.key_quote_requested)setQuoteMode(true);}}
   catch(e:any){setFailure(e.message||l.error);}finally{setBusy(false);}
  };
  const sendQuestion=async(text:string,current:Session|null=session)=>{const q=text.trim();if(!q||busy)return;setFailure('');
