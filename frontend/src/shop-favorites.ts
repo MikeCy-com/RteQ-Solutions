@@ -9,16 +9,16 @@ export function useShopFavorites(){
  const [ids,setIds]=useState<string[]>([]);
  const [loading,setLoading]=useState(false);
  useResourceEffect(()=>{
-  if(!user){setIds([]);return;}
+  if(!user||!user.roles?.some((role:string)=>['customer','dealer'].includes(role))){setIds([]);return;}
   setLoading(true);
   api('/shop/favorites').then(result=>setIds(result.ids||[])).catch(error).finally(()=>setLoading(false));
  },[user?.id]);
  const toggle=async(id:string)=>{
-  if(!user)return false;
+  if(!user||!user.roles?.some((role:string)=>['customer','dealer'].includes(role)))return false;
   const wasSaved=ids.includes(id);
   const result=await api('/shop/favorites/'+encodeURIComponent(id),wasSaved?'DELETE':'PUT');
   setIds(result.ids||[]);
   return true;
  };
- return {ids,loading,toggle,signedIn:!!user};
+ return {ids,loading,toggle,signedIn:!!user&&user.roles?.some((role:string)=>['customer','dealer'].includes(role))};
 }
