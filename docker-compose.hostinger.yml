@@ -199,6 +199,7 @@ services:
       - "traefik.http.routers.rteq-web.rule=Host(`${APP_HOST}`) || Host(`www.rteqsolutions.com`)"
       - "traefik.http.routers.rteq-web.priority=10"
       - "traefik.http.routers.rteq-web.entrypoints=websecure"
+      - "traefik.http.routers.rteq-web.tls=true"
       - "traefik.http.routers.rteq-web.tls.certresolver=letsencrypt"
       - "traefik.http.services.rteq-web.loadbalancer.server.port=3000"
 
