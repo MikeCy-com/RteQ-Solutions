@@ -20,6 +20,7 @@ import sales,sales_quotes,sales_social,sales_partners,campaign_tracking
 import pos
 import tuning_catalog
 import email_outbox_ops
+import customer_portal_invitations
 import shop_suppliers
 import shop_media,shop_specifications
 import shop_favorites
@@ -95,7 +96,7 @@ async def unexpected_error(request,exc):
     return error_response(request,500,'INTERNAL_ERROR','The request could not be completed. Please try again.')
 
 api=APIRouter(prefix='/api/v1')
-for module in (auth,cms,crm,support,inbound_support,support_attachments,finance_files,accounting,storage,admin,editorial,seo,payments,remote_workflow,file_workflow,vies,profile,ai_data,ai_settings,ai_knowledge,ai_gateway,tuning_catalog,email_outbox_ops,ai_outbox_admin,file_scan_admin,file_retention_admin,loyalty,operational_alerts):api.include_router(module.router)
+for module in (auth,cms,crm,support,inbound_support,support_attachments,finance_files,accounting,storage,admin,editorial,seo,payments,remote_workflow,file_workflow,vies,profile,ai_data,ai_settings,ai_knowledge,ai_gateway,tuning_catalog,email_outbox_ops,customer_portal_invitations,ai_outbox_admin,file_scan_admin,file_retention_admin,loyalty,operational_alerts):api.include_router(module.router)
 api.include_router(dealer_access_admin.router)
 for module in (customer360,customer360_records,customer360_finance,customer360_documents):api.include_router(module.router)
 api.include_router(customer360_notifications.router)

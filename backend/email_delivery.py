@@ -121,6 +121,18 @@ def account_email_content(kind, name, link, language="en"):
         description = "Επιλέξτε τον σύνδεσμο για να ορίσετε νέο κωδικό πρόσβασης."
         action = "Ορισμός νέου κωδικού"
         text = f"Γεια σας {name},\n\n{description}\n\n{link}\n\nΟ σύνδεσμος λήγει σε 30 λεπτά. Αν δεν ζητήσατε επαναφορά, αγνοήστε το μήνυμα. Ο κωδικός σας δεν θα αλλάξει."
+    elif kind == "portal_invite" and language == "el":
+        subject = "Πρόσκληση στον λογαριασμό σας RTEQ"
+        title = "Ενεργοποιήστε τον υπάρχοντα λογαριασμό σας"
+        description = "Η RTEQ σάς προσκαλεί να συνδεθείτε με το υπάρχον προφίλ πελάτη ή επιχείρησης. Ο εξοπλισμός, οι άδειες και το ιστορικό σας διατηρούνται."
+        action = "Ορισμός κωδικού πρόσβασης"
+        text = f"Γεια σας {name},\\n\\n{description}\\n\\n{link}\\n\\nΟ σύνδεσμος είναι μοναδικός, μίας χρήσης και λήγει. Αν δεν περιμένατε πρόσκληση, επικοινωνήστε με την RTEQ."
+    elif kind == "portal_invite":
+        subject = "Your RTEQ customer portal invitation"
+        title = "Activate your existing RTEQ account"
+        description = "RTEQ invites you to create a login for your existing customer or business profile. Your equipment, licences and history stay with your existing account."
+        action = "Set up your login"
+        text = f"Hello {name},\\n\\n{description}\\n\\n{link}\\n\\nThis link is unique, one-time and expires. If you did not expect this invitation, contact RTEQ."
     elif kind == "notification" and language == "el":
         subject = "Νέα ειδοποίηση στο RTEQ OS"
         title = "Νέα ειδοποίηση"

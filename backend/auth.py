@@ -388,6 +388,16 @@ async def queue_sales_quote_email(quote_id,token,token_hash,expires):
     await db.account_email_outbox.insert_one(row.copy())
     return row
 
+async def queue_portal_invitation_email(invitation,token):
+    """Reuse the encrypted, retryable account-email outbox (never store raw invite tokens)."""
+    job=document(kind='portal_invite',invitation_id=invitation['id'],
+        customer_id=invitation['customer_id'],
+        token_ciphertext=crypto.encrypt(token.encode()).decode(),
+        token_expires_at=invitation['expires_at'],
+        state='pending',attempts=0,next_attempt_at=now())
+    await db.account_email_outbox.insert_one(job.copy())
+    return job
+
 async def queue_notification_email(user_id,customer_id,notice_id,session=None):
     delivery_key=f"notification:{notice_id}:{user_id}:email"
     delivery=document(notification_id=notice_id,recipient_user_id=user_id,customer_id=customer_id,
@@ -470,6 +480,14 @@ async def account_email_worker():
                 from sales_quotes import sales_quote_email_context
                 quote_context=await sales_quote_email_context(job,token)
                 user=quote_context
+            elif job['kind']=='portal_invite':
+                token=crypto.decrypt(job['token_ciphertext'].encode()).decode()
+                row=await db.customer_portal_invitations.find_one({
+                    'id':job['invitation_id'],'token_hash':email_action_token_digest(token),
+                    'status':'pending','expires_at':{'$gt':now()}},
+                    {'_id':0,'id':1,'email':1,'name':1,'language':1})
+                user={'email':row['email'],'name':row.get('name',''),
+                      'language':row.get('language','en')} if row else None
             else:
                 user=None
             if not user:
@@ -481,6 +499,7 @@ async def account_email_worker():
                 continue
             if job['kind']=='notification':link=public_app_url()+'/portal'
             elif job['kind']=='sales_quote':link=account_action_link('/quote-response',token)
+            elif job['kind']=='portal_invite':link=account_action_link('/accept-invitation',token)
             else:link=account_action_link('/verify-email' if job['kind']=='verify' else '/password-reset',token)
             subject,text_body,html_body=account_email_content(job['kind'],user.get('name',''),link,user.get('language','en'))
             await send_account_email(user['email'],subject,text_body,html_body)
@@ -489,6 +508,9 @@ async def account_email_worker():
                  '$unset':{'token_ciphertext':'','lease_expires_at':'','lease_token':'','last_error':''}})
             await _set_notification_delivery(job,'sent',sent_at=now())
             await _set_sales_quote_delivery(job,'sent',sent_at=now())
+            if job.get('kind')=='portal_invite':
+                await db.customer_portal_invitations.update_one({'id':job['invitation_id'],'status':'pending'},
+                    {'$set':{'delivery':'sent','sent_at':now()}})
         except EmailDeliveryError as exc:
             try:await _retry_account_email_job(job,type(exc).__name__,lease_token if job else '')
             except Exception as retry_exc:
