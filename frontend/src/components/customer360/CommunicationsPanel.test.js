@@ -1,7 +1,7 @@
 import React,{act} from 'react';
 import {createRoot} from 'react-dom/client';
 import {api} from '../../api';
-import {CommunicationsTimeline} from './CommunicationsPanel';
+import {CommunicationsTimeline,CommunicationsPanel} from './CommunicationsPanel';
 
 jest.mock('../../api',()=>({api:jest.fn()}));
 jest.mock('../../context',()=>({useApp:()=>({language:'en'})}));
@@ -67,4 +67,23 @@ test('initial failure can be retried without showing a false empty result',async
  expect(container.querySelector('[data-testid="c360-communications-empty"]')).toBeNull();
  await act(async()=>container.querySelector('button').click());
  expect(container.querySelector('[data-testid="c360-communications-empty"]')).not.toBeNull();
+});
+
+test('the customer profile shows only account-linked website chats and safely renders their messages',async()=>{
+ api.mockImplementation(async path=>{
+  if(path.endsWith('/website-chats'))return {conversations:[{id:'website-1',subject:'Autotuner license support',created_at:'2026-11-08T11:00:00Z'}]};
+  if(path.endsWith('/website-chats/website-1'))return {messages:[
+   {id:'a',role:'user',body:'<script>no scripts</script>'},
+   {id:'b',role:'assistant',body:'Your license renewal is available'}
+  ]};
+  return {items:[],next_cursor:null};
+ });
+ await act(async()=>root.render(<CommunicationsPanel cid="cust-1" version={0} options={{}} refresh={()=>{}}/>));
+ await act(async()=>container.querySelector('[data-testid="c360-website-chat-tab"]').click());
+ expect(container.querySelector('[data-testid="c360-website-chats"]')).not.toBeNull();
+ await act(async()=>container.querySelector('[data-testid="c360-website-chat-website-1"]').click());
+ expect(container.textContent).toContain('Your license renewal is available');
+ expect(container.textContent).toContain('<script>no scripts</script>');
+ expect(container.querySelector('script')).toBeNull();
+ expect(api).toHaveBeenCalledWith('/customers/cust-1/360/website-chats/website-1');
 });
