@@ -26,7 +26,11 @@ class CartShippingAddress(Input):
     city:str=Field(min_length=2,max_length=100)
     region:str=Field(default='',max_length=100)
     postal_code:str=Field(min_length=2,max_length=32)
-    country_code:str=Field(pattern=r'^[A-Z]{2}    items:list[CartItem]=Field(min_length=1,max_length=30)
+    country_code:str=Field(pattern=r'^[A-Z]{2}$')
+
+class Cart(Input):
+    shipping_address:CartShippingAddress|None=None
+    items:list[CartItem]=Field(min_length=1,max_length=30)
     coupon_code:str|None=Field(default=None,min_length=3,max_length=40,pattern=r'^[A-Za-z0-9_-]+$')
     campaign_session_id:UUID|None=None
     campaign_consent:Literal[True]|None=None
