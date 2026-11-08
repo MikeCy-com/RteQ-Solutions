@@ -450,7 +450,7 @@ async def _record_unallocated_payment_link_payment(row,session,reason_code):
     currency=str(session.get('currency') or '').upper()
     if isinstance(amount,bool) or not isinstance(amount,int) or amount<=0 or not re.fullmatch(r'[A-Z]{3}',currency):
         await db.financial_exceptions.update_one({'payment_link_id':row['id']},{'$setOnInsert':document(
-            provider='stripe',provider_ref=row.get('provider_session_id'),payment_link_id=row['id'],invoice_id=row['invoice_id'],
+            provider=row['provider'],provider_ref=row.get('provider_session_id'),payment_link_id=row['id'],invoice_id=row['invoice_id'],
             kind='invoice_payment_link',status='review_required',reason_code=reason_code,
             expected_amount_minor=row['amount_minor'],expected_currency=row['currency'])},upsert=True)
         await db.payment_links.update_one({'id':row['id'],'status':{'$in':['open','creating','setup_required','review_required']}},{'$set':{
@@ -460,12 +460,12 @@ async def _record_unallocated_payment_link_payment(row,session,reason_code):
     payment_intent=session.get('payment_intent')
     payment=document(customer_id=row['customer_id'],customer_name=row.get('customer_name',''),
         amount_minor=amount,allocated_minor=0,currency=currency,status='confirmed',
-        payment_date=now(),method='online',reference=row['invoice_no'],verified_by='stripe',verified_at=now(),
-        provider='stripe',provider_session_id=row['provider_session_id'],payment_intent=payment_intent,
+        payment_date=now(),method='online',reference=row['invoice_no'],verified_by=row['provider'],verified_at=now(),
+        provider=row['provider'],provider_session_id=row['provider_session_id'],payment_intent=payment_intent,
         payment_link_id=row['id'],review_reason=reason_code)
     await db.payments.update_one({'payment_link_id':row['id']},{'$setOnInsert':payment},upsert=True)
     await db.financial_exceptions.update_one({'payment_link_id':row['id']},{'$setOnInsert':document(
-        provider='stripe',provider_ref=row['provider_session_id'],payment_link_id=row['id'],invoice_id=row['invoice_id'],
+        provider=row['provider'],provider_ref=row['provider_session_id'],payment_link_id=row['id'],invoice_id=row['invoice_id'],
         kind='invoice_payment_link',status='review_required',reason_code=reason_code,amount_minor=amount,currency=currency,
         expected_amount_minor=row['amount_minor'],expected_currency=row['currency'])},upsert=True)
     await db.payment_links.update_one({'id':row['id'],'status':{'$in':['open','creating','setup_required','review_required']}},{'$set':{
@@ -491,7 +491,7 @@ async def _record_verified_payment_link_session(provider_id,session,row):
         await _record_unallocated_payment_link_payment(row,session,'PROVIDER_PAYMENT_MISMATCH') if session.get('payment_status')=='paid' else None
         if session.get('payment_status')!='paid':
             await db.financial_exceptions.update_one({'payment_link_id':row['id']},{'$setOnInsert':document(
-                provider='stripe',provider_ref=row.get('provider_session_id'),payment_link_id=row['id'],invoice_id=row['invoice_id'],
+                provider=row['provider'],provider_ref=row.get('provider_session_id'),payment_link_id=row['id'],invoice_id=row['invoice_id'],
                 kind='invoice_payment_link',status='review_required',reason_code='PROVIDER_PAYMENT_MISMATCH')},upsert=True)
             await db.payment_links.update_one({'id':row['id'],'status':{'$in':['open','creating','setup_required']}},{'$set':{
                 'status':'review_required','review_code':'PROVIDER_PAYMENT_MISMATCH','updated_at':now()},'$unset':{'active_invoice_id':''}})
@@ -503,7 +503,7 @@ async def _record_verified_payment_link_session(provider_id,session,row):
         return
     if session.get('payment_status')!='paid':return
     payment_intent=session.get('payment_intent')
-    if not isinstance(payment_intent,str) or not payment_intent.startswith('pi_'):
+    if not isinstance(payment_intent,str) or not (payment_intent.startswith('pi_') if provider_id=='stripe' else valid_revolut_uuid(payment_intent)):
         await _record_unallocated_payment_link_payment(row,session,'PROVIDER_PAYMENT_REFERENCE_MISSING')
         return
     invoice=await db.invoices.find_one({'id':row['invoice_id'],'customer_id':row['customer_id']},{'_id':0})
@@ -521,10 +521,10 @@ async def _record_verified_payment_link_session(provider_id,session,row):
             await db.payments.update_one({'payment_link_id':row['id']},{'$setOnInsert':{
                 **document(customer_id=row['customer_id'],customer_name=row.get('customer_name',''),amount_minor=row['amount_minor'],
                 allocated_minor=0,currency=row['currency'],status='confirmed',payment_date=now(),method='online',reference=row['invoice_no'],
-                verified_by='stripe',verified_at=now(),provider='stripe',provider_session_id=row['provider_session_id'],payment_intent=payment_intent,
+                verified_by=row['provider'],verified_at=now(),provider=row['provider'],provider_session_id=row['provider_session_id'],payment_intent=payment_intent,
                 payment_link_id=row['id'],review_reason='INVOICE_NO_LONGER_PAYABLE')}},upsert=True,session=tx)
             await db.financial_exceptions.update_one({'payment_link_id':row['id']},{'$setOnInsert':document(
-                provider='stripe',provider_ref=row['provider_session_id'],payment_link_id=row['id'],invoice_id=row['invoice_id'],
+                provider=row['provider'],provider_ref=row['provider_session_id'],payment_link_id=row['id'],invoice_id=row['invoice_id'],
                 kind='invoice_payment_link',status='review_required',reason_code='INVOICE_NO_LONGER_PAYABLE',
                 amount_minor=row['amount_minor'],currency=row['currency'])},upsert=True,session=tx)
             await db.payment_links.update_one({'id':row['id']},{'$set':{'status':'review_required','payment_status':'paid',
@@ -536,7 +536,7 @@ async def _record_verified_payment_link_session(provider_id,session,row):
         payment=document(customer_id=row['customer_id'],customer_name=row.get('customer_name',''),
             amount_minor=row['amount_minor'],allocated_minor=0 if review_code else row['amount_minor'],currency=row['currency'],
             status='confirmed',payment_date=now(),method='online',reference=row['invoice_no'],
-            invoice_id=None if review_code else row['invoice_id'],verified_by='stripe',verified_at=now(),provider='stripe',
+            invoice_id=None if review_code else row['invoice_id'],verified_by=row['provider'],verified_at=now(),provider=row['provider'],
             provider_session_id=row['provider_session_id'],payment_intent=payment_intent,payment_link_id=row['id'],
             **({'review_reason':review_code} if review_code else {}))
         payment_fields={key:value for key,value in payment.items() if key not in ('id','created_at')}
@@ -545,7 +545,7 @@ async def _record_verified_payment_link_session(provider_id,session,row):
         await db.payments.update_one({'payment_link_id':row['id']},payment_update,upsert=True,session=tx)
         if review_code:
             await db.financial_exceptions.update_one({'payment_link_id':row['id']},{'$setOnInsert':document(
-                provider='stripe',provider_ref=row['provider_session_id'],payment_link_id=row['id'],invoice_id=row['invoice_id'],
+                provider=row['provider'],provider_ref=row['provider_session_id'],payment_link_id=row['id'],invoice_id=row['invoice_id'],
                 kind='invoice_payment_link',status='review_required',reason_code=review_code,amount_minor=row['amount_minor'],currency=row['currency'])},upsert=True,session=tx)
             await db.payment_links.update_one({'id':row['id']},{'$set':{'status':'review_required','payment_status':'paid',
                 'review_code':review_code,'payment_intent':payment_intent,'verified_at':now(),'updated_at':now()},
@@ -569,14 +569,14 @@ async def _record_verified_payment_link_session(provider_id,session,row):
         if not updated.modified_count:fail(409,'INVOICE_CHANGED','The invoice changed while recording this payment. The provider event will be retried.')
         allocation=document(customer_id=row['customer_id'],customer_name=row.get('customer_name',''),payment_id=(await db.payments.find_one({'payment_link_id':row['id']},{'_id':0,'id':1},session=tx))['id'],
             invoice_id=row['invoice_id'],amount_minor=row['amount_minor'],currency=row['currency'],status='confirmed',
-            reference='Stripe Checkout '+row['provider_session_id'],source='stripe_payment_link',payment_link_id=row['id'],
-            request_key='stripe-payment-link:'+row['id'],created_by='system:stripe')
+            reference=row['provider'].title()+' Checkout '+row['provider_session_id'],source=row['provider']+'_payment_link',payment_link_id=row['id'],
+            request_key=row['provider']+'-payment-link:'+row['id'],created_by='system:'+row['provider'])
         await db.payment_allocations.update_one({'request_key':allocation['request_key']},{'$setOnInsert':allocation},upsert=True,session=tx)
         await db.payment_links.update_one({'id':row['id']},{'$set':{'status':'paid','payment_status':'paid','payment_intent':payment_intent,
             'verified_at':now(),'updated_at':now()},'$unset':{'active_invoice_id':''}},session=tx)
         await db.financial_exceptions.update_one({'payment_link_id':row['id'],'status':'review_required'},
             {'$set':{'status':'resolved','resolution_code':'payment_posted','resolved_at':now(),'resolved_by':'system:stripe','updated_at':now()}},session=tx)
-        await audit({'id':'system:stripe','name':'Stripe payment processor'},'payment_link.paid','payment_link',row['id'],
+        await audit({'id':'system:'+row['provider'],'name':row['provider'].title()+' payment processor'},'payment_link.paid','payment_link',row['id'],
             after={'invoice_id':row['invoice_id'],'amount_minor':row['amount_minor'],'currency':row['currency']},session=tx)
         return {'status':'paid'}
     try:
