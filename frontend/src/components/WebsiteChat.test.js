@@ -1,0 +1,50 @@
+import React,{act} from 'react';
+import {createRoot} from 'react-dom/client';
+import WebsiteChat from './WebsiteChat';
+import {api,publicApi} from '../api';
+
+const mockUseApp=jest.fn();
+jest.mock('../context',()=>({useApp:()=>mockUseApp()}));
+jest.mock('../api',()=>({api:jest.fn(),publicApi:jest.fn()}));
+jest.mock('../public-links',()=>({PublicLink:({to,children,...props})=>require('react').createElement('a',{...props,href:to},children)}));
+globalThis.IS_REACT_ACT_ENVIRONMENT=true;
+
+async function mount(user){
+ mockUseApp.mockReturnValue({language:'en',user});
+ publicApi.mockImplementation(async()=>({enabled:true}));
+ api.mockImplementation(async path=>{
+  if(path==='/account/website-chats')return {conversations:[{id:'thread-old',subject:'Old diagnostic question',created_at:'2026-10-01T12:00:00Z'}]};
+  if(path==='/account/website-chats/thread-old')return {messages:[{id:'m1',role:'user',body:'My previous chat message'}]};
+  return {messages:[]};
+ });
+ const element=document.createElement('div');document.body.appendChild(element);
+ const root=createRoot(element);
+ await act(async()=>root.render(<WebsiteChat/>));
+ return {element,root};
+}
+
+afterEach(()=>{jest.clearAllMocks();document.body.innerHTML='';});
+
+test('signed-in visitors can browse account-backed history and start a new conversation',async()=>{
+ const {element,root}=await mount({id:'account-1',name:'Customer',email:'customer@example.com'});
+ await act(async()=>element.querySelector('[data-testid="chat-open"]').click());
+ expect(element.querySelector('[data-testid="chat-show-history"]')).not.toBeNull();
+ await act(async()=>element.querySelector('[data-testid="chat-show-history"]').click());
+ expect(element.textContent).toContain('Old diagnostic question');
+ await act(async()=>element.querySelector('[data-testid="chat-history-item-thread-old"]').click());
+ expect(element.textContent).toContain('My previous chat message');
+ await act(async()=>element.querySelector('[data-testid="chat-new-conversation"]').click());
+ expect(element.querySelector('[data-testid="chat-history-panel"]')).toBeNull();
+ expect(element.textContent).toContain('How can we help');
+ await act(async()=>root.unmount());element.remove();
+});
+
+test('anonymous visitors have no stored session or account history',async()=>{
+ sessionStorage.setItem('rteq-website-chat-session',JSON.stringify({id:'legacy',token:'guest-token'}));
+ const {element,root}=await mount(null);
+ expect(sessionStorage.getItem('rteq-website-chat-session')).toBeNull();
+ await act(async()=>element.querySelector('[data-testid="chat-open"]').click());
+ expect(element.querySelector('[data-testid="chat-show-history"]')).toBeNull();
+ expect(api).not.toHaveBeenCalledWith('/account/website-chats');
+ await act(async()=>root.unmount());element.remove();
+});
