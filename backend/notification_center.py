@@ -1,0 +1,58 @@
+"""Role-directed in-app event notifications. No customer text or secrets in alerts."""
+from fastapi import APIRouter,Depends
+from core import db,document,now,fail,require,staff,permissions
+from auth import current_user
+router=APIRouter()
+
+EVENT_ROLES={
+ 'website_chat':('customer_support','sales_manager','sales_rep'),
+ 'key_quote':('customer_support','sales_manager','sales_rep'),
+ 'support':('customer_support','technician'),
+ 'file':('tuning_manager','technician'),
+ 'tuning':('tuning_manager','technician'),
+ 'shop':('shop_manager','sales_manager','sales_rep'),
+ 'catalogue':('catalog_manager','shop_manager'),
+ 'sales':('sales_manager','sales_rep'),
+ 'finance':('finance_manager','finance'),
+ 'invoice':('finance_manager','finance'),
+ 'payment':('finance_manager','finance'),
+ 'customer':('customer_support',),
+ 'knowledge':('admin',),
+ 'ai':('admin',),
+ 'security':('super_admin',),
+}
+def roles_for_event(kind):
+    prefix=kind.split('.',1)[0].replace('-','_')
+    return EVENT_ROLES.get(prefix,('super_admin',))
+
+async def notify(kind,entity_id=None,assigned_user_id=None,customer_id=None,summary=None):
+    """Persist one confidential notification per event with server-selected recipients."""
+    role_names=set(roles_for_event(kind))|{'super_admin'}
+    if kind.startswith('website_chat') or kind.startswith('key_quote'):role_names.add('admin')
+    users=await db.users.find({'status':'active','roles':{'$in':list(role_names)}},{'_id':0,'id':1,'roles':1}).limit(500).to_list(500)
+    ids={u['id'] for u in users if set(u.get('roles',[])) & role_names}
+    if assigned_user_id:
+        ids.add(assigned_user_id)
+    if not ids:return None
+    alert=document(kind=kind,entity_id=entity_id,customer_id=customer_id,
+        assigned_user_id=assigned_user_id,recipient_user_ids=sorted(ids),read_by=[],
+        summary=(summary or kind.replace('.',' ').replace('_',' '))[:200],
+        status='unread',channel='in_app')
+    await db.staff_event_notifications.insert_one(alert.copy())
+    return alert['id']
+
+@router.get('/staff/event-notifications')
+async def my_notifications(user=Depends(current_user)):
+    if not staff(user):fail(403,'STAFF_ONLY','Staff only.')
+    rows=await db.staff_event_notifications.find({'recipient_user_ids':user['id']},
+        {'_id':0,'recipient_user_ids':0,'customer_id':0}).sort('created_at',-1).limit(60).to_list(60)
+    for row in rows:row['unread']=user['id'] not in row.get('read_by',[])
+    return {'items':rows,'unread':sum(row['unread'] for row in rows)}
+
+@router.post('/staff/event-notifications/{notification_id}/read')
+async def mark_read(notification_id:str,user=Depends(current_user)):
+    if not staff(user):fail(403,'STAFF_ONLY','Staff only.')
+    result=await db.staff_event_notifications.update_one({'id':notification_id,'recipient_user_ids':user['id']},
+        {'$addToSet':{'read_by':user['id']}})
+    if not result.matched_count:fail(404,'NOT_FOUND','Notification not found.')
+    return {'ok':True}
