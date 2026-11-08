@@ -625,8 +625,12 @@ async def payment_status(session_id:str):
         # Revolut redirects with the RTEQ order id; never trust redirect as a payment confirmation.
         order=await db.checkout_orders.find_one({'id':session_id,'provider':'revolut'},{'_id':0})
     if not order:fail(404,'NOT_FOUND','Payment session not found.')
-    if order['payment_status']=='pending':
-        try:await record_verified_session(order['provider'],await gateway(order['provider']).retrieve(session_id))
+    if order['payment_status']=='pending' and order.get('provider_session_id'):
+        try:
+            # Revolut return URLs contain the *local* RTEQ order ID, whereas
+            # the Merchant API requires its own UUID. Retrieve only stored IDs.
+            session=await gateway(order['provider']).retrieve(order['provider_session_id'])
+            await record_verified_session(order['provider'],session)
         except (stripe.StripeError,PaymentProviderError):pass
         order=await db.checkout_orders.find_one({'id':order['id']},{'_id':0})
     return {'session_id':session_id,'status':order['status'],'payment_status':order['payment_status']}
