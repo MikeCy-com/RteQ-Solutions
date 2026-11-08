@@ -19,9 +19,9 @@ For production switch to `REVOLUT_MODE=live` and use matching production keys. T
 Register HTTPS webhook `https://rteqsolutions.com/api/revolut/webhook` in Revolut's Merchant dashboard; subscribe to `ORDER_COMPLETED`, `ORDER_CANCELLED`, `ORDER_FAILED`, `ORDER_AUTHORISED` and `ORDER_PAYMENT_DECLINED` where available. Use the signing secret returned for that webhook.
 
 ## Safety limits and provider choice
-- Only **EUR digital/non-shippable online checkout** is currently enabled through Revolut. Physical product shipping collection and courier address verification need a separately certified checkout flow. **Physical orders remain on Stripe.**
+- - **Shop checkout** supports digital and physical products; physical orders collect a customer-supplied delivery address in RTEQ and keep shipping review required until warehouse validation. Merchant-hosted checkout does not verify the shipping address. The shipping destination must be enabled in Shop settings; shipping/tax pricing must be approved.
 - Revolut Merchant API does not calculate RTEQ VAT automatically. Choose **Externally calculated VAT** and explicitly confirm responsible tax calculations before enabling. Treat prices as tax-inclusive only after a verified accounting/tax integration and the launch approval gates are met. For unattended live checkout, verify country-specific VAT requirements separately.
-- Existing **invoice payment links** remain Stripe-only until their dedicated provider-neutral verification/accounting pathway is built.
+- **Invoice payment links** support Stripe or Revolut on legally issued invoices with exact outstanding-balance checks, MFA, issuer permissions, provider verification, and Finance allocation. The current globally selected provider controls new links; old links retain their original provider.
 - Provider keys are never sent to browsers. The hosted checkout URL is validated against Revolut-controlled hosts.
 - Do not mark a transaction paid on browser redirect or webhook payload alone. Signed webhook events are queued and processing retrieves the authoritative Revolut order; `completed` with exact approved amount, currency, mode and linked customer/order is required. `authorised` is not enough for automatic capture.
 - `REVOLUT_WEBHOOK_SECRET` is mandatory for enablement. The signing check uses HMAC-SHA256 with 5-minute replay tolerance and supports overlapping rotated signatures.
@@ -38,3 +38,12 @@ Register HTTPS webhook `https://rteqsolutions.com/api/revolut/webhook` in Revolu
 Official docs: https://developer.revolut.com/docs/api/merchant ; https://developer.revolut.com/docs/guides/merchant/accept-payments/online-payments/hosted-checkout-page/api ; https://developer.revolut.com/docs/guides/merchant/monitor-and-observe/webhooks/verify-the-payload-signature
 
 **Do not paste production API keys in ChatGPT.**
+
+## Refunds and accounting
+- Provider-generated refund orders are asynchronous: no customer balance or invoice status is changed merely by a refund request. Revolut sends a refund-order `ORDER_COMPLETED` webhook, then RTEQ retrieves the refund and original order via Merchant API. A verified shop refund updates the original checkout order's refunded amount idempotently.
+- For invoice payment refunds, the legally issued invoice and existing allocations are **not** silently changed. A finance exception is created to require credit-note and accounting reconciliation. Staff can inspect the provider-specific events in Accounting.
+- RTEQ refund creation is not automatically activated; it requires a separately approved two-person flow, testing and reconciliation. Refunds initiated in the Revolut dashboard can be observed through signed webhooks.
+- Revolut Merchant dispute management requires additional production credentials, API validation and finance workflow acceptance; do not infer a dispute from payment failure events.
+
+## Hosted checkout supported currencies
+The merchant's default allowlist is EUR. Modify `REVOLUT_ALLOWED_CURRENCIES` in private Docker environment only after merchant account and multi-country VAT/pricing configuration are verified. Do not accept currencies that the Merchant account does not support.

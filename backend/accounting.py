@@ -927,7 +927,7 @@ async def accounting_payment_details(
         }
 
     event_clauses = []
-    if provider_id == 'stripe':
+    if provider_id in ('stripe','revolut'):
         if provider_session_id:
             event_clauses.append({'event_data.object_id': provider_session_id})
         if payment_intent:
@@ -951,7 +951,7 @@ async def accounting_payment_details(
         'source': source,
         'payment': view,
         'allocations': allocations,
-        'webhook_status': ('not_applicable' if source == 'manual' and provider_id != 'stripe'
+        'webhook_status': ('not_applicable' if source == 'manual' and provider_id not in ('stripe','revolut')
                            else events[-1].get('status', 'not_received') if events else 'not_received'),
         'webhook_events': events,
         'audit_trail': audit_rows,

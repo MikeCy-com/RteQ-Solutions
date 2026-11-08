@@ -958,8 +958,8 @@ async def providers(user=Depends(current_user)):
         {'id':'revolut','name':'Revolut Business','implemented':True,
          'configured':bool(os.environ.get('REVOLUT_SECRET_KEY') and os.environ.get('REVOLUT_WEBHOOK_SECRET')
                            and os.environ.get('REVOLUT_MODE') in ('sandbox','live')),
-         'mode':os.environ.get('REVOLUT_MODE'),'supports_invoice_links':False,
-         'supports_physical_shipping':False}
+         'mode':os.environ.get('REVOLUT_MODE'),'supports_invoice_links':True,
+         'supports_physical_shipping':True}
     ],'tax':tax,'mode':os.environ.get('STRIPE_MODE'),
        'claim_url':os.environ.get('STRIPE_ONBOARDING_URL'),'currency':'EUR'}
 
