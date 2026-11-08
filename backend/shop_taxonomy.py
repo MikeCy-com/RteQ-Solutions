@@ -32,6 +32,7 @@ class Definition(Input):
     entitlement_kind:Literal['updates','support','software','subscription']
     duration_days:int=Field(ge=1,le=3650)
     requires_tool:bool=False
+    support_scope:Literal['none','tool','customer','both']='none'
     eligible_product_ids:list[str]=Field(default_factory=list,max_length=100)
     categories:list[Literal['technical','remote','diagnostics','programming','file_services']]=Field(default_factory=list,max_length=5)
     remote_eligible:bool=False
@@ -94,7 +95,12 @@ async def save(kind,body,user,id=None):
         for org in data['member_org_ids']:
             if not await db.organizations.find_one({'id':org,'type':{'$in':['dealer','reseller']}},{'_id':0,'id':1}):fail(422,'INVALID_DEALER','Select an existing dealer organization.')
     if kind=='license-definitions':
-        if data['entitlement_kind']!='support':data['remote_eligible']=False;data['categories']=[]
+        if data['entitlement_kind']!='support':
+            data['remote_eligible']=False;data['categories']=[];data['support_scope']='none'
+        else:
+            if data['support_scope']=='none':data['support_scope']='tool' if data['requires_tool'] else 'customer'
+            if data['support_scope'] in ('tool','both'):data['requires_tool']=True
+            if data['support_scope']=='customer':data['requires_tool']=False
         if data['entitlement_kind']=='updates':data['requires_tool']=True
         if data['activation_workflow']=='vendor_api':fail(409,'VENDOR_ADAPTER_REQUIRED','No verified vendor activation adapter is configured. Use manual fulfilment.')
     if old:

@@ -50,6 +50,16 @@ class Product(Input):
     sections:list[dict]=Field(default_factory=list,max_length=20)
     specifications:list[dict]=Field(default_factory=list,max_length=50)
     package_contents:dict=Field(default_factory=dict)
+    list_price_minor:int=Field(default=0,ge=0,le=100000000)
+    shipping_freight_minor:int=Field(default=0,ge=0,le=100000000)
+    free_shipping:bool=False
+    popularity:int=Field(default=0,ge=0,le=100000000)
+    meta_keywords:dict=Field(default_factory=dict)
+    search_words:dict=Field(default_factory=dict)
+    source_metadata:dict=Field(default_factory=dict)
+    support_scope:Literal['none','tool','customer','both']='none'
+    support_duration_days:int=Field(default=365,ge=1,le=3650)
+    eligible_tool_ids:list[str]=Field(default_factory=list,max_length=100)
     price_minor:int=Field(default=0,ge=0,le=100000000)
     cost_price_minor:int|None=Field(default=None,ge=0,le=100000000)
     currency:str=Field(default='EUR',pattern=r'^[A-Z]{3}$')
@@ -81,6 +91,12 @@ class Product(Input):
             raise ValueError('Physical stock and shipping fields are not valid for this product type.')
         if self.product_type!='bundle' and self.bundle_components:
             raise ValueError('Bundle components are only valid for bundle products.')
+        if self.product_type not in ('support_license','bundle') and self.support_scope!='none':
+            raise ValueError('Support scope applies only to support products and bundles.')
+        if self.product_type not in ('support_license','update_license','subscription') and self.eligible_tool_ids:
+            raise ValueError('Only license products can target purchased tools.')
+        if self.product_type!='support_license' and self.support_duration_days!=365:
+            raise ValueError('Support term applies only to a support license.')
         component_ids=[component.product_id for component in self.bundle_components]
         if len(component_ids)!=len(set(component_ids)):
             raise ValueError('A product may appear only once in a bundle.')
@@ -171,7 +187,7 @@ def localized_validate(data,publish=False):
     from editorial import validate_page_sections
     validate_page_sections(data.get('sections',[]),publish)
     if not any(data.get('title',{}).get(lang,'').strip() for lang in ('en','el')):fail(422,'TITLE_REQUIRED','Enter a product name.')
-    for key in ('title','description','body','alt','seo_title','seo_description','warranty_terms','package_contents'):
+    for key in ('title','description','body','alt','seo_title','seo_description','warranty_terms','package_contents','meta_keywords','search_words'):
         value=data.get(key,{})
         if not isinstance(value,dict) or set(value)-{'en','el'} or any(not isinstance(x,str) or len(x)>20000 for x in value.values()):fail(422,'INVALID_TRANSLATION','Use English/Greek text fields.')
     if publish:
@@ -227,19 +243,44 @@ async def prepare(data,user,old=None):
     for id in set(data['related_ids']+data['cross_sell_ids']+data['upsell_ids']):
         if old and id==old['id']:fail(422,'SELF_REFERENCE','A product cannot reference itself as a related product.')
         if not await db.products.find_one({'id':id},{'_id':0,'id':1}):fail(422,'PRODUCT_NOT_FOUND','A related product was not found.')
+    if data['product_type']=='support_license' and data.get('support_scope')=='none':
+        fail(422,'SUPPORT_SCOPE_REQUIRED','Choose tool, customer, or both support coverage.')
     if data['product_type']=='bundle':
         if data.get('purchase_mode')!='enquiry':fail(422,'BUNDLE_CHECKOUT_GATED','Bundles remain enquiry-only until component pricing, stock reservation and fulfilment are implemented.')
+        support_types=[]
         for component in data.get('bundle_components',[]):
             if old and component['product_id']==old['id']:fail(422,'SELF_REFERENCE','A bundle cannot contain itself.')
-            source=await db.products.find_one({'id':component['product_id']},{'_id':0,'id':1,'product_type':1,'variants':1})
+            source=await db.products.find_one({'id':component['product_id']},{'_id':0,'id':1,'product_type':1,'support_scope':1,'variants':1})
             if not source:fail(422,'BUNDLE_COMPONENT_NOT_FOUND','A bundle component was not found.')
             if source.get('product_type')=='bundle':fail(422,'NESTED_BUNDLE','Nested bundles are not supported.')
+            if source.get('product_type')=='support_license':support_types.append(source.get('support_scope','none'))
             if component.get('variant_id') and not any(v.get('id')==component['variant_id'] and v.get('status','active')=='active' for v in source.get('variants',[])):
                 fail(422,'BUNDLE_VARIANT_REQUIRED','Choose an active variant for every bundle component.')
+        scope=data.get('support_scope','none')
+        covered=set()
+        for entry in support_types:
+            if entry in ('tool','both'):covered.add('tool')
+            if entry in ('customer','both'):covered.add('customer')
+        if scope=='tool' and 'tool' not in covered:fail(422,'BUNDLE_SUPPORT_COMPONENT','Add tool support coverage to the bundle.')
+        if scope=='customer' and 'customer' not in covered:fail(422,'BUNDLE_SUPPORT_COMPONENT','Add customer support coverage to the bundle.')
+        if scope=='both' and covered!={'tool','customer'}:fail(422,'BUNDLE_SUPPORT_COMPONENT','Add both tool and customer support coverage.')
     elif data.get('bundle_components'):
         fail(422,'BUNDLE_TYPE_REQUIRED','Bundle components can only be added to a bundle product.')
+    if len(set(data.get('eligible_tool_ids',[])))!=len(data.get('eligible_tool_ids',[])):
+        fail(422,'DUPLICATE_LICENSE_TARGET','Select each eligible tool only once.')
+    for tool_id in data.get('eligible_tool_ids',[]):
+        tool=await db.products.find_one({'id':tool_id,'product_type':{'$in':['physical','accessory','software']},'status':{'$nin':['archived','discontinued']}},{'_id':0,'id':1})
+        if not tool:fail(422,'INVALID_LICENSE_TARGET','Select an active tool product for this license.')
+    if data.get('source_metadata'):
+        from cms import validate_text_tree
+        validate_text_tree(data['source_metadata'])
+        if len(str(data['source_metadata']))>12000:
+            fail(422,'SOURCE_METADATA_LIMIT','Imported source information exceeds its size limit.')
     for id in data['license_definition_ids']:
-        if not await db.license_definitions.find_one({'id':id},{'_id':0,'id':1}):fail(422,'LICENSE_DEFINITION_REQUIRED','Select an existing license definition.')
+        definition=await db.license_definitions.find_one({'id':id},{'_id':0,'id':1,'requires_tool':1,'eligible_product_ids':1})
+        if not definition:fail(422,'LICENSE_DEFINITION_REQUIRED','Select an existing license definition.')
+        if data.get('eligible_tool_ids') and definition.get('requires_tool') and not set(data['eligible_tool_ids']).issubset(set(definition.get('eligible_product_ids',[]))):
+            fail(422,'LICENSE_TARGET_MISMATCH','The license definition must permit the selected tools.')
     sensitive_price=['price_minor','currency','price_includes_tax','tax_category_id','purchase_mode']
     if any(data.get(k)!=(old or {}).get(k) for k in sensitive_price):
         # An unpriced enquiry draft is allowed for catalog-only staff.
@@ -340,7 +381,7 @@ async def products(q:str=Query('',max_length=100),status:str='',product_type:str
 @router.get('/products/select',response_model=list[Result])
 async def selectors(user=Depends(current_user)):
     if not {'shop.products.view','shop.presentation.edit','customer.write'}&permissions(user):await action(user,'shop.products.view')
-    return await db.products.find({'status':{'$nin':['archived','discontinued']}},{'_id':0,'id':1,'title':1,'sku':1,'brand_id':1,'brand':1,'image':1,'status':1,'publication.title':1}).limit(500).to_list(500)
+    return await db.products.find({'status':{'$nin':['archived','discontinued']}},{'_id':0,'id':1,'title':1,'sku':1,'brand_id':1,'brand':1,'image':1,'status':1,'product_type':1,'support_scope':1,'variants':1,'publication.title':1}).limit(500).to_list(500)
 
 @router.get('/products/{id}',response_model=Result)
 async def product(id:str,user=Depends(current_user)):
@@ -406,7 +447,15 @@ async def product_action(id:str,body:ProductAction,user=Depends(current_user)):
                 if not source or not source.get('publication'):fail(422,'BUNDLE_COMPONENT_UNPUBLISHED','Publish each bundle component before publishing the bundle.')
                 public_components.append(_public_bundle_component(component,source['publication']))
         else:public_components=None
-        if old.get('product_type') in ('update_license','support_license','subscription') and not old.get('license_definition_ids'):fail(422,'LICENSE_DEFINITION_REQUIRED','Select what this license/subscription product grants before publication.')
+        if old.get('product_type') in ('update_license','support_license','subscription'):
+            if not old.get('license_definition_ids'):fail(422,'LICENSE_DEFINITION_REQUIRED','Select what this license/subscription product grants before publication.')
+            definitions=await db.license_definitions.find({'id':{'$in':old['license_definition_ids']},'status':'active'},{'_id':0,'requires_tool':1,'eligible_product_ids':1,'entitlement_kind':1,'support_scope':1}).to_list(15)
+            if len(definitions)!=len(old['license_definition_ids']):fail(422,'LICENSE_DEFINITION_REQUIRED','Select active license definitions.')
+            for definition in definitions:
+                if definition.get('requires_tool') and not definition.get('eligible_product_ids'):
+                    fail(422,'LICENSE_TARGET_REQUIRED','Attach this update to at least one compatible tool before publication.')
+                if old['product_type']=='support_license' and definition.get('entitlement_kind')=='support' and definition.get('support_scope','customer')!=old.get('support_scope'):
+                    fail(422,'SUPPORT_SCOPE_MISMATCH','The support definition and product must have matching coverage.')
         published={k:v for k,v in old.items() if k not in ('_id','publication','sku_keys','barcode_keys','cost_price_minor','internal_supplier_notes','created_by','updated_by','inventory_revision')}
         if public_components is not None:published['bundle_components']=public_components
         published['variants']=[{k:v for k,v in item.items() if k!='cost_price_minor'} for item in old.get('variants',[])]
