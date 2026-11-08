@@ -84,9 +84,14 @@ async def own_session(id,token):
     if not row:fail(404,'CHAT_NOT_FOUND','Chat session not found.')
     return row
 
-async def staff_chat(id,user,write=False):
+async def website_chat_staff_access(user,write=False):
     if not staff(user):fail(403,'STAFF_ONLY','Staff only.')
+    if set(user.get('roles',[])) & {'sales_manager','sales_rep'} and 'sales.view' in permissions(user):
+        return
     await require(user,'message.write' if write else 'message.read')
+
+async def staff_chat(id,user,write=False):
+    await website_chat_staff_access(user,write)
     row=await db.website_chats.find_one({'id':id},{'_id':0,'token_hash':0})
     if not row:fail(404,'CHAT_NOT_FOUND','Chat session not found.')
     allowed=set(row.get('recipient_roles') or [])
@@ -384,8 +389,7 @@ async def create_key_quote(id:str,body:KeyQuote,request:Request):
 
 @router.get('/staff/website-chats')
 async def staff_chats(user=Depends(current_user)):
-    if not staff(user):fail(403,'STAFF_ONLY','Staff only.')
-    await require(user,'message.read')
+    await website_chat_staff_access(user)
     query={}
     if not set(user.get('roles',[]))&{'super_admin','admin'}:
         query={'$or':[{'recipient_roles':{'$in':user.get('roles',[])}},{'assigned_user_id':user['id']}]}
@@ -397,8 +401,7 @@ async def staff_chats(user=Depends(current_user)):
 
 @router.get('/staff/website-chats/settings')
 async def settings_for_staff(user=Depends(current_user)):
-    await require(user,'message.read')
-    if not staff(user):fail(403,'STAFF_ONLY','Staff only.')
+    await website_chat_staff_access(user)
     row=await db.website_chat_settings.find_one({'id':'default'},{'_id':0})
     return row or {'enabled':True,'display_name':{'en':'RTEQ Solutions','el':'RTEQ Solutions'},
         'greeting':{},'business_hours':{'en':'','el':''},'store_address':{'en':'','el':''},
@@ -408,7 +411,7 @@ async def settings_for_staff(user=Depends(current_user)):
 async def update_chat_settings(body:ChatSettings,user=Depends(current_user)):
     if 'super_admin' not in user.get('roles',[]) and 'admin' not in user.get('roles',[]):
         fail(403,'ADMIN_ONLY','Only administrators can change website chat settings.')
-    await require(user,'settings.write')
+    await require(user,'message.write')
     payload=body.model_dump()
     await db.website_chat_settings.update_one({'id':'default'},{
         '$set':{**payload,'updated_at':now()},'$setOnInsert':{'id':'default','created_at':now()}},upsert=True)
