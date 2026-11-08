@@ -158,3 +158,12 @@
  .about-story .about-founder-feature{gap:25px}
  .rebrand-story .story-ceo-decision blockquote{font-size:1rem}
 }
+
+
+.rebrand-story .story-problems{background:#1a232a}
+.rebrand-story .story-problem-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}
+.rebrand-story .story-problem-grid article{padding:30px;background:#101820;border:1px solid #344149;border-top:2px solid #ff9f1e}
+.rebrand-story .story-problem-grid article>span{color:#ffab2d;font-weight:850;font-size:.76rem;letter-spacing:.14em}
+.rebrand-story .story-problem-grid h3{font-size:1.21rem;margin:20px 0 12px}
+.rebrand-story .story-problem-grid p{font-size:.96rem;margin:0}
+@media(max-width:800px){.rebrand-story .story-problem-grid{grid-template-columns:1fr}}
