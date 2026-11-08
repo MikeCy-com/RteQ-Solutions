@@ -1,11 +1,12 @@
 from typing import Literal
 from fastapi import APIRouter,Depends
+from core import client
 from pydantic import Field
 from auth import current_user
 from core import db,Input,Result,document,now,fail,audit
 from shop_policy import action
 from editorial import safe_url
-from shop_category_tree import active_categories,nested_categories
+from shop_category_tree import active_categories,nested_categories,category_by_slug,validate_category_reorder
 
 router=APIRouter(prefix='/shop')
 TABLES={'categories':'product_categories','collections':'product_collections','brands':'brands','license-definitions':'license_definitions','dealer-tiers':'dealer_price_tiers'}
@@ -50,6 +51,48 @@ def capability(kind,write=False):
 @router.get('/public-categories',response_model=list[Result])
 async def public_categories():
     return nested_categories(await active_categories())
+
+@router.get('/public-categories/{slug}',response_model=Result)
+async def public_category_detail(slug:str):
+    visible=await active_categories()
+    result=category_by_slug(visible,slug)
+    if not result:fail(404,'CATEGORY_NOT_FOUND','Shop category not found.')
+    return result
+
+class CategoryOrderItem(Input):
+    id:str=Field(min_length=1,max_length=120)
+    revision:int=Field(ge=1)
+
+class CategoryReorder(Input):
+    parent_id:str|None=None
+    items:list[CategoryOrderItem]=Field(min_length=2,max_length=500)
+
+@router.put('/categories/reorder',response_model=Result)
+async def reorder_categories(body:CategoryReorder,user=Depends(current_user)):
+    """Atomically reorder *siblings*; moving between parents uses the category editor."""
+    await action(user,'shop.products.edit')
+    if body.parent_id and not await db.product_categories.find_one(
+        {'id':body.parent_id,'status':'active'},{'_id':0,'id':1}):
+        fail(422,'INVALID_PARENT','Select an active parent category.')
+    items=[item.model_dump() for item in body.items]
+    async with await client.start_session() as session:
+        async def commit(tx):
+            siblings=await db.product_categories.find({'parent_id':body.parent_id},
+                {'_id':0,'id':1,'revision':1,'order':1},session=tx).limit(501).to_list(501)
+            if not validate_category_reorder(siblings,items):
+                fail(409,'CATEGORY_ORDER_CONFLICT','Category list changed. Refresh and try again.')
+            for index,item in enumerate(items):
+                changed=await db.product_categories.update_one(
+                    {'id':item['id'],'parent_id':body.parent_id,'revision':item['revision']},
+                    {'$set':{'order':index,'updated_at':now(),'updated_by':user['id']},
+                     '$inc':{'revision':1}},session=tx)
+                if not changed.matched_count:
+                    fail(409,'CATEGORY_ORDER_CONFLICT','Category order changed. Refresh and retry.')
+            return True
+        await session.with_transaction(commit)
+    await audit(user,'shop.categories.reordered','product_category',body.parent_id or 'root',
+                after={'ordered_ids':[item['id'] for item in items]})
+    return {'ok':True,'parent_id':body.parent_id,'ordered_ids':[item['id'] for item in items]}
 
 @router.get('/taxonomy/{kind}',response_model=list[Result])
 async def listing(kind:str,user=Depends(current_user)):

@@ -70,3 +70,25 @@ def test_shop_media_requires_staff_even_if_customer_has_granted_capability():
         assert exc.status_code==403
     else:
         raise AssertionError('Portal customer must not upload Shop media')
+
+
+def test_category_landing_detail_includes_ancestors_and_visible_children():
+    rows=[
+        {'id':'main','slug':'diagnostics','title':{'en':'Diagnostics'},'parent_id':None,'order':0},
+        {'id':'sub','slug':'integrated','title':{'en':'Integrated'},'parent_id':'main','order':0},
+        {'id':'leaf','slug':'adas','title':{'en':'ADAS'},'parent_id':'sub','order':0},
+    ]
+    detail=shop_category_tree.category_by_slug(rows,'integrated')
+    assert detail['category']['id']=='sub'
+    assert [item['id'] for item in detail['ancestors']]==['main']
+    assert [item['id'] for item in detail['children']]==['leaf']
+    assert shop_category_tree.category_by_slug(rows,'missing') is None
+
+
+def test_reordering_siblings_rejects_stale_incomplete_and_duplicate_requests():
+    siblings=[{'id':'a','revision':2},{'id':'b','revision':3},{'id':'c','revision':1}]
+    good=[{'id':'c','revision':1},{'id':'b','revision':3},{'id':'a','revision':2}]
+    assert shop_category_tree.validate_category_reorder(siblings,good)
+    assert not shop_category_tree.validate_category_reorder(siblings,good[:2])
+    assert not shop_category_tree.validate_category_reorder(siblings,[*good[:2],good[0]])
+    assert not shop_category_tree.validate_category_reorder(siblings,[good[0],{'id':'b','revision':4},good[2]])
