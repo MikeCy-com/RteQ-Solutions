@@ -49,6 +49,11 @@ async def event(kind, customer_id=None, entity_id=None, session=None):
     if session is None:
         from outbox_worker import process_ai_event_once
         await process_ai_event_once(row['id'])
+        try:
+            from notification_center import notify
+            await notify(kind,entity_id=entity_id,customer_id=customer_id)
+        except Exception as exc:
+            logging.warning('event_notification_failed kind=%s error=%s',kind,type(exc).__name__)
 
 async def transaction(callback):
     hello = await client.admin.command('hello')
