@@ -16,3 +16,9 @@
 .product-selected-variant{color:#5b696d;font-size:var(--fs-xs);line-height:1.6}
 .cart-item small[data-testid^="cart-variant-"]{display:block;margin-top:3px;color:var(--accent-ink);font-size:var(--fs-xs);line-height:1.5}
 .cart-coupon{display:grid;gap:6px;margin:10px 0}.cart-coupon-actions{display:flex;justify-content:flex-end}.cart-coupon-actions .ref-button{min-height:38px;padding:8px 13px;font-size:var(--fs-sm)}.cart-summary [data-testid="cart-discount"]{color:#1f7049;font-weight:650}.cart-item small[data-testid^="cart-line-discount-"]{display:block;color:#1f7049;font-size:var(--fs-sm);margin-top:3px}
+
+/* Account-backed favourites on product cards and individual product pages. */
+.shop-favorite-toggle{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:38px;margin:8px 0;padding:7px 13px;background:#fff;border:1px solid #d6dfde;color:#28383a;font:700 var(--fs-sm) var(--heading);cursor:pointer;transition:background .15s,border-color .15s}
+.shop-favorite-toggle:hover,.shop-favorite-toggle:focus-visible{border-color:var(--accent);outline-offset:2px}
+.shop-favorite-toggle.selected{background:#fff2eb;color:#a14b19;border-color:#e5b78d}
+.product-detail-actions .shop-favorite-toggle{margin:0}
