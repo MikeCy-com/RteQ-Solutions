@@ -80,7 +80,20 @@ def legacy_rows(rows):
         is_update=legacy_category(row)=='Software & Firmware'
         features=row.get('Features') or ''
         brand_match=re.search(r'Brand:\s*E\[([^\]]+)\]',features)
-        brand=brand_match.group(1) if brand_match else ('TOPDON' if not is_update else 'TOPDON')
+        if brand_match:
+            brand=brand_match.group(1)
+        elif name.casefold().startswith('autotuner'):
+            brand='AutoTuner'
+        elif name.casefold().startswith('flex'):
+            brand='FLEX'
+        elif name.casefold().startswith('smartsafe'):
+            brand='SmartSafe'
+        elif name.casefold().startswith(('rteq','rteq ')):
+            brand='RTEQ'
+        elif name.casefold().startswith(('phoenix','artidiag','artipad','t-ninja','artilink','tornado','topscan','jumpsurge','bt','tnj','v2200','top key')):
+            brand='TOPDON'
+        else:
+            brand='Unspecified'
         model=slugify(row.get('SEO name') or name)
         record={
             'sku':'LEGACY-'+external,'name_en':name+(' — 1-Year Software Update' if is_update else ''),
