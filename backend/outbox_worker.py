@@ -129,14 +129,86 @@ async def _dead_letter_exhausted_leases():
     )
 
 
+
+def staff_consumer_due_filter(now_value=None):
+    """Only new, explicitly enqueued staff notification events are eligible."""
+    moment=now_value or now()
+    return {'$and':[
+        {'$or':[
+            {'consumers.staff.status':{'$in':['pending','pending_retry']}},
+            {'consumers.staff.status':'processing','consumers.staff.lease_until':{'$lte':moment}},
+        ]},
+        {'$or':[{'consumers.staff.retry_at':{'$exists':False}},
+                {'consumers.staff.retry_at':{'$lte':moment}}]},
+        {'consumers.staff.attempts':{'$lt':MAX_ATTEMPTS}},
+    ]}
+
+
+async def claim_staff_event():
+    claimed_at=now()
+    return await db.outbox_events.find_one_and_update(staff_consumer_due_filter(claimed_at),
+        {'$set':{'consumers.staff.status':'processing','consumers.staff.claimed_at':claimed_at,
+                 'consumers.staff.lease_until':_iso_after(LEASE_SECONDS)},
+         '$unset':{'consumers.staff.retry_at':''},
+         '$inc':{'consumers.staff.attempts':1}},
+        sort=[('created_at',1),('id',1)],return_document=ReturnDocument.AFTER)
+
+
+async def process_claimed_staff_event(event_doc):
+    try:
+        from notification_center import notify
+        await notify(event_doc['kind'],entity_id=event_doc.get('entity_id'),
+            customer_id=event_doc.get('customer_id'),source_event_id=event_doc['id'])
+        await db.outbox_events.update_one(
+            {'id':event_doc['id'],'consumers.staff.status':'processing'},
+            {'$set':{'consumers.staff.status':'complete','consumers.staff.completed_at':now()},
+             '$unset':{'consumers.staff.lease_until':'','consumers.staff.retry_at':''}})
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        logging.warning('staff_notification_consumer_failed event_id=%s error_type=%s',
+            event_doc.get('id'),type(exc).__name__)
+        attempts=int(((event_doc.get('consumers') or {}).get('staff') or {}).get('attempts') or 1)
+        values={'consumers.staff.last_failure_code':type(exc).__name__[:80],
+                'consumers.staff.updated_at':now()}
+        unset={'consumers.staff.lease_until':''}
+        if attempts>=MAX_ATTEMPTS:
+            values.update({'consumers.staff.status':'failed','consumers.staff.failed_at':now()})
+            unset['consumers.staff.retry_at']=''
+        else:
+            values.update({'consumers.staff.status':'pending_retry',
+                           'consumers.staff.retry_at':_iso_after(retry_delay(attempts))})
+        try:
+            await db.outbox_events.update_one(
+                {'id':event_doc['id'],'consumers.staff.status':'processing'},
+                {'$set':values,'$unset':unset})
+        except Exception as mark_exc:
+            logging.warning('staff_notification_retry_record_failed event_id=%s error_type=%s',
+                event_doc.get('id'),type(mark_exc).__name__)
+
+
+async def _dead_letter_staff_leases():
+    moment=now()
+    await db.outbox_events.update_many(
+        {'consumers.staff.status':'processing','consumers.staff.lease_until':{'$lte':moment},
+         'consumers.staff.attempts':{'$gte':MAX_ATTEMPTS}},
+        {'$set':{'consumers.staff.status':'failed','consumers.staff.failed_at':moment,
+                 'consumers.staff.last_failure_code':'LeaseExpired'},
+         '$unset':{'consumers.staff.lease_until':'','consumers.staff.retry_at':''}})
+
+
 async def run_ai_event_worker():
     while True:
         try:
             await _dead_letter_exhausted_leases()
+            await _dead_letter_staff_leases()
             event_doc = await claim_ai_event()
             if event_doc:
                 await process_claimed_ai_event(event_doc)
-            else:
+            staff_doc=await claim_staff_event()
+            if staff_doc:
+                await process_claimed_staff_event(staff_doc)
+            if not event_doc and not staff_doc:
                 await asyncio.sleep(POLL_SECONDS)
         except asyncio.CancelledError:
             raise

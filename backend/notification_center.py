@@ -1,5 +1,6 @@
 """Role-directed in-app event notifications. No customer text or secrets in alerts."""
 from fastapi import APIRouter,Depends
+from pymongo.errors import DuplicateKeyError
 from core import db,document,now,fail,require,staff,permissions
 from auth import current_user
 router=APIRouter()
@@ -39,7 +40,7 @@ def roles_for_event(kind):
     prefix=kind.split('.',1)[0].replace('-','_')
     return EVENT_ROLES.get(prefix,('super_admin',))
 
-async def notify(kind,entity_id=None,assigned_user_id=None,customer_id=None,summary=None,recipient_roles=None):
+async def notify(kind,entity_id=None,assigned_user_id=None,customer_id=None,summary=None,recipient_roles=None,source_event_id=None):
     """Persist one confidential notification per event with server-selected recipients."""
     role_names=set(recipient_roles or roles_for_event(kind))|{'super_admin'}
     prefix=kind.split('.',1)[0]
@@ -65,6 +66,15 @@ async def notify(kind,entity_id=None,assigned_user_id=None,customer_id=None,summ
         assigned_user_id=assigned_user_id,recipient_user_ids=sorted(ids),read_by=[],
         summary=(summary or kind.replace('.',' ').replace('_',' '))[:200],
         status='unread',channel='in_app')
+    if source_event_id:
+        alert['source_event_id']=source_event_id
+        try:
+            await db.staff_event_notifications.update_one({'source_event_id':source_event_id},
+                {'$setOnInsert':alert.copy()},upsert=True)
+        except DuplicateKeyError:
+            pass  # Another dispatcher already persisted this source event.
+        saved=await db.staff_event_notifications.find_one({'source_event_id':source_event_id},{'_id':0,'id':1})
+        return saved['id'] if saved else alert['id']
     await db.staff_event_notifications.insert_one(alert.copy())
     return alert['id']
 
