@@ -119,6 +119,7 @@ jobs:
           tests/test_inventory_location_migration.py
           tests/test_shop_inventory.py
           tests/test_shop_promotions.py
+          tests/test_shop_account_types.py
           tests/test_shop_pricing_targets.py
           tests/test_shop_returns.py
           tests/test_pos_models.py
