@@ -17,7 +17,7 @@ export default function WebsiteChatInbox(){
  const selectedChatId=selected?.chat?.id;
  useEffect(()=>{if(!selectedChatId)return;const timer=window.setInterval(()=>{void api<any>('/staff/website-chats/'+selectedChatId).then(setSelected).catch(()=>{});},10000);return()=>window.clearInterval(timer);},[selectedChatId]);
  const loadSettings=async()=>{try{setSettings(await api<any>('/staff/website-chats/settings'));setShowSettings(true);}catch(e){error(e);}};
- const saveSettings=async(e:React.FormEvent)=>{e.preventDefault();setSettingsBusy(true);try{await api('/staff/website-chats/settings','PUT',settings);setShowSettings(false);}catch(e){error(e);}finally{setSettingsBusy(false);}};
+ const saveSettings=async(e:React.FormEvent)=>{e.preventDefault();setSettingsBusy(true);try{await api('/staff/website-chats/settings','PUT',{enabled:settings.enabled,display_name:settings.display_name||{},greeting:settings.greeting||{},business_hours:settings.business_hours||{},store_address:settings.store_address||{},timezone:settings.timezone||'Europe/Nicosia',suggestions:settings.suggestions||{}});setShowSettings(false);}catch(e){error(e);}finally{setSettingsBusy(false);}};
  const send=async(e:React.FormEvent)=>{e.preventDefault();if(!selected||!reply.trim()||busy)return;setBusy(true);try{await api('/staff/website-chats/'+selected.chat.id+'/reply','POST',{text:reply.trim()});setReply('');await select(selected.chat.id);await refresh();}catch(e){error(e);}finally{setBusy(false);}};
  const filtered=rows.filter(row=>filter==='all'||row.category===filter||(filter==='waiting_agent'&&row.status==='waiting_agent'));
  return <section className="rteq-chat-inbox" data-testid="website-chat-inbox">
