@@ -19,7 +19,7 @@ const sample=[
 async function mount({language='en',selected=''}={}){
  const element=document.createElement('div'),root=createRoot(element),onSelect=jest.fn();
  await act(async()=>root.render(<ShopCategoryMenu categories={sample} selected={selected}
-  local={item=>item[language]||item.en} language={language} onSelect={onSelect}/>));
+  local={item=>item?.[language]||item?.en||''} language={language} onSelect={onSelect}/>));
  return {element,root,onSelect};
 }
 test('mega-menu opens and exposes real nested landing links',async()=>{
