@@ -44,16 +44,14 @@ async def audit(actor, action, entity_type='', entity_id='', before=None, after=
         entity_type=entity_type, entity_id=entity_id, before=before, after=after), session=session)
 
 async def event(kind, customer_id=None, entity_id=None, session=None):
-    row=document(kind=kind,customer_id=customer_id,entity_id=entity_id,state='pending',attempts=0)
+    # The staff notification consumer runs only after the event's transaction
+    # has committed. Each outbox row is leased, retried and deduplicated.
+    row=document(kind=kind,customer_id=customer_id,entity_id=entity_id,state='pending',attempts=0,
+        consumers={'staff':{'status':'pending','attempts':0}})
     await db.outbox_events.insert_one(row.copy(),session=session)
     if session is None:
         from outbox_worker import process_ai_event_once
         await process_ai_event_once(row['id'])
-        try:
-            from notification_center import notify
-            await notify(kind,entity_id=entity_id,customer_id=customer_id)
-        except Exception as exc:
-            logging.warning('event_notification_failed kind=%s error=%s',kind,type(exc).__name__)
 
 async def transaction(callback):
     hello = await client.admin.command('hello')
