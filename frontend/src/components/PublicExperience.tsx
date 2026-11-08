@@ -43,6 +43,15 @@ export default function PublicExperience(){
   let frame=0;
   const scan=()=>{
    frame=0;
+   root.querySelectorAll<HTMLImageElement>('img[loading="lazy"]').forEach(image=>{
+    if(image.dataset.rteqLoadTracked)return;
+    image.dataset.rteqLoadTracked='true';
+    const loaded=()=>image.classList.add('rteq-media-ready');
+    if(image.complete)loaded();else{
+     image.addEventListener('load',loaded,{once:true});
+     image.addEventListener('error',loaded,{once:true});
+    }
+   });
    root.querySelectorAll<HTMLElement>(REVEAL_SELECTORS).forEach((node,index)=>{
     if(observed.has(node))return;
     observed.add(node);
