@@ -21,21 +21,30 @@ const REVEAL_SELECTORS=[
 
 export default function PublicExperience(){
  const {language}=useApp(),location=useLocation();
- const [slow,setSlow]=useState(false),pending=useRef(new Set<number>()),timeout=useRef<ReturnType<typeof setTimeout>|null>(null);
+ const [slow,setSlow]=useState(false),[slowConnection,setSlowConnection]=useState(false);
+ const pending=useRef(new Set<number>());
+ const timeout=useRef<ReturnType<typeof setTimeout>|null>(null),warningTimeout=useRef<ReturnType<typeof setTimeout>|null>(null);
  useEffect(()=>{
   const onActivity=(event:Event)=>{
    const detail=(event as CustomEvent<{id:number;state:'start'|'end'}>).detail;
    if(!detail||typeof detail.id!=='number')return;
    if(detail.state==='start')pending.current.add(detail.id);else pending.current.delete(detail.id);
    if(pending.current.size){
+    // A short pending request does not need an overlay. Never simulate progress.
     if(!timeout.current)timeout.current=setTimeout(()=>{timeout.current=null;if(pending.current.size)setSlow(true);},650);
+    if(!warningTimeout.current)warningTimeout.current=setTimeout(()=>{warningTimeout.current=null;if(pending.current.size)setSlowConnection(true);},3000);
    }else{
     if(timeout.current){clearTimeout(timeout.current);timeout.current=null;}
+    if(warningTimeout.current){clearTimeout(warningTimeout.current);warningTimeout.current=null;}
     setSlow(false);
+    setSlowConnection(false);
    }
   };
   document.addEventListener('rteq:network-activity',onActivity);
-  return()=>{document.removeEventListener('rteq:network-activity',onActivity);if(timeout.current)clearTimeout(timeout.current);};
+  return()=>{document.removeEventListener('rteq:network-activity',onActivity);
+   if(timeout.current)clearTimeout(timeout.current);
+   if(warningTimeout.current)clearTimeout(warningTimeout.current);
+  };
  },[]);
  useEffect(()=>{
   const root=document.getElementById('public-content');
@@ -73,10 +82,18 @@ export default function PublicExperience(){
   return()=>{mutations.disconnect();observer.disconnect();if(frame)cancelAnimationFrame(frame);root.classList.remove('rteq-motion-armed');root.querySelectorAll('.rteq-reveal').forEach(node=>{node.classList.remove('rteq-reveal','rteq-reveal-visible');(node as HTMLElement).style.removeProperty('--rteq-reveal-delay');});};
  },[location.pathname,location.search]);
  return <>
-  {slow&&<div className="rteq-signal-toast" role="status" aria-live="polite" data-testid="rteq-signal-loading">
-   <span className="rteq-signal-mark" aria-hidden="true"><span className="rteq-signal-node"/><span className="rteq-signal-path"><i/></span><span className="rteq-signal-node destination"/></span>
-   <span className="rteq-signal-copy"><strong>{language==='el'?'ΣΥΝΔΕΣΗ RTEQ':'RTEQ CONNECT'}</strong><small>{language==='el'?'Φόρτωση δεδομένων…':'Retrieving data…'}</small></span>
-   <span className="rteq-signal-pulse" aria-hidden="true"/>
+  {slow&&<div className="rteq-signal-toast" role="status" aria-live="polite" aria-atomic="true" data-testid="rteq-signal-loading">
+   <div className="rteq-signal-card">
+    <div className="rteq-signal-topline"><span className="rteq-signal-live-dot" aria-hidden="true"/><span>RTEQ · {language==='el'?'ΔΙΚΤΥΟ ΔΕΔΟΜΕΝΩΝ':'DATA NETWORK'}</span><span className="rteq-signal-live-label">LIVE</span></div>
+    <div className="rteq-signal-mark" aria-hidden="true">
+     <span className="rteq-signal-node source"><svg viewBox="0 0 48 48" fill="none"><rect x="10" y="10" width="28" height="12" rx="3"/><rect x="10" y="26" width="28" height="12" rx="3"/><circle cx="16" cy="16" r="1.7"/><circle cx="16" cy="32" r="1.7"/><path d="M23 16h10M23 32h10"/></svg><small>RTEQ</small></span>
+     <span className="rteq-signal-path"><span className="rteq-signal-track"/><span className="rteq-signal-packet first"/><span className="rteq-signal-packet second"/><span className="rteq-signal-packet third"/><span className="rteq-signal-hub"/></span>
+     <span className="rteq-signal-node destination"><svg viewBox="0 0 48 48" fill="none"><circle cx="24" cy="24" r="15"/><path d="M9 24h30M24 9c-8 8-8 22 0 30M24 9c8 8 8 22 0 30M13 15h22M13 33h22"/></svg><small>{language==='el'?'ΕΣΕΙΣ':'YOU'}</small></span>
+    </div>
+    <div className="rteq-signal-copy"><strong>{language==='el'?'Ανάκτηση δεδομένων…':'Retrieving data…'}</strong><small>{language==='el'?'Σύνδεση με τις υπηρεσίες RTEQ':'Connecting to RTEQ services'}</small></div>
+    <div className="rteq-signal-progress" aria-hidden="true"><span/></div>
+    {slowConnection&&<p className="rteq-signal-notice" data-testid="rteq-signal-slow-notice">{language==='el'?'Η σύνδεσή σας είναι αργή. Συνεχίζουμε την προσπάθεια…':'Your connection is slow. Still trying…'}</p>}
+   </div>
   </div>}
  </>;
 }
