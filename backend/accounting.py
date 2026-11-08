@@ -958,6 +958,37 @@ async def accounting_payment_details(
     }
 
 
+def provider_payment_label(provider_id):
+    """Provider labels are distinct from card / Revolut Pay payment methods."""
+    return {'stripe':'Stripe','revolut':'Revolut Business'}.get(provider_id)
+
+async def annotate_verified_invoice_payments(invoices):
+    """Read-only settled-payment attribution; never rewrite an issued invoice."""
+    if not invoices:return invoices
+    ids=[item['id'] for item in invoices]
+    maximum=min(12500,len(ids)*50)
+    records=await db.payment_links.find({
+        'invoice_id':{'$in':ids},
+        'provider':{'$in':['stripe','revolut']},
+        'status':'paid','payment_status':'paid','verified_at':{'$type':'string'},
+    },{'_id':0,'id':1,'invoice_id':1,'provider':1,'amount_minor':1,'currency':1,'verified_at':1}
+    ).sort('verified_at',-1).limit(maximum).to_list(maximum)
+    by_invoice={}
+    seen=set()
+    for record in records:
+        if record.get('id') in seen:continue
+        seen.add(record.get('id'))
+        amount=record.get('amount_minor')
+        if type(amount) is not int or amount<=0:continue
+        item={'payment_link_id':record['id'],'provider':record['provider'],
+              'provider_name':provider_payment_label(record['provider']),
+              'amount_minor':amount,'currency':record.get('currency','EUR'),
+              'verified_at':record.get('verified_at')}
+        by_invoice.setdefault(record['invoice_id'],[]).append(item)
+    for invoice in invoices:
+        invoice['payment_methods']=by_invoice.get(invoice['id'],[])
+    return invoices
+
 @router.get('/finance/accounting/{kind}', response_model=Result)
 async def accounting_records(
     kind: str,
@@ -1013,6 +1044,8 @@ async def accounting_records(
     rows = await db[collection].find(query, projection).sort([('created_at', -1), ('id', -1)]).limit(limit + 1).to_list(limit + 1)
     has_more = len(rows) > limit
     rows = rows[:limit]
+    if kind == 'invoices' and rows:
+        await annotate_verified_invoice_payments(rows)
     if kind == 'payments' and rows:
         payment_ids = [row['id'] for row in rows]
         allocation_totals = await db.payment_allocations.aggregate([
