@@ -51,3 +51,25 @@ The merchant's default allowlist is EUR. Modify `REVOLUT_ALLOWED_CURRENCIES` in 
 ## Controlled live activation of expanded payment paths
 For this expanded parity release, `REVOLUT_PARITY_LIVE_APPROVED=0` is the safe default. Sandbox checkout and test payment links are supported once test credentials are configured. Production Revolut **physical checkout, invoice payment links and refund initiation** fail closed until `REVOLUT_PARITY_LIVE_APPROVED=1` is deliberately set after completed merchant sandbox, accounting, tax, fulfilment and signature acceptance. This setting is not a substitute for the built-in finance launch approvals.
 In-person POS hardware and wallet-funding settlement are separate workflows: neither is made equivalent to a hosted card checkout by selecting a Merchant API provider.
+
+## Revolut Terminal / POS integration: controlled staging
+
+RTEQ POS remains a **separate downloadable Windows application**, connected to RTEQ OS. The supported third-party Revolut payment device is **Revolut Terminal in Pay at Counter mode**, using Merchant API **2026-08-17** over HTTPS. **Revolut Reader** is not directly supported by the same external Merchant Terminal API; it is intended for Revolut's own POS app.
+
+**What is implemented as a safe staging workflow:**
+- In POS → Register settings, the manager can select an RTEQ register, provide the Merchant location ID, discover Revolut Terminals, pair exactly one approved terminal and check online/offline status.
+- Discovery and pairing require POS management permission, MFA, an open-shift check, optimistic revision and audit history. Binding is forbidden while the register's cashier shift is open. The real terminal is identified by the merchant's UUID, never by a user-provided URL.
+- The backend provides Merchant API adapter methods for creating a locked, tax-approved POS order, pushing a fixed-amount payment intent, checking terminal intent status and **independently retrieving the payment to confirm capture and the exact amount/currency**. A completed *intent* alone never issues a paid receipt.
+- A separate card-provider label appears in POS terminal reports; it is **not** automatically counted as a collected payment.
+- **No live POS card charge or paid receipt is permitted in this staging release.** The POS checkout and fiscal receipt workflow is intentionally blocked by `checkout_implementation`, `pos_cyprus_vat`, `pos_receipt_archive`, `pos_accounting`, hardware and inventory/stock gates. Do not bypass those checks by calling the adapter directly.
+- Before release, complete the transactional POS sale/tender/stock/immutable receipt workflow, safe retry/duplicate suppression, negative transaction and reversal handling, credit notes, Cyprus VAT and merchant end-to-end sandbox acceptance. Card confirmation and a legally issued customer receipt are different records.
+
+### Payment attribution in Shop, invoices and reports
+
+Provider and card payment method are **different fields**. `provider="revolut"` means processed through Revolut Business; the **payment method** (card, Revolut Pay, bank transfer) must not be assumed from provider alone. Only display "Paid via Revolut Business" after the original provider has confirmed payment, with amount/currency and provider reference. For partial invoices, use "Received via Revolut Business" and the verified partial amount. The original legal invoice is not silently edited after issuance; add a derived verified-payment history to the screen and Finance CSV.
+
+Finance and Shop reports now show provider-attributed online orders and confirmed invoice payment links separately, each by currency. POS collection figures remain unavailable until sale finalisation, receipt and reconciliation are implemented. Never add invoice receipt collections to Shop collections and claim they are the same transaction.
+
+**Hostinger setup:** `REVOLUT_SECRET_KEY`, `REVOLUT_WEBHOOK_SECRET`, `REVOLUT_MODE`, `REVOLUT_ALLOWED_CURRENCIES` and the live rollout gate are server-side secrets or controls. The Merchant location UUID and Terminal UUID are configured by authorized POS managers through RTEQ OS after sandbox testing. Never put secret API keys in POS desktop source, frontend, exported reports, screenshots or chats. New environment variables need Hostinger Docker Manager API-container recreation, while preserving MongoDB data and source volumes.
+
+**Not yet supported:** live in-person payments, printed statutory POS receipts, automatic refunds/chargebacks across POS, wallet top-up via physical reader, and live-verified merchant payouts/settlements. These are subject to separate acceptance and should not be represented as operational in RTEQ.
