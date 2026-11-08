@@ -426,10 +426,18 @@ async def business_approval(customer_id: str, body: BusinessAccountDecision, use
         if new_type != 'business':
             fail(409, 'BUSINESS_REQUIRED', 'Only business accounts can be approved.')
         if row.get('vat_validation',{}).get('state') != 'valid':
-            fail(409, 'VIES_REQUIRED', 'A current valid VIES result is required before approval.')
+            fail(409, 'VIES_REQUIRED', 'Valid VIES evidence is required before approval.')
+        from vies import normalize_vat, check_provider
+        import os
+        country, vat = normalize_vat(row.get('country_code',''), row.get('vat_number',''))
+        rechecked = await check_provider(country, vat) if os.environ.get('VIES_API_URL') else {'state':'unavailable'}
+        if rechecked['state'] != 'valid':
+            fail(409, 'VIES_REQUIRED', 'Live VIES verification must succeed before approving business access.')
+        details['vat_validation']={'state':'valid','source':'EC_VIES','checked_at':now(),
+                                   'request_identifier':rechecked.get('request_identifier','')}
         if row.get('status') != 'active':
             fail(409, 'ACCOUNT_INACTIVE', 'The customer account must be active.')
-        linked = await db.users.find({'customer_ids':customer_id,'account_type':'business'},
+        linked = await db.users.find({'customer_ids':customer_id},
                                      {'_id':0,'email_verified':1}).to_list(100)
         if not linked or not any(v.get('email_verified') for v in linked):
             fail(409, 'EMAIL_VERIFICATION_REQUIRED', 'A linked account must verify its email before approval.')
@@ -445,11 +453,13 @@ async def business_approval(customer_id: str, body: BusinessAccountDecision, use
         details = {'vat_validation':{'state':'not_required'},'vat_number':''}
     if new_type == row.get('customer_type') and new_state == row.get('business_approval_state'):
         fail(409, 'NO_ACCOUNT_CHANGE', 'The requested account state is already set.')
-    await db.customers.update_one(
+    changed = await db.customers.update_one(
         {'id':customer_id,'record_version':row.get('record_version',1)},
         {'$set':{**details,'customer_type':new_type,'business_approval_state':new_state,
                  'business_approval_actor_id':user['id'],'business_approval_at':now(),'updated_at':now()},
          '$inc':{'record_version':1}})
+    if changed.matched_count != 1:
+        fail(409, 'STALE_CUSTOMER', 'Customer details changed. Refresh before making this decision.')
     await db.users.update_many({'customer_ids':customer_id},
                                {'$set':{'account_type':new_type,'business_approval_state':new_state}})
     await audit(user,'customer.business_account_decision','customer',customer_id,
