@@ -1,4 +1,5 @@
 import React,{useCallback,useEffect,useMemo,useRef,useState} from 'react';
+import {Link} from 'react-router-dom';
 import {AlertTriangle,Barcode,CheckCircle2,Clock3,Minus,Monitor,Plus,Printer,RefreshCw,Search,ShieldAlert,Store,Trash2} from 'lucide-react';
 import {toast} from 'sonner';
 import {api} from '../api';
@@ -53,6 +54,9 @@ export default function PosWorkspace({embedded=false}:{embedded?:boolean}){
 
  return <div className="pos-workspace">
   {!embedded&&<PageHeading title="Point of Sale" subtitle="Cyprus shop counter · Connected to the central RTEQ catalog and records" action={<Button variant="secondary" onClick={()=>refreshShift(terminal)} disabled={busy}><RefreshCw size={16}/> Refresh</Button>}/>}
+  <div className="pos-install-card" data-testid="pos-install-link"><strong>{el?'Εγκατάσταση RTEQ POS σε Windows':'Install RTEQ POS on Windows'}</strong>
+   <span>{el?'Δείτε αν είναι διαθέσιμη επαληθευμένη εφαρμογή και οδηγίες εγκατάστασης.':'Check for an approved installer and release status before setting up a shop PC.'}</span>
+   <Link to="/workspace/settings?tab=integrations&integration=downloads" className="btn secondary small">{el?'Λήψεις και εγκατάσταση':'Download & installation'}</Link></div>
   <div className={`pos-connectivity ${connected?'is-online':'is-offline'}`} role="status"><span/>{connected?'Connected to RTEQ OS':'Offline — POS drafts cannot sync; checkout is disabled'}</div>
   {!connected&&<Notice><strong>Offline mode:</strong> no local sale queue or card payment is enabled. Reconnect before searching, saving drafts or closing a shift.</Notice>}
   <section className="pos-gates"><div className="pos-gate-heading"><ShieldAlert size={20}/><div><strong>Checkout is not enabled</strong><span>Sale drafts can be saved centrally. No payment or receipt will be issued.</span></div></div><ul>{(boot?.gates?.gates||[]).filter((g:any)=>!g.ready).map((g:any)=><li key={g.id}><AlertTriangle size={14}/>{g.description}</li>)}</ul></section>
