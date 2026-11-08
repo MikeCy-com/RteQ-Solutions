@@ -1,4 +1,4 @@
-import {api,onSessionInvalidated,setCsrf,publicApi} from './api';
+import {API,api,onSessionInvalidated,setCsrf,publicApi} from './api';
 
 test.each(['AUTH_REQUIRED','SESSION_EXPIRED','SESSION_REVOKED'])('invalidates the workspace when the API reports %s',async code=>{
  const originalFetch=global.fetch,invalidated=jest.fn(),unsubscribe=onSessionInvalidated(invalidated);
@@ -34,4 +34,16 @@ test('profile API reports malformed server responses with endpoint context',asyn
    message:'The server returned an invalid response for /auth/profile (HTTP 200). Please refresh and try again.'
   });
  }finally{global.fetch=originalFetch;}
+});
+
+test('www and apex both use the same-origin API for browser sessions',async()=>{
+ const previous=global.fetch;
+ global.fetch=jest.fn().mockResolvedValue({ok:true,status:200,json:async()=>({status:'ok'})});
+ try {
+  expect(API).toBe('/api/v1');
+  await api('/auth/session');
+  await publicApi('/public/config');
+  expect(global.fetch).toHaveBeenNthCalledWith(1,'/api/v1/auth/session',expect.objectContaining({credentials:'include'}));
+  expect(global.fetch).toHaveBeenNthCalledWith(2,'/api/v1/public/config',expect.objectContaining({credentials:'omit'}));
+ }finally{global.fetch=previous;}
 });
