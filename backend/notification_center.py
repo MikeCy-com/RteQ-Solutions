@@ -11,7 +11,7 @@ EVENT_ROLES={
  'file':('tuning_manager','technician'),
  'tuning':('tuning_manager','technician'),
  'shop':('shop_manager','sales_manager','sales_rep'),
- 'catalogue':('catalog_manager','shop_manager'),
+ 'catalogue':('catalogue_manager','catalog_manager','shop_manager'),
  'sales':('sales_manager','sales_rep'),
  'finance':('finance_manager','finance'),
  'invoice':('finance_manager','finance'),
@@ -28,11 +28,22 @@ def roles_for_event(kind):
 async def notify(kind,entity_id=None,assigned_user_id=None,customer_id=None,summary=None,recipient_roles=None):
     """Persist one confidential notification per event with server-selected recipients."""
     role_names=set(recipient_roles or roles_for_event(kind))|{'super_admin'}
+    prefix=kind.split('.',1)[0]
+    if prefix in ('support','file','tuning'):
+        if not assigned_user_id and entity_id:
+            collection=db.tickets if prefix=='support' else db.file_orders
+            assigned=await collection.find_one({'id':entity_id},{'_id':0,'assigned_user_id':1})
+            assigned_user_id=(assigned or {}).get('assigned_user_id')
+        # Assigned technical events go to that technician, not to every technician.
+        # Unassigned requests are routed to support/team managers.
+        role_names.discard('technician')
     if kind.startswith('website_chat') or kind.startswith('key_quote'):role_names.add('admin')
     users=await db.users.find({'status':'active','roles':{'$in':list(role_names)}},{'_id':0,'id':1,'roles':1}).limit(500).to_list(500)
     ids={u['id'] for u in users if set(u.get('roles',[])) & role_names}
     if assigned_user_id:
-        ids.add(assigned_user_id)
+        assigned=await db.users.find_one({'id':assigned_user_id,'status':'active'},
+            {'_id':0,'id':1,'roles':1})
+        if assigned and staff(assigned):ids.add(assigned_user_id)
     if not ids:return None
     alert=document(kind=kind,entity_id=entity_id,customer_id=customer_id,
         assigned_user_id=assigned_user_id,recipient_user_ids=sorted(ids),read_by=[],
