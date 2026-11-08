@@ -803,25 +803,25 @@ async def payment_events(status:Literal['queued','processing','failed','processe
 async def retry_payment_event(event_id:str,user=Depends(current_user)):
     await require(user,'payments.events.retry')
     await rate_limit('payment-event-retry:'+user['id'],10,60)
-    event=await db.payment_events.find_one({'provider':'stripe','event_id':event_id},{'_id':0})
+    event=await db.payment_events.find_one({'provider':{'$in':['stripe','revolut']},'event_id':event_id},{'_id':0})
     if not event:fail(404,'NOT_FOUND','Payment event not found.')
     if event.get('processed'):fail(409,'ALREADY_PROCESSED','This payment event has already been processed.')
-    if not event.get('event_type') or not isinstance(event.get('event_data'),dict):fail(409,'EVENT_PAYLOAD_UNAVAILABLE','Stripe must redeliver this legacy event before it can be retried.')
+    if not event.get('event_type') or not isinstance(event.get('event_data'),dict):fail(409,'EVENT_PAYLOAD_UNAVAILABLE','The payment provider must redeliver this legacy event before retry.')
     stale_before=(datetime.now(timezone.utc)-STALE_PROCESSING_AFTER).isoformat()
     stale_processing=event.get('status')=='processing' and (not event.get('processing_started_at') or event['processing_started_at']<=stale_before)
     if event.get('status')!='failed' and not stale_processing:fail(409,'EVENT_NOT_RETRYABLE','Only failed or stale payment events can be retried.')
-    if not await claim_payment_event('stripe',event_id):fail(409,'EVENT_NOT_RETRYABLE','This event is queued or currently processing.')
+    if not await claim_payment_event(event['provider'],event_id):fail(409,'EVENT_NOT_RETRYABLE','This event is queued or currently processing.')
     try:
         await audit(user,'payment.event_retry_requested','payment_event',event_id,after={'attempt_count':event.get('attempt_count',0)+1})
     except Exception:
         restore={'status':'failed'}
         if event.get('next_attempt_at'):restore['next_attempt_at']=event['next_attempt_at']
         if event.get('manual_retry_required') or event.get('attempt_count',0)+1>=MAX_AUTOMATIC_EVENT_ATTEMPTS:restore['manual_retry_required']=True
-        await db.payment_events.update_one({'provider':'stripe','event_id':event_id,'status':'processing'}, {'$set':restore,'$unset':{'processing_started_at':''}})
+        await db.payment_events.update_one({'provider':event['provider'],'event_id':event_id,'status':'processing'}, {'$set':restore,'$unset':{'processing_started_at':''}})
         raise
     event['attempt_count']=event.get('attempt_count',0)+1
     await run_payment_event(event)
-    updated=await db.payment_events.find_one({'provider':'stripe','event_id':event_id},{'_id':0,'event_id':1,'event_type':1,'status':1,'attempt_count':1,'last_error_code':1,'processed_at':1,'next_attempt_at':1})
+    updated=await db.payment_events.find_one({'provider':event['provider'],'event_id':event_id},{'_id':0,'event_id':1,'event_type':1,'status':1,'attempt_count':1,'last_error_code':1,'processed_at':1,'next_attempt_at':1})
     return updated
 
 @router.get('/shop/orders',response_model=list[Result])
