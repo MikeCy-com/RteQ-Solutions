@@ -233,6 +233,43 @@ async def history(id:str,body:GuestToken,request:Request):
     messages=await db.website_chat_messages.find({'chat_id':id},{'_id':0}).sort('created_at',1).limit(180).to_list(180)
     return {'chat':session_view(row),'messages':[safe_message(msg) for msg in messages]}
 
+
+async def validated_public_ai_answer(question,language,sources):
+    """Reuse the existing vetted provider, never an unrestricted chat model."""
+    try:
+        from ai_gateway import active_answer_mode,Answer,ANSWER_SCHEMA,SYSTEM,public_sources_current
+        from ai_settings import active_provider
+        from ai_providers import stream as provider_stream
+        mode,g,p,key=await active_answer_mode()
+        if mode!='provider':return None
+        evidence=[{k:row[k] for k in ('id','title','text')} for row in sources]
+        sanitized=redact(question)
+        sanitized=re.sub(r'\b[\w.+-]+@[\w.-]+\.[a-zA-Z]{2,}\b','[email]',sanitized)
+        sanitized=re.sub(r'\+?\d[\d\s()-]{6,}\d','[phone]',sanitized)
+        prompt=json.dumps({'audience':'anonymous website visitor','language':language,
+            'question':sanitized[:2000],'evidence':evidence},ensure_ascii=False)
+        system=SYSTEM+'\nUse approved PUBLIC evidence only. Do not use account data or promise an offer.'
+        output=''
+        async for part in provider_stream(p,key,system,prompt,ANSWER_SCHEMA,
+                                          min(g['max_output_tokens'],1800),g['timeout_seconds']):
+            output+=part.text
+            if len(output)>15000:raise ValueError('AI response limit exceeded.')
+        live_settings,live_provider,_=await active_provider()
+        if live_settings['revision']!=g['revision'] or live_provider['revision']!=p['revision'] or not await public_sources_current(sources):
+            return None
+        cleaned=output.strip()
+        fence=chr(96)*3
+        if cleaned.startswith(fence):
+            cleaned=cleaned.removeprefix(fence+'json').removeprefix(fence).removesuffix(fence).strip()
+        answer=Answer.model_validate_json(cleaned)
+        allowed={source['id'] for source in sources}
+        if not answer.source_ids or not set(answer.source_ids).issubset(allowed) or re.search(r'https?://',answer.answer):
+            return None
+        if answer.needs_human:return None
+        return {'answer':redact(answer.answer),'source_ids':answer.source_ids}
+    except Exception:
+        return None
+
 async def auto_answer(question,lang,category=None):
     templates=PROMPTS[lang];cat=category or intent(question);config=await settings_view(lang)
     if cat=='hours':
@@ -249,8 +286,9 @@ async def auto_answer(question,lang,category=None):
         return templates['product_missing'],True,[],[]
     sources=await retrieve_public(redact(question),limit=4)
     if not sources:return templates['handoff'],True,[],[]
-    response=grounded_extractive_answer(redact(question),sources,lang)
-    if response['needs_human'] or not response['source_ids']:
+    response=await validated_public_ai_answer(question,lang,sources)
+    if not response:response=grounded_extractive_answer(redact(question),sources,lang)
+    if response.get('needs_human',False) or not response['source_ids']:
         return templates['handoff'],True,[],[]
     permitted={source['id']:source for source in sources}
     linked=[{'title':permitted[id]['title'],'path':permitted[id]['path']} for id in response['source_ids']
@@ -262,6 +300,9 @@ async def send_guest(id:str,body:PublicSend,request:Request):
     allowed_origin(request)
     row=await own_session(id,body.token)
     await rate_limit('website-chat-message:'+id,10,60)
+    host=request.client.host if request.client else 'unknown'
+    await rate_limit('website-chat-ip:'+host,15,60)
+    await rate_limit('website-chat-global',180,60)
     if row['message_count']>=150:fail(429,'CHAT_LIMIT','This conversation has reached its message limit.')
     question=body.text.strip()
     category=intent(question)
