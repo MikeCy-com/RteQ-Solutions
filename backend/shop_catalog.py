@@ -381,7 +381,7 @@ async def products(q:str=Query('',max_length=100),status:str='',product_type:str
 @router.get('/products/select',response_model=list[Result])
 async def selectors(user=Depends(current_user)):
     if not {'shop.products.view','shop.presentation.edit','customer.write'}&permissions(user):await action(user,'shop.products.view')
-    return await db.products.find({'status':{'$nin':['archived','discontinued']}},{'_id':0,'id':1,'title':1,'sku':1,'brand_id':1,'brand':1,'image':1,'status':1,'publication.title':1}).limit(500).to_list(500)
+    return await db.products.find({'status':{'$nin':['archived','discontinued']}},{'_id':0,'id':1,'title':1,'sku':1,'brand_id':1,'brand':1,'image':1,'status':1,'product_type':1,'support_scope':1,'publication.title':1}).limit(500).to_list(500)
 
 @router.get('/products/{id}',response_model=Result)
 async def product(id:str,user=Depends(current_user)):
