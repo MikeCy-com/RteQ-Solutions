@@ -102,3 +102,23 @@ async def communications(cid: str, cursor: str | None = Query(None, max_length=2
     rows = sorted((row for page in pages for row in page),
         key=lambda row: (row['occurred_at'], row['id']), reverse=True)
     return {'items': rows[:limit], 'next_cursor': encode_cursor(rows[limit - 1]) if len(rows) > limit else None}
+
+@router.get('/website-chats', response_model=Result)
+async def customer_website_chats(cid:str,user=Depends(current_user)):
+    """Only authenticated account-owned conversations explicitly linked to this customer."""
+    await authorize(user,cid,'message.read')
+    items=await db.website_chats.find({'customer_id':cid,'user_id':{'$type':'string'}},
+        {'_id':0,'id':1,'subject':1,'status':1,'created_at':1,'updated_at':1,'last_message_at':1,'user_id':1}
+    ).sort('created_at',-1).limit(50).to_list(50)
+    return {'conversations':items}
+
+@router.get('/website-chats/{chat_id}', response_model=Result)
+async def customer_website_chat_detail(cid:str,chat_id:str,user=Depends(current_user)):
+    await authorize(user,cid,'message.read')
+    record=await db.website_chats.find_one({'id':chat_id,'customer_id':cid,'user_id':{'$type':'string'}},
+        {'_id':0,'id':1,'subject':1,'status':1,'created_at':1,'customer_id':1})
+    if not record:fail(404,'CHAT_NOT_FOUND','Account conversation not found.')
+    from website_chat import safe_message
+    messages=await db.website_chat_messages.find({'chat_id':chat_id},
+        {'_id':0,'source_ids':0,'image_sha256':0,'storage_path':0}).sort('created_at',1).limit(180).to_list(180)
+    return {'chat':record,'messages':[safe_message(message) for message in messages]}

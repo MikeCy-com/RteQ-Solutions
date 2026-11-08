@@ -442,7 +442,10 @@ async def start_account_chat(body:AccountChatStart,request:Request,user=Depends(
     phone=str(user.get('phone') or '').strip()[:35]
     if not email and len(re.sub(r'\D','',phone))<7:
         fail(422,'CHAT_CONTACT_REQUIRED','Add an email or phone number to your profile before starting a chat.')
-    row=document(user_id=user['id'],name=contact_name,email=email,phone=phone,language=body.language,
+    linked_customers=list(dict.fromkeys(user.get('customer_ids') or []))
+    # Match only a known single authenticated customer; never infer identity from email.
+    customer_id=linked_customers[0] if len(linked_customers)==1 else None
+    row=document(user_id=user['id'],customer_id=customer_id,name=contact_name,email=email,phone=phone,language=body.language,
         status='bot',category='general',subject='Website chat',assigned_user_id=None,
         recipient_roles=recipient_roles('general'),privacy_accepted_at=now(),message_count=0)
     await db.website_chats.insert_one(row.copy())
