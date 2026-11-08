@@ -65,8 +65,9 @@ async def notify(kind,entity_id=None,assigned_user_id=None,customer_id=None,summ
     alert=document(kind=kind,entity_id=entity_id,customer_id=customer_id,
         assigned_user_id=assigned_user_id,recipient_user_ids=sorted(ids),read_by=[],
         summary=(summary or kind.replace('.',' ').replace('_',' '))[:200],
-        status='unread',channel='in_app',source_event_id=source_event_id)
+        status='unread',channel='in_app')
     if source_event_id:
+        alert['source_event_id']=source_event_id
         try:
             await db.staff_event_notifications.update_one({'source_event_id':source_event_id},
                 {'$setOnInsert':alert.copy()},upsert=True)
