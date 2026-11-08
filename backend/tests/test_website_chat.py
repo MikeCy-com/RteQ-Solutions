@@ -50,6 +50,9 @@ def test_role_notifications_separate_key_quotes_and_technical_support():
     assert 'sales_manager' in recipient_roles('key_quote')
     assert 'technician' in recipient_roles('general')
     assert 'technician' in roles_for_event('support.ticket.created')
+    assert 'tuning_manager' in roles_for_event('file_order.assigned')
+    assert 'customer_support' in roles_for_event('licenses.updated')
+    assert 'customer_support' in roles_for_event('remote.started')
     assert 'finance_manager' in roles_for_event('payment.succeeded')
     assert roles_for_event('unknown.domain')==('super_admin',)
 
@@ -66,3 +69,9 @@ def test_key_photo_rejects_arbitrary_payload_and_strips_metadata():
 def test_product_request_terms():
     tokens=product_tokens('Need a TOPDON Phoenix Smart diagnostic tool')
     assert 'topdon' in tokens and 'phoenix' in tokens
+
+
+def test_customer_portal_knowledge_is_not_a_menu_destination():
+    from content_data import initial_config
+    config=initial_config()
+    assert all(row.get('path')!='/portal/knowledge' for row in config['portal_nav'])
