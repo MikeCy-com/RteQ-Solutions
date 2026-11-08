@@ -109,3 +109,20 @@ def test_stripe_invoice_link_charges_only_the_fixed_issued_invoice_amount():
     assert kwargs['client_reference_id']=='link-1'
     assert kwargs['expires_at']==int(expiry.timestamp())
     assert 'automatic_tax' not in kwargs
+
+def test_invoice_link_checkout_validation_accepts_only_correct_revolut_host():
+    assert _verified_checkout_url('https://checkout.revolut.com/payment-link/1','revolut')
+    assert _verified_checkout_url('https://sandbox-checkout.revolut.com/payment-link/1','revolut')
+    assert not _verified_checkout_url('https://checkout.revolut.com.evil.test/steal','revolut')
+    assert not _verified_checkout_url('https://checkout.stripe.com/this-is-not-revolut','revolut')
+
+def test_revolut_invoice_normalization_reuses_existing_finance_matching_contract():
+    row={'id':'rteq-link-1','customer_id':'cust-1','invoice_id':'invoice-1',
+         'amount_minor':2000,'currency':'EUR','provider':'revolut','provider_livemode':False}
+    session={'id':'d1d15c89-c375-4f1e-9b64-942f932b8761',
+        'client_reference_id':'rteq-link-1','mode':'payment','metadata':{
+        'rteq_payment_link_id':'rteq-link-1','customer_id':'cust-1','invoice_id':'invoice-1'},
+        'currency':'eur','amount_subtotal':2000,'amount_total':2000,'livemode':False}
+    assert payment_link_session_matches(row,session)
+    assert not payment_link_session_matches(row,{**session,'amount_total':2001})
+    assert not payment_link_session_matches(row,{**session,'metadata':{**session['metadata'],'invoice_id':'wrong'}})
