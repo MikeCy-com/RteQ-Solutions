@@ -18,7 +18,7 @@ export function categoryRows(rows:any[],local:(title:any)=>string){
   }
  }
  walk('',0,[],new Set());
- for(const row of rows)if(!seen.has(row.id))walk(row.id,0,[],new Set());
+ for(const row of rows)if(!seen.has(row.id)){out.push({...row,depth:0,path:local(row.title)});seen.add(row.id);walk(row.id,1,[local(row.title)],new Set([row.id]));}
  return out;
 }
 export function categoryDescendantIds(rows:any[],id:string){

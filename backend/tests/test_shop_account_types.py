@@ -17,14 +17,14 @@ import shop_favorites
 
 
 def test_registration_defaults_to_personal_without_business_fields():
-    body=Registration(name='Shop Customer',email='shop@example.test',password='Password!Test2026')
+    body=Registration(name='Shop Customer',email='shop@example.com',password='Password!Test2026')
     assert body.account_type=='individual'
     assert body.business_name==''
     assert body.vat_number==''
 
 
 def test_business_registration_payload_requires_explicit_type():
-    body=Registration(name='Workshop Owner',email='shop@example.test',password='Password!Test2026',
+    body=Registration(name='Workshop Owner',email='shop@example.com',password='Password!Test2026',
                       account_type='business',business_name='Garage Limited',
                       country_code='CY',vat_number='CY12345678X')
     assert body.account_type=='business'

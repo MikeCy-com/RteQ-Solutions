@@ -22,3 +22,18 @@
 .shop-favorite-toggle:hover,.shop-favorite-toggle:focus-visible{border-color:var(--accent);outline-offset:2px}
 .shop-favorite-toggle.selected{background:#fff2eb;color:#a14b19;border-color:#e5b78d}
 .product-detail-actions .shop-favorite-toggle{margin:0}
+
+/* Nested, readable Shop navigation replaces the small dark-hero slogan. */
+.shop-hero{padding-bottom:30px}
+.shop-hero-foot{position:relative;bottom:auto;left:auto;right:auto;grid-column:1/-1;width:100%;margin-top:5px;padding-top:16px;display:flex;align-items:flex-end;justify-content:space-between;gap:20px;color:#f4f4f0}
+.shop-category-menu{flex:1;min-width:0}
+.shop-category-caption{color:#e9bf93;font:700 var(--fs-xs) var(--heading);letter-spacing:.08em;text-transform:uppercase;margin-bottom:9px}
+.shop-category-level{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:8px}
+.shop-category-level+.shop-category-level{padding:9px 0 0 15px;margin-top:11px;border-left:3px solid var(--accent);border-top:1px solid #ffffff30}
+.shop-category-level button{cursor:pointer;border:1px solid #667576;background:#253133;color:#fff;min-height:40px;padding:8px 14px;line-height:1.3;font:700 clamp(13px,1.1vw,15px) var(--heading);letter-spacing:.02em;display:inline-flex;align-items:center;gap:7px}
+.shop-category-level button:hover,.shop-category-level button:focus-visible{color:#fff;border-color:#f0aa62;background:#37494a;outline:2px solid #f0aa62;outline-offset:2px}
+.shop-category-level button.active{color:#111819;background:#f4b276;border-color:#f4b276}
+.shop-category-level button.active:focus-visible{outline-color:#fff}
+.shop-category-arrow{font-size:13px}
+.shop-hero-product-count{white-space:nowrap;color:#d8e0df;font:700 var(--fs-sm) var(--heading);letter-spacing:.05em;padding:7px 0}
+@media(max-width:760px){.shop-hero{padding-bottom:25px}.shop-hero-foot{position:relative;left:auto;right:auto;bottom:auto;display:block;grid-column:1;margin-top:3px;padding-top:16px}.shop-category-level{gap:6px}.shop-category-level button{font-size:13px;min-height:38px;padding:7px 11px}.shop-hero-product-count{display:block;margin-top:12px;text-align:left!important}}
