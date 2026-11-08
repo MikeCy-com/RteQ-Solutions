@@ -310,7 +310,7 @@ async def send_guest(id:str,body:PublicSend,request:Request):
     message=document(chat_id=id,role='user',body=question,mode='visitor',language=body.language)
     await db.website_chat_messages.insert_one(message.copy())
     if row['status'] in ('waiting_agent','human'):
-        answer='',needs_agent=True,links=[],sources=[]
+        answer,needs_agent,links,sources='',True,[],[]
     else:
         try:answer,needs_agent,links,sources=await auto_answer(question,body.language,category)
         except Exception:
