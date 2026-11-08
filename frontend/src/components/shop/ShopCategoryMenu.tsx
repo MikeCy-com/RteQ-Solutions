@@ -1,6 +1,5 @@
 import React,{useEffect,useState} from 'react';
 import {ChevronDown,ChevronRight,X} from 'lucide-react';
-import {PublicLink as A} from '../../public-links';
 
 type Category={id:string;slug:string;title:any;description?:any;image?:string;children?:Category[]};
 type Props={categories:Category[];selected:string;onSelect:(id:string)=>void;local:(value:any)=>string;language:string};
@@ -16,6 +15,7 @@ export default function ShopCategoryMenu({categories,selected,onSelect,local,lan
  const selectedRoot=activeRoot(categories,selected);
  useEffect(()=>{if(selectedRoot)setOpened(selectedRoot);},[selectedRoot]);
  const txt=(en:string,el:string)=>language==='el'?el:en;
+ const categoryUrl=(slug:string)=>(language==='el'?'/el':'')+'/shop/category/'+slug;
  const active=categories.find(row=>row.id===opened);
  const choose=(id:string)=>{onSelect(id);setOpened('');};
  return <nav className="shop-category-menu shop-mega-menu"
@@ -50,24 +50,24 @@ export default function ShopCategoryMenu({categories,selected,onSelect,local,lan
       onClick={()=>setOpened('')}><X size={20}/></button>
    </div>
    <div className="shop-mega-actions">
-    <A className="shop-mega-explore" to={`/shop/category/${active.slug}`}
+    <a className="shop-mega-explore" href={categoryUrl(active.slug)}
       data-testid={`shop-category-page-${active.id}`}>
      {txt('View category page','Σελίδα κατηγορίας')}<ChevronRight size={16}/>
-    </A>
+    </a>
     <button type="button" onClick={()=>choose(active.id)}>
      {txt('Filter products in Shop','Φιλτράρισμα προϊόντων')}<ChevronRight size={16}/>
     </button>
    </div>
    {active.children?.length? <div className="shop-mega-columns">
     {active.children.map(child=><section key={child.id} className="shop-mega-column">
-     <A to={`/shop/category/${child.slug}`} className="shop-mega-column-heading"
-       data-testid={`shop-category-page-${child.id}`}>{local(child.title)}<ChevronRight size={15}/></A>
+     <a href={categoryUrl(child.slug)} className="shop-mega-column-heading"
+       data-testid={`shop-category-page-${child.id}`}>{local(child.title)}<ChevronRight size={15}/></a>
      {child.children?.length?
       <div className="shop-mega-subcategories">
-       {child.children.map(grandchild=><A key={grandchild.id}
-        to={`/shop/category/${grandchild.slug}`} data-testid={`shop-category-page-${grandchild.id}`}>
+       {child.children.map(grandchild=><a key={grandchild.id}
+        href={categoryUrl(grandchild.slug)} data-testid={`shop-category-page-${grandchild.id}`}>
         {local(grandchild.title)}
-       </A>)}
+       </a>)}
       </div>:null}
     </section>)}
    </div>:<p className="shop-mega-no-children">
