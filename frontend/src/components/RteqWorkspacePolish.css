@@ -40,7 +40,7 @@
 @media(max-width:1080px){
  .rteq-portal-chat .rteq-chat-launcher{max-width:225px}
  .rteq-portal-chat .rteq-chat-launcher span{font-size:0}
- .rteq-portal-chat .rteq-chat-launcher span:after{content:'Ask RTEQ';font-size:var(--fs-sm);white-space:nowrap}
+ .rteq-portal-chat .rteq-chat-launcher span:after{content:'RTEQ AI';font-size:var(--fs-sm);white-space:nowrap}
 }
 @media(max-width:660px){
  .rteq-website-chat.rteq-portal-chat{display:block}
