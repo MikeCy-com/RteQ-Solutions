@@ -82,3 +82,21 @@
    JS supplies an inline bottom offset only while the controls are visible. */
 .rteq-website-chat:not(.rteq-portal-chat){transition:bottom .22s ease-out}
 @media(prefers-reduced-motion:reduce){.rteq-website-chat:not(.rteq-portal-chat){transition:none}}
+
+/* Signed-in conversation history is server-owned; guests never see this toolbar. */
+.rteq-chat-toolbar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 13px;background:#18232b;border-bottom:1px solid #39464e}
+.rteq-chat-toolbar button{display:flex;align-items:center;justify-content:center;gap:8px;border:1px solid #4e5c64;background:#111b21;color:#e4ecef;border-radius:7px;min-height:35px;padding:7px 10px;font:700 11px var(--font);cursor:pointer}
+.rteq-chat-toolbar button:hover,.rteq-chat-toolbar button[aria-pressed=true]{border-color:var(--accent,#ffa51b);color:var(--accent,#ffa51b)}
+.rteq-chat-toolbar button span{display:grid;place-items:center;min-width:19px;height:19px;background:#263840;border-radius:10px;font-size:10px;color:#f6f7f9}
+.rteq-chat-history{display:flex;flex:1;min-height:0;flex-direction:column;gap:12px;overflow-y:auto;padding:17px 14px;background:#111920;color:#eff4f5}
+.rteq-chat-history>strong{font:800 17px var(--heading)}
+.rteq-chat-history>p{color:#b7c6cb;font-size:13px;line-height:1.6}
+.rteq-chat-history-back{align-self:flex-start;border:none;background:none;color:var(--accent,#ffa51b);font-weight:800;font-size:12px;cursor:pointer}
+.rteq-chat-history-list{display:grid;gap:7px}
+.rteq-chat-history-list>button{display:flex;flex-direction:column;align-items:flex-start;gap:5px;text-align:left;border:1px solid #354852;background:#1b2831;color:#f1f5f4;border-radius:8px;padding:12px;cursor:pointer}
+.rteq-chat-history-list>button:hover,.rteq-chat-history-list>button.active{border-color:var(--accent,#ffa51b);background:#25353f}
+.rteq-chat-history-list>button span{font:700 12px/1.4 var(--font);max-width:100%;overflow-wrap:anywhere}
+.rteq-chat-history-list>button small{font:500 11px var(--font);color:#a8b9c0}
+.rteq-chat-history-messages{display:flex;flex-direction:column;gap:10px;padding:12px;border-top:1px solid #354750;margin-top:4px}
+.rteq-chat-history-messages .rteq-chat-message{max-width:96%}
+.rteq-chat-toolbar button:focus-visible,.rteq-chat-history button:focus-visible{outline:2px solid var(--accent,#ffa51b);outline-offset:2px}

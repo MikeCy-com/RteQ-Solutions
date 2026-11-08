@@ -1,28 +1,30 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {ArrowRight,ChevronDown,Headphones,ImagePlus,MessageCircle,Send,ShieldCheck,X} from 'lucide-react';
-import {publicApi} from '../api';
+import {api,publicApi} from '../api';
 import {useApp} from '../context';
 import {PublicLink} from '../public-links';
 import {footerSafeChatBottom} from '../chat-footer-position';
 import './WebsiteChat.css';
 
 type Turn={id:string;role:'user'|'assistant'|'agent';body:string;created_at?:string;mode?:string;links?:{title:string;path:string}[];agent_name?:string};
-type Session={id:string;token:string};
-const SESSION_KEY='rteq-website-chat-session';
+type Session={id:string;token?:string};
 const labels={
- en:{header:'RTEQ Online Assistant',subtitle:'How can we help?',greeting:"Hi! Welcome to RTEQ Solutions. I'm your virtual assistant. How can I help you today?",name:'Your name',email:'Email address',phone:'Phone number (optional if email provided)',privacy:'I understand my contact details and conversation will be recorded so RTEQ can respond.',start:'Start conversation',type:'Write your message…',send:'Send message',close:'Close chat',open:'Chat with us',contact:'First, how can we reach you?',contactNote:'Please provide your name and an email or phone number before the conversation begins.',agent:'A live RTEQ agent will continue this conversation.',hours:'What are your business hours?',location:'Where is your store?',product:'I am looking for a product',key:'I need a car key quote',make:'Vehicle make',model:'Vehicle model',year:'Year',photo:'A clear photo of the key',notes:'Notes (optional)',quote:'Send request for quote',keyTitle:'Car key quotation',waiting:'Sending…',required:'A name and email or phone number are required.',imageError:'Please select a JPG, PNG or WebP image under 4 MB.',error:'Connection unavailable. Your message was not sent; please try again.',consent:'Please accept conversation recording to continue.',secured:'Your chat is recorded for customer support.',powered:'RTEQ Automotive Solutions'},
- el:{header:'Βοηθός RTEQ',subtitle:'Πώς μπορούμε να βοηθήσουμε;',greeting:'Γεια σας! Καλώς ήρθατε στη RTEQ Solutions. Είμαι ο ψηφιακός σας βοηθός. Πώς μπορώ να σας εξυπηρετήσω;',name:'Ονοματεπώνυμο',email:'Διεύθυνση email',phone:'Τηλέφωνο (προαιρετικό αν δώσετε email)',privacy:'Κατανοώ ότι τα στοιχεία επικοινωνίας και η συνομιλία καταγράφονται ώστε η RTEQ να απαντήσει.',start:'Έναρξη συνομιλίας',type:'Γράψτε το μήνυμά σας…',send:'Αποστολή μηνύματος',close:'Κλείσιμο συνομιλίας',open:'Μιλήστε μαζί μας',contact:'Πώς μπορούμε να επικοινωνήσουμε;',contactNote:'Συμπληρώστε όνομα και email ή τηλέφωνο πριν ξεκινήσουμε.',agent:'Εκπρόσωπος της RTEQ θα συνεχίσει τη συνομιλία.',hours:'Ποιο είναι το ωράριό σας;',location:'Πού βρίσκεται το κατάστημά σας;',product:'Ψάχνω ένα προϊόν',key:'Θέλω προσφορά για κλειδί αυτοκινήτου',make:'Μάρκα οχήματος',model:'Μοντέλο',year:'Έτος',photo:'Καθαρή φωτογραφία του κλειδιού',notes:'Σχόλια (προαιρετικά)',quote:'Αποστολή αιτήματος προσφοράς',keyTitle:'Προσφορά για κλειδί αυτοκινήτου',waiting:'Αποστολή…',required:'Απαιτείται όνομα και email ή τηλέφωνο.',imageError:'Επιλέξτε εικόνα JPG, PNG ή WebP έως 4 MB.',error:'Η σύνδεση δεν είναι διαθέσιμη. Το μήνυμα δεν στάλθηκε. Δοκιμάστε ξανά.',consent:'Αποδεχθείτε την καταγραφή συνομιλίας για να συνεχίσετε.',secured:'Η συνομιλία καταγράφεται για την εξυπηρέτησή σας.',powered:'RTEQ Automotive Solutions'}
+ en:{header:'RTEQ Online Assistant',subtitle:'How can we help?',greeting:"Hi! Welcome to RTEQ Solutions. I'm your virtual assistant. How can I help you today?",name:'Your name',email:'Email address',phone:'Phone number (optional if email provided)',privacy:'I understand my contact details and conversation will be recorded so RTEQ can respond.',start:'Start conversation',type:'Write your message…',send:'Send message',close:'Close chat',open:'Chat with us',contact:'First, how can we reach you?',contactNote:'Please provide your name and an email or phone number before the conversation begins.',agent:'A live RTEQ agent will continue this conversation.',hours:'What are your business hours?',location:'Where is your store?',product:'I am looking for a product',key:'I need a car key quote',make:'Vehicle make',model:'Vehicle model',year:'Year',photo:'A clear photo of the key',notes:'Notes (optional)',quote:'Send request for quote',keyTitle:'Car key quotation',waiting:'Sending…',required:'A name and email or phone number are required.',imageError:'Please select a JPG, PNG or WebP image under 4 MB.',error:'Connection unavailable. Your message was not sent; please try again.',consent:'Please accept conversation recording to continue.',secured:'Your chat is recorded for customer support.',powered:'RTEQ Automotive Solutions',history:'Previous chats',newChat:'New conversation',back:'Back to chat',emptyHistory:'No previous conversations yet.',historyHeading:'Your conversations',openHistory:'View conversation',historyError:'Unable to load your chat history.'},
+ el:{header:'Βοηθός RTEQ',subtitle:'Πώς μπορούμε να βοηθήσουμε;',greeting:'Γεια σας! Καλώς ήρθατε στη RTEQ Solutions. Είμαι ο ψηφιακός σας βοηθός. Πώς μπορώ να σας εξυπηρετήσω;',name:'Ονοματεπώνυμο',email:'Διεύθυνση email',phone:'Τηλέφωνο (προαιρετικό αν δώσετε email)',privacy:'Κατανοώ ότι τα στοιχεία επικοινωνίας και η συνομιλία καταγράφονται ώστε η RTEQ να απαντήσει.',start:'Έναρξη συνομιλίας',type:'Γράψτε το μήνυμά σας…',send:'Αποστολή μηνύματος',close:'Κλείσιμο συνομιλίας',open:'Μιλήστε μαζί μας',contact:'Πώς μπορούμε να επικοινωνήσουμε;',contactNote:'Συμπληρώστε όνομα και email ή τηλέφωνο πριν ξεκινήσουμε.',agent:'Εκπρόσωπος της RTEQ θα συνεχίσει τη συνομιλία.',hours:'Ποιο είναι το ωράριό σας;',location:'Πού βρίσκεται το κατάστημά σας;',product:'Ψάχνω ένα προϊόν',key:'Θέλω προσφορά για κλειδί αυτοκινήτου',make:'Μάρκα οχήματος',model:'Μοντέλο',year:'Έτος',photo:'Καθαρή φωτογραφία του κλειδιού',notes:'Σχόλια (προαιρετικά)',quote:'Αποστολή αιτήματος προσφοράς',keyTitle:'Προσφορά για κλειδί αυτοκινήτου',waiting:'Αποστολή…',required:'Απαιτείται όνομα και email ή τηλέφωνο.',imageError:'Επιλέξτε εικόνα JPG, PNG ή WebP έως 4 MB.',error:'Η σύνδεση δεν είναι διαθέσιμη. Το μήνυμα δεν στάλθηκε. Δοκιμάστε ξανά.',consent:'Αποδεχθείτε την καταγραφή συνομιλίας για να συνεχίσετε.',secured:'Η συνομιλία καταγράφεται για την εξυπηρέτησή σας.',powered:'RTEQ Automotive Solutions',history:'Προηγούμενες συνομιλίες',newChat:'Νέα συνομιλία',back:'Επιστροφή στη συνομιλία',emptyHistory:'Δεν υπάρχουν προηγούμενες συνομιλίες.',historyHeading:'Οι συνομιλίες σας',openHistory:'Προβολή συνομιλίας',historyError:'Δεν ήταν δυνατή η φόρτωση του ιστορικού.'}
 };
-function cachedSession(key=SESSION_KEY):Session|null{try{const value=sessionStorage.getItem(key);const parsed=value?JSON.parse(value):null;return parsed&&typeof parsed.id==='string'&&typeof parsed.token==='string'?parsed:null;}catch{return null;}}
 async function fileToDataUrl(file:File):Promise<string>{
  return await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=()=>reject(new Error('FILE_READ_FAILED'));reader.readAsDataURL(file);});
 }
 export default function WebsiteChat({portalMode=false}:{portalMode?:boolean}){
  const{language,user}=useApp();const lang=language==='el'?'el':'en';const l=labels[lang];
- const sessionKey=portalMode?'rteq-portal-website-chat-session':SESSION_KEY;
+ const isAccount=Boolean(user?.id);
  const customerFirstName=String(user?.name||'').trim().split(/\s+/)[0]||'';
- const[open,setOpen]=useState(false),[config,setConfig]=useState<any>(null),[session,setSession]=useState<Session|null>(()=>cachedSession(sessionKey)), [messages,setMessages]=useState<Turn[]>([]),[draft,setDraft]=useState(''),[pendingQuestion,setPendingQuestion]=useState(''),[needsContact,setNeedsContact]=useState(false);
- const[contact,setContact]=useState(()=>({name:portalMode?String(user?.name||''):'',email:portalMode?String(user?.email||''):'',phone:portalMode?String(user?.phone||''):'',privacy_accepted:false}));
+ const[open,setOpen]=useState(false),[config,setConfig]=useState<any>(null),[session,setSession]=useState<Session|null>(null),
+ [messages,setMessages]=useState<Turn[]>([]),[draft,setDraft]=useState(''),[pendingQuestion,setPendingQuestion]=useState(''),[needsContact,setNeedsContact]=useState(false);
+ const[historyOpen,setHistoryOpen]=useState(false),[pastChats,setPastChats]=useState<any[]>([]),
+ [pastMessages,setPastMessages]=useState<Turn[]>([]),[selectedPast,setSelectedPast]=useState<string|null>(null),
+ [historyError,setHistoryError]=useState(false);
+ const[contact,setContact]=useState(()=>({name:String(user?.name||''),email:String(user?.email||''),phone:String(user?.phone||''),privacy_accepted:false}));
  const[quoteMode,setQuoteMode]=useState(false),[quote,setQuote]=useState({make:'',model:'',year:'',notes:''}),[photo,setPhoto]=useState<File|null>(null);
  const[busy,setBusy]=useState(false),[failure,setFailure]=useState('');const bottom=useRef<HTMLDivElement>(null),input=useRef<HTMLTextAreaElement>(null),launcher=useRef<HTMLButtonElement>(null);
  const[footerBottom,setFooterBottom]=useState<number|null>(null);
@@ -51,21 +53,71 @@ export default function WebsiteChat({portalMode=false}:{portalMode?:boolean}){
   return()=>{window.removeEventListener('scroll',update);window.removeEventListener('resize',update);observer?.disconnect();if(frame)window.cancelAnimationFrame(frame);};
  },[portalMode,language]);
 
+ // Guest chat state is memory-only. A hard refresh/return creates a fresh guest
+ // conversation, and historic browser tokens are deliberately discarded.
+ useEffect(()=>{
+  try{sessionStorage.removeItem('rteq-website-chat-session');sessionStorage.removeItem('rteq-portal-website-chat-session');}catch{}
+  setSession(null);setMessages([]);setHistoryOpen(false);setSelectedPast(null);
+  setPastMessages([]);setPastChats([]);setNeedsContact(false);setDraft('');
+  setContact({name:String(user?.name||''),email:String(user?.email||''),phone:String(user?.phone||''),privacy_accepted:false});
+ },[user?.id]);
+ useEffect(()=>{
+  if(!isAccount||!open)return;
+  let active=true;setHistoryError(false);
+  api<{conversations:any[]}>('/account/website-chats').then(r=>{if(active)setPastChats(r.conversations||[]);}).catch(()=>{if(active)setHistoryError(true);});
+  return()=>{active=false;};
+ },[isAccount,open,user?.id]);
+ const newConversation=()=>{
+  setHistoryOpen(false);setSelectedPast(null);setPastMessages([]);
+  setSession(null);setMessages([]);setNeedsContact(false);setPendingQuestion('');
+  setQuoteMode(false);setFailure('');setDraft('');setContact(old=>({...old,privacy_accepted:false}));
+ };
+ const viewConversation=async(id:string)=>{
+  setSelectedPast(id);setPastMessages([]);setHistoryError(false);
+  try{const r=await api<{messages:Turn[]}>(`/account/website-chats/${encodeURIComponent(id)}`);
+   setPastMessages(r.messages||[]);
+  }catch{setHistoryError(true);}
+ };
  useEffect(()=>{let active=true;Promise.resolve().then(()=>publicApi('/public/chat/config?language='+lang)).then(c=>{if(active)setConfig(c);}).catch(()=>{if(active)setConfig({enabled:true});});return()=>{active=false;};},[lang]);
- useEffect(()=>{if(!session||!open)return;let alive=true;const refresh=()=>publicApi<any>('/public/chat/'+session.id+'/history','POST',{token:session.token}).then(r=>{if(!alive)return;setMessages(r.messages||[]);}).catch((err:any)=>{if(err.status===404){sessionStorage.removeItem(sessionKey);setSession(null);setMessages([]);}});
- refresh();const interval=window.setInterval(refresh,9000);return()=>{alive=false;window.clearInterval(interval);};},[session,open,sessionKey]);
+ useEffect(()=>{
+  if(!session||!open||historyOpen)return;
+  let alive=true;
+  const refresh=()=>(
+   isAccount?api<any>(`/account/website-chats/${encodeURIComponent(session.id)}`)
+    :publicApi<any>('/public/chat/'+session.id+'/history','POST',{token:session.token})
+  ).then(r=>{if(alive)setMessages(r.messages||[]);}).catch((err:any)=>{
+   if(alive&&err.status===404){setSession(null);setMessages([]);}
+  });
+  void refresh();
+  const interval=window.setInterval(refresh,9000);
+  return()=>{alive=false;window.clearInterval(interval);};
+ },[session,open,historyOpen,isAccount]);
  useEffect(()=>{if(open)bottom.current?.scrollIntoView({behavior:'smooth',block:'nearest'});},[messages,open,needsContact,quoteMode]);
  useEffect(()=>{if(!open)return;const onKey=(event:KeyboardEvent)=>{if(event.key==='Escape'){setOpen(false);launcher.current?.focus();}};window.addEventListener('keydown',onKey);return()=>window.removeEventListener('keydown',onKey);},[open]);
  const startChat=async(e:React.FormEvent)=>{e.preventDefault();if(busy)return;setFailure('');
   if(!contact.name.trim()||!(contact.email.trim()||contact.phone.replace(/\D/g,'').length>=7)){setFailure(l.required);return;}
   if(!contact.privacy_accepted){setFailure(l.consent);return;}
   setBusy(true);
-  try{const r=await publicApi<any>('/public/chat/start','POST',{...contact,language:lang});const next={id:r.chat.id,token:r.token};sessionStorage.setItem(sessionKey,JSON.stringify(next));setSession(next);setMessages(r.messages||[]);setNeedsContact(false);if(pendingQuestion){const q=pendingQuestion;setPendingQuestion('');const response=await publicApi<any>('/public/chat/'+next.id+'/messages','POST',{token:next.token,text:q,language:lang});setMessages(old=>[...old,...(response.messages||[])]);if(response.key_quote_requested)setQuoteMode(true);}}
+  try{
+   const r=isAccount?await api<any>('/account/website-chats','POST',{language:lang,privacy_accepted:contact.privacy_accepted})
+    :await publicApi<any>('/public/chat/start','POST',{...contact,language:lang});
+   const next:Session={id:r.chat.id,token:r.token};
+   setSession(next);setMessages(r.messages||[]);setNeedsContact(false);
+   if(isAccount)setPastChats(old=>[r.chat,...old]);
+   if(pendingQuestion){
+    const q=pendingQuestion;setPendingQuestion('');
+    const response=isAccount?await api<any>(`/account/website-chats/${encodeURIComponent(next.id)}/messages`,'POST',{text:q,language:lang})
+     :await publicApi<any>('/public/chat/'+next.id+'/messages','POST',{token:next.token,text:q,language:lang});
+    setMessages(old=>[...old,...(response.messages||[])]);
+    if(response.key_quote_requested)setQuoteMode(true);
+   }
+  }
   catch(e:any){setFailure(e.message||l.error);}finally{setBusy(false);}
  };
  const sendQuestion=async(text:string,current:Session|null=session)=>{const q=text.trim();if(!q||busy)return;setFailure('');
   if(!current){setPendingQuestion(q);setNeedsContact(true);return;}
-  setBusy(true);try{const response=await publicApi<any>('/public/chat/'+current.id+'/messages','POST',{token:current.token,text:q,language:lang});
+  setBusy(true);try{const response=isAccount?await api<any>(`/account/website-chats/${encodeURIComponent(current.id)}/messages`,'POST',{text:q,language:lang})
+   :await publicApi<any>('/public/chat/'+current.id+'/messages','POST',{token:current.token,text:q,language:lang});
     setMessages(old=>{const ids=new Set(old.map(m=>m.id));return [...old,...(response.messages||[]).filter((m:Turn)=>!ids.has(m.id))];});
     setDraft('');if(response.key_quote_requested)setQuoteMode(true);
   }catch(e:any){setFailure(e.message||l.error);}finally{setBusy(false);}
@@ -73,7 +125,10 @@ export default function WebsiteChat({portalMode=false}:{portalMode?:boolean}){
  const send=(e:React.FormEvent)=>{e.preventDefault();void sendQuestion(draft);};
  const sendQuote=async(e:React.FormEvent)=>{e.preventDefault();if(!session||!photo||busy){setFailure(l.imageError);return;}
   if(photo.size>4*1024*1024||!['image/jpeg','image/png','image/webp'].includes(photo.type)){setFailure(l.imageError);return;}
-  setBusy(true);setFailure('');try{const image=await fileToDataUrl(photo);const result=await publicApi<any>('/public/chat/'+session.id+'/key-quote','POST',{token:session.token,make:quote.make,model:quote.model,year:Number(quote.year),notes:quote.notes,key_photo_data_url:image});
+  setBusy(true);setFailure('');try{const image=await fileToDataUrl(photo);
+   const payload={make:quote.make,model:quote.model,year:Number(quote.year),notes:quote.notes,key_photo_data_url:image};
+   const result=isAccount?await api<any>(`/account/website-chats/${encodeURIComponent(session.id)}/key-quote`,'POST',payload)
+    :await publicApi<any>('/public/chat/'+session.id+'/key-quote','POST',{token:session.token,...payload});
    if(result.message)setMessages(old=>[...old,result.message]);setQuoteMode(false);setQuote({make:'',model:'',year:'',notes:''});setPhoto(null);
   }catch(e:any){setFailure(e.message||l.error);}finally{setBusy(false);}
  };
@@ -83,7 +138,26 @@ export default function WebsiteChat({portalMode=false}:{portalMode?:boolean}){
   {!open&&<button ref={launcher} type="button" className="rteq-chat-launcher" data-testid={portalMode?'portal-chat-open':'chat-open'} onClick={()=>setOpen(true)} aria-label={l.open}><MessageCircle size={portalMode?19:23}/><span>{portalMode?(lang==='el'?'Μπορείτε να με ρωτήσετε ό,τι θέλετε, οποιαδήποτε στιγμή'+(customerFirstName?', '+customerFirstName:'')+'!':'You can ask me anything, anytime'+(customerFirstName?', '+customerFirstName:'')+'!'):(lang==='el'?'Βοήθεια':'Chat with us')}</span></button>}
   {open&&<section role="dialog" aria-modal="false" aria-label={l.header} className="rteq-chat-panel" data-testid="chat-panel">
    <header className="rteq-chat-header"><div className="rteq-chat-avatar"><img src="/brand/rteq-chat-icon.svg" alt="RTEQ"/></div><div><strong>{l.header}</strong><small><span className="rteq-chat-status"/>{l.subtitle}</small></div><button type="button" onClick={()=>{setOpen(false);launcher.current?.focus();}} aria-label={l.close}><X size={20}/></button></header>
-   <div className="rteq-chat-body" aria-live="polite"><div className="rteq-chat-day">RTEQ SOLUTIONS</div>
+   {isAccount&&<div className="rteq-chat-toolbar">
+     <button type="button" data-testid="chat-show-history" aria-pressed={historyOpen} onClick={()=>{setHistoryOpen(true);setSelectedPast(null);setPastMessages([]);}}>{l.history}{pastChats.length>0&&<span>{pastChats.length}</span>}</button>
+     <button type="button" data-testid="chat-new-conversation" onClick={newConversation}>{l.newChat}</button>
+   </div>}
+   {isAccount&&historyOpen?<div className="rteq-chat-history" data-testid="chat-history-panel">
+    <button type="button" className="rteq-chat-history-back" onClick={()=>{setHistoryOpen(false);setSelectedPast(null);}}>{l.back}</button>
+    <strong>{l.historyHeading}</strong>
+    {historyError&&<p role="alert">{l.historyError}</p>}
+    {!pastChats.length&&!historyError&&<p>{l.emptyHistory}</p>}
+    <div className="rteq-chat-history-list">
+     {pastChats.map(item=><button type="button" className={selectedPast===item.id?'active':''} data-testid={`chat-history-item-${item.id}`} key={item.id}
+      onClick={()=>void viewConversation(item.id)}>
+       <span>{item.subject&&item.subject!=='Website chat'?item.subject:(language==='el'?'Συνομιλία RTEQ':'RTEQ conversation')}</span>
+       <small>{item.created_at?new Date(item.created_at).toLocaleDateString(language==='el'?'el-GR':'en-GB'):''}</small>
+      </button>)}
+    </div>
+    {selectedPast&&<div className="rteq-chat-history-messages" data-testid="chat-history-messages">
+     {pastMessages.map(msg=><div className={'rteq-chat-message '+(msg.role==='user'?'visitor':'assistant')} key={msg.id}><div>{msg.body}</div></div>)}
+    </div>}
+   </div>:<><div className="rteq-chat-body" aria-live="polite"><div className="rteq-chat-day">RTEQ SOLUTIONS</div>
    {messages.length===0&&<div className="rteq-chat-message assistant">{config?.greeting||l.greeting}</div>}
    {messages.map(msg=><div className={'rteq-chat-message '+(msg.role==='user'?'visitor':'assistant')} key={msg.id} data-testid={'chat-turn-'+msg.role}><div>{msg.body}</div>{(msg.links||[]).map(link=><PublicLink key={link.path} className="rteq-chat-link" to={link.path} onClick={()=>setOpen(false)}>{link.title}<ArrowRight size={14}/></PublicLink>)}{msg.role==='agent'&&<small>{msg.agent_name||'RTEQ team'}</small>}</div>)}
    {!session&&!needsContact&&<div className="rteq-chat-suggestions">{choices.map((choice:string,i:number)=><button type="button" key={choice} onClick={()=>void sendQuestion(choice)} data-testid={'chat-suggestion-'+i}>{choice}<ArrowRight size={13}/></button>)}</div>}
@@ -91,6 +165,7 @@ export default function WebsiteChat({portalMode=false}:{portalMode?:boolean}){
    {quoteMode&&session&&<form className="rteq-chat-form" onSubmit={sendQuote}><h3>{l.keyTitle}</h3><input required maxLength={80} placeholder={l.make} aria-label={l.make} value={quote.make} onChange={e=>setQuote({...quote,make:e.target.value})}/><input required maxLength={100} placeholder={l.model} aria-label={l.model} value={quote.model} onChange={e=>setQuote({...quote,model:e.target.value})}/><input required type="number" min="1950" max="2100" placeholder={l.year} aria-label={l.year} value={quote.year} onChange={e=>setQuote({...quote,year:e.target.value})}/><label className="rteq-chat-upload"><ImagePlus size={16}/>{l.photo}<input required type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>setPhoto(e.target.files?.[0]||null)}/></label><textarea maxLength={1000} rows={2} placeholder={l.notes} aria-label={l.notes} value={quote.notes} onChange={e=>setQuote({...quote,notes:e.target.value})}/><button className="rteq-chat-submit" disabled={busy} type="submit">{busy?l.waiting:l.quote}<ArrowRight size={15}/></button></form>}
    {failure&&<p className="rteq-chat-error" role="alert">{failure}</p>}<div ref={bottom}/></div>
    {!needsContact&&<form className="rteq-chat-composer" onSubmit={send}><textarea ref={input} aria-label={l.type} maxLength={2000} rows={2} placeholder={l.type} value={draft} onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();void sendQuestion(draft);}}}/><button type="submit" disabled={busy||!draft.trim()} aria-label={l.send}><Send size={19}/></button></form>}
+   </>}
    <footer className="rteq-chat-footer"><ShieldCheck size={13}/><span>{l.secured}</span></footer>
   </section>}
  </div>;
