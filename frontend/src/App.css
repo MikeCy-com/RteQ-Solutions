@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=Manrope:wght@400;500;600;700;800&family=Noto+Sans:wght@400;500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=Manrope:wght@400;500;600;700;800&family=Noto+Sans:wght@400;500;600;700&family=Inter:wght@400;500;600;700;800&family=Roboto:wght@400;500;600;700&display=swap');
 /* RTEQ brand tokens: the single source for fonts, type scale and accent colours.
    --accent is overwritten at runtime from the backend brand config (config.brand.accent);
    --accent-ink is the darker, accessible accent for text on light backgrounds. */

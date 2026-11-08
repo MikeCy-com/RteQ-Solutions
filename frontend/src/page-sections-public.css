@@ -1,1 +1,25 @@
 .page-sections-public{display:grid;gap:44px;margin-top:44px}.page-sections-public>.page-block{padding:clamp(22px,4vw,48px);background:#f6f8f9;border:1px solid #e3e9ed;border-radius:5px}.page-block>h2{font-size:clamp(23px,3vw,34px);letter-spacing:-.025em;margin:0 0 20px;color:#293744}.page-block-copy,.page-block-grid p,.page-block-faq p{font-size:var(--fs-base);line-height:1.9;color:#607181;white-space:pre-wrap}.page-block-image{display:block;width:100%;max-height:560px;object-fit:cover;border-radius:4px;margin:18px 0}.page-block-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px;margin-top:22px}.page-block-grid article{padding:22px;background:white;border:1px solid #e3e9ed;border-radius:4px}.page-block-grid h3{font-size:var(--fs-md);margin:0 0 9px;color:#344354}.page-block-grid p{margin:0}.page-block-faq{display:grid;gap:10px}.page-block-faq details{padding:17px 20px;background:white;border:1px solid #e3e9ed;border-radius:4px}.page-block-faq summary{cursor:pointer;font-size:var(--fs-base);font-weight:650;color:#38495a}.page-block-faq p{margin:14px 0 0}.page-block-action{margin-top:22px}
+
+/* Controlled per-block WYSIWYG appearance presets (no unrestricted customer CSS). */
+.page-sections-public>.page-block.page-design-bg-white{background:#fff}
+.page-sections-public>.page-block.page-design-bg-paper{background:#f6f8f9}
+.page-sections-public>.page-block.page-design-bg-ink{background:#162329;color:#f4f7f6;border-color:#34484c}
+.page-sections-public>.page-block.page-design-bg-ink h2,
+.page-sections-public>.page-block.page-design-bg-ink .page-block-copy{color:#f4f7f6}
+.page-sections-public>.page-block.page-design-bg-accent{background:#faeee2;border-color:#e6c49f}
+.page-sections-public>.page-block.page-design-align-center{text-align:center}
+.page-sections-public>.page-block.page-design-padding-compact{padding:clamp(12px,2vw,22px)}
+.page-sections-public>.page-block.page-design-padding-normal{padding:clamp(22px,4vw,48px)}
+.page-sections-public>.page-block.page-design-padding-spacious{padding:clamp(35px,6vw,70px)}
+.page-sections-public>.page-block.page-design-heading-small>h2{font-size:var(--fs-xl)}
+.page-sections-public>.page-block.page-design-heading-normal>h2{font-size:var(--fs-3xl)}
+.page-sections-public>.page-block.page-design-heading-large>h2{font-size:var(--fs-5xl)}
+.page-sections-public>.page-block.page-design-body-small .page-block-copy{font-size:var(--fs-sm)}
+.page-sections-public>.page-block.page-design-body-normal .page-block-copy{font-size:var(--fs-base)}
+.page-sections-public>.page-block.page-design-body-large .page-block-copy{font-size:var(--fs-lg)}
+.page-sections-public>.page-block.page-design-cols-1 .page-block-grid{grid-template-columns:repeat(1,minmax(0,1fr))}
+.page-sections-public>.page-block.page-design-cols-2 .page-block-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.page-sections-public>.page-block.page-design-cols-3 .page-block-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+.page-sections-public>.page-block.page-design-cols-4 .page-block-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
+@media(max-width:900px){.page-sections-public>.page-block.page-design-cols-3 .page-block-grid,.page-sections-public>.page-block.page-design-cols-4 .page-block-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){.page-sections-public>.page-block .page-block-grid{grid-template-columns:1fr}}

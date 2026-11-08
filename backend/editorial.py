@@ -9,19 +9,20 @@ from PIL import Image, UnidentifiedImageError
 from auth import current_user
 from core import db, Input, Result, document, now, fail, require, audit, permissions, rate_limit
 from cms import validate_text_tree, validate_localized
+from site_theme import validate_theme
 
 router=APIRouter()
 COLLECTIONS={'pages':'cms_pages','products':'products','articles':'articles','training':'training','events':'events','brands':'brands','categories':'content_categories','blog_posts':'blog_posts','blog_categories':'blog_categories'}
 PREFIX={'pages':'/pages/','products':'/products/','articles':'/knowledge/','training':'/training/','events':'/events/','brands':'/brands/','categories':'/knowledge/category/','blog_posts':'/blog/','blog_categories':'/blog/category/'}
 EDITABLE=('title','slug','description','body','sections','image','alt','seo_title','seo_description','noindex','category','category_id','source_url','price_minor','sku','brand','purchase_mode','order','tags','event_starts_at','event_ends_at','venue','event_organizer','registration_url','event_status')
 PAGE_SECTION_KINDS={'text','image','feature_grid','call_to_action','faq'}
-PAGE_SECTION_KEYS={'id','kind','title','body','image','alt','button','link','features','items'}
+PAGE_SECTION_KEYS={'id','kind','title','body','image','alt','button','link','features','items','design'}
 PAGE_SECTION_FIELDS={
-    'text':{'id','kind','title','body'},
-    'image':{'id','kind','title','body','image','alt'},
-    'feature_grid':{'id','kind','title','features'},
-    'call_to_action':{'id','kind','title','body','button','link'},
-    'faq':{'id','kind','title','items'},
+    'text':{'id','kind','title','body','design'},
+    'image':{'id','kind','title','body','image','alt','design'},
+    'feature_grid':{'id','kind','title','features','design'},
+    'call_to_action':{'id','kind','title','body','button','link','design'},
+    'faq':{'id','kind','title','items','design'},
 }
 
 class Entry(Input):
@@ -103,6 +104,24 @@ def _require_section_translation(section,key,publishing=False):
     return value
 
 
+PAGE_SECTION_DESIGN_CHOICES={
+    'background':{'paper','white','ink','accent'},
+    'alignment':{'left','center'},
+    'padding':{'compact','normal','spacious'},
+    'heading_size':{'small','normal','large'},
+    'body_size':{'small','normal','large'},
+}
+
+def validate_page_section_design(value):
+    if not isinstance(value,dict) or set(value)-set(PAGE_SECTION_DESIGN_CHOICES)-{'columns'}:
+        fail(422,'INVALID_BLOCK_DESIGN','Use supported visual block settings only.')
+    for key,choices in PAGE_SECTION_DESIGN_CHOICES.items():
+        if key in value and (not isinstance(value[key],str) or value[key] not in choices):
+            fail(422,'INVALID_BLOCK_DESIGN','Unsupported visual block design preset.')
+    if 'columns' in value and (type(value['columns']) is not int or not 1<=value['columns']<=4):
+        fail(422,'INVALID_BLOCK_COLUMNS','Choose one to four card columns.')
+
+
 def validate_page_sections(sections,publishing=False):
     if not isinstance(sections,list) or len(sections)>20:
         fail(422,'INVALID_PAGE_SECTIONS','A page can contain at most 20 structured sections.')
@@ -120,6 +139,7 @@ def validate_page_sections(sections,publishing=False):
         if set(section)-PAGE_SECTION_FIELDS[kind]:
             fail(422,'INVALID_PAGE_SECTION','This field is not supported by the selected page section layout.')
         seen.add(section_id)
+        if 'design' in section:validate_page_section_design(section['design'])
         _require_section_translation(section,'title',publishing)
         _require_section_translation(section,'body',False)
         if publishing and not any(section['title'].get(lang,'').strip() for lang in ('en','el')):
@@ -419,6 +439,10 @@ def validate_site(data,publishing=False):
         elif isinstance(value,list):
             for item in value:validate_links(item)
     validate_links(data.get('composition',{}))
+    validate_theme(data.get('composition',{}).get('theme'))
+    layout=data.get('composition',{}).get('services_layout')
+    if layout is not None and (not isinstance(layout,list) or len(layout)!=2 or any(not isinstance(item,str) for item in layout) or set(layout)!={'capabilities','categories'}):
+        fail(422,'INVALID_SERVICES_LAYOUT','The Services page requires exactly two unique section identifiers.')
     if not re.fullmatch(r'#[a-fA-F0-9]{6}',data.get('brand',{}).get('accent','')):fail(422,'INVALID_COLOR','Invalid accent color.')
     for key in ('logo','hero_image'):safe_url(data['brand'].get(key,''))
     nav=data.get('public_nav',[])

@@ -27,3 +27,11 @@
 @media(max-width:1150px){.campaign-consent{left:calc(var(--public-sidebar) + 12px);right:12px}}
 @media(max-width:680px){.campaign-consent{left:12px;right:12px;bottom:12px;grid-template-columns:1fr;gap:12px;padding:14px}.campaign-consent-actions{justify-content:flex-start}}
 @media(max-width:420px){.campaign-consent-actions button[data-testid="campaign-consent-allow"]{flex:1}}
+
+/* Published global website design tokens; CMS workspace typography remains unaffected. */
+.rteq-public{font-size:var(--fs-base);line-height:var(--site-line-height,1.6)}
+.rteq-public .page-sections-public{gap:var(--site-section-spacing,44px);max-width:var(--site-content-max,1440px);margin-inline:auto}
+.rteq-public .page-sections-public>.page-block,
+.rteq-public .ref-button,.rteq-public .brand-tile,
+.rteq-public .ref-article-card{border-radius:var(--site-card-radius,5px)}
+.rteq-public .public-article-body,.rteq-public .page-block-copy{line-height:var(--site-line-height,1.6)}
