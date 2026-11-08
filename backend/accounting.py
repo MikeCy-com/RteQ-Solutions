@@ -989,6 +989,64 @@ async def annotate_verified_invoice_payments(invoices):
         invoice['payment_methods']=by_invoice.get(invoice['id'],[])
     return invoices
 
+@router.get('/finance/accounting/provider-collections', response_model=Result)
+async def payment_provider_collections(
+    start_date: str = Query('',max_length=10),
+    end_date: str = Query('',max_length=10),
+    user=Depends(current_user),
+):
+    """Finance-only verified collections, segmented by originating provider AND
+    channel. Never mix invoice links and online Shop orders or treat authorisations
+    as collected funds. POS is an explicitly separate, unreleased channel."""
+    await require(user,'finance.read')
+    customer_ids=await _customer_ids(user)
+    end=_date(end_date,'end') or now()[:10]
+    start=_date(start_date,'start') or (datetime.fromisoformat(end)-timedelta(days=29)).date().isoformat()
+    if start>end or (datetime.fromisoformat(end)-datetime.fromisoformat(start)).days>366:
+        fail(422,'INVALID_PERIOD','Choose a valid date range up to one year.')
+    beginning=start+'T00:00:00'
+    ending=end+'T23:59:59.999999'
+    scope={'customer_id':{'$in':customer_ids},'provider':{'$in':['stripe','revolut']}}
+    shop_pipeline=[
+        {'$match':{**scope,'payment_status':{'$in':['paid','refunded','partially_refunded']},
+                   'verified_source':'provider_api','created_at':{'$gte':beginning,'$lte':ending}}},
+        {'$group':{'_id':{'provider':'$provider','currency':'$currency'},
+                   'transactions':{'$sum':1},
+                   'gross_verified_minor':{'$sum':{'$ifNull':['$amount_total_minor',{'$ifNull':['$checkout_subtotal_minor',0]}]}},
+                   'refunded_minor':{'$sum':{'$ifNull':['$refunded_minor',0]}}}},
+    ]
+    invoice_pipeline=[
+        {'$match':{**scope,'status':'paid','payment_status':'paid',
+                   'verified_at':{'$gte':beginning,'$lte':ending}}},
+        {'$group':{'_id':{'provider':'$provider','currency':'$currency'},
+                   'transactions':{'$sum':1},
+                   'gross_verified_minor':{'$sum':'$amount_minor'}}},
+    ]
+    shops=await db.checkout_orders.aggregate(shop_pipeline).to_list(100)
+    invoices=await db.payment_links.aggregate(invoice_pipeline).to_list(100)
+    result=[]
+    for channel,rows in [('online_shop',shops),('issued_invoices',invoices)]:
+        for record in rows:
+            group=record.get('_id') or {}
+            provider=group.get('provider')
+            currency=str(group.get('currency') or 'EUR').upper()
+            if provider not in ('stripe','revolut'):continue
+            gross=record.get('gross_verified_minor',0)
+            if type(gross) is not int or gross<0:continue
+            refunded=record.get('refunded_minor',0) if channel=='online_shop' else 0
+            if type(refunded) is not int or refunded<0:continue
+            result.append({'provider':provider,'provider_name':provider_payment_label(provider),
+                           'channel':channel,'currency':currency,
+                           'transactions':record.get('transactions',0),
+                           'gross_verified_minor':gross,'refunded_minor':refunded,
+                           'net_collected_minor':gross-refunded if channel=='online_shop' else None})
+    return {'period':{'start':start,'end':end},'rows':sorted(result,key=lambda r:(r['provider'],r['channel'],r['currency'])),
+            'pos_sales_enabled':False,
+            'definitions':{
+             'online_shop':'Verified Shop order charges less confirmed provider refunds; not merchant settlements.',
+             'issued_invoices':'Only payment links confirmed as paid by their original provider; invoice refund exceptions require manual Finance reconciliation.',
+             'pos':'POS finalization and legal receipts remain disabled until tax, stock and Finance gates are approved.'}}
+
 @router.get('/finance/accounting/{kind}', response_model=Result)
 async def accounting_records(
     kind: str,
