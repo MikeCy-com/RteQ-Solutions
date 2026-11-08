@@ -13,6 +13,7 @@ def test_www_routes_frontend_and_api(compose_file):
     assert 'traefik.http.routers.rteq-web.priority=10' in compose
     assert 'traefik.http.routers.rteq-api.entrypoints=websecure' in compose
     assert 'traefik.http.routers.rteq-web.entrypoints=websecure' in compose
+    assert 'traefik.http.routers.rteq-web.tls=true' in compose
     assert 'TRUSTED_PROXY_ORIGINS: ${TRUSTED_PROXY_ORIGINS:-https://www.rteqsolutions.com}' in compose
     assert 'APP_ORIGIN: ${PUBLIC_APP_URL:' in compose
 
