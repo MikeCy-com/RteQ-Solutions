@@ -156,6 +156,8 @@ class RevolutGateway(Gateway):
         if tax_mode!='diy':
             fail(409,'TAX_MODE_UNSUPPORTED','Revolut requires verified externally calculated VAT.')
         if order.get('shipping_address_countries'):
+            if live and os.environ.get('REVOLUT_PARITY_LIVE_APPROVED')!='1':
+                fail(503,'REVOLUT_PARITY_NOT_APPROVED','Revolut physical checkout awaits live merchant and shipping acceptance.')
             address=order.get('shipping_address') or {}
             required=('name','line1','city','postal_code','country_code')
             if not isinstance(address,dict) or any(not address.get(k) for k in required) or address.get('country_code') not in order['shipping_address_countries']:
@@ -184,6 +186,8 @@ class RevolutGateway(Gateway):
     async def checkout_payment_request(self,request,success_url,cancel_url):
         """Collect the fixed balance on a legally issued invoice; never recalculate it."""
         live=self.is_live()
+        if live and os.environ.get('REVOLUT_PARITY_LIVE_APPROVED')!='1':
+            fail(503,'REVOLUT_PARITY_NOT_APPROVED','Revolut live invoice collection awaits merchant acceptance.')
         expiry=datetime.fromisoformat(request['expires_at'])
         if expiry.tzinfo is None or expiry.utcoffset() is None:
             fail(422,'INVALID_EXPIRY','Invoice payment link expiry needs a timezone.')
@@ -213,7 +217,9 @@ class RevolutGateway(Gateway):
 
     async def refund_order(self,session_id,amount_minor,currency,request_id):
         """Refund creates a NEW asynchronous refund order, never an immediate credit."""
-        self.is_live()
+        live=self.is_live()
+        if live and os.environ.get('REVOLUT_PARITY_LIVE_APPROVED')!='1':
+            fail(503,'REVOLUT_PARITY_NOT_APPROVED','Live provider refunds require approved reconciliation.')
         try:uuid.UUID(session_id)
         except (ValueError,TypeError):
             fail(422,'PAYMENT_NOT_FOUND','Invalid provider order reference.')

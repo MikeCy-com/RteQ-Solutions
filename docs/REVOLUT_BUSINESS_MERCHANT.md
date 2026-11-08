@@ -19,7 +19,7 @@ For production switch to `REVOLUT_MODE=live` and use matching production keys. T
 Register HTTPS webhook `https://rteqsolutions.com/api/revolut/webhook` in Revolut's Merchant dashboard; subscribe to `ORDER_COMPLETED`, `ORDER_CANCELLED`, `ORDER_FAILED`, `ORDER_AUTHORISED` and `ORDER_PAYMENT_DECLINED` where available. Use the signing secret returned for that webhook.
 
 ## Safety limits and provider choice
-- - **Shop checkout** supports digital and physical products; physical orders collect a customer-supplied delivery address in RTEQ and keep shipping review required until warehouse validation. Merchant-hosted checkout does not verify the shipping address. The shipping destination must be enabled in Shop settings; shipping/tax pricing must be approved.
+- **Shop checkout** supports digital and physical products; physical orders collect a customer-supplied delivery address in RTEQ and keep shipping review required until warehouse validation. Merchant-hosted checkout does not verify the shipping address. The shipping destination must be enabled in Shop settings; shipping/tax pricing must be approved.
 - Revolut Merchant API does not calculate RTEQ VAT automatically. Choose **Externally calculated VAT** and explicitly confirm responsible tax calculations before enabling. Treat prices as tax-inclusive only after a verified accounting/tax integration and the launch approval gates are met. For unattended live checkout, verify country-specific VAT requirements separately.
 - **Invoice payment links** support Stripe or Revolut on legally issued invoices with exact outstanding-balance checks, MFA, issuer permissions, provider verification, and Finance allocation. The current globally selected provider controls new links; old links retain their original provider.
 - Provider keys are never sent to browsers. The hosted checkout URL is validated against Revolut-controlled hosts.
@@ -47,3 +47,7 @@ Official docs: https://developer.revolut.com/docs/api/merchant ; https://develop
 
 ## Hosted checkout supported currencies
 The merchant's default allowlist is EUR. Modify `REVOLUT_ALLOWED_CURRENCIES` in private Docker environment only after merchant account and multi-country VAT/pricing configuration are verified. Do not accept currencies that the Merchant account does not support.
+
+## Controlled live activation of expanded payment paths
+For this expanded parity release, `REVOLUT_PARITY_LIVE_APPROVED=0` is the safe default. Sandbox checkout and test payment links are supported once test credentials are configured. Production Revolut **physical checkout, invoice payment links and refund initiation** fail closed until `REVOLUT_PARITY_LIVE_APPROVED=1` is deliberately set after completed merchant sandbox, accounting, tax, fulfilment and signature acceptance. This setting is not a substitute for the built-in finance launch approvals.
+In-person POS hardware and wallet-funding settlement are separate workflows: neither is made equivalent to a hosted card checkout by selecting a Merchant API provider.
