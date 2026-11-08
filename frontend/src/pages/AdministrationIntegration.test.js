@@ -34,7 +34,7 @@ afterEach(async()=>{await act(async()=>root.unmount());});
 
 test('the actual Administration tabs open restored AI controls and existing email controls',async()=>{
  await act(async()=>root.render(<Administration/>));
- expect(container.querySelectorAll('.integration-directory article')).toHaveLength(7);
+ expect(container.querySelectorAll('.integration-directory article')).toHaveLength(9);
  await act(async()=>container.querySelector('[data-testid="tab-ai"]').click());
  expect(container.querySelectorAll('[data-testid="ai-provider-controls"]')).toHaveLength(1);
  expect(container.querySelector('[data-testid="ai-provider-controls"]').dataset.embedded).toBe('true');
