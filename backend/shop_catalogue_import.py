@@ -68,7 +68,12 @@ def minor(value):
         raise ValueError('Price must be a nonnegative number of EUR cents.')
 
 def legacy_category(row):
-    return (row.get('Category') or '').replace('///',' > ')
+    path=(row.get('Category') or '').replace('///',' > ')
+    if path.startswith('Vehicle Diagnostics'):
+        path='Diagnostic Tools'+path[len('Vehicle Diagnostics'):]
+    if path.startswith('Power Solutions'):
+        path='Battery Service > Power Solutions'+path[len('Power Solutions'):]
+    return path
 
 def legacy_rows(rows):
     """Converts legacy CS-Cart semicolon export to drafts, never conflating updates with tools."""
