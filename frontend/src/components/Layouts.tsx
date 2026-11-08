@@ -17,14 +17,20 @@ export const WorkspaceLayout=()=>{
  if(!user)return <Navigate to="/login" replace state={{from:location.pathname}}/>;
  const isStaff=user.roles.some((r:string)=>!['customer','dealer'].includes(r));
  if(!portal&&!isStaff)return <Navigate to="/portal" replace/>;
+ // Personal accounts are shopping-only. Business management requires recorded approval.
+ if(portal&&user.account_type==='individual'&&!['/portal/shop/orders','/portal/shop/favorites','/portal/invoices','/portal/profile'].some(path=>location.pathname===path))
+  return <Navigate to="/portal/shop/orders" replace/>;
+ if(portal&&user.account_type==='business'&&user.business_approval_state!=='approved'&&!['/portal/business/pending','/portal/shop/orders','/portal/shop/favorites','/portal/profile'].some(path=>location.pathname===path))
+  return <Navigate to="/portal/business/pending" replace/>;
  const profilePath=portal?'/portal/profile':'/workspace/profile';
  const configuredNav=portal?config.portal_nav:config.admin_nav;
  const navigation=buildWorkspaceNavigation(configuredNav,user.permissions,portal);
- const nav=navigation.items;
+ const shopPersonal=user.roles.some((role:string)=>['customer','dealer'].includes(role));
+ const nav=portal?[...navigation.items.filter((item:any)=>user.account_type!=='individual'||['shop_orders'].includes(item.id)),...(shopPersonal?[{id:'shop_favorites',label_key:'favorites',path:'/portal/shop/favorites',icon:'heart',visible:true}]:[]),...(user.account_type==='business'&&user.business_approval_state==='approved'?[{id:'business_dashboard',label_key:'business',path:'/portal/business',icon:'building',visible:true}]:[])]:navigation.items;
  const allNav=[...nav,...navigation.accountingChildren,...navigation.marketingChildren];
  const active=allNav.find((n:any)=>location.pathname===n.path)||allNav.filter((n:any)=>location.pathname.startsWith(n.path+'/')).sort((a:any,b:any)=>b.path.length-a.path.length)[0];
  const pageLabel=location.pathname===profilePath?'profile':active?.label_key||(location.pathname.startsWith('/workspace/pos')?'pos':'workspace');
- const navigationLabel=(item:any)=>!portal&&item.id==='settings'?(language==='el'?'Διαχείριση':'Administration'):!portal&&item.id==='sales'?(language==='el'?'Άμεσες πωλήσεις':'Direct Sales'):t(item.label_key);
+ const navigationLabel=(item:any)=>item.id==='shop_favorites'?(language==='el'?'Αγαπημένα':'Favourites'):item.id==='business_dashboard'?(language==='el'?'Επιχείρηση':'Business'):!portal&&item.id==='settings'?(language==='el'?'Διαχείριση':'Administration'):!portal&&item.id==='sales'?(language==='el'?'Άμεσες πωλήσεις':'Direct Sales'):t(item.label_key);
  const crumbLabel=location.pathname===profilePath?t('profile'):active?navigationLabel(active):t(pageLabel);
  return <div className="workspace-shell"><button data-testid="workspace-mobile-menu" className="mobile-menu-button" aria-label={t('menu')} onClick={()=>setOpen(!open)}>{open?<X/>:<Menu/>}</button>{open&&<button className="sidebar-scrim" data-testid="workspace-menu-overlay" aria-label={t('close')} onClick={()=>setOpen(false)}/>}
   <aside className={`workspace-sidebar ${open?'is-open':''}`}><Branding/>
