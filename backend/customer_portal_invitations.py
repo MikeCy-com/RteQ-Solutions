@@ -28,6 +28,7 @@ class NewInvitation(Input):
     contact_id:str|None=None
     language:Literal['en','el']='en'
     show_one_time_link:bool=False
+    delivery:Literal['email','manual']='email'
 
 class BulkInvitations(Input):
     customer_ids:list[str]=Field(min_length=1,max_length=25)
@@ -92,11 +93,14 @@ async def eligible_recipient(cid,contact_id=None):
         fail(409,'CONTACT_ALREADY_LINKED','This contact already has a portal login.')
     return customer,contact,address
 
-async def issue(cid,actor,language='en',contact_id=None,show_link=False):
+async def issue(cid,actor,language='en',contact_id=None,show_link=False,delivery='email'):
     await require_invite_admin(actor)
     config=await invitation_settings()
     if not config['enabled']:fail(409,'INVITATIONS_PAUSED','Customer invitations are disabled in settings.')
-    if not smtp_configured():fail(409,'EMAIL_NOT_CONFIGURED','Configure SMTP and the public HTTPS URL before sending invitations.')
+    if delivery not in ('email','manual'):fail(422,'INVALID_DELIVERY','Choose email or manual delivery.')
+    if delivery=='email' and not smtp_configured():fail(409,'EMAIL_NOT_CONFIGURED','Configure SMTP and the public HTTPS URL before emailing invitations.')
+    if delivery=='manual' and 'super_admin' not in actor.get('roles',[]):
+        fail(403,'LINK_RESTRICTED','Only Super Admin may generate a manual invitation link.')
     if show_link and 'super_admin' not in actor.get('roles',[]):
         fail(403,'LINK_RESTRICTED','Only the Super Admin may reveal a one-time invitation link.')
     customer,contact,address=await eligible_recipient(cid,contact_id)
@@ -108,20 +112,20 @@ async def issue(cid,actor,language='en',contact_id=None,show_link=False):
     row=document(customer_id=cid,contact_id=(contact or {}).get('id'),email=address,
         name=(contact or {}).get('name') or customer.get('name') or customer.get('business_name') or address,
         language=language,status='pending',token_hash=email_action_token_digest(token),
-        expires_at=expires,issued_by=actor['id'],delivery='email',accepted_user_id=None)
+        expires_at=expires,issued_by=actor['id'],delivery='queued' if delivery=='email' else 'manual',accepted_user_id=None)
     await db.customer_portal_invitations.insert_one(row.copy())
-    from auth import queue_portal_invitation_email
-    try:
-        await queue_portal_invitation_email(row,token)
-    except Exception:
-        await db.customer_portal_invitations.update_one({'id':row['id'],'status':'pending'},
-            {'$set':{'status':'revoked','revoked_at':now()}})
-        raise
+    if delivery=='email':
+        from auth import queue_portal_invitation_email
+        try:await queue_portal_invitation_email(row,token)
+        except Exception:
+            await db.customer_portal_invitations.update_one({'id':row['id'],'status':'pending'},
+                {'$set':{'status':'revoked','revoked_at':now()}})
+            raise
     await audit(actor,'customer.portal_invitation_issued','customer',cid,
                 after={'invitation_id':row['id'],'recipient':address,'contact_id':row.get('contact_id')})
     result={'id':row['id'],'customer_id':cid,'email':address,'status':'pending',
-            'expires_at':expires,'delivery':'queued'}
-    if show_link:
+            'expires_at':expires,'delivery':'queued' if delivery=='email' else 'manual'}
+    if show_link or delivery=='manual':
         result['one_time_link']=account_action_link('/accept-invitation',token)
         await audit(actor,'customer.portal_invitation_link_revealed','customer',cid,
                     after={'invitation_id':row['id']})
@@ -138,7 +142,7 @@ async def list_invitations(cid:str,user=Depends(current_user)):
 @router.post('/customers/{cid}/portal-invitations',response_model=Result)
 async def create_invitation(cid:str,body:NewInvitation,request:Request,user=Depends(current_user)):
     await rate_limit('portal-invite:'+user['id'],30,3600)
-    return await issue(cid,user,body.language,body.contact_id,body.show_one_time_link)
+    return await issue(cid,user,body.language,body.contact_id,body.show_one_time_link,body.delivery)
 
 @router.post('/admin/customer-invitations/bulk',response_model=Result)
 async def bulk_invitations(body:BulkInvitations,user=Depends(current_user)):
