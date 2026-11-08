@@ -10,6 +10,7 @@ import {visiblePublicNavigation,dedupeFooterColumns} from '../public-navigation'
 import {useCart} from '../shop-context';
 import {CAMPAIGN_CONSENT_KEY,campaignReferralPayload,campaignSessionStartPayload,campaignSessionVisitPayload,clearCampaignSession,clearLegacyCampaignSession,newCampaignSessionId,readCampaignConsent,readCampaignSession,registerCampaignSessionStart,saveCampaignConsent,saveCampaignSession} from '../campaign-tracking';
 import '../public-v2.css';
+import {websiteThemeVariables} from '../website-theme';
 
 const staticPageForPath=(pathname:string,search:string)=>{
  const path=pathname.replace(/^\/el(?=\/|$)/,'').replace(/\/$/,'')||'/';
@@ -103,7 +104,7 @@ export default function PublicLayoutV2(){
   window.addEventListener('storage',syncChoice);return()=>window.removeEventListener('storage',syncChoice);
  },[]);
  const socials:any={facebook:Facebook,instagram:Instagram,youtube:Youtube,linkedin:Linkedin};
- return <div className="rteq-public"><a className="skip-content" href="#public-content" data-testid="skip-to-content">{language==='el'?'Μετάβαση στο περιεχόμενο':'Skip to content'}</a><button className="v2-mobile-toggle" data-testid="public-mobile-menu" aria-label={t('menu')} aria-expanded={open} onClick={()=>setOpen(!open)}>{open?<X/>:<Menu/>}</button>{open&&<button className="v2-menu-scrim" data-testid="public-menu-overlay" aria-label={t('close')} onClick={()=>setOpen(false)}/>}
+ return <div className="rteq-public" style={websiteThemeVariables(config.composition?.theme)}><a className="skip-content" href="#public-content" data-testid="skip-to-content">{language==='el'?'Μετάβαση στο περιεχόμενο':'Skip to content'}</a><button className="v2-mobile-toggle" data-testid="public-mobile-menu" aria-label={t('menu')} aria-expanded={open} onClick={()=>setOpen(!open)}>{open?<X/>:<Menu/>}</button>{open&&<button className="v2-menu-scrim" data-testid="public-menu-overlay" aria-label={t('close')} onClick={()=>setOpen(false)}/>}
  <aside ref={menu} className={`v2-sidebar ${open?'open':''}`} aria-label={t('navigation')}><PublicLink to="/" data-testid="brand-home-link" className="v2-logo"><img src={config.brand.logo} alt={config.brand.name} data-testid="brand-logo"/></PublicLink>
  <nav>{publicNav.filter((n:any)=>n.visible).map((n:any)=><PublicLink key={n.id} to={n.path} data-testid={`public-nav-${n.id}`} className={bare===n.path||n.path!=='/'&&bare.startsWith(n.path+'/')?'active':''}><Icon name={n.icon}/><span>{n.label?local(n.label):t(n.label_key)}</span></PublicLink>)}</nav>
  <div className="v2-sidebar-actions"><Link data-testid="sidebar-portal-link" className="v2-portal-button" to={user?(user.roles.some((r:string)=>!['customer','dealer'].includes(r))?'/workspace':'/portal'):'/login'}>{t('portal')}<ArrowRight size={16}/></Link><PublicLink className="v2-shop-button" data-testid="sidebar-shop-link" to="/shop"><ShoppingCart size={18}/><span>{t('shop')}</span>{count>0&&<b data-testid="sidebar-cart-count">{count}</b>}<ArrowRight size={14}/></PublicLink>
