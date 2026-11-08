@@ -133,6 +133,7 @@ jobs:
           tests/test_email_security.py
           tests/test_editorial_page_sections.py
           tests/test_service_category_cms.py
+          tests/test_website_chat.py
         working-directory: backend
       - name: Start disposable supplier integration database
         run: |
