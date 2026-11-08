@@ -12,7 +12,7 @@ from fastapi import APIRouter,Depends,Request,Response
 from pydantic import EmailStr,Field,model_validator
 from PIL import Image,ImageOps,UnidentifiedImageError
 from auth import current_user
-from core import db,document,now,fail,rate_limit,require,permissions,staff,ALLOWED_ORIGINS,audit
+from core import db,Input,document,now,fail,rate_limit,require,permissions,staff,ALLOWED_ORIGINS,audit
 from ai_knowledge import retrieve_public
 from ai_extractive import grounded_extractive_answer
 from ai_text import redact
