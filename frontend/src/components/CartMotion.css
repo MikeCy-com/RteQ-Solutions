@@ -17,3 +17,17 @@
  58%{transform:scale(.97)}
 }
 @media(prefers-reduced-motion:reduce){.rteq-cart-flight{display:none}.rteq-public .v2-cart-destination.rteq-cart-received{animation:none}}
+
+
+.rteq-public .rteq-mobile-cart-destination{display:none}
+@media(max-width:760px){
+ .rteq-public .rteq-mobile-cart-destination{
+  position:fixed;top:11px;right:15px;z-index:51;display:flex;align-items:center;justify-content:center;gap:6px;
+  min-width:44px;height:44px;padding:9px;border-radius:10px;color:#11171b;
+  background:linear-gradient(110deg,var(--rteq-signal,#ff9f19),#ffd38a);
+  border:1px solid #ffcb64;box-shadow:0 5px 18px #0006,0 0 12px #ffae3550;
+ }
+ .rteq-public .rteq-mobile-cart-destination>span{
+  min-width:17px;text-align:center;font:800 11px var(--heading)
+ }
+}
