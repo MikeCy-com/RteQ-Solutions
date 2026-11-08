@@ -24,7 +24,7 @@ FIELDS={'sku','slug','name_en','name_el','brand_name','category_path','product_t
         'seo_description_en','meta_keywords_en','search_words_en','eligible_tool_skus','support_scope',
         'support_days','source','external_id','source_image_path','source_stock_quantity'}
 SOURCE_FIELDS={
-    'source_weight_kg','source_shipping_freight_eur','source_tax_label','source_features',
+    'source_weight_kg','source_shipping_freight_eur','source_original_price_eur','source_status','source_language','source_product_code','source_thumbnail_path','source_tax_label','source_features',
     'source_options','source_secondary_categories','source_date_added','source_popularity',
     'source_downloadable','source_file_links','source_ship_downloadable','source_free_shipping',
     'source_pay_by_points','source_override_points','source_exchange_rate_override','notes'
@@ -113,6 +113,11 @@ def legacy_rows(rows):
             'source':'cs-cart','external_id':external,
             'source_image_path':(row.get('Detailed image') or '').split('#',1)[0],
             'source_stock_quantity':row.get('Quantity',''),
+            'source_original_price_eur':row.get('Price',''),
+            'source_status':row.get('Status',''),
+            'source_language':row.get('Language',''),
+            'source_product_code':row.get('Product code',''),
+            'source_thumbnail_path':row.get('Thumbnail',''),
             'source_weight_kg':row.get('Weight',''),'source_shipping_freight_eur':row.get('Shipping freight',''),
             'source_tax_label':row.get('Taxes',''),'source_features':features,
             'source_options':row.get('Options',''),
