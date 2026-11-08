@@ -9,7 +9,13 @@ const REVEAL_SELECTORS=[
  '.v2-content-page>.page-block','.page-sections-public>.page-block',
  '.shop-product-card','.product-info-card','.shop-hero','.shop-catalog-section',
  '.product-studio-main','.product-contents-grid','.product-info-card',
- '.services-landing-page>section','.v2-products-grid>article',
+ '.services-landing-page>section','.public-expansion-page>section',
+ '.public-expansion-page .service-benefit-grid>article',
+ '.public-expansion-page .service-category-grid>*',
+ '.public-expansion-page .capability-grid>article',
+ '.public-expansion-page .training-theme-grid>article',
+ '.public-expansion-page .event-card',
+ '.v2-products-grid>article',
  '.library-grid>article','.event-card','.service-card','.shop-product-grid>article'
 ].join(',');
 
@@ -39,7 +45,7 @@ export default function PublicExperience(){
   const observed=new WeakSet<Element>();
   const observer=new IntersectionObserver(entries=>{
    for(const entry of entries)if(entry.isIntersecting){entry.target.classList.add('rteq-reveal-visible');observer.unobserve(entry.target);}
-  },{threshold:0.08,rootMargin:'0px 0px 48px 0px'});
+  },{threshold:0.015,rootMargin:'0px 0px 48px 0px'});
   let frame=0;
   const scan=()=>{
    frame=0;
