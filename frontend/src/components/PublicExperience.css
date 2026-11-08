@@ -55,8 +55,8 @@
 .rteq-public :is(.ref-button,.shop-cart-link,.shop-view-product,.rteq-chat-link):focus-visible{
  outline:2px solid var(--rteq-signal);outline-offset:3px;
 }
-.rteq-public :is(.shop-product-card,.product-gallery) img[loading="lazy"],
-.rteq-public :is(.ref-feature-image,.ref-ecosystem-image) img[loading="lazy"]{
+.rteq-public :is(.shop-product-card,.product-gallery) img[loading="lazy"]:not(.rteq-media-ready),
+.rteq-public :is(.ref-feature-image,.ref-ecosystem-image) img[loading="lazy"]:not(.rteq-media-ready){
  background:linear-gradient(115deg,#e4e8e9 20%,#f7f8f8 48%,#e5e9ea 76%);
  background-size:220% 100%;
  animation:rteq-image-skeleton 2s linear infinite;
