@@ -37,6 +37,9 @@
  .rteq-public :is(.shop-product-card,.ref-article-card,.product-info-card,.service-card,.event-card,.page-block-grid>article):hover{
   transform:translateY(-5px);box-shadow:0 16px 34px #0c17201b;
  }
+ .rteq-public .rteq-motion-armed .rteq-reveal.rteq-reveal-visible:is(.shop-product-card,.ref-article-card,.product-info-card,.service-card,.event-card):hover{
+  transform:translate3d(0,-5px,0);
+ }
  .rteq-public :is(.shop-product-card,.product-image-stage,.shop-hero-art,.ref-feature-image,.ref-ecosystem-image){overflow:hidden}
  .rteq-public :is(.shop-product-card,.product-image-stage,.shop-hero-art,.ref-feature-image,.ref-ecosystem-image) img{
   transition:transform .8s cubic-bezier(.2,.75,.3,1),filter .6s;
