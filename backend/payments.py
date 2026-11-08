@@ -416,7 +416,7 @@ async def invoice_payment_link_url(link_id:str,user=Depends(current_user)):
     await record_verified_session(row['provider'],session)
     row=await db.payment_links.find_one({'id':link_id},{'_id':0})
     if row.get('status')!='open' or session.get('status')!='open':fail(409,'PAYMENT_LINK_NOT_OPEN','This payment link is no longer open.')
-    checkout_url=_verified_checkout_url(session.get('url'))
+    checkout_url=_verified_checkout_url(session.get('url'),row['provider'])
     if not checkout_url:fail(503,'PAYMENT_LINK_UNAVAILABLE','The provider payment link could not be verified.')
     return {'payment_link':_payment_link_public(row),'checkout_url':checkout_url}
 
@@ -623,9 +623,10 @@ async def record_verified_session(provider_id,session):
 async def payment_status(session_id:str):
     # Opaque session IDs reveal only these three non-personal status fields.
     link=await db.payment_links.find_one({'provider_session_id':session_id},{'_id':0})
+    if not link:link=await db.payment_links.find_one({'id':session_id,'provider':'revolut'},{'_id':0})
     if link:
         if link.get('status') in ('open','creating','setup_required'):
-            try:await record_verified_session(link['provider'],await gateway(link['provider']).retrieve(session_id))
+            try:await record_verified_session(link['provider'],await gateway(link['provider']).retrieve(link['provider_session_id']))
             except (stripe.StripeError,PaymentProviderError):pass
             link=await db.payment_links.find_one({'id':link['id']},{'_id':0})
         payment_status=link.get('payment_status') or ('paid' if link.get('status')=='paid' else 'pending')
