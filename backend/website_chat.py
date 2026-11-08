@@ -175,8 +175,28 @@ class PublicSend(Input):
 class GuestToken(Input):
     token:str=Field(min_length=30,max_length=160)
 
+class AccountChatStart(Input):
+    language:Literal['en','el']='en'
+    privacy_accepted:bool=False
+    @model_validator(mode='after')
+    def requires_consent(self):
+        if not self.privacy_accepted:raise ValueError('Accept conversation recording to start a chat.')
+        return self
+
+class AccountSend(Input):
+    text:str=Field(min_length=2,max_length=2000)
+    language:Literal['en','el']='en'
+
+
 class KeyQuote(Input):
     token:str=Field(min_length=30,max_length=160)
+    make:str=Field(min_length=2,max_length=80)
+    model:str=Field(min_length=1,max_length=100)
+    year:int=Field(ge=1950,le=2100)
+    key_photo_data_url:str=Field(min_length=100,max_length=6000000)
+    notes:str=Field(default='',max_length=1000)
+
+class AccountKeyQuote(Input):
     make:str=Field(min_length=2,max_length=80)
     model:str=Field(min_length=1,max_length=100)
     year:int=Field(ge=1950,le=2100)
@@ -305,28 +325,31 @@ async def auto_answer(question,lang,category=None):
 async def send_guest(id:str,body:PublicSend,request:Request):
     allowed_origin(request)
     row=await own_session(id,body.token)
+    return await send_website_message(id,body.text,body.language,row,request)
+
+async def send_website_message(id:str,text:str,language:str,row:dict,request:Request):
     await rate_limit('website-chat-message:'+id,10,60)
     host=request.client.host if request.client else 'unknown'
     await rate_limit('website-chat-ip:'+host,15,60)
     await rate_limit('website-chat-global',180,60)
     if row['message_count']>=150:fail(429,'CHAT_LIMIT','This conversation has reached its message limit.')
-    question=body.text.strip()
+    question=text.strip()
     category=intent(question)
     if category=='general' and row.get('category')=='product':category='product'
-    message=document(chat_id=id,role='user',body=question,mode='visitor',language=body.language)
+    message=document(chat_id=id,role='user',body=question,mode='visitor',language=language)
     await db.website_chat_messages.insert_one(message.copy())
     if row['status'] in ('waiting_agent','human'):
         # An agent owns the thread now; don't send a repeated bot handoff.
         answer,needs_agent,links,sources='',False,[],[]
     else:
-        try:answer,needs_agent,links,sources=await auto_answer(question,body.language,category)
+        try:answer,needs_agent,links,sources=await auto_answer(question,language,category)
         except Exception:
-            answer,needs_agent,links,sources=PROMPTS[body.language]['handoff'],True,[],[]
+            answer,needs_agent,links,sources=PROMPTS[language]['handoff'],True,[],[]
     if needs_agent:
-        answer=PROMPTS[body.language]['handoff'] if not answer or row['status']=='bot' else answer
+        answer=PROMPTS[language]['handoff'] if not answer or row['status']=='bot' else answer
     agent_message=document(chat_id=id,role='assistant',body=answer,
         mode='handoff' if needs_agent else 'knowledge' if sources else 'guided',
-        language=body.language,links=links,source_ids=sources) if answer else None
+        language=language,links=links,source_ids=sources) if answer else None
     if agent_message:await db.website_chat_messages.insert_one(agent_message.copy())
     new_status='waiting_agent' if needs_agent and row['status']!='human' else row['status']
     category=category if category!='general' else row.get('category','general')
@@ -363,6 +386,9 @@ def decode_key_photo(value):
 async def create_key_quote(id:str,body:KeyQuote,request:Request):
     allowed_origin(request)
     chat=await own_session(id,body.token)
+    return await save_website_key_quote(id,body,chat)
+
+async def save_website_key_quote(id:str,body,chat:dict):
     await rate_limit('website-key-quote:'+id,3,3600)
     existing=await db.website_key_quotes.find_one({'chat_id':id},{'_id':0,'storage_path':0})
     if existing:return {'quote_id':existing['id'],'status':existing['status']}
@@ -386,6 +412,57 @@ async def create_key_quote(id:str,body:KeyQuote,request:Request):
     await notify('key_quote.submitted',entity_id=id,summary='New automotive key quotation request',recipient_roles=recipient_roles('key_quote'))
     await audit(None,'website_chat.key_quote_received','website_chat',id,after={'year':body.year,'has_photo':True})
     return {'quote_id':quote['id'],'status':'awaiting_quote','message':safe_message(msg)}
+
+async def account_owned_chat(id:str,user:dict):
+    # Never match old anonymous chats by email, name, phone or guest token.
+    # Only sessions explicitly created by this authenticated user are readable.
+    row=await db.website_chats.find_one({'id':id,'user_id':user['id']},{'_id':0,'token_hash':0})
+    if not row:fail(404,'CHAT_NOT_FOUND','Conversation not found.')
+    return row
+
+@router.get('/account/website-chats')
+async def account_chats(user=Depends(current_user)):
+    rows=await db.website_chats.find({'user_id':user['id']},
+        {'_id':0,'token_hash':0}).sort('created_at',-1).limit(50).to_list(50)
+    return {'conversations':[session_view(row) for row in rows]}
+
+@router.get('/account/website-chats/{id}')
+async def account_chat_detail(id:str,user=Depends(current_user)):
+    row=await account_owned_chat(id,user)
+    messages=await db.website_chat_messages.find({'chat_id':id},{'_id':0,'source_ids':0}).sort('created_at',1).limit(180).to_list(180)
+    return {'chat':session_view(row),'messages':[safe_message(msg) for msg in messages]}
+
+@router.post('/account/website-chats')
+async def start_account_chat(body:AccountChatStart,request:Request,user=Depends(current_user)):
+    await rate_limit('website-chat-account-start:'+user['id'],12,3600)
+    config=await settings_view(body.language)
+    if not config['enabled']:fail(503,'CHAT_DISABLED','Website chat is temporarily unavailable.')
+    contact_name=str(user.get('name') or user.get('email') or 'RTEQ Customer').strip()[:120]
+    email=str(user.get('email') or '').strip().lower()
+    phone=str(user.get('phone') or '').strip()[:35]
+    if not email and len(re.sub(r'\D','',phone))<7:
+        fail(422,'CHAT_CONTACT_REQUIRED','Add an email or phone number to your profile before starting a chat.')
+    row=document(user_id=user['id'],name=contact_name,email=email,phone=phone,language=body.language,
+        status='bot',category='general',subject='Website chat',assigned_user_id=None,
+        recipient_roles=recipient_roles('general'),privacy_accepted_at=now(),message_count=0)
+    await db.website_chats.insert_one(row.copy())
+    greeting=document(chat_id=row['id'],role='assistant',body=config['greeting'],mode='greeting',language=body.language)
+    await db.website_chat_messages.insert_one(greeting.copy())
+    await audit(user,'website_chat.started','website_chat',row['id'],after={'language':body.language,'account':True,'consented':True})
+    return {'chat':session_view(row),'messages':[safe_message(greeting)]}
+
+@router.post('/account/website-chats/{id}/messages')
+async def send_account_chat(id:str,body:AccountSend,request:Request,user=Depends(current_user)):
+    row=await account_owned_chat(id,user)
+    if row.get('status')=='closed':fail(409,'CHAT_CLOSED','Start a new conversation.')
+    return await send_website_message(id,body.text,body.language,row,request)
+
+@router.post('/account/website-chats/{id}/key-quote')
+async def account_key_quote(id:str,body:AccountKeyQuote,user=Depends(current_user)):
+    row=await account_owned_chat(id,user)
+    if row.get('status')=='closed':fail(409,'CHAT_CLOSED','Start a new conversation.')
+    return await save_website_key_quote(id,body,row)
+
 
 @router.get('/staff/website-chats')
 async def staff_chats(user=Depends(current_user)):
