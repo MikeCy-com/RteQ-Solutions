@@ -76,3 +76,13 @@
 @media(max-width:900px){.cms-theme-controls{grid-template-columns:1fr}.cms-canvas-viewports button span{display:none}}
 @media(max-width:670px){.cms-design-head,.cms-canvas-topbar{padding:16px}.cms-theme-controls{padding:13px}.cms-theme-preview{margin:0 13px 16px;padding:19px}.cms-theme-preview-cards{grid-template-columns:1fr}.cms-canvas-stage{padding:12px 5px}.cms-canvas-page{padding:9px}.cms-canvas-tiles{grid-template-columns:1fr 1fr}.cms-canvas-topbar{gap:11px}.cms-canvas-section-handle{flex-wrap:wrap}}
 @media(max-width:430px){.cms-canvas-tiles{grid-template-columns:1fr}}
+
+.cms-service-sections-order{padding:18px 20px;margin:0 0 19px;background:#fff;border:1px solid #dbe5e7;border-radius:8px}
+.cms-service-sections-order h2{font-size:18px;margin:0 0 7px;color:#2c414a}
+.cms-service-sections-order p{font-size:13px;line-height:1.6;color:#6d7e84}
+.cms-service-layout-list{display:grid;gap:8px;margin-top:14px}
+.cms-service-layout-list>div{padding:13px;display:flex;gap:10px;align-items:center;background:#f4f7f7;border:1px solid #d9e1e1}
+.cms-service-layout-list>div>.cms-blocks-drag-handle{flex:1;color:#253d47;font-weight:700}
+.cms-service-layout-list button{padding:8px;min-height:35px;min-width:35px;border:1px solid #b9c8cc;background:white}
+.cms-service-layout-list button:disabled{opacity:.35}
+.cms-service-category-card>.cms-blocks-drag-handle{font-size:12px;color:#627b86;margin:0 0 9px;min-height:32px}

@@ -8,6 +8,7 @@ def section(id, kind, title, description, **extra):
 
 def composition():
     return {
+      'services_layout':['capabilities','categories'],
       'theme':{
         'body_font':'manrope','heading_font':'chakra','body_size_px':14,'small_size_px':12,
         'heading_scale_percent':100,'line_height_percent':160,
