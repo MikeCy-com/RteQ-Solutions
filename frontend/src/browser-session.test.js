@@ -4,6 +4,11 @@ jest.mock('./api',()=>({...jest.requireActual('./api'),api:jest.fn()}));
 
 test.each([
  ['https://app.example.test/login','https://app.example.test/api/v1',true],
+ ['https://app.example.test/login','/api/v1',true],
+ ['https://www.app.example.test/portal','/api/v1',true],
+ ['http://rteqsolutions.com/login','/api/v1',false],
+ ['http://187.126.13.247/portal','/api/v1',false],
+ ['https://app.example.test/login','http://app.example.test/api/v1',false],
  ['http://187.126.13.247/login','http://187.126.13.247/api/v1',false],
  ['https://app.example.test/login','http://187.126.13.247/api/v1',false],
  ['http://app.example.test/login','https://app.example.test/api/v1',false],

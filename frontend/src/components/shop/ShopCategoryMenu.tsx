@@ -1,4 +1,5 @@
-import React from 'react';
+import React,{useState} from 'react';
+import {ChevronDown,ArrowRight,X} from 'lucide-react';
 
 type Props={categories:any[];selected:string;onSelect:(id:string)=>void;local:(value:any)=>string;language:string};
 function selectedPath(nodes:any[],id:string,trail:any[]=[]):any[]{
@@ -10,22 +11,50 @@ function selectedPath(nodes:any[],id:string,trail:any[]=[]):any[]{
  }
  return [];
 }
+function Descendants({nodes,selected,onChoose,local}:{nodes:any[];selected:string;onChoose:(id:string)=>void;local:(v:any)=>string}){
+ return <div className="shop-mega-leaves" data-testid="shop-category-level-2">{nodes.map(node=>
+  <div key={node.id} className="shop-mega-branch">
+   <button type="button" data-testid={`shop-category-link-${node.id}`} aria-current={selected===node.id?'page':undefined}
+    className={selected===node.id?'active':''} onClick={()=>onChoose(node.id)}>{local(node.title)}<ArrowRight size={13} aria-hidden="true"/></button>
+   {node.children?.length>0&&<Descendants nodes={node.children} selected={selected} onChoose={onChoose} local={local}/>}
+  </div>)}</div>;
+}
 
-/** Category levels stay visible in the dark Shop hero; subcategories are children, not peers. */
+/** Proper EN/EL store navigation: top-level bar and expandable multi-column categories. */
 export default function ShopCategoryMenu({categories,selected,onSelect,local,language}:Props){
- const trail=selectedPath(categories,selected);
- const levels=[categories,...trail.map(row=>row.children||[]).filter(children=>children.length)];
  const txt=(en:string,el:string)=>language==='el'?el:en;
- return <nav className="shop-category-menu" aria-label={txt('Shop categories','Κατηγορίες καταστήματος')} data-testid="shop-category-menu">
-  <div className="shop-category-caption">{txt('Browse categories','Περιήγηση κατηγοριών')}</div>
-  {levels.map((level:any[],depth:number)=><div className="shop-category-level" key={depth} data-testid={`shop-category-level-${depth}`}>
-   {depth===0&&<button type="button" className={!selected?'active':''} aria-current={!selected?'page':undefined} onClick={()=>onSelect('')}>{txt('All products','Όλα τα προϊόντα')}</button>}
-   {level.map(category=><button type="button" key={category.id}
-      className={(trail.some(x=>x.id===category.id)?'active ':'')+(category.children?.length?'has-children':'')}
-      aria-current={selected===category.id?'page':undefined}
-      data-testid={`shop-category-link-${category.id}`} onClick={()=>onSelect(category.id)}>
-      {local(category.title)}{category.children?.length>0&&<span className="shop-category-arrow" aria-hidden="true">▾</span>}
-    </button>)}
-  </div>)}
+ const [expanded,setExpanded]=useState<string|null>(()=>selectedPath(categories,selected)[0]?.id||null);
+ const active=categories.find(node=>node.id===expanded&&node.children?.length);
+ const choose=(id:string)=>{onSelect(id);setExpanded(null);};
+ return <nav className="shop-category-menu" aria-label={txt('Shop categories','Κατηγορίες καταστήματος')} data-testid="shop-category-menu" onKeyDown={e=>{if(e.key==='Escape')setExpanded(null);}}>
+  <div className="shop-category-bar">
+   <span className="shop-category-caption">{txt('Shop categories','Κατηγορίες καταστήματος')}</span>
+   <div className="shop-category-level" data-testid="shop-category-level-0">
+    <button type="button" className={!selected?'active':''} data-testid="shop-category-all"
+     aria-current={!selected?'page':undefined} onClick={()=>choose('')}>{txt('All products','Όλα τα προϊόντα')}</button>
+    {categories.map(node=><button type="button" key={node.id} data-testid={`shop-category-link-${node.id}`}
+      className={selectedPath([node],selected).length?'active':''}
+      aria-current={selected===node.id?'page':undefined}
+      aria-expanded={node.children?.length?expanded===node.id:undefined}
+      onClick={()=>node.children?.length?setExpanded(old=>old===node.id?null:node.id):choose(node.id)}>
+      {local(node.title)}{node.children?.length>0&&<ChevronDown className="shop-category-arrow" size={16} aria-hidden="true"/>}
+     </button>)}
+   </div>
+  </div>
+  {active&&<div className="shop-mega-panel" role="group" aria-label={local(active.title)} data-testid="shop-mega-panel">
+   <div className="shop-mega-panel-heading">
+    <div><small>{txt('Explore the collection','Εξερευνήστε τη συλλογή')}</small><strong>{local(active.title)}</strong></div>
+    <button type="button" className="shop-mega-view-all" onClick={()=>choose(active.id)}>{txt('View all','Προβολή όλων')} {local(active.title)}<ArrowRight size={16}/></button>
+    <button type="button" className="shop-mega-close" aria-label={txt('Close category menu','Κλείσιμο κατηγοριών')} onClick={()=>setExpanded(null)}><X size={18}/></button>
+   </div>
+   <div className="shop-mega-columns" data-testid="shop-category-level-1">
+    {active.children.map((node:any)=><div className="shop-mega-column" key={node.id}>
+     <button type="button" className={'shop-mega-heading '+(selected===node.id?'active':'')}
+      aria-current={selected===node.id?'page':undefined}
+      data-testid={`shop-category-link-${node.id}`} onClick={()=>choose(node.id)}>{local(node.title)}<ArrowRight size={15}/></button>
+     {node.children?.length>0&&<Descendants nodes={node.children} selected={selected} onChoose={choose} local={local}/>}
+    </div>)}
+   </div>
+  </div>}
  </nav>;
 }

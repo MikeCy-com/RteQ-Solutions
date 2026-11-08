@@ -227,7 +227,7 @@ def nav(key, path, icon, permission=None):
 
 def initial_config():
     return {
-      'id':'site', 'version':1, 'brand':{'name':'RTEQ Solutions','logo':'/brand/rteq-logo.svg','accent':'#F97316', 'hero_image':'/brand/cars.jpg'},
+      'id':'site', 'version':1, 'brand':{'name':'RTEQ Solutions','logo':'/brand/rteq-logo.svg','accent':'#FFA51B', 'hero_image':'/brand/cars.jpg'},
       'content':{
         'en':{'eyebrow':'PRECISION AUTOMOTIVE SOLUTIONS','hero_title':'Driven by expertise.', 'hero_highlight':'Powered by technology.',
               'hero_subtitle':'Professional ECU file services, diagnostics and remote technical support. One connected ecosystem for your workshop.',

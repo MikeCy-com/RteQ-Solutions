@@ -1,4 +1,5 @@
 import React,{createContext,useContext,useState,useEffect,useCallback} from 'react';
+import {resolveRteqAccent} from './brand-accent';
 import {api,setCsrf,ApiError,onSessionInvalidated} from './api';
 import {toast} from 'sonner';
 type Language='en'|'el';
@@ -14,7 +15,7 @@ export const AppProvider=({children}:{children:React.ReactNode})=>{
  useEffect(()=>onSessionInvalidated(()=>setUser(null)),[]);
  useEffect(()=>{Promise.all([refreshConfig(),refreshUser()]).catch(()=>setFailure(true)).finally(()=>setLoading(false));},[refreshConfig,refreshUser]);
  useEffect(()=>{document.documentElement.lang=language;localStorage.setItem('rteq-language',language);},[language]);
- useEffect(()=>{if(config)document.documentElement.style.setProperty('--accent',config.brand.accent);},[config]);
+ useEffect(()=>{if(config)document.documentElement.style.setProperty('--accent',resolveRteqAccent(config.brand.accent));},[config]);
  const t=(key:string)=>config?.labels?.[language]?.[key]||config?.labels?.en?.[key]||key.replaceAll('_',' ');
  const local=(value:any)=>typeof value==='string'?value:value?.[language]||value?.en||'';
  const signIn=(d:any)=>{setUser(d.user);setCsrf(d.csrf);};
