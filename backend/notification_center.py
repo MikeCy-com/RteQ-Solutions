@@ -9,14 +9,28 @@ EVENT_ROLES={
  'key_quote':('customer_support','sales_manager','sales_rep'),
  'support':('customer_support','technician'),
  'file':('tuning_manager','technician'),
+ 'file_order':('tuning_manager','customer_support','technician'),
+ 'file_service':('tuning_manager','technician'),
  'tuning':('tuning_manager','technician'),
  'shop':('shop_manager','sales_manager','sales_rep'),
+ 'checkout':('shop_manager','sales_manager'),
+ 'order':('shop_manager','sales_manager'),
  'catalogue':('catalogue_manager','catalog_manager','shop_manager'),
  'sales':('sales_manager','sales_rep'),
  'finance':('finance_manager','finance'),
  'invoice':('finance_manager','finance'),
  'payment':('finance_manager','finance'),
+ 'payments':('finance_manager','finance'),
+ 'refund':('finance_manager','finance'),
+ 'inventory':('shop_manager',),
  'customer':('customer_support',),
+ 'customer360':('customer_support',),
+ 'crm':('customer_support',),
+ 'licenses':('customer_support','license_operator'),
+ 'license':('customer_support','license_operator'),
+ 'remote':('customer_support','technician'),
+ 'remote_session':('customer_support','technician'),
+ 'loyalty':('sales_manager','customer_support'),
  'knowledge':('admin',),
  'ai':('admin',),
  'security':('super_admin',),
@@ -29,7 +43,7 @@ async def notify(kind,entity_id=None,assigned_user_id=None,customer_id=None,summ
     """Persist one confidential notification per event with server-selected recipients."""
     role_names=set(recipient_roles or roles_for_event(kind))|{'super_admin'}
     prefix=kind.split('.',1)[0]
-    if prefix in ('support','file','tuning'):
+    if prefix in ('support','file','file_order','file_service','tuning','remote','remote_session'):
         if not assigned_user_id and entity_id:
             collection=db.tickets if prefix=='support' else db.file_orders
             assigned=await collection.find_one({'id':entity_id},{'_id':0,'assigned_user_id':1})
