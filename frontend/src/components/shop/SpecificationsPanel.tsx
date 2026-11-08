@@ -43,4 +43,3 @@ export default function SpecificationsPanel(){
    </form></Modal>}
  </section>;
 }
-}
