@@ -24,7 +24,7 @@ export function IntegrationOverview(){
    ...(can('ai.use')?[{label:el?'Βοηθός AI':'AI assistant',path:AI_ADMIN_ROOT}]:[])]},
   {key:'invites',title:el?'Πύλη πελατών και προσκλήσεις':'Customer portal & invitations',icon:Mail,
     description:el?'Ενεργοποίηση εισαγόμενων επιχειρήσεων με προσωπικούς συνδέσμους.':'Claim existing CRM businesses through secure personal invitation links.',
-    links:user.roles.some(role=>['admin','super_admin'].includes(role))?[{label:el?'Διαχείριση προσκλήσεων':'Invitation settings',path:integrationPath('invitations')}]:[]},
+    links:(user.roles||[]).some(role=>['admin','super_admin'].includes(role))?[{label:el?'Διαχείριση προσκλήσεων':'Invitation settings',path:integrationPath('invitations')}]:[]},
   {key:'downloads',title:el?'Εγκατάσταση εφαρμογών':'App downloads',icon:Monitor,
     description:el?'Σύνδεσμοι Windows POS και εφαρμογής τεχνικού μόνο μετά από έγκριση.':'Verified Windows POS and technician app release links, only when approved.',
     links:can('customer.read')||can('pos.read')||can('pos.sell')?[{label:el?'Λήψεις RTEQ':'RTEQ downloads',path:integrationPath('downloads')}]:[]},
