@@ -318,6 +318,16 @@ async def register(body: Registration, request: Request, response: Response):
     email = body.email.lower()
     if email == os.environ['OWNER_EMAIL'].lower() or await db.users.find_one({'email': email}, {'_id': 0, 'id': 1}):
         fail(409, 'REGISTRATION_UNAVAILABLE', 'Registration is unavailable for this address. Please sign in.')
+    # Existing imported CRM customers must claim the original customer ID via
+    # a staff-issued invite, not register an unrelated duplicate business.
+    imported_customer=await db.customers.find_one({
+        'source':'legacy_import','email':email},{'_id':0,'id':1})
+    imported_contact=await db.customer_contacts.find_one({
+        'email':email},{'_id':0,'customer_id':1})
+    if imported_customer or (imported_contact and await db.customers.find_one({
+        'id':imported_contact['customer_id'],'source':'legacy_import'},{'_id':0,'id':1})):
+        fail(409,'CUSTOMER_INVITATION_REQUIRED',
+             'This email belongs to an existing RTEQ customer. Request a personal invitation to activate your original account.')
     is_business = body.account_type == 'business'
     if is_business and (len(body.business_name.strip()) < 2 or not body.vat_number.strip()):
         fail(422, 'BUSINESS_DETAILS_REQUIRED', 'Business registration requires a company name and VAT number.')
