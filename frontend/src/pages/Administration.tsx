@@ -16,6 +16,7 @@ import UserPermissionOverrides from '../components/UserPermissionOverrides';
 import DealerAccessAdmin from '../components/DealerAccessAdmin';
 import {administrationPageTabs,integrationSettingsTabs,resolveAdministrationTab,resolveIntegrationTab} from './administration-navigation';
 import PosWorkspace from './PosWorkspace';
+import {PortalInvitationSettings,SoftwareDistributionSettings} from '../components/PortalAdminSettings';
 import {AIIntegrationSettings,IntegrationOverview} from '../components/IntegrationOverview';
 import '../role-access.css';
 
@@ -56,6 +57,8 @@ export default function Administration(){
    case 'file_scans':return user.permissions.includes('settings.write')?<FileScanReview/>:denied;
    case 'file_retention':return user.permissions.includes('settings.write')?<FileRetentionReview/>:denied;
    case 'pos':return canUsePos?<PosWorkspace embedded/>:denied;
+   case 'invitations':return user.roles.some(role=>['admin','super_admin'].includes(role))?<PortalInvitationSettings/>:denied;
+   case 'downloads':return user.permissions.includes('customer.read')||canUsePos?<SoftwareDistributionSettings/>:denied;
    case 'role_capabilities':return canManagePrivilegedRoles?<RoleCapabilityMatrix/>:denied;
    case 'loyalty':return user.permissions.includes('tuning.promotions.manage')?<LoyaltyProgramSettings/>:denied;
    default:return null;
@@ -72,8 +75,8 @@ export default function Administration(){
   return t(key);
  };
   const integrationLabel=(key:string)=>{
-   const en:any={overview:'Overview',ai:'AI & Knowledge',email_outbox:'Email delivery',ai_outbox:'AI outbox',file_scans:'File scans',file_retention:'File retention',pos:'Point of Sale',role_capabilities:'Role capabilities',loyalty:'Loyalty points'};
-   const el:any={overview:'Επισκόπηση',ai:'AI και βάση γνώσεων',email_outbox:'Παράδοση email',ai_outbox:'Ουρά AI',file_scans:'Έλεγχοι αρχείων',file_retention:'Διατήρηση αρχείων',pos:'Σημείο πώλησης',role_capabilities:'Δικαιώματα ρόλων',loyalty:'Πόντοι επιβράβευσης'};
+   const en:any={overview:'Overview',ai:'AI & Knowledge',email_outbox:'Email delivery',ai_outbox:'AI outbox',file_scans:'File scans',file_retention:'File retention',pos:'Point of Sale',invitations:'Customer invitations',downloads:'App downloads',role_capabilities:'Role capabilities',loyalty:'Loyalty points'};
+   const el:any={overview:'Επισκόπηση',ai:'AI και βάση γνώσεων',email_outbox:'Παράδοση email',ai_outbox:'Ουρά AI',file_scans:'Έλεγχοι αρχείων',file_retention:'Διατήρηση αρχείων',pos:'Σημείο πώλησης',invitations:'Προσκλήσεις πελατών',downloads:'Λήψεις εφαρμογών',role_capabilities:'Δικαιώματα ρόλων',loyalty:'Πόντοι επιβράβευσης'};
   return (language==='el'?el:en)[key];
  };
  const load=()=>{if(tab==='audit')api('/admin/audit').then(setRows).catch(error);if(tab==='users')api('/admin/users').then(setRows).catch(error);};
