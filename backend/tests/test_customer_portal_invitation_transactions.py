@@ -34,6 +34,7 @@ def import_account(mongo_uri,monkeypatch):
         original_invite_db=invites.db
         original_invite_client=invites.client
         try:
+            monkeypatch.setenv('OWNER_EMAIL','owner@rteqsolutions.com')
             monkeypatch.setattr(auth,'db',database)
             monkeypatch.setattr(invites,'db',database)
             monkeypatch.setattr(invites,'client',client)
@@ -117,4 +118,19 @@ def test_reissued_customer_invite_revokes_first_token(import_account):
         assert latest['customer_name']=='Legacy Workshop'
         assert await db.customer_portal_invitations.count_documents({'status':'revoked'})==1
         assert await db.customer_portal_invitations.count_documents({'status':'pending'})==1
+    import_account(check)
+
+
+def test_public_registration_cannot_duplicate_a_legacy_customer_before_invitation(import_account):
+    from starlette.responses import Response
+    async def check(db):
+        before=await db.customers.count_documents({})
+        payload=auth.Registration(name='Existing Customer',email='owner@example.test',
+            password='StrongUniquePassword!2026',account_type='individual')
+        with pytest.raises(HTTPException) as error:
+            await auth.register(payload,browser_request(),Response())
+        assert error.value.status_code==409
+        assert error.value.detail['code']=='CUSTOMER_INVITATION_REQUIRED'
+        assert await db.customers.count_documents({})==before
+        assert await db.users.count_documents({})==0
     import_account(check)
