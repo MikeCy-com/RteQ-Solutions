@@ -7,6 +7,7 @@ import {api} from '../api';
 import {useResourceEffect} from '../hooks';
 import {PageHeading,Button,Field,Badge,DateText,Modal} from '../components/Elements';
 import {ProductsPanel} from '../components/shop/ProductsPanel';
+import SpecificationsPanel from '../components/shop/SpecificationsPanel';
 import {DirectoriesPanel} from '../components/shop/DirectoriesPanel';
 import {PricingPanel} from '../components/shop/PricingPanel';
 import {PromotionsPanel} from '../components/shop/PromotionsPanel';
@@ -21,13 +22,13 @@ import {money} from '../components/customer360/FinancePanel';
 import '../customer360.css';
 import '../shop-workspace.css';
 
-const sections=[['dashboard','shop.view'],['products','shop.products.view'],['categories','shop.products.view'],['collections','shop.products.view'],['brands','shop.products.view'],['licenses','shop.licenses.view'],['pricing','shop.pricing.view'],['promotions','shop.promotions.manage'],['inventory','shop.inventory.view'],['suppliers','shop.suppliers.view'],['orders','shop.orders.view'],['returns','shop.returns.view'],['reports','shop.reports.view'],['settings','shop.settings.manage']];
+const sections=[['dashboard','shop.view'],['products','shop.products.view'],['categories','shop.products.view'],['collections','shop.products.view'],['brands','shop.products.view'],['specifications','shop.products.view'],['licenses','shop.licenses.view'],['pricing','shop.pricing.view'],['promotions','shop.promotions.manage'],['inventory','shop.inventory.view'],['suppliers','shop.suppliers.view'],['orders','shop.orders.view'],['returns','shop.returns.view'],['reports','shop.reports.view'],['settings','shop.settings.manage']];
 const FulfilmentBadge=({value,language}:{value:string;language:string})=><span className={`badge status-${value}`}><span/>{value==='pending'?(language==='el'?'Σε αναμονή εκτέλεσης':'Pending fulfilment'):shopLabel(value,language)}</span>;
 export default function ShopWorkspace(){
  const{section='dashboard'}=useParams();const{language,user}=useApp();const navigate=useNavigate();const L=(k:string)=>shopLabel(k,language);const allowed=sections.filter(([,p])=>user.permissions.includes(p));
  if(!allowed.some(([s])=>s===section))return <p data-testid="shop-access-denied">{language==='el'?'Δεν έχετε πρόσβαση σε αυτή την ενότητα.':'You do not have access to this section.'}</p>;
  return <div className="shop-workspace" data-testid="shop-workspace"><PageHeading title={language==='el'?'Κατάστημα':'Shop'} subtitle="RTEQ AUTOMOTIVE SOLUTIONS" action={<a className="btn secondary" data-testid="shop-view-storefront" href="/shop" target="_blank" rel="noreferrer">{language==='el'?'Κατάστημα πελατών':'Storefront'}<ArrowRight size={15}/></a>}/><div className="shop-layout"><nav className="shop-nav">{allowed.map(([s])=><NavLink key={s} data-testid={`shop-nav-${s}`} to={'/workspace/shop/'+s} className={section===s?'active':''}><ShoppingBag size={15}/>{L(s)}</NavLink>)}</nav><select className="shop-mobile-nav" data-testid="shop-section-select" value={section} onChange={e=>navigate('/workspace/shop/'+e.target.value)}>{allowed.map(([s])=><option key={s} value={s}>{L(s)}</option>)}</select><main className="shop-content">
- {['dashboard','reports'].includes(section)&&<ShopDashboard report={section==='reports'}/>}{section==='products'&&<ProductsPanel/>}{['categories','collections','brands'].includes(section)&&<DirectoriesPanel kind={section}/>} {section==='licenses'&&<LicensesPanel/>}{section==='pricing'&&<PricingPanel/>}{section==='promotions'&&<PromotionsPanel/>}{section==='inventory'&&<InventoryPanel/>}{section==='suppliers'&&<SuppliersPanel/>}{section==='orders'&&<ShopOrders/>}{section==='returns'&&<ReturnsPanel/>}{section==='settings'&&<ShopSettings/>}
+ {['dashboard','reports'].includes(section)&&<ShopDashboard report={section==='reports'}/>}{section==='products'&&<ProductsPanel/>}{section==='specifications'&&<SpecificationsPanel/>}{['categories','collections','brands'].includes(section)&&<DirectoriesPanel kind={section}/>} {section==='licenses'&&<LicensesPanel/>}{section==='pricing'&&<PricingPanel/>}{section==='promotions'&&<PromotionsPanel/>}{section==='inventory'&&<InventoryPanel/>}{section==='suppliers'&&<SuppliersPanel/>}{section==='orders'&&<ShopOrders/>}{section==='returns'&&<ReturnsPanel/>}{section==='settings'&&<ShopSettings/>}
  </main></div></div>;
 }
 
