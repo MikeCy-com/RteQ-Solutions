@@ -20,9 +20,19 @@ async function readJson(response:Response,path:string):Promise<any> {
   try { return await response.json(); }
   catch { throw new ApiError(`The server returned an invalid response for ${path} (HTTP ${response.status}). Please refresh and try again.`,'INVALID_RESPONSE',response.status); }
 }
+let signalRequestId=0;
+async function signalFetch(path:string,perform:()=>Promise<Response>):Promise<Response>{
+ const observable=path.startsWith('/public/')&&typeof document!=='undefined'&&typeof CustomEvent!=='undefined';
+ if(!observable)return perform();
+ const id=++signalRequestId;
+ const emit=(state:'start'|'end')=>document.dispatchEvent(new CustomEvent('rteq:network-activity',{detail:{id,state}}));
+ emit('start');
+ try{return await perform();}
+ finally{emit('end');}
+}
 export async function api<T = any>(path:string, method='GET', body?:unknown, extraHeaders:Record<string,string>={}):Promise<T> {
   let response:Response;
-  try { response = await fetch(`${API}${path}`, {method, credentials:'include', headers:{'Content-Type':'application/json','X-CSRF-Token':csrf,...extraHeaders}, ...(body !== undefined ? {body:JSON.stringify(body)} : {})}); }
+  try { response = await signalFetch(path,()=>fetch(`${API}${path}`, {method, credentials:'include', headers:{'Content-Type':'application/json','X-CSRF-Token':csrf,...extraHeaders}, ...(body !== undefined ? {body:JSON.stringify(body)} : {})})); }
   catch { throw new ApiError('Connection unavailable. Please try again.','NETWORK',0); }
   const data = await readJson(response,path);
   if(!response.ok)throw responseError(data,response.status);
@@ -30,7 +40,7 @@ export async function api<T = any>(path:string, method='GET', body?:unknown, ext
 }
 export async function publicApi<T = any>(path:string, method='GET', body?:unknown):Promise<T> {
   let response:Response;
-  try { response = await fetch(`${API}${path}`, {method, credentials:'omit', referrerPolicy:'no-referrer', headers:{'Content-Type':'application/json'}, ...(body !== undefined ? {body:JSON.stringify(body)} : {})}); }
+  try { response = await signalFetch(path,()=>fetch(`${API}${path}`, {method, credentials:'omit', referrerPolicy:'no-referrer', headers:{'Content-Type':'application/json'}, ...(body !== undefined ? {body:JSON.stringify(body)} : {})})); }
   catch { throw new ApiError('Connection unavailable. Please try again.','NETWORK',0); }
   const data = await readJson(response,path);
   if(!response.ok) { const e=data.error || data.detail || data; throw new ApiError(e.message || (typeof e==='string'?e:'Please check the form and try again.'), e.code || 'REQUEST_FAILED', response.status,e.details||[]); }
