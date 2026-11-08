@@ -281,7 +281,7 @@ async def auto_answer(question,lang,category=None):
     if cat=='product':
         match=await shop_match(question,lang)
         if match:return templates['product'].format(value=match['title']),False,[match],[]
-        if len(product_tokens(question) - {'product','price','shop','buy','purchase','tool','diagnostic','scanner','find','want','need','help','ψάχνω','προϊόν','προϊόντα','εργαλείο','εργαλεία'})==0:
+        if len(product_tokens(question) - {'looking','searching','interested','some','product','price','shop','buy','purchase','tool','diagnostic','scanner','find','want','need','help','ψάχνω','προϊόν','προϊόντα','εργαλείο','εργαλεία'})==0:
             return templates['product_prompt'],False,[],[]
         return templates['product_missing'],True,[],[]
     sources=await retrieve_public(redact(question),limit=4)
@@ -328,9 +328,9 @@ async def send_guest(id:str,body:PublicSend,request:Request):
     if category=='product' and links and links[0].get('id'):changes['product_interest']=links[0]
     await db.website_chats.update_one({'id':id},{'$set':changes,'$inc':{'message_count':1}})
     await notify('website_chat.message',entity_id=id,assigned_user_id=row.get('assigned_user_id'),
-        summary='New website chat message')
+        summary='New website chat message',recipient_roles=roles)
     if needs_agent and row['status']=='bot':
-        await notify('website_chat.escalated',entity_id=id,summary='Website chat needs a live agent')
+        await notify('website_chat.escalated',entity_id=id,summary='Website chat needs a live agent',recipient_roles=roles)
     await audit(None,'website_chat.message_received','website_chat',id,after={'intent':category,'handoff':needs_agent})
     return {'chat':session_view({**row,'status':new_status,'category':category}),
         'messages':[safe_message(m) for m in [message,agent_message] if m],
@@ -376,7 +376,7 @@ async def create_key_quote(id:str,body:KeyQuote,request:Request):
     description=f'Key quotation: {body.make} {body.model} {body.year}. {body.notes}'.strip()
     msg=document(chat_id=id,role='user',body=description,mode='key_quote_submitted',language=chat['language'])
     await db.website_chat_messages.insert_one(msg.copy())
-    await notify('key_quote.submitted',entity_id=id,summary='New automotive key quotation request')
+    await notify('key_quote.submitted',entity_id=id,summary='New automotive key quotation request',recipient_roles=recipient_roles('key_quote'))
     await audit(None,'website_chat.key_quote_received','website_chat',id,after={'year':body.year,'has_photo':True})
     return {'quote_id':quote['id'],'status':'awaiting_quote','message':safe_message(msg)}
 
