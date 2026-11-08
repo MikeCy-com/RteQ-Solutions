@@ -77,3 +77,8 @@
  .rteq-website-chat:not(.rteq-portal-chat) .rteq-chat-launcher,
  .rteq-website-chat:not(.rteq-portal-chat) .rteq-chat-launcher:before{animation:none!important}
 }
+
+/* A closed launcher clears the footer language and back-to-top actions.
+   JS supplies an inline bottom offset only while the controls are visible. */
+.rteq-website-chat:not(.rteq-portal-chat){transition:bottom .22s ease-out}
+@media(prefers-reduced-motion:reduce){.rteq-website-chat:not(.rteq-portal-chat){transition:none}}
