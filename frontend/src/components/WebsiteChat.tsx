@@ -22,7 +22,7 @@ export default function WebsiteChat(){
  const[contact,setContact]=useState({name:'',email:'',phone:'',privacy_accepted:false});
  const[quoteMode,setQuoteMode]=useState(false),[quote,setQuote]=useState({make:'',model:'',year:'',notes:''}),[photo,setPhoto]=useState<File|null>(null);
  const[busy,setBusy]=useState(false),[failure,setFailure]=useState('');const bottom=useRef<HTMLDivElement>(null),input=useRef<HTMLTextAreaElement>(null),launcher=useRef<HTMLButtonElement>(null);
- useEffect(()=>{let active=true;publicApi('/public/chat/config?language='+lang).then(c=>{if(active)setConfig(c);}).catch(()=>{if(active)setConfig({enabled:true});});return()=>{active=false;};},[lang]);
+ useEffect(()=>{let active=true;Promise.resolve().then(()=>publicApi('/public/chat/config?language='+lang)).then(c=>{if(active)setConfig(c);}).catch(()=>{if(active)setConfig({enabled:true});});return()=>{active=false;};},[lang]);
  useEffect(()=>{if(!session||!open)return;let alive=true;const refresh=()=>publicApi<any>('/public/chat/'+session.id+'/history','POST',{token:session.token}).then(r=>{if(!alive)return;setMessages(r.messages||[]);}).catch((err:any)=>{if(err.status===404){sessionStorage.removeItem(SESSION_KEY);setSession(null);setMessages([]);}});
  refresh();const interval=window.setInterval(refresh,9000);return()=>{alive=false;window.clearInterval(interval);};},[session,open]);
  useEffect(()=>{if(open)bottom.current?.scrollIntoView({behavior:'smooth',block:'nearest'});},[messages,open,needsContact,quoteMode]);
