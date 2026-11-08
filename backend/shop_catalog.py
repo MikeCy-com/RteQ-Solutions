@@ -194,28 +194,28 @@ async def prepare(data,user,old=None):
     for value in [image]+gallery:safe_url(value)
     # A saved specification owns its bilingual label and optional preset value.
     resolved=[]
-    for entry in data.get('specifications',[]):
-        definition_id=entry.get('specification_id')
+    for original in data.get('specifications',[]):
+        definition_id=original.get('specification_id')
         if definition_id:
             definition=await db.product_specifications.find_one({'id':definition_id,'status':'active'},{'_id':0})
             if not definition:
                 fail(422,'SPEC_NOT_FOUND','Select an active saved specification.')
             entry={'specification_id':definition_id,'label':definition['title']['en'],
                    'label_translations':definition['title'], 'value':'', 'value_translations':{'en':'','el':''}}
-            preset_id=(data.get('specifications',[])[len(resolved)]).get('preset_value_id')
+            preset_id=original.get('preset_value_id')
             if preset_id:
                 preset=next((v for v in definition.get('values',[]) if v['id']==preset_id),None)
                 if not preset:fail(422,'SPEC_OPTION_NOT_FOUND','Select an existing preset value.')
                 entry.update(preset_value_id=preset_id,value=preset['title']['en'],value_translations=preset['title'])
             else:
-                supplied=(data.get('specifications',[])[len(resolved)]).get('value_translations') or {}
+                supplied=original.get('value_translations') or {}
                 if not isinstance(supplied,dict) or any(not isinstance(supplied.get(lang),str) or len(supplied.get(lang))>500 for lang in ('en','el')):
                     fail(422,'SPEC_VALUE','Enter a custom specification value in both languages.')
                 entry['value_translations']={lang:supplied[lang].strip() for lang in ('en','el')}
                 entry['value']=entry['value_translations']['en']
         else:
-            label=entry.get('label','')
-            value=entry.get('value','')
+            label=original.get('label','')
+            value=original.get('value','')
             if not isinstance(label,str) or not isinstance(value,str) or not 1<=len(label.strip())<=200 or len(value)>500:
                 fail(422,'SPEC_VALUE','Enter a valid specification name and value.')
             entry={'label':label.strip(),'value':value.strip()}

@@ -3,12 +3,13 @@ import io,asyncio,os
 from fastapi import APIRouter,Depends,UploadFile,File
 from PIL import Image,UnidentifiedImageError,ImageOps
 from auth import current_user
-from core import db,Result,document,audit,rate_limit,fail,permissions
+from core import db,Result,document,audit,rate_limit,fail,permissions,staff
 from shop_policy import action
 
 router=APIRouter(prefix='/shop')
 
 async def media_permission(user,write=False):
+    if not staff(user):fail(403,'STAFF_REQUIRED','Shop media is restricted to RTEQ staff.')
     permitted={'shop.products.create','shop.products.edit'} if write else {'shop.products.view','shop.products.create','shop.products.edit'}
     if not permitted.intersection(permissions(user)):
         await action(user,'shop.products.edit' if write else 'shop.products.view')
