@@ -13,7 +13,7 @@ export default function CustomerInvitationsPanel({cid,version=0}:{cid:string;ver
  const{language,user}=useApp(),el=language==='el',superAdmin=user.roles.includes('super_admin');
  const[rows,setRows]=useState<any[]>([]),[contacts,setContacts]=useState<any[]>([]);
  const[policy,setPolicy]=useState<any>(null),[contactId,setContactId]=useState('');
- const[reveal,setReveal]=useState(false),[link,setLink]=useState('');
+ const[reveal,setReveal]=useState(false),[delivery,setDelivery]=useState('email'),[link,setLink]=useState('');
  const[busy,setBusy]=useState(false),[failure,setFailure]=useState<any>(null);
  const load=()=>Promise.all([
   api(`/customers/${cid}/portal-invitations`),
@@ -25,9 +25,9 @@ export default function CustomerInvitationsPanel({cid,version=0}:{cid:string;ver
   setBusy(true);setFailure(null);setLink('');
   try{
    const result=await api(`/customers/${cid}/portal-invitations`,'POST',{
-    contact_id:contactId||null,language,show_one_time_link:superAdmin&&reveal});
+    contact_id:contactId||null,language,delivery,show_one_time_link:superAdmin&&reveal});
    if(result.one_time_link)setLink(result.one_time_link);
-   toast.success(el?'Η πρόσκληση μπήκε στην ουρά email.':'Personal invitation queued for email delivery.');
+   toast.success(delivery==='manual'?(el?'Δημιουργήθηκε ένας μοναδικός σύνδεσμος. Αντιγράψτε τον τώρα.':'Unique manual link created. Copy it now.'):(el?'Η πρόσκληση μπήκε στην ουρά email.':'Personal invitation queued for email delivery.'));
    await load();
   }catch(e){setFailure(e);}finally{setBusy(false);}
  };
@@ -43,7 +43,7 @@ export default function CustomerInvitationsPanel({cid,version=0}:{cid:string;ver
    <p>{el?'Προσκαλέστε την επιχείρηση ή επαφή να ορίσει προσωπικό κωδικό για την υπάρχουσα καρτέλα πελάτη.':'Send a unique one-time setup link to the business or its contact. Existing tools, licences, invoices and history remain in this customer record.'}</p></div>
    <Button type="button" variant="secondary small" onClick={load}><RefreshCcw size={15}/>{el?'Ανανέωση':'Refresh'}</Button></div>
   <InlineError error={failure} id="customer-invitation-error"/>
-  {policy&&!policy.smtp_ready&&<p role="alert" className="c360-gate" data-testid="customer-invitation-email-gate">{el?'Ρυθμίστε πρώτα το SMTP στις ρυθμίσεις διακομιστή. Δεν θα δημιουργηθεί πρόσκληση χωρίς email.':'SMTP and the public HTTPS URL must be configured before inviting customers. No invitation is issued without a working email setup.'}</p>}
+  {policy&&!policy.smtp_ready&&<p role="alert" className="c360-gate" data-testid="customer-invitation-email-gate">{el?'Το SMTP δεν είναι ρυθμισμένο. Ο υπερδιαχειριστής μπορεί να δημιουργήσει σύνδεσμο χειροκίνητα και να τον κοινοποιήσει με ασφάλεια.':'SMTP is unavailable. Super Admin can create a manual one-time link and share it securely instead.'}</p>}
   <div className="c360-invite-form">
    <Field label={el?'Παραλήπτης':'Recipient'}>
     <select data-testid="customer-invitation-recipient" value={contactId} onChange={e=>setContactId(e.target.value)}>
@@ -51,11 +51,17 @@ export default function CustomerInvitationsPanel({cid,version=0}:{cid:string;ver
      {contacts.map(contact=><option key={contact.id} value={contact.id}>{contact.name} · {contact.email}</option>)}
     </select>
    </Field>
-   {superAdmin&&<label className="checkbox-label"><input type="checkbox" checked={reveal}
+   {superAdmin&&<Field label={el?'Τρόπος αποστολής':'Delivery method'}>
+    <select data-testid="customer-invitation-delivery" value={delivery} onChange={e=>setDelivery(e.target.value)}>
+     <option value="email" disabled={!policy?.smtp_ready}>{el?'Αποστολή email':'Send by email'}</option>
+     <option value="manual">{el?'Δημιουργία συνδέσμου για ασφαλή κοινοποίηση':'Generate manual link for secure sharing'}</option>
+    </select>
+   </Field>}
+   {superAdmin&&delivery==='email'&&<label className="checkbox-label"><input type="checkbox" checked={reveal}
     onChange={e=>setReveal(e.target.checked)} data-testid="customer-invitation-reveal"/>
     {el?'Προβολή μίας χρήσης συνδέσμου για ασφαλή αντιγραφή (καταγράφεται)':'Show one-time link for secure copying (audited)'}</label>}
-   <Button data-testid="customer-invitation-send" disabled={busy||!policy?.enabled||!policy?.smtp_ready} onClick={invite}>
-    <MailPlus size={16}/>{el?'Αποστολή μοναδικής πρόσκλησης':'Send unique invitation'}</Button>
+   <Button data-testid="customer-invitation-send" disabled={busy||!policy?.enabled||(delivery==='email'&&!policy?.smtp_ready)} onClick={invite}>
+    <MailPlus size={16}/>{delivery==='manual'?(el?'Δημιουργία μοναδικού συνδέσμου':'Generate unique link'):(el?'Αποστολή μοναδικής πρόσκλησης':'Send unique invitation')}</Button>
   </div>
   {link&&<div className="c360-invite-secret" data-testid="customer-invitation-copy">
    <strong>{el?'Αντιγράψτε τώρα — ο σύνδεσμος δεν θα εμφανιστεί ξανά.':'Copy now — the link will not be shown again.'}</strong>
