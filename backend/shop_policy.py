@@ -66,7 +66,7 @@ def product_projection(row,user=None,public=False):
     return result
 
 def order_projection(row,user):
-    allowed={'id','order_no','customer_id','buyer_customer_id','beneficiary_customer_id','dealer_org_id','created_at','updated_at','items','currency','payment_status','fulfilment_status','fulfilment_revision','verified_source','status','assigned_user_id','invoice_id','payment_id','shipment_ids','customer_note','internal_note','note_revision','billing_address','shipping_address','shipping_address_verified','shipping_address_issue','promotion_id','promotion_code','promotion_name','promotion_snapshot'}
+    allowed={'id','order_no','customer_id','buyer_customer_id','beneficiary_customer_id','dealer_org_id','created_at','updated_at','items','currency','payment_status','fulfilment_status','fulfilment_revision', 'verified_source','provider','verified_at','status','assigned_user_id','invoice_id','payment_id','shipment_ids','customer_note','internal_note','note_revision','billing_address','shipping_address','shipping_address_verified','shipping_address_issue','promotion_id','promotion_code','promotion_name','promotion_snapshot'}
     financial={'subtotal_minor','discount_minor','tax_minor','shipping_minor','total_minor','amount_total_minor','refunded_minor'}
     out={k:v for k,v in row.items() if k in allowed|financial}
     if 'shop.pricing.view' not in permissions(user) and staff(user):
