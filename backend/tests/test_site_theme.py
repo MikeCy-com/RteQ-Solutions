@@ -41,3 +41,22 @@ def test_arbitrary_theme_fields_and_missing_fields_fail_closed():
     for value in [{**THEME_DEFAULTS,'custom_css':'body{display:none}'},
                   {k:v for k,v in THEME_DEFAULTS.items() if k!='body_font'}]:
         with pytest.raises(HTTPException):validate_theme(value)
+
+@pytest.mark.parametrize('layout',[
+    ['capabilities','capabilities'],
+    ['categories'],
+    ['categories','capabilities','extra'],
+    ['categories',{'evil':'html'}],
+])
+def test_invalid_services_page_section_order_rejected(layout):
+    config=site(THEME_DEFAULTS)
+    config['composition']['services_layout']=layout
+    with pytest.raises(HTTPException) as exc:validate_site(config)
+    assert exc.value.status_code==422
+
+
+def test_services_sections_allow_both_public_orderings():
+    for sections in (['capabilities','categories'],['categories','capabilities']):
+        config=site(THEME_DEFAULTS)
+        config['composition']['services_layout']=sections
+        validate_site(config,publishing=True)
