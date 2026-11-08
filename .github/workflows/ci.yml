@@ -108,6 +108,10 @@ jobs:
           tests/test_inbound_support.py
           tests/test_accounting_read_models.py
           tests/test_invoice_payment_links.py
+          tests/test_invoice_provider_attribution.py
+          tests/test_revolut_merchant.py
+          tests/test_revolut_finance_reconciliation.py
+          tests/test_revolut_pos_terminal.py
           tests/test_event_archive_migration.py
           tests/test_payment_events.py
           tests/test_payment_gateway_shipping.py
