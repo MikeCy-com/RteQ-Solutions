@@ -19,7 +19,7 @@ afterEach(async()=>{await act(async()=>root.unmount());});
 test('restores all original integration entries with working, permission-scoped destinations',async()=>{
  api.mockResolvedValue({ai:false,email:false,scanner:false,private_storage:true,transactions:true,remote:false,card_payments:false});
  await act(async()=>root.render(<IntegrationOverview/>));
- expect(container.querySelectorAll('article')).toHaveLength(7);
+ expect(container.querySelectorAll('article')).toHaveLength(9);
  const links=[...container.querySelectorAll('a')].map(link=>link.getAttribute('href'));
  expect(links).toEqual(expect.arrayContaining([
   '/workspace/settings?tab=integrations&integration=ai','/workspace/knowledge',
