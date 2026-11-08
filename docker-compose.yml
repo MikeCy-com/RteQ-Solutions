@@ -51,6 +51,9 @@ services:
     environment:
       MONGO_URL: mongodb://${MONGO_APP_USERNAME:?Set MONGO_APP_USERNAME in .env}:${MONGO_APP_PASSWORD:?Set MONGO_APP_PASSWORD in .env}@mongo:27017/${DB_NAME:-rteq}?authSource=${DB_NAME:-rteq}&replicaSet=rs0
       DB_NAME: ${DB_NAME:-rteq}
+      REVOLUT_MODE: ${REVOLUT_MODE:-sandbox}
+      REVOLUT_SECRET_KEY: ${REVOLUT_SECRET_KEY:-}
+      REVOLUT_WEBHOOK_SECRET: ${REVOLUT_WEBHOOK_SECRET:-}
       APP_ORIGIN: ${PUBLIC_APP_URL:?Set PUBLIC_APP_URL to the public app URL}
       PUBLIC_APP_URL: ${PUBLIC_APP_URL:?Set PUBLIC_APP_URL to the public app URL}
       TRUSTED_PROXY_ORIGINS: ${TRUSTED_PROXY_ORIGINS:-https://www.rteqsolutions.com}
