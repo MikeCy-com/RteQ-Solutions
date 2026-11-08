@@ -422,7 +422,7 @@ def validate_site(data,publishing=False):
     validate_links(data.get('composition',{}))
     validate_theme(data.get('composition',{}).get('theme'))
     layout=data.get('composition',{}).get('services_layout')
-    if layout is not None and (not isinstance(layout,list) or len(layout)!=2 or set(layout)!={'capabilities','categories'}):
+    if layout is not None and (not isinstance(layout,list) or len(layout)!=2 or any(not isinstance(item,str) for item in layout) or set(layout)!={'capabilities','categories'}):
         fail(422,'INVALID_SERVICES_LAYOUT','The Services page requires exactly two unique section identifiers.')
     if not re.fullmatch(r'#[a-fA-F0-9]{6}',data.get('brand',{}).get('accent','')):fail(422,'INVALID_COLOR','Invalid accent color.')
     for key in ('logo','hero_image'):safe_url(data['brand'].get(key,''))
