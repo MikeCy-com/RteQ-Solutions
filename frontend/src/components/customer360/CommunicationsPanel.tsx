@@ -45,13 +45,51 @@ export function CommunicationsTimeline({cid,version=0,portal=false}:{cid:string;
  </section>;
 }
 
+
+function CustomerWebsiteChats({cid}:{cid:string}){
+ const{language}=useApp(),el=language==='el';
+ const[rows,setRows]=useState<any[]>([]),[selected,setSelected]=useState<string|null>(null),
+ [messages,setMessages]=useState<any[]>([]),[loading,setLoading]=useState(false),[error,setError]=useState<any>(null);
+ useResourceEffect(()=>{
+  let active=true;setError(null);setSelected(null);setMessages([]);
+  api<{conversations:any[]}>(`/customers/${encodeURIComponent(cid)}/360/website-chats`)
+   .then(result=>{if(active)setRows(result.conversations||[]);})
+   .catch(reason=>{if(active)setError(reason);});
+  return()=>{active=false;};
+ },[cid]);
+ const inspect=async(id:string)=>{
+  setSelected(id);setMessages([]);setError(null);setLoading(true);
+  try{const result=await api<{messages:any[]}>(`/customers/${encodeURIComponent(cid)}/360/website-chats/${encodeURIComponent(id)}`);setMessages(result.messages||[]);}
+  catch(reason){setError(reason);}finally{setLoading(false);}
+ };
+ return <section className="c360-website-chats" aria-label={el?'Συνομιλίες ιστοσελίδας':'Website chat history'} data-testid="c360-website-chats">
+  <h2>{el?'Ιστορικό συνομιλιών ιστοσελίδας':'Website chat history'}</h2>
+  <p className="c360-muted">{el?'Μόνο συνομιλίες που δημιουργήθηκαν με σύνδεση στον λογαριασμό και συνδέθηκαν με αυτόν τον πελάτη.':'Only signed-in website conversations associated with this customer account appear here.'}</p>
+  <InlineError error={error} id="c360-website-chat-error"/>
+  {!rows.length&&!error&&<p className="c360-muted">{el?'Δεν υπάρχουν αποθηκευμένες συνομιλίες.':'No account-linked website chats yet.'}</p>}
+  <div className="c360-website-chat-list">{rows.map(item=><button type="button" key={item.id} className={selected===item.id?'active':''}
+   data-testid={`c360-website-chat-${item.id}`} onClick={()=>void inspect(item.id)}>
+    <strong>{item.subject&&item.subject!=='Website chat'?item.subject:(el?'Συνομιλία RTEQ':'RTEQ website chat')}</strong>
+    <span><DateText value={item.created_at}/></span>
+   </button>)}</div>
+  {loading&&<p role="status">{el?'Φόρτωση συνομιλίας…':'Loading conversation…'}</p>}
+  {selected&&<div className="c360-website-chat-thread" data-testid="c360-website-chat-messages">
+   {messages.map(item=><article key={item.id} className={item.role==='user'?'visitor':'assistant'}>
+    <small>{item.role==='user'?(el?'Πελάτης':'Customer'):(item.agent_name||'RTEQ')}</small>
+    <p>{item.body}</p>
+   </article>)}
+  </div>}
+ </section>;
+}
+
 export function CommunicationsPanel(props:{cid:string;version:number;options:any;refresh:()=>void}){
  const{language}=useApp(),[tab,setTab]=useState('timeline');
  return <>
   <div className="c360-subnav" aria-label={cLabel('communications',language)}>
    <button aria-pressed={tab==='timeline'} className={tab==='timeline'?'active':''} onClick={()=>setTab('timeline')}>{language==='el'?'Ιστορικό':'Timeline'}</button>
    <button aria-pressed={tab==='conversations'} className={tab==='conversations'?'active':''} onClick={()=>setTab('conversations')}>{language==='el'?'Συνομιλίες πύλης':'Portal conversations'}</button>
+   <button data-testid="c360-website-chat-tab" aria-pressed={tab==='website'} className={tab==='website'?'active':''} onClick={()=>setTab('website')}>{language==='el'?'Συνομιλίες ιστοσελίδας':'Website chats'}</button>
   </div>
-  {tab==='timeline'?<><h2>{cLabel('communications',language)}</h2><ExpiryAlerts cid={props.cid} version={props.version}/><CommunicationsTimeline cid={props.cid} version={props.version}/></>:<LinkedPanel {...props} domain="communications"/>}
+  {tab==='timeline'?<><h2>{cLabel('communications',language)}</h2><ExpiryAlerts cid={props.cid} version={props.version}/><CommunicationsTimeline cid={props.cid} version={props.version}/></>:tab==='website'?<CustomerWebsiteChats cid={props.cid}/>:<LinkedPanel {...props} domain="communications"/>}
  </>;
 }

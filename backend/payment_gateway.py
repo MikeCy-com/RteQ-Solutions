@@ -1,5 +1,7 @@
 """Provider-neutral contract; adding a provider never changes wallet business commands."""
-import os,asyncio
+import os,asyncio,hashlib,hmac,json,uuid,time
+from urllib.parse import urlsplit
+import requests
 from abc import ABC,abstractmethod
 from datetime import datetime,timezone
 import stripe
@@ -97,7 +99,128 @@ class StripeGateway(Gateway):
         s=await asyncio.to_thread(stripe.tax.Settings.retrieve,api_key=self.key())
         return {'ready':s.status=='active','status':s.status}
 
-GATEWAYS={'stripe':StripeGateway()}
+
+class PaymentProviderError(Exception):
+    """Provider transport failure; secrets and raw provider errors stay server-side."""
+
+class RevolutGateway(Gateway):
+    id='revolut'
+    API_VERSION='2026-08-17'
+    BASE={'sandbox':'https://sandbox-merchant.revolut.com','live':'https://merchant.revolut.com'}
+    HOSTS={'checkout.revolut.com','sandbox-checkout.revolut.com'}
+
+    def key(self):
+        value=os.environ.get('REVOLUT_SECRET_KEY','').strip()
+        if not value:fail(503,'PAYMENTS_NOT_CONFIGURED','Revolut Merchant API credentials are missing.')
+        return value
+
+    def is_live(self):
+        mode=os.environ.get('REVOLUT_MODE','').strip()
+        if mode not in self.BASE:fail(503,'PAYMENT_MODE_MISMATCH','Set REVOLUT_MODE to sandbox or live.')
+        self.key()
+        if not os.environ.get('REVOLUT_WEBHOOK_SECRET','').strip():
+            fail(503,'WEBHOOK_NOT_CONFIGURED','Revolut webhook signing must be configured before payment collection.')
+        return mode=='live'
+
+    def _url(self,path):
+        mode=os.environ.get('REVOLUT_MODE')
+        if mode not in self.BASE:fail(503,'PAYMENT_MODE_MISMATCH','Revolut mode is not configured.')
+        return self.BASE[mode]+'/api'+path
+
+    @staticmethod
+    def safe_checkout_url(value):
+        try:
+            u=urlsplit(value or '')
+            return value if u.scheme=='https' and u.hostname in RevolutGateway.HOSTS and not u.username and not u.password and u.port in (None,443) else None
+        except (ValueError,TypeError):
+            return None
+
+    def _request(self,method,path,payload=None):
+        # Fixed API hosts and validated order IDs prevent SSRF. Never log API credentials.
+        headers={'Authorization':'Bearer '+self.key(),'Content-Type':'application/json',
+                 'Revolut-Api-Version':self.API_VERSION}
+        try:
+            r=requests.request(method,self._url(path),headers=headers,json=payload,timeout=(5,15),allow_redirects=False)
+            if r.status_code<200 or r.status_code>=300 or len(r.content)>1000000:
+                raise PaymentProviderError('Revolut Merchant API unavailable')
+            return r.json()
+        except (requests.RequestException,ValueError):
+            raise PaymentProviderError('Revolut Merchant API unavailable') from None
+
+    async def checkout(self,order,success_url,cancel_url,tax_mode):
+        live=self.is_live()
+        if tax_mode!='diy':
+            fail(409,'TAX_MODE_UNSUPPORTED','Revolut requires verified externally calculated VAT.')
+        if order.get('shipping_address_countries'):
+            fail(409,'SHIPPING_PROVIDER_UNVERIFIED','Physical product checkout needs a verified Revolut shipping flow.')
+        amount=order.get('checkout_subtotal_minor',order['subtotal_minor'])
+        if type(amount) is not int or amount<=0:
+            fail(409,'AMOUNT_INVALID','Approved checkout amount is invalid.')
+        if order['currency'].upper()!='EUR':
+            fail(409,'CURRENCY_UNSUPPORTED','Revolut is currently supported for EUR checkout.')
+        redirect=success_url.replace('{CHECKOUT_SESSION_ID}',order['id'])
+        payload={'amount':amount,'currency':'EUR','capture_mode':'automatic',
+                 'description':('RTEQ order '+order['id'])[:100],
+                 'redirect_url':redirect,
+                 'metadata':{'rteq_order_id':order['id'],'customer_id':order['customer_id']}}
+        raw=await asyncio.to_thread(self._request,'POST','/orders',payload)
+        url=self.safe_checkout_url(raw.get('checkout_url'))
+        try:uuid.UUID(str(raw['id']))
+        except (ValueError,KeyError,TypeError):
+            raise PaymentProviderError('Revolut returned invalid order ID')
+        if not url:raise PaymentProviderError('Revolut returned invalid hosted URL')
+        return {'session_id':raw['id'],'checkout_url':url,'livemode':live}
+
+    async def retrieve(self,session_id):
+        try:uuid.UUID(session_id)
+        except (ValueError,TypeError):fail(404,'PAYMENT_NOT_FOUND','Invalid Revolut order reference.')
+        raw=await asyncio.to_thread(self._request,'GET','/orders/'+session_id)
+        if raw.get('id')!=session_id:raise PaymentProviderError('Revolut order identity mismatch')
+        state=raw.get('state')
+        if state not in {'pending','processing','authorised','completed','failed','cancelled'}:
+            raise PaymentProviderError('Unknown Revolut order state')
+        amount=raw.get('amount')
+        if type(amount) is not int or amount<=0:raise PaymentProviderError('Invalid Revolut amount')
+        metadata=raw.get('metadata') or {}
+        if not isinstance(metadata,dict):metadata={}
+        return {'id':session_id,'client_reference_id':metadata.get('rteq_order_id'),
+                'metadata':metadata,'currency':str(raw.get('currency','')).lower(),
+                'amount_subtotal':amount,'amount_total':amount,
+                'livemode':os.environ.get('REVOLUT_MODE')=='live',
+                'payment_status':'paid' if state=='completed' else 'unpaid',
+                'status':'complete' if state=='completed' else 'expired' if state in {'failed','cancelled'} else 'open',
+                'payment_intent':session_id,'total_details':{'amount_tax':0},
+                'provider_state':state,'url':self.safe_checkout_url(raw.get('checkout_url'))}
+
+    async def expire(self,session_id):
+        try:uuid.UUID(session_id)
+        except (ValueError,TypeError):fail(404,'PAYMENT_NOT_FOUND','Invalid Revolut order reference.')
+        await asyncio.to_thread(self._request,'POST','/orders/'+session_id+'/cancel')
+        return await self.retrieve(session_id)
+
+    def verify_event(self,payload,signature,timestamp=None):
+        secret=os.environ.get('REVOLUT_WEBHOOK_SECRET','').strip()
+        if not secret:fail(503,'WEBHOOK_NOT_CONFIGURED','Revolut webhook secret is missing.')
+        if not timestamp or not timestamp.isdigit() or abs(time.time()*1000-int(timestamp))>300000:
+            fail(400,'WEBHOOK_TIMESTAMP_INVALID','Stale or invalid Revolut webhook timestamp.')
+        expected='v1='+hmac.new(secret.encode(),b'v1.'+timestamp.encode()+b'.'+payload,hashlib.sha256).hexdigest()
+        if not any(hmac.compare_digest(expected,item.strip()) for item in signature.split(',')):
+            fail(400,'INVALID_SIGNATURE','Invalid Revolut webhook signature.')
+        try:body=json.loads(payload)
+        except (ValueError,UnicodeDecodeError):fail(400,'INVALID_EVENT','Invalid webhook body.')
+        event=body.get('event')
+        order_id=body.get('order_id')
+        if event not in {'ORDER_COMPLETED','ORDER_CANCELLED','ORDER_FAILED','ORDER_AUTHORISED','ORDER_PAYMENT_DECLINED'}:
+            fail(400,'INVALID_EVENT','Unsupported Revolut event.')
+        try:uuid.UUID(str(order_id))
+        except (ValueError,TypeError):fail(400,'INVALID_EVENT','Missing Revolut order ID.')
+        # The immutable raw body identifies a retried event; processing remains idempotent.
+        return {'id':hashlib.sha256(payload).hexdigest(),'type':event,'order_id':order_id}
+
+    async def tax_status(self):
+        return {'ready':False,'status':'external_tax_verification_required'}
+
+GATEWAYS={'stripe':StripeGateway(),'revolut':RevolutGateway()}
 def gateway(provider):
     if provider not in GATEWAYS:fail(409,'PROVIDER_UNAVAILABLE','This provider adapter has not been implemented and verified.')
     return GATEWAYS[provider]

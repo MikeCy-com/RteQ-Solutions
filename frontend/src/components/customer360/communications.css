@@ -6,3 +6,16 @@
 .c360-communication-list summary{cursor:pointer;font-weight:600;overflow-wrap:anywhere;line-height:1.6}
 .c360-communication-body{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7;margin:16px 0}
 @media(max-width:480px){.c360-communication-meta time{margin-left:0;flex-basis:100%}.c360-communication-list>li{padding:14px}}
+
+.c360-website-chats{padding:18px 0}
+.c360-website-chat-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;margin:20px 0}
+.c360-website-chat-list button{display:grid;gap:6px;text-align:left;background:#fff;border:1px solid #d8e0e1;border-left:3px solid var(--accent);border-radius:6px;padding:15px;cursor:pointer;color:#20313a}
+.c360-website-chat-list button:is(:hover,.active){background:#fff7e7;border-color:var(--accent)}
+.c360-website-chat-list button span{font-size:12px;color:#536672}
+.c360-website-chat-list button strong{overflow-wrap:anywhere;font-size:14px}
+.c360-website-chat-thread{display:grid;gap:10px;background:#132029;padding:20px;border-radius:6px}
+.c360-website-chat-thread article{max-width:90%;width:fit-content;border-radius:9px;padding:12px 15px;background:#25353f;color:#fff}
+.c360-website-chat-thread article.visitor{justify-self:end;background:#fff1d5;color:#14202b}
+.c360-website-chat-thread article small{display:block;opacity:.8;margin-bottom:7px}
+.c360-website-chat-thread article p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:480px){.c360-website-chat-thread{padding:12px}.c360-website-chat-thread article{max-width:100%}}
