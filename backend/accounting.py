@@ -29,7 +29,7 @@ ACCOUNTING_EXPORT_MAX_BYTES = 8 * 1024 * 1024
 
 RECORDS = {
     'invoices': ('invoices', ('id', 'invoice_no', 'customer_id', 'customer_name', 'currency', 'subtotal_minor', 'amount_total_minor', 'total_minor', 'paid_minor', 'status', 'due_date', 'lines', 'notes', 'tax_status', 'revision', 'voided_at', 'voided_by', 'void_reason', 'created_at', 'issued_at')),
-    'payments': ('payments', ('id', 'customer_id', 'customer_name', 'amount_minor', 'allocated_minor', 'currency', 'status', 'payment_date', 'method', 'reference', 'invoice_id', 'created_at', 'verified_at', 'verified_by', 'reviewed_by', 'verification_reference', 'verification_reason', 'rejected_at')),
+    'payments': ('payments', ('id', 'customer_id', 'customer_name', 'amount_minor', 'allocated_minor', 'currency', 'status', 'payment_date', 'method', 'reference', 'invoice_id', 'created_at', 'verified_at', 'verified_by', 'reviewed_by', 'verification_reference', 'verification_reason', 'rejected_at', 'provider', 'provider_session_id', 'payment_link_id', 'verified_source')),
     'allocations': ('payment_allocations', ('id', 'customer_id', 'customer_name', 'amount_minor', 'currency', 'status', 'reference', 'invoice_id', 'payment_id', 'created_at')),
     'credit_notes': ('credit_notes', ('id', 'credit_note_no', 'invoice_id', 'invoice_no', 'customer_id', 'customer_name', 'amount_minor', 'subtotal_minor', 'amount_total_minor', 'currency', 'status', 'reason', 'tax_status', 'revision', 'voided_at', 'void_reason', 'created_at', 'issued_at')),
     'expenses': ('expenses', ('id', 'expense_no', 'customer_id', 'vendor_name', 'category', 'description', 'amount_minor', 'currency', 'status', 'reference', 'expense_date', 'notes', 'tax_status', 'amount_basis', 'revision', 'submitted_at', 'reviewed_at', 'review_reason', 'voided_at', 'voided_by', 'void_reason', 'created_at')),
@@ -1127,11 +1127,21 @@ async def export_accounting_records(
         .limit(ACCOUNTING_EXPORT_MAX_ROWS + 1).to_list(ACCOUNTING_EXPORT_MAX_ROWS + 1)
     if len(rows) > ACCOUNTING_EXPORT_MAX_ROWS:
         fail(413, 'EXPORT_TOO_LARGE', 'Narrow the filters; a single Finance export can contain at most 10,000 records.')
+    if kind == 'invoices' and rows:
+        for start_index in range(0,len(rows),200):
+            await annotate_verified_invoice_payments(rows[start_index:start_index+200])
     output = io.StringIO()
     writer = csv.writer(output)
-    writer.writerow(fields)
+    columns=fields+('verified_payment_methods',) if kind=='invoices' else fields
+    writer.writerow(columns)
     for row in rows:
-        writer.writerow([_accounting_csv_value(row.get(field)) for field in fields])
+        data=[_accounting_csv_value(row.get(field)) for field in fields]
+        if kind=='invoices':
+            methods=[{'provider':item['provider'],'provider_name':item['provider_name'],
+                'verified_amount_minor':item['amount_minor'],'currency':item['currency'],
+                'verified_at':item['verified_at']} for item in row.get('payment_methods',[])]
+            data.append(_accounting_csv_value(methods))
+        writer.writerow(data)
     csv_content = '\ufeff' + output.getvalue()
     if len(csv_content.encode('utf-8')) > ACCOUNTING_EXPORT_MAX_BYTES:
         fail(413, 'EXPORT_TOO_LARGE', 'Narrow the filters; this Finance export exceeds the 8 MB limit.')
