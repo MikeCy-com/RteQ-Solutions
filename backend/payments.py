@@ -10,7 +10,7 @@ import stripe
 from pymongo.errors import DuplicateKeyError
 from auth import current_user
 from core import db,Input,Result,document,now,fail,require,audit,customer_record,customer_scope,scoped_rows,ORIGIN,transaction,rate_limit,permissions,staff,digest
-from payment_gateway import gateway,GATEWAYS
+from payment_gateway import gateway,GATEWAYS,PaymentProviderError
 from shop_pricing import resolve_price
 from shop_promotions import apply_coupon, reserve_coupon, set_claim_status, release_expired_claims
 
@@ -192,6 +192,8 @@ async def checkout(body:Cart,user=Depends(current_user),idempotency_key:str=Head
         promotion_id=(promotion.get('promotion') or {}).get('id'),promotion_code=(promotion.get('promotion') or {}).get('code'),
         promotion_name=(promotion.get('promotion') or {}).get('name'),promotion_snapshot=promotion.get('promotion_snapshot'),currency=currency,
         provider=provider.id,status='initiated',payment_status='pending',idempotency_key=idempotency_key,request_hash=request_hash,tax_mode=settings['tax_mode'],livemode=is_live)
+    if provider.id=='revolut' and shipping_countries:
+        fail(409,'SHIPPING_PROVIDER_UNVERIFIED','Revolut checkout is currently limited to non-shippable EUR products.')
     if shipping_countries:order['shipping_address_countries']=shipping_countries
     # Persist identity and immutable quote BEFORE the external provider call; SDK retries use this ID.
     await db.checkout_orders.insert_one(order.copy())
@@ -218,10 +220,10 @@ async def checkout(body:Cart,user=Depends(current_user),idempotency_key:str=Head
             logging.warning('campaign_order_attribution_capture_failed')
     try:
         session=await provider.checkout(order,ORIGIN+'/payment/success?session_id={CHECKOUT_SESSION_ID}',ORIGIN+'/cart?cancelled=1',settings['tax_mode'])
-    except stripe.StripeError as exc:
+    except (stripe.StripeError,PaymentProviderError) as exc:
         if campaign_session_id:
             await db.campaign_order_attributions.delete_one({'order_id':order['id']})
-        await db.checkout_orders.update_one({'id':order['id']},{'$set':{'status':'setup_required','provider_error_code':getattr(exc,'code',None)}})
+        await db.checkout_orders.update_one({'id':order['id']},{'$set':{'status':'setup_required','provider_error_code':'PROVIDER_REQUEST_FAILED' if isinstance(exc,PaymentProviderError) else getattr(exc,'code',None)}})
         await set_claim_status(order['id'],'released')
         fail(503,'PAYMENT_SETUP_REQUIRED','Payment provider setup is incomplete. Check the tax settings and account configuration.')
     await db.checkout_orders.update_one({'id':order['id']},{'$set':{**session,'provider_session_id':session['session_id']}})
@@ -590,13 +592,15 @@ async def record_verified_session(provider_id,session):
     expected_subtotal=order.get('checkout_subtotal_minor',order['subtotal_minor'])
     if session.get('amount_subtotal')!=expected_subtotal:fail(409,'PAYMENT_MISMATCH','The verified payment subtotal differs from the approved quote.')
     # Complete is not enough: asynchronous or unpaid sessions must not fulfill.
+    if provider_id=='revolut' and session.get('provider_state')!='completed' and session.get('status')!='expired':
+        return
     if session.get('payment_status')=='paid':
         update={'payment_status':'paid','status':'paid_awaiting_fulfilment','payment_intent':session.get('payment_intent'),'amount_total_minor':session.get('amount_total'),
             'tax_minor':session.get('total_details',{}).get('amount_tax',0),'verified_at':now(),'verified_source':'provider_api'}
         if order.get('shipping_address_countries'):
             shipping_address=verified_checkout_shipping_address(session,order['shipping_address_countries'])
             update.update({'shipping_address':shipping_address,'shipping_address_verified':shipping_address is not None,
-                'shipping_address_source':'stripe_checkout','shipping_address_issue':None if shipping_address else 'missing_or_unverified'})
+                'shipping_address_source':provider_id+'_checkout','shipping_address_issue':None if shipping_address else 'missing_or_unverified'})
         await set_claim_status(order['id'],'redeemed')
         await db.checkout_orders.update_one({'id':order['id'],'payment_status':'pending'},{'$set':update})
     elif session.get('status')=='expired':
@@ -612,17 +616,36 @@ async def payment_status(session_id:str):
     if link:
         if link.get('status') in ('open','creating','setup_required'):
             try:await record_verified_session(link['provider'],await gateway(link['provider']).retrieve(session_id))
-            except stripe.StripeError:pass
+            except (stripe.StripeError,PaymentProviderError):pass
             link=await db.payment_links.find_one({'id':link['id']},{'_id':0})
         payment_status=link.get('payment_status') or ('paid' if link.get('status')=='paid' else 'pending')
         return {'session_id':session_id,'status':link.get('status'),'payment_status':payment_status}
     order=await db.checkout_orders.find_one({'provider_session_id':session_id},{'_id':0})
+    if not order:
+        # Revolut redirects with the RTEQ order id; never trust redirect as a payment confirmation.
+        order=await db.checkout_orders.find_one({'id':session_id,'provider':'revolut'},{'_id':0})
     if not order:fail(404,'NOT_FOUND','Payment session not found.')
     if order['payment_status']=='pending':
         try:await record_verified_session(order['provider'],await gateway(order['provider']).retrieve(session_id))
-        except stripe.StripeError:pass
+        except (stripe.StripeError,PaymentProviderError):pass
         order=await db.checkout_orders.find_one({'id':order['id']},{'_id':0})
     return {'session_id':session_id,'status':order['status'],'payment_status':order['payment_status']}
+
+@webhook_router.post('/api/revolut/webhook',response_model=Result)
+async def revolut_webhook(request:Request):
+    payload=await request.body()
+    if len(payload)>1000000:fail(413,'TOO_LARGE','Webhook payload too large.')
+    event=gateway('revolut').verify_event(payload,
+        request.headers.get('revolut-signature',''),
+        request.headers.get('revolut-request-timestamp',''))
+    event_filter={'provider':'revolut','event_id':event['id']}
+    try:
+        await db.payment_events.update_one(event_filter,{'$setOnInsert':document(
+            provider='revolut',event_id=event['id'],event_type=event['type'],
+            event_data={'object_id':event['order_id']},
+            status='queued',attempt_count=0,processed=False)},upsert=True)
+    except DuplicateKeyError:pass
+    return {'received':True}
 
 @webhook_router.post('/api/stripe/webhook',response_model=Result)
 async def webhook(request:Request):
@@ -677,6 +700,11 @@ def normalize_stripe_event(evt):
 async def process_payment_event(event):
     event_type=event.get('event_type')
     data=event.get('event_data') or {}
+    if event.get('provider')=='revolut':
+        if event_type in {'ORDER_COMPLETED','ORDER_CANCELLED','ORDER_FAILED','ORDER_AUTHORISED','ORDER_PAYMENT_DECLINED'}:
+            # Provider API state, not webhook or success redirect, is authoritative.
+            await record_verified_session('revolut',await gateway('revolut').retrieve(data['object_id']))
+        return
     if event_type in CHECKOUT_EVENTS:
         # Retrieve authoritative provider state; signed event metadata alone cannot credit an order.
         await record_verified_session('stripe',await gateway('stripe').retrieve(data['object_id']))
@@ -696,7 +724,7 @@ def _event_error_code(exc):
     if isinstance(exc,HTTPException) and isinstance(exc.detail,dict):
         code=exc.detail.get('code')
         if isinstance(code,str) and code.replace('_','').isalnum():return code[:64]
-    if isinstance(exc,stripe.StripeError):return 'PROVIDER_REQUEST_FAILED'
+    if isinstance(exc,(stripe.StripeError,PaymentProviderError)):return 'PROVIDER_REQUEST_FAILED'
     return 'PROCESSING_FAILED'
 
 async def claim_payment_event(provider_id,event_id):
@@ -742,7 +770,7 @@ async def payment_event_worker():
             stamp=now()
             stale_before=(datetime.now(timezone.utc)-STALE_PROCESSING_AFTER).isoformat()
             rows=await db.payment_events.find({
-                'provider':'stripe','processed':{'$ne':True},'attempt_count':{'$lt':MAX_AUTOMATIC_EVENT_ATTEMPTS},
+                'provider':{'$in':['stripe','revolut']},'processed':{'$ne':True},'attempt_count':{'$lt':MAX_AUTOMATIC_EVENT_ATTEMPTS},
                 '$or':[
                     {'status':{'$in':['queued','failed']},'$and':[{'$or':[{'next_attempt_at':{'$lte':stamp}},{'next_attempt_at':{'$exists':False}}]}]},
                     {'status':'processing','$or':[{'processing_started_at':{'$lte':stale_before}},{'processing_started_at':{'$exists':False}}]},
@@ -766,7 +794,7 @@ async def payment_event_worker():
 @router.get('/admin/payment-events',response_model=list[Result])
 async def payment_events(status:Literal['queued','processing','failed','processed']|None=None,limit:int=Query(50,ge=1,le=100),user=Depends(current_user)):
     await require(user,'payments.events.view')
-    query={'provider':'stripe'}
+    query={'provider':{'$in':['stripe','revolut']}}
     if status:query['status']=status
     projection={'_id':0,'provider':1,'event_id':1,'event_type':1,'status':1,'attempt_count':1,'created_at':1,'processed_at':1,'failed_at':1,'next_attempt_at':1,'last_error_code':1,'manual_retry_required':1}
     return await db.payment_events.find(query,projection).sort('created_at',-1).limit(limit).to_list(limit)
@@ -810,8 +838,18 @@ async def providers(user=Depends(current_user)):
     await require(user,'settings.write');cfg=await db.payment_settings.find_one({'id':'gateways'},{'_id':0})
     try:tax=await gateway('stripe').tax_status()
     except Exception:tax={'ready':False,'status':'unavailable'}
-    return {**cfg,'providers':[{'id':x,'name':x.title(),'implemented':True,'configured':bool(os.environ.get('STRIPE_SECRET_KEY'))} for x in GATEWAYS],
-        'tax':tax,'mode':os.environ.get('STRIPE_MODE'),'claim_url':os.environ.get('STRIPE_ONBOARDING_URL'),'currency':'EUR'}
+    cfg=cfg or {'id':'gateways','active_provider':'stripe','enabled':False,'tax_mode':'calc_only','version':0}
+    return {**cfg,'providers':[
+        {'id':'stripe','name':'Stripe','implemented':True,
+         'configured':bool(os.environ.get('STRIPE_SECRET_KEY')),'mode':os.environ.get('STRIPE_MODE'),
+         'supports_invoice_links':True,'supports_physical_shipping':True},
+        {'id':'revolut','name':'Revolut Business','implemented':True,
+         'configured':bool(os.environ.get('REVOLUT_SECRET_KEY') and os.environ.get('REVOLUT_WEBHOOK_SECRET')
+                           and os.environ.get('REVOLUT_MODE') in ('sandbox','live')),
+         'mode':os.environ.get('REVOLUT_MODE'),'supports_invoice_links':False,
+         'supports_physical_shipping':False}
+    ],'tax':tax,'mode':os.environ.get('STRIPE_MODE'),
+       'claim_url':os.environ.get('STRIPE_ONBOARDING_URL'),'currency':'EUR'}
 
 class ProviderChoice(Input):
     active_provider:str
@@ -823,6 +861,9 @@ class ProviderChoice(Input):
 @router.put('/admin/payment-providers',response_model=Result)
 async def choose_provider(body:ProviderChoice,user=Depends(current_user)):
     await require(user,'settings.write');adapter=gateway(body.active_provider)
+    if body.active_provider=='revolut' and body.tax_mode!='diy':
+        fail(422,'TAX_MODE_UNSUPPORTED','Revolut requires externally calculated VAT.')
+    if body.enabled:adapter.is_live()
     if body.tax_mode=='diy' and not body.confirm_diy:fail(422,'TAX_ACKNOWLEDGEMENT_REQUIRED','Explicitly confirm that you will manage tax outside the payment provider.')
     if body.enabled and body.tax_mode=='calc_only':
         tax=await adapter.tax_status()
