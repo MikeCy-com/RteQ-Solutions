@@ -226,3 +226,43 @@
 .rteq-public .rebrand-story .story-last-section :is(h2,h3){color:#fff}
 .rteq-public .rebrand-story .story-last-section p{color:#c9d4d8}
 @media(max-width:900px){.rteq-public .about-story .about-new-image{border-left:0;border-top-color:var(--accent)}}
+
+/* About + Evolution: match the rest of the RTEQ website's alternating
+   photographic dark hero / light workshop content / dark technical feature. */
+.rteq-public .company-story.about-story .about-new-hero{
+ background:radial-gradient(circle at 25% 20%,#223139,#0a1115 70%);
+ border-bottom:3px solid var(--accent);
+}
+.rteq-public .company-story.about-story .about-new-copy h1,
+.rteq-public .company-story.about-story .about-new-copy h2{color:#f4f7f7}
+.rteq-public .company-story.about-story .about-new-copy .story-lead{color:#c6d1d3}
+.rteq-public .company-story.about-story .about-new-copy .story-kicker{color:var(--accent)}
+.rteq-public .company-story.about-story .about-new-copy .story-button-secondary{color:#f5f8f8;border-color:#66767c}
+.rteq-public .company-story.about-story .about-new-copy .story-button-secondary:hover{background:#25343c}
+.rteq-public .company-story.about-story .about-founder-feature{
+ background:linear-gradient(120deg,#15242c 0%,#0b1218 75%);
+ border-top:1px solid #243841;border-bottom:3px solid var(--accent);
+}
+.rteq-public .company-story.about-story .about-founder-feature :is(h2,h3){color:#f5f7f7}
+.rteq-public .company-story.about-story .about-founder-copy>p{color:#c6d2d7}
+.rteq-public .company-story.about-story .about-founder-feature .story-kicker{color:var(--accent)}
+.rteq-public .company-story.about-story .about-founder-vision{background:#1c2b33;border-left-color:var(--accent)}
+.rteq-public .company-story.about-story .about-founder-vision p{color:#dce5e8}
+.rteq-public .company-story.about-story .about-founder-vision span{color:var(--accent)}
+.rteq-public .company-story.about-story .story-text-link{color:var(--accent)}
+.rteq-public .company-story.about-story .about-rebrand-preview{background:#f4f7f7}
+.rteq-public .company-story.rebrand-story .story-rebrand-hero{
+ background:radial-gradient(circle at 20% 12%,#293b45,#0d171e 65%);
+ border-bottom:3px solid var(--accent);
+}
+.rteq-public .company-story.rebrand-story .story-rebrand-hero :is(h1,h2,h3){color:#fff}
+.rteq-public .company-story.rebrand-story .story-rebrand-hero .story-lead{color:#cbd8dd}
+.rteq-public .company-story.rebrand-story .story-rebrand-hero .story-kicker{color:var(--accent)}
+.rteq-public .company-story.rebrand-story .story-rebrand-hero .story-back{color:#dce5e8}
+.rteq-public .company-story.rebrand-story .story-ceo-decision{background:#15242c;border-color:#32454f}
+.rteq-public .company-story.rebrand-story .story-ceo-decision :is(h2,h3){color:#f7f9f8}
+.rteq-public .company-story.rebrand-story .story-ceo-decision>div>p{color:#c7d3d8}
+.rteq-public .company-story.rebrand-story .story-ceo-decision .story-kicker{color:var(--accent)}
+.rteq-public .company-story.rebrand-story .story-ceo-decision blockquote{background:#263640;color:#f4f8fa}
+.rteq-public .company-story.rebrand-story .story-ceo-decision small{color:var(--accent)}
+.rteq-public .company-story.rebrand-story .story-last-section .story-kicker{color:var(--accent)}
