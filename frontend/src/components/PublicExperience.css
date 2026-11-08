@@ -89,3 +89,29 @@
  .rteq-public :is(.shop-product-card,.ref-article-card,.product-info-card,.service-card,.event-card,.page-block-grid>article):hover,
  .rteq-public :is(.shop-product-card,.product-image-stage,.shop-hero-art,.ref-feature-image,.ref-ecosystem-image):hover img{transform:none}
 }
+
+
+/* Align the older service, training, event and company templates with the
+   contemporary RTEQ site theme, without rewriting CMS-defined content. */
+.rteq-public .public-expansion-page{--px-orange:var(--rteq-signal);--px-muted:#63727a;
+ font:var(--fs-base)/var(--site-line-height,1.65) var(--font)}
+.rteq-public .public-expansion-page :is(h1,h2,h3){font-family:var(--heading)}
+.rteq-public .public-expansion-page :is(.expansion-hero,.training-hero,.events-hero,.about-hero,.contact-new-hero,
+ .category-service-detail,.service-category-section,.service-capabilities,.service-benefits,
+ .training-themes,.training-programmes,.event-section,.about-values,.about-services,.partner-directory){
+ padding-inline:clamp(22px,4vw,70px)}
+.rteq-public .public-expansion-page :is(.service-category-grid,.service-benefit-grid,.capability-grid,.training-theme-grid,
+ .event-grid,.partner-directory-grid,.about-values-grid){max-width:var(--rteq-page-width);margin-inline:auto}
+.rteq-public .public-expansion-page :is(.expansion-hero-image,.about-hero-art,.event-card-image,.contact-hero-image){
+ overflow:hidden;position:relative}
+.rteq-public .public-expansion-page :is(.expansion-hero-image,.about-hero-art,.event-card-image) img{
+ transition:transform .85s cubic-bezier(.15,1,.25,1),filter .6s}
+@media(hover:hover) and (pointer:fine){
+ .rteq-public .public-expansion-page :is(.expansion-hero-image,.about-hero-art,.event-card-image):hover img{
+ transform:scale(1.055);filter:saturate(1.08)}
+}
+.rteq-public .public-expansion-page :is(.service-category-card,.service-benefit-grid>article,.capability-grid>article,
+ .training-theme-grid>article,.event-card){border-radius:var(--site-card-radius,5px)}
+.rteq-public .public-expansion-page :is(.service-category-card,.service-benefit-grid>article,.capability-grid>article,
+ .training-theme-grid>article,.event-card):hover{box-shadow:0 16px 35px #12212b19}
+@media(prefers-reduced-motion:reduce){.rteq-public .public-expansion-page :is(.expansion-hero-image,.about-hero-art,.event-card-image):hover img{transform:none}}
