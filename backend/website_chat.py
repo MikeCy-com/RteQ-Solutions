@@ -108,7 +108,8 @@ async def settings_view(lang):
     row=await db.website_chat_settings.find_one({'id':'default'},{'_id':0}) or {}
     site=await db.settings.find_one({'id':'site'},{'_id':0,'composition.contact':1})
     contact=(site or {}).get('composition',{}).get('contact',{})
-    location=loc(row.get('store_address') or contact.get('address'),lang)
+    # A general company city is not a verified storefront address.
+    location=loc(row.get('store_address'),lang)
     return {'enabled':row.get('enabled',True),'language':lang,
         'greeting':loc(row.get('greeting'),lang) or PROMPTS[lang]['greeting'],
         'suggestions':row.get('suggestions',{}).get(lang) or PROMPTS[lang]['questions'],
@@ -281,7 +282,7 @@ async def auto_answer(question,lang,category=None):
     if cat=='product':
         match=await shop_match(question,lang)
         if match:return templates['product'].format(value=match['title']),False,[match],[]
-        if len(product_tokens(question) - {'looking','searching','interested','some','product','price','shop','buy','purchase','tool','diagnostic','scanner','find','want','need','help','ψάχνω','προϊόν','προϊόντα','εργαλείο','εργαλεία'})==0:
+        if re.search(r'looking for a product|find a product|looking for a tool|ψάχνω ένα προϊόν|ψάχνω προϊόν|Ψάχνω ένα προϊόν',question,re.I) or len(product_tokens(question) - {'looking','searching','interested','some','product','price','shop','buy','purchase','tool','diagnostic','scanner','find','want','need','help','ψάχνω','προϊόν','προϊόντα','εργαλείο','εργαλεία'})==0:
             return templates['product_prompt'],False,[],[]
         return templates['product_missing'],True,[],[]
     sources=await retrieve_public(redact(question),limit=4)
@@ -310,7 +311,8 @@ async def send_guest(id:str,body:PublicSend,request:Request):
     message=document(chat_id=id,role='user',body=question,mode='visitor',language=body.language)
     await db.website_chat_messages.insert_one(message.copy())
     if row['status'] in ('waiting_agent','human'):
-        answer,needs_agent,links,sources='',True,[],[]
+        # An agent owns the thread now; don't send a repeated bot handoff.
+        answer,needs_agent,links,sources='',False,[],[]
     else:
         try:answer,needs_agent,links,sources=await auto_answer(question,body.language,category)
         except Exception:
