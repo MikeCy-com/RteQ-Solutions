@@ -25,9 +25,9 @@ def roles_for_event(kind):
     prefix=kind.split('.',1)[0].replace('-','_')
     return EVENT_ROLES.get(prefix,('super_admin',))
 
-async def notify(kind,entity_id=None,assigned_user_id=None,customer_id=None,summary=None):
+async def notify(kind,entity_id=None,assigned_user_id=None,customer_id=None,summary=None,recipient_roles=None):
     """Persist one confidential notification per event with server-selected recipients."""
-    role_names=set(roles_for_event(kind))|{'super_admin'}
+    role_names=set(recipient_roles or roles_for_event(kind))|{'super_admin'}
     if kind.startswith('website_chat') or kind.startswith('key_quote'):role_names.add('admin')
     users=await db.users.find({'status':'active','roles':{'$in':list(role_names)}},{'_id':0,'id':1,'roles':1}).limit(500).to_list(500)
     ids={u['id'] for u in users if set(u.get('roles',[])) & role_names}
