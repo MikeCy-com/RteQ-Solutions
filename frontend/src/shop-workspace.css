@@ -65,3 +65,13 @@
 .shop-media-tile-actions button{display:inline-flex;align-items:center;justify-content:center;border:1px solid #cdd6d4;background:#fff;min-height:30px;min-width:30px;cursor:pointer}
 .shop-media-tile-actions button:hover{color:#9d4b12;border-color:#bd6c30}
 @media(max-width:650px){.shop-spec-template-row{grid-template-columns:1fr auto}.shop-spec-template-values{grid-column:1/-1;grid-row:2}.shop-spec-library-row{grid-template-columns:1fr auto}.shop-spec-library-row>label:nth-child(2){grid-column:1;grid-row:2}.shop-spec-library-row>button{grid-column:2;grid-row:2}.shop-category-tree .shop-category-record{max-width:100%;margin-left:0!important}}
+
+/* Category ordering: visible drag handles plus keyboard-accessible move controls. */
+.shop-category-order-help{font-size:13px;line-height:1.5;color:#687979;margin:5px 0 0}
+.shop-category-record[draggable=true]{cursor:grab;position:relative}
+.shop-category-record[draggable=true]:active{cursor:grabbing}
+.shop-category-drag-handle{float:right;color:#7e8c8d;margin:3px 2px}
+.shop-category-order-buttons{display:inline-flex;align-items:center;gap:4px;margin:0 7px}
+.shop-category-order-buttons button{width:34px;height:34px;display:inline-flex;align-items:center;justify-content:center;border:1px solid #cbd5d3;background:#fafcfa;color:#294047;cursor:pointer}
+.shop-category-order-buttons button:disabled{cursor:not-allowed;opacity:.33}
+.shop-category-order-buttons button:not(:disabled):hover,.shop-category-order-buttons button:focus-visible{border-color:#b77432;outline:2px solid #de984e;outline-offset:1px}
