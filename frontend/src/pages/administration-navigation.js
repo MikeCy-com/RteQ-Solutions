@@ -15,7 +15,7 @@ export function administrationPageTabs(user){
 
 export function integrationSettingsTabs(user){
  const canUsePos=['pos.read','pos.manage','pos.sell'].some(permission=>user.permissions.includes(permission));
- return ['overview',...(user.permissions.includes('settings.write')&&user.permissions.includes('ai.manage')?['ai']:[]),...(user.permissions.includes('settings.write')?['email_outbox','ai_outbox','file_scans','file_retention']:[]),...(canUsePos?['pos']:[]),...(user.roles.some(role=>['admin','super_admin'].includes(role))?['invitations']:[]),...(user.permissions.includes('customer.read')||canUsePos?['downloads']:[]),...(user.roles.includes('super_admin')?['role_capabilities']:[]),...(user.permissions.includes('tuning.promotions.manage')?['loyalty']:[])];
+ return ['overview',...(user.permissions.includes('settings.write')&&user.permissions.includes('ai.manage')?['ai']:[]),...(user.permissions.includes('settings.write')?['email_outbox','ai_outbox','file_scans','file_retention']:[]),...(canUsePos?['pos']:[]),...((user.roles||[]).some(role=>['admin','super_admin'].includes(role))?['invitations']:[]),...(user.permissions.includes('customer.read')||canUsePos?['downloads']:[]),...(user.roles.includes('super_admin')?['role_capabilities']:[]),...(user.permissions.includes('tuning.promotions.manage')?['loyalty']:[])];
 }
 
 export function resolveAdministrationTab(requestedTab){
