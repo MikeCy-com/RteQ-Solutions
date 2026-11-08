@@ -3,6 +3,7 @@ import {ArrowRight,ChevronDown,Headphones,ImagePlus,MessageCircle,Send,ShieldChe
 import {publicApi} from '../api';
 import {useApp} from '../context';
 import {PublicLink} from '../public-links';
+import {footerSafeChatBottom} from '../chat-footer-position';
 import './WebsiteChat.css';
 
 type Turn={id:string;role:'user'|'assistant'|'agent';body:string;created_at?:string;mode?:string;links?:{title:string;path:string}[];agent_name?:string};
@@ -24,6 +25,32 @@ export default function WebsiteChat({portalMode=false}:{portalMode?:boolean}){
  const[contact,setContact]=useState(()=>({name:portalMode?String(user?.name||''):'',email:portalMode?String(user?.email||''):'',phone:portalMode?String(user?.phone||''):'',privacy_accepted:false}));
  const[quoteMode,setQuoteMode]=useState(false),[quote,setQuote]=useState({make:'',model:'',year:'',notes:''}),[photo,setPhoto]=useState<File|null>(null);
  const[busy,setBusy]=useState(false),[failure,setFailure]=useState('');const bottom=useRef<HTMLDivElement>(null),input=useRef<HTMLTextAreaElement>(null),launcher=useRef<HTMLButtonElement>(null);
+ const[footerBottom,setFooterBottom]=useState<number|null>(null);
+ // The floating launcher is always visible, but moves above footer controls
+ // (privacy, language, back-to-top) when visitors reach the end of a page.
+ useEffect(()=>{
+  if(portalMode)return;
+  let frame=0;
+  const update=()=>{
+   if(frame)return;
+   frame=window.requestAnimationFrame(()=>{
+    frame=0;
+    const actions=document.querySelector<HTMLElement>('.v2-footer-bottom > div');
+    if(!actions){setFooterBottom(null);return;}
+    const rect=actions.getBoundingClientRect();
+    const next=footerSafeChatBottom(window.innerHeight,rect.top,rect.bottom,window.innerWidth<=650?10:18);
+    setFooterBottom(previous=>previous===next?previous:next);
+   });
+  };
+  update();
+  window.addEventListener('scroll',update,{passive:true});
+  window.addEventListener('resize',update);
+  const actions=document.querySelector<HTMLElement>('.v2-footer-bottom > div');
+  const observer=typeof ResizeObserver!=='undefined'&&actions?new ResizeObserver(update):null;
+  if(observer&&actions)observer.observe(actions);
+  return()=>{window.removeEventListener('scroll',update);window.removeEventListener('resize',update);observer?.disconnect();if(frame)window.cancelAnimationFrame(frame);};
+ },[portalMode,language]);
+
  useEffect(()=>{let active=true;Promise.resolve().then(()=>publicApi('/public/chat/config?language='+lang)).then(c=>{if(active)setConfig(c);}).catch(()=>{if(active)setConfig({enabled:true});});return()=>{active=false;};},[lang]);
  useEffect(()=>{if(!session||!open)return;let alive=true;const refresh=()=>publicApi<any>('/public/chat/'+session.id+'/history','POST',{token:session.token}).then(r=>{if(!alive)return;setMessages(r.messages||[]);}).catch((err:any)=>{if(err.status===404){sessionStorage.removeItem(sessionKey);setSession(null);setMessages([]);}});
  refresh();const interval=window.setInterval(refresh,9000);return()=>{alive=false;window.clearInterval(interval);};},[session,open,sessionKey]);
@@ -52,7 +79,7 @@ export default function WebsiteChat({portalMode=false}:{portalMode?:boolean}){
  };
  if(config?.enabled===false)return null;
  const suggestedCount=Number(config?.suggestions?.length||0);const choices=suggestedCount>=3&&suggestedCount<=4?config.suggestions:[l.hours,l.location,l.product,l.key];
- return <div className={'rteq-website-chat'+(portalMode?' rteq-portal-chat':'')} data-testid={portalMode?'rteq-portal-chat':'rteq-website-chat'}>
+ return <div className={'rteq-website-chat'+(portalMode?' rteq-portal-chat':'')} style={!portalMode&&!open&&footerBottom!==null?{bottom:footerBottom}:undefined} data-testid={portalMode?'rteq-portal-chat':'rteq-website-chat'}>
   {!open&&<button ref={launcher} type="button" className="rteq-chat-launcher" data-testid={portalMode?'portal-chat-open':'chat-open'} onClick={()=>setOpen(true)} aria-label={l.open}><MessageCircle size={portalMode?19:23}/><span>{portalMode?(lang==='el'?'Μπορείτε να με ρωτήσετε ό,τι θέλετε, οποιαδήποτε στιγμή'+(customerFirstName?', '+customerFirstName:'')+'!':'You can ask me anything, anytime'+(customerFirstName?', '+customerFirstName:'')+'!'):(lang==='el'?'Βοήθεια':'Chat with us')}</span></button>}
   {open&&<section role="dialog" aria-modal="false" aria-label={l.header} className="rteq-chat-panel" data-testid="chat-panel">
    <header className="rteq-chat-header"><div className="rteq-chat-avatar"><img src="/brand/rteq-chat-icon.svg" alt="RTEQ"/></div><div><strong>{l.header}</strong><small><span className="rteq-chat-status"/>{l.subtitle}</small></div><button type="button" onClick={()=>{setOpen(false);launcher.current?.focus();}} aria-label={l.close}><X size={20}/></button></header>
