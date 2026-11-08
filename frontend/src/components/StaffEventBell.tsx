@@ -10,11 +10,16 @@ function destination(event:any){
  const kind=String(event.kind||'');
  const id=encodeURIComponent(String(event.entity_id||''));
  if(kind.startsWith('website_chat.')||kind.startsWith('key_quote.'))return '/workspace/messages?tab=live'+(id?'&chat='+id:'');
- if(kind.startsWith('support.'))return id?'/workspace/support/'+id:'/workspace/support';
- if(kind.startsWith('file.')||kind.startsWith('tuning.'))return '/workspace/files';
- if(kind.startsWith('shop.')||kind.startsWith('catalogue.'))return '/workspace/shop';
- if(kind.startsWith('sales.'))return '/workspace/sales';
- if(kind.startsWith('finance.')||kind.startsWith('invoice.')||kind.startsWith('payment.'))return '/workspace/finance';
+ if(kind.startsWith('support.')||kind.startsWith('support_customer_reply'))return id?'/workspace/support/'+id:'/workspace/support';
+ if(kind.startsWith('file.')||kind.startsWith('file_order.')||kind.startsWith('file_service.')||kind.startsWith('tuning.'))
+  return id?'/workspace/files/'+id:'/workspace/files';
+ if(kind.startsWith('shop.')||kind.startsWith('checkout.')||kind.startsWith('order.')||kind.startsWith('catalogue.')||kind.startsWith('inventory.'))
+  return '/workspace/shop';
+ if(kind.startsWith('sales.')||kind.startsWith('loyalty.'))return '/workspace/sales';
+ if(kind.startsWith('finance.')||kind.startsWith('invoice.')||kind.startsWith('payment.')||kind.startsWith('payments.')||kind.startsWith('refund.'))return '/workspace/finance';
+ if(kind.startsWith('customer.')||kind.startsWith('customer360.')||kind.startsWith('customer_note')||
+    kind.startsWith('licenses.')||kind.startsWith('license.'))return '/workspace/customers';
+ if(kind.startsWith('remote.')||kind.startsWith('remote_session.'))return '/workspace/support';
  return '/workspace';
 }
 export default function StaffEventBell(){
