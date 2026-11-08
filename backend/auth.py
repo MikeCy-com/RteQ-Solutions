@@ -748,6 +748,22 @@ async def complete_mfa(body:MFA,request:Request,response:Response,client_type:st
     if recovery_codes:result['recovery_codes']=recovery_codes
     return result
 
+@router.get('/business-account', response_model=Result)
+async def business_account(user=Depends(current_user)):
+    """Business management data is withheld until authorized staff approve the account."""
+    if user.get('account_type') != 'business' or user.get('business_approval_state') != 'approved':
+        fail(403, 'BUSINESS_APPROVAL_REQUIRED', 'Your business account must be approved first.')
+    customer_ids = user.get('customer_ids') or []
+    if not customer_ids:
+        fail(404, 'BUSINESS_NOT_FOUND', 'No business customer record is linked.')
+    row = await db.customers.find_one({'id':{'$in':customer_ids},'customer_type':'business',
+                                      'business_approval_state':'approved','status':'active'},
+                                     {'_id':0,'id':1,'business_name':1,'legal_name':1,'country_code':1,
+                                      'vat_number':1,'vat_validation.state':1,'city':1,'address':1})
+    if not row:
+        fail(403, 'BUSINESS_APPROVAL_REQUIRED', 'This business account is not currently approved.')
+    return row
+
 @router.get('/me', response_model=Result)
 async def me(user=Depends(current_user)):
     return {'user': safe_user(user), 'csrf': user['_session']['csrf']}
