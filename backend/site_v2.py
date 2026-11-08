@@ -8,6 +8,11 @@ def section(id, kind, title, description, **extra):
 
 def composition():
     return {
+      'theme':{
+        'body_font':'manrope','heading_font':'chakra','body_size_px':14,'small_size_px':12,
+        'heading_scale_percent':100,'line_height_percent':160,
+        'section_spacing_px':44,'card_radius_px':5,'content_width_px':1440,
+      },
       'sections':[
         section('hero','hero',tr('PROFESSIONAL TOOLS.\nREAL SUPPORT.','ΕΠΑΓΓΕΛΜΑΤΙΚΑ ΕΡΓΑΛΕΙΑ.\nΠΡΑΓΜΑΤΙΚΗ ΥΠΟΣΤΗΡΙΞΗ.'),
             tr('Diagnostics, file services and expert technical support for modern workshops. From today’s vehicles to the technologies of tomorrow.','Διαγνωστικά, υπηρεσίες αρχείων και τεχνική υποστήριξη για σύγχρονα συνεργεία. Από τα σημερινά οχήματα στις τεχνολογίες του αύριο.'),

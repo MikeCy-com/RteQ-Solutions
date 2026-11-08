@@ -9,6 +9,7 @@ from PIL import Image, UnidentifiedImageError
 from auth import current_user
 from core import db, Input, Result, document, now, fail, require, audit, permissions, rate_limit
 from cms import validate_text_tree, validate_localized
+from site_theme import validate_theme
 
 router=APIRouter()
 COLLECTIONS={'pages':'cms_pages','products':'products','articles':'articles','training':'training','events':'events','brands':'brands','categories':'content_categories','blog_posts':'blog_posts','blog_categories':'blog_categories'}
@@ -419,6 +420,7 @@ def validate_site(data,publishing=False):
         elif isinstance(value,list):
             for item in value:validate_links(item)
     validate_links(data.get('composition',{}))
+    validate_theme(data.get('composition',{}).get('theme'))
     if not re.fullmatch(r'#[a-fA-F0-9]{6}',data.get('brand',{}).get('accent','')):fail(422,'INVALID_COLOR','Invalid accent color.')
     for key in ('logo','hero_image'):safe_url(data['brand'].get(key,''))
     nav=data.get('public_nav',[])
