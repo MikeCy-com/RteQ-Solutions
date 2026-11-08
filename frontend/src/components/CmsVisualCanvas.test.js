@@ -25,7 +25,7 @@ test('inline WYSIWYG heading edits only the selected language',async()=>{
  await act(async()=>root.render(<CmsVisualCanvas sections={[row('hero')]} selectedId="hero"
   onSelect={jest.fn()} onChange={onChange} language="el"/>));
  const title=host.querySelector('[data-testid="cms-canvas-edit-hero-title"]');
- await act(async()=>{title.textContent='Νέα επικεφαλίδα';title.dispatchEvent(new Event('blur',{bubbles:true}));});
+ await act(async()=>{title.textContent='Νέα επικεφαλίδα';title.dispatchEvent(new FocusEvent('focusout',{bubbles:true}));});
  const change=onChange.mock.calls.at(-1)?.[0];
  expect(change?.[0].title).toEqual({en:'HERO',el:'Νέα επικεφαλίδα'});
  await act(async()=>root.unmount());
