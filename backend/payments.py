@@ -230,16 +230,24 @@ async def checkout(body:Cart,user=Depends(current_user),idempotency_key:str=Head
     await audit(user,'checkout.created','checkout_order',order['id'])
     return {**session,'order_id':order['id']}
 
+def valid_revolut_uuid(value):
+    try:
+        from uuid import UUID
+        return isinstance(value,str) and str(UUID(value))==value.lower()
+    except (TypeError,ValueError,AttributeError):
+        return False
+
 def _payment_link_public(row):
     return {key:row.get(key) for key in ('id','invoice_id','invoice_no','customer_id','customer_name','amount_minor',
         'currency','status','expires_at','provider','created_at','created_by','verified_at','review_code') if row.get(key) is not None}
 
-def _verified_checkout_url(value):
+def _verified_checkout_url(value,provider_id='stripe'):
     try:
         parsed=urlsplit(value or '')
         port=parsed.port
     except (TypeError,ValueError):return None
-    if parsed.scheme!='https' or parsed.hostname!='checkout.stripe.com' or parsed.username or parsed.password or port not in (None,443):
+    hosts={'stripe':{'checkout.stripe.com'},'revolut':{'checkout.revolut.com','sandbox-checkout.revolut.com'}}
+    if parsed.scheme!='https' or parsed.hostname not in hosts.get(provider_id,set()) or parsed.username or parsed.password or port not in (None,443):
         return None
     return value
 
@@ -277,8 +285,6 @@ async def _payment_link_settings():
     settings=await db.payment_settings.find_one({'id':'gateways'},{'_id':0})
     if not settings or not settings.get('enabled'):
         fail(503,'PAYMENT_LINKS_NOT_ENABLED','Payment links await approved payment and tax setup.')
-    if settings.get('active_provider')!='stripe':
-        fail(503,'PROVIDER_UNAVAILABLE','This payment provider does not have a verified invoice-link adapter.')
     provider=gateway(settings['active_provider'])
     live=provider.is_live()
     if live:
@@ -292,9 +298,11 @@ async def _create_payment_link_session(row,provider,actor):
         session=await provider.checkout_payment_request(row,
             ORIGIN+'/payment/success?session_id={CHECKOUT_SESSION_ID}',
             ORIGIN+'/workspace/accounting?payment_cancelled=1')
-        checkout_url=_verified_checkout_url(session.get('checkout_url'))
-        if (not isinstance(session.get('session_id'),str) or not session['session_id'].startswith('cs_')
-                or bool(session.get('livemode'))!=bool(row.get('provider_livemode'))
+        checkout_url=_verified_checkout_url(session.get('checkout_url'),provider.id)
+        session_id=session.get('session_id')
+        valid_id=isinstance(session_id,str) and (
+            session_id.startswith('cs_') if provider.id=='stripe' else valid_revolut_uuid(session_id))
+        if (not valid_id or bool(session.get('livemode'))!=bool(row.get('provider_livemode'))
                 or not checkout_url):
             await db.payment_links.update_one({'id':row['id'],'status':'creating'},{'$set':{'status':'review_required','review_code':'PROVIDER_URL_INVALID','updated_at':now()},'$unset':{'active_invoice_id':''}})
             fail(503,'PAYMENT_LINK_UNAVAILABLE','The payment provider returned an invalid hosted checkout URL.')
@@ -307,9 +315,9 @@ async def _create_payment_link_session(row,provider,actor):
             'checkout_url':session['checkout_url']}
     except HTTPException:
         raise
-    except stripe.StripeError as exc:
+    except (stripe.StripeError,PaymentProviderError) as exc:
         await db.payment_links.update_one({'id':row['id'],'status':'creating'},{'$set':{'status':'setup_required','updated_at':now()}})
-        logging.warning('payment_link_provider_request_failed link_id=%s provider_code=%s',row['id'],getattr(exc,'code',None))
+        logging.warning('payment_link_provider_request_failed link_id=%s provider_exception=%s',row['id'],type(exc).__name__)
         fail(503,'PAYMENT_LINK_SETUP_REQUIRED','The payment provider could not prepare this link. Retry the same request or review provider settings.')
 
 @router.post('/finance/accounting/invoices/{invoice_id}/payment-links',response_model=Result)
@@ -335,13 +343,15 @@ async def create_invoice_payment_link(invoice_id:str,body:InvoicePaymentLinkCrea
             fail(409,'REQUEST_CONFLICT','This request identifier was used for different payment-link details.')
         if existing.get('status') in ('creating','setup_required'):
             _,provider,_=await _payment_link_settings()
+            if provider.id!=existing['provider']:
+                fail(409,'PAYMENT_PROVIDER_CHANGED','Retry with the original payment provider.')
             return await _create_payment_link_session(existing,provider,user)
         if existing.get('status')=='open' and existing.get('provider_session_id'):
-            _,provider,_=await _payment_link_settings()
+            provider=gateway(existing['provider'])
             session=await provider.retrieve(existing['provider_session_id'])
             await record_verified_session(existing['provider'],session)
             refreshed=await db.payment_links.find_one({'id':existing['id']},{'_id':0})
-            checkout_url=_verified_checkout_url(session.get('url'))
+            checkout_url=_verified_checkout_url(session.get('url'),provider.id)
             if refreshed.get('status')=='open' and session.get('status')=='open' and checkout_url:
                 return {'payment_link':_payment_link_public(refreshed),'checkout_url':checkout_url}
             return {'payment_link':_payment_link_public(refreshed or existing),'checkout_url':None}
@@ -420,7 +430,7 @@ async def cancel_invoice_payment_link(link_id:str,user=Depends(current_user)):
     if row.get('status')!='open' or not row.get('provider_session_id'):fail(409,'PAYMENT_LINK_NOT_OPEN','This payment link is no longer open.')
     provider=gateway(row['provider'])
     try:session=await provider.expire(row['provider_session_id'])
-    except stripe.StripeError:
+    except (stripe.StripeError,PaymentProviderError):
         session=await provider.retrieve(row['provider_session_id'])
         if session.get('status')=='complete':
             await record_verified_session(row['provider'],session)
