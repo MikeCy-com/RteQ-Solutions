@@ -66,26 +66,42 @@
 }
 /* Images receive no separate video/animation content; moving image backgrounds
    are only CSS skeletons while the media itself is lazily loaded. */
-.rteq-signal-toast{position:fixed;bottom:24px;left:calc(var(--public-sidebar,202px) + 20px);z-index:65;display:flex;align-items:center;gap:12px;
- min-width:216px;max-width:min(320px,calc(100vw - 36px));padding:11px 15px;background:#111a20f2;color:#fff;
- border:1px solid color-mix(in srgb,var(--rteq-signal) 60%,#27313c);border-radius:10px;
- box-shadow:0 12px 38px #01070f7a,0 0 24px color-mix(in srgb,var(--rteq-signal) 10%,transparent);
- pointer-events:none;animation:rteq-signal-appear .38s cubic-bezier(.2,.8,.2,1) both}
-.rteq-signal-copy{display:flex;flex-direction:column;gap:1px}
-.rteq-signal-copy strong{font:800 10px/1.3 var(--heading);letter-spacing:.11em;color:var(--rteq-signal)}
-.rteq-signal-copy small{font:500 11px/1.5 var(--font);color:#c1cbd2}
-.rteq-signal-mark{display:flex;align-items:center;gap:2px;flex:none}
-.rteq-signal-node{width:9px;height:9px;background:var(--rteq-signal);border-radius:3px;box-shadow:0 0 8px var(--rteq-signal)}
-.rteq-signal-node.destination{border-radius:50%;background:transparent;border:1px solid var(--rteq-signal);animation:rteq-destination 1.3s ease-in-out infinite}
-.rteq-signal-path{height:2px;width:38px;background:#4a525b;overflow:hidden;position:relative}
-.rteq-signal-path i{display:block;width:40%;height:100%;background:var(--rteq-signal);box-shadow:0 0 5px var(--rteq-signal);animation:rteq-signal-travel 1.2s linear infinite}
-.rteq-signal-pulse{display:block;width:6px;height:6px;border-radius:50%;background:#6bdeb0;margin-left:auto;box-shadow:0 0 12px #6bdeb09c;animation:rteq-destination 1.25s ease-in-out infinite}
+/* Central RTEQ network handshake: animation is illustrative, never a fake percentage. */
+.rteq-signal-toast{position:fixed;inset:0;z-index:65;display:grid;place-items:center;padding:18px;pointer-events:none;animation:rteq-signal-appear .28s ease-out both}
+.rteq-signal-toast:before{content:"";position:absolute;inset:0;background:radial-gradient(ellipse at center,#020b10a0,#020b102c 56%,transparent 82%);pointer-events:none}
+.rteq-signal-card{position:relative;isolation:isolate;width:min(448px,calc(100vw - 36px));min-height:242px;padding:22px clamp(20px,4vw,31px) 23px;background:linear-gradient(145deg,#121c24f8,#080e14fb);border:1px solid color-mix(in srgb,var(--rteq-signal) 52%,#35434a);border-radius:16px;box-shadow:0 24px 80px #01060ca0,0 0 32px color-mix(in srgb,var(--rteq-signal) 15%,transparent);color:#f4f7f7;overflow:hidden;text-align:center}
+.rteq-signal-card:before{content:"";position:absolute;inset:0 0 auto;height:2px;background:linear-gradient(90deg,transparent,var(--rteq-signal),transparent);opacity:.75}
+.rteq-signal-topline{display:flex;align-items:center;gap:8px;text-align:left;font:700 10px/1.5 var(--heading);color:#d1dce1;letter-spacing:.13em}
+.rteq-signal-live-dot{width:7px;height:7px;flex:none;border-radius:50%;background:#6ee4ab;box-shadow:0 0 12px #6ee4ab88;animation:rteq-destination 1.8s ease-in-out infinite}
+.rteq-signal-live-label{color:#8da4ad;font:700 9px var(--heading);letter-spacing:.14em;margin-left:auto}
+.rteq-signal-mark{width:100%;display:grid;grid-template-columns:62px minmax(0,1fr) 62px;align-items:center;gap:13px;margin:25px 0 23px}
+.rteq-signal-node{width:62px;height:66px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;background:#14242a;border:1px solid #64777c;border-radius:10px;position:relative;z-index:2}
+.rteq-signal-node.source{border-color:var(--rteq-signal);box-shadow:0 0 20px color-mix(in srgb,var(--rteq-signal) 15%,transparent)}
+.rteq-signal-node.destination{border-color:#6fd8bc;background:#0d2528}
+.rteq-signal-node svg{width:37px;height:37px;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;display:block}
+.rteq-signal-node.source svg{color:var(--rteq-signal)}
+.rteq-signal-node.destination svg{color:#77e0c9}
+.rteq-signal-node small{font:800 9px/1 var(--heading);letter-spacing:.1em;color:#bdcbd0}
+.rteq-signal-path{height:46px;min-width:0;position:relative;display:block;overflow:hidden}
+.rteq-signal-track{position:absolute;left:0;right:0;top:calc(50% - 1px);height:2px;background:repeating-linear-gradient(90deg,#53656d 0 6px,transparent 6px 11px);opacity:.85}
+.rteq-signal-path:before,.rteq-signal-path:after{content:"";position:absolute;inset:5px 0;border-top:1px solid #40515e63;border-bottom:1px solid #40515e63;transform:scaleY(.65);pointer-events:none}
+.rteq-signal-path:after{inset:11px 0;opacity:.7}
+.rteq-signal-hub{position:absolute;left:49%;top:calc(50% - 5px);width:10px;height:10px;transform:rotate(45deg);background:#152b32;border:1px solid var(--rteq-signal);box-shadow:0 0 9px color-mix(in srgb,var(--rteq-signal) 50%,transparent)}
+.rteq-signal-packet{position:absolute;left:0;top:calc(50% - 4px);height:8px;width:17px;border-radius:3px;background:linear-gradient(90deg,transparent,var(--rteq-signal) 40%,#fff4c8);box-shadow:0 0 12px color-mix(in srgb,var(--rteq-signal) 75%,transparent);opacity:0;animation:rteq-signal-packet 2.2s cubic-bezier(.45,.1,.38,.98) infinite}
+.rteq-signal-packet.second{animation-delay:.72s}
+.rteq-signal-packet.third{animation-delay:1.44s}
+.rteq-signal-copy{display:grid;gap:5px;justify-items:center}
+.rteq-signal-copy strong{font:800 clamp(18px,2.5vw,23px)/1.25 var(--heading);letter-spacing:.015em;color:#f8faf9}
+.rteq-signal-copy small{font:500 12px/1.6 var(--font);color:#bbccd3}
+.rteq-signal-progress{height:3px;margin-top:19px;background:#40505a70;border-radius:3px;overflow:hidden;position:relative}
+.rteq-signal-progress span{position:absolute;left:0;top:0;width:33%;height:100%;background:linear-gradient(90deg,transparent,var(--rteq-signal),#fff0ba);box-shadow:0 0 12px var(--rteq-signal);animation:rteq-signal-scan 2.4s ease-in-out infinite}
+.rteq-signal-notice{margin:14px 0 0;padding-top:13px;border-top:1px solid #4b5d606b;color:#ffcf7a;font:600 12px/1.5 var(--font)}
+@keyframes rteq-signal-packet{0%{transform:translateX(-20px);opacity:0}14%,74%{opacity:1}88%,100%{transform:translateX(calc(100vw - 2px));opacity:0}}
+@keyframes rteq-signal-scan{0%{left:-34%}55%{left:50%}100%{left:103%}}
+@keyframes rteq-signal-appear{from{opacity:0;transform:translateY(9px) scale(.975)}to{opacity:1;transform:none}}
 @keyframes rteq-hero-sweep{0%,20%{transform:rotate(23deg) translateX(-130%)}43%,100%{transform:rotate(23deg) translateX(650%)}}
 @keyframes rteq-image-skeleton{to{background-position-x:-220%}}
-@keyframes rteq-signal-travel{from{transform:translateX(-120%)}to{transform:translateX(280%)}}
-@keyframes rteq-destination{0%,100%{opacity:.48}50%{opacity:1}}
-@keyframes rteq-signal-appear{from{opacity:0;transform:translateY(12px) scale(.97)}to{opacity:1;transform:none}}
-@media(max-width:760px){.rteq-signal-toast{left:14px;bottom:16px;min-width:0}.rteq-public .v2-content-page{padding-inline:22px}}
+@media(max-width:760px){.rteq-public .v2-content-page{padding-inline:22px}.rteq-signal-toast{padding:13px}.rteq-signal-card{padding:20px;min-height:224px}.rteq-signal-mark{gap:8px;grid-template-columns:54px minmax(0,1fr) 54px}.rteq-signal-node{width:54px;height:60px}.rteq-signal-node svg{width:32px;height:32px}}
 @media(prefers-reduced-motion:reduce){
  .rteq-public .rteq-motion-armed .rteq-reveal,.rteq-public .rteq-motion-armed .rteq-reveal:not(.rteq-reveal-visible){opacity:1;transform:none;transition:none;will-change:auto}
  .rteq-public .ref-hero::after,.rteq-public .shop-hero::after,.rteq-signal-toast,.rteq-signal-path i,.rteq-signal-node,.rteq-signal-pulse{animation:none!important}
@@ -138,3 +154,5 @@
  .rteq-public{--rteq-gutter:22px}
  .rteq-public .v2-content-page>.shop-hero{padding-top:96px}
 }
+
+@media(prefers-reduced-motion:reduce){.rteq-signal-toast,.rteq-signal-live-dot,.rteq-signal-packet,.rteq-signal-progress span{animation:none!important}.rteq-signal-packet{display:none}.rteq-signal-progress span{left:34%}}
