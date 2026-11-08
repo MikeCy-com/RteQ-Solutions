@@ -1,0 +1,117 @@
+/* RTEQ motion system: preserves the established dark automotive look and
+   respects the CMS theme tokens, layout and reduced-motion accessibility. */
+.rteq-public{
+ --rteq-signal:color-mix(in srgb,var(--accent) 56%,#ffa51b 44%);
+ --rteq-signal-soft:color-mix(in srgb,var(--rteq-signal) 23%,transparent);
+ --rteq-signal-ink:color-mix(in srgb,var(--rteq-signal) 63%,#161a20);
+ --rteq-page-width:var(--site-content-max,1440px);
+ --rteq-copy-width:800px;
+}
+.rteq-public :is(button,a,summary){-webkit-tap-highlight-color:transparent}
+.rteq-public :is(.v2-content-page,.page-sections-public,.shop-catalog-section){
+ font-family:var(--font);font-size:var(--fs-base);
+}
+.rteq-public .v2-content-page{padding-inline:clamp(22px,4vw,70px)}
+.rteq-public .v2-content-page> :is(h1,.ref-eyebrow,.shop-catalog-section,.v2-products-grid,.catalog-brand-directory,.library-grid,.cart-layout,.product-studio-main,.product-contents-grid,.compare-heading,.compare-table,.detail-breadcrumb,.shop-hero,.shop-category-menu){
+ max-width:var(--rteq-page-width);margin-inline:auto;
+}
+.rteq-public .shop-catalog-section,.rteq-public .product-studio-main,.rteq-public .product-contents-grid{max-width:var(--rteq-page-width)}
+.rteq-public .ref-section-copy{max-width:min(100%,600px)}
+.rteq-public :is(.ref-section-copy>p,.page-block-copy,.product-info-card p,.v2-content-page>p){line-height:var(--site-line-height,1.65)}
+.rteq-public .page-sections-public>.page-block{padding-inline:clamp(24px,4.5vw,72px)}
+.rteq-public .page-sections-public>.page-block>*{max-width:var(--rteq-page-width);margin-inline:auto}
+.rteq-public :is(.ref-hero h1,.shop-hero h1,.product-purchase-panel h1){text-wrap:balance}
+.rteq-public :is(.ref-section-copy h2,.v2-content-page>h1,.page-block h2,.shop-section-heading h2){text-wrap:balance}
+.rteq-public .rteq-motion-armed .rteq-reveal{
+ transition:opacity .72s cubic-bezier(.2,.78,.25,1),transform .85s cubic-bezier(.16,1,.3,1);
+ transition-delay:var(--rteq-reveal-delay,0ms);will-change:transform,opacity;
+}
+.rteq-public .rteq-motion-armed .rteq-reveal:not(.rteq-reveal-visible){opacity:0;transform:translate3d(0,22px,0)}
+.rteq-public .rteq-motion-armed .rteq-reveal:nth-of-type(even):not(.rteq-reveal-visible){transform:translate3d(17px,15px,0)}
+.rteq-public .rteq-motion-armed .rteq-reveal:is(.ref-hero,.shop-hero):not(.rteq-reveal-visible){transform:translate3d(0,0,0)}
+.rteq-public .rteq-motion-armed .rteq-reveal.rteq-reveal-visible{opacity:1;transform:translate3d(0,0,0);will-change:auto}
+.rteq-public :is(.shop-product-card,.ref-article-card,.product-info-card,.service-card,.event-card,.page-block-grid>article){
+ transition:transform .32s cubic-bezier(.16,1,.3,1),border-color .25s,box-shadow .3s;
+}
+@media(hover:hover) and (pointer:fine){
+ .rteq-public :is(.shop-product-card,.ref-article-card,.product-info-card,.service-card,.event-card,.page-block-grid>article):hover{
+  transform:translateY(-5px);box-shadow:0 16px 34px #0c17201b;
+ }
+ .rteq-public :is(.shop-product-card,.product-image-stage,.shop-hero-art,.ref-feature-image,.ref-ecosystem-image){overflow:hidden}
+ .rteq-public :is(.shop-product-card,.product-image-stage,.shop-hero-art,.ref-feature-image,.ref-ecosystem-image) img{
+  transition:transform .8s cubic-bezier(.2,.75,.3,1),filter .6s;
+ }
+ .rteq-public :is(.shop-product-card,.product-image-stage,.shop-hero-art,.ref-feature-image,.ref-ecosystem-image):hover img{
+  transform:scale(1.045);
+ }
+}
+.rteq-public .ref-hero::after,.rteq-public .shop-hero::after{
+ content:"";position:absolute;inset:-80% auto -80% -55%;width:44%;transform:rotate(23deg) translateX(-120%);
+ background:linear-gradient(90deg,transparent,rgba(255,179,64,.065),transparent);z-index:0;
+ pointer-events:none;animation:rteq-hero-sweep 16s ease-in-out 2s infinite;
+}
+.rteq-public .ref-hero-copy,.rteq-public .shop-hero-copy{isolation:isolate;z-index:2}
+.rteq-public .ref-button:active,.rteq-public .shop-cart-link:active{transform:scale(.97)}
+.rteq-public :is(.ref-button,.shop-cart-link,.shop-view-product,.rteq-chat-link):focus-visible{
+ outline:2px solid var(--rteq-signal);outline-offset:3px;
+}
+.rteq-public :is(.shop-product-card,.product-gallery) img[loading="lazy"]:not(.rteq-media-ready),
+.rteq-public :is(.ref-feature-image,.ref-ecosystem-image) img[loading="lazy"]:not(.rteq-media-ready){
+ background:linear-gradient(115deg,#e4e8e9 20%,#f7f8f8 48%,#e5e9ea 76%);
+ background-size:220% 100%;
+ animation:rteq-image-skeleton 2s linear infinite;
+}
+/* Images receive no separate video/animation content; moving image backgrounds
+   are only CSS skeletons while the media itself is lazily loaded. */
+.rteq-signal-toast{position:fixed;bottom:24px;left:calc(var(--public-sidebar,202px) + 20px);z-index:65;display:flex;align-items:center;gap:12px;
+ min-width:216px;max-width:min(320px,calc(100vw - 36px));padding:11px 15px;background:#111a20f2;color:#fff;
+ border:1px solid color-mix(in srgb,var(--rteq-signal) 60%,#27313c);border-radius:10px;
+ box-shadow:0 12px 38px #01070f7a,0 0 24px color-mix(in srgb,var(--rteq-signal) 10%,transparent);
+ pointer-events:none;animation:rteq-signal-appear .38s cubic-bezier(.2,.8,.2,1) both}
+.rteq-signal-copy{display:flex;flex-direction:column;gap:1px}
+.rteq-signal-copy strong{font:800 10px/1.3 var(--heading);letter-spacing:.11em;color:var(--rteq-signal)}
+.rteq-signal-copy small{font:500 11px/1.5 var(--font);color:#c1cbd2}
+.rteq-signal-mark{display:flex;align-items:center;gap:2px;flex:none}
+.rteq-signal-node{width:9px;height:9px;background:var(--rteq-signal);border-radius:3px;box-shadow:0 0 8px var(--rteq-signal)}
+.rteq-signal-node.destination{border-radius:50%;background:transparent;border:1px solid var(--rteq-signal);animation:rteq-destination 1.3s ease-in-out infinite}
+.rteq-signal-path{height:2px;width:38px;background:#4a525b;overflow:hidden;position:relative}
+.rteq-signal-path i{display:block;width:40%;height:100%;background:var(--rteq-signal);box-shadow:0 0 5px var(--rteq-signal);animation:rteq-signal-travel 1.2s linear infinite}
+.rteq-signal-pulse{display:block;width:6px;height:6px;border-radius:50%;background:#6bdeb0;margin-left:auto;box-shadow:0 0 12px #6bdeb09c;animation:rteq-destination 1.25s ease-in-out infinite}
+@keyframes rteq-hero-sweep{0%,20%{transform:rotate(23deg) translateX(-130%)}43%,100%{transform:rotate(23deg) translateX(650%)}}
+@keyframes rteq-image-skeleton{to{background-position-x:-220%}}
+@keyframes rteq-signal-travel{from{transform:translateX(-120%)}to{transform:translateX(280%)}}
+@keyframes rteq-destination{0%,100%{opacity:.48}50%{opacity:1}}
+@keyframes rteq-signal-appear{from{opacity:0;transform:translateY(12px) scale(.97)}to{opacity:1;transform:none}}
+@media(max-width:760px){.rteq-signal-toast{left:14px;bottom:16px;min-width:0}.rteq-public .v2-content-page{padding-inline:22px}}
+@media(prefers-reduced-motion:reduce){
+ .rteq-public .rteq-motion-armed .rteq-reveal,.rteq-public .rteq-motion-armed .rteq-reveal:not(.rteq-reveal-visible){opacity:1;transform:none;transition:none;will-change:auto}
+ .rteq-public .ref-hero::after,.rteq-public .shop-hero::after,.rteq-signal-toast,.rteq-signal-path i,.rteq-signal-node,.rteq-signal-pulse{animation:none!important}
+ .rteq-public :is(.shop-product-card,.ref-article-card,.product-info-card,.service-card,.event-card,.page-block-grid>article):hover,
+ .rteq-public :is(.shop-product-card,.product-image-stage,.shop-hero-art,.ref-feature-image,.ref-ecosystem-image):hover img{transform:none}
+}
+
+
+/* Align the older service, training, event and company templates with the
+   contemporary RTEQ site theme, without rewriting CMS-defined content. */
+.rteq-public .public-expansion-page{--px-orange:var(--rteq-signal);--px-muted:#63727a;
+ font:var(--fs-base)/var(--site-line-height,1.65) var(--font)}
+.rteq-public .public-expansion-page :is(h1,h2,h3){font-family:var(--heading)}
+.rteq-public .public-expansion-page :is(.expansion-hero,.training-hero,.events-hero,.about-hero,.contact-new-hero,
+ .category-service-detail,.service-category-section,.service-capabilities,.service-benefits,
+ .training-themes,.training-programmes,.event-section,.about-values,.about-services,.partner-directory){
+ padding-inline:clamp(22px,4vw,70px)}
+.rteq-public .public-expansion-page :is(.service-category-grid,.service-benefit-grid,.capability-grid,.training-theme-grid,
+ .event-grid,.partner-directory-grid,.about-values-grid){max-width:var(--rteq-page-width);margin-inline:auto}
+.rteq-public .public-expansion-page :is(.expansion-hero-image,.about-hero-art,.event-card-image,.contact-hero-image){
+ overflow:hidden;position:relative}
+.rteq-public .public-expansion-page :is(.expansion-hero-image,.about-hero-art,.event-card-image) img{
+ transition:transform .85s cubic-bezier(.15,1,.25,1),filter .6s}
+@media(hover:hover) and (pointer:fine){
+ .rteq-public .public-expansion-page :is(.expansion-hero-image,.about-hero-art,.event-card-image):hover img{
+ transform:scale(1.055);filter:saturate(1.08)}
+}
+.rteq-public .public-expansion-page :is(.service-category-card,.service-benefit-grid>article,.capability-grid>article,
+ .training-theme-grid>article,.event-card){border-radius:var(--site-card-radius,5px)}
+.rteq-public .public-expansion-page :is(.service-category-card,.service-benefit-grid>article,.capability-grid>article,
+ .training-theme-grid>article,.event-card):hover{box-shadow:0 16px 35px #12212b19}
+@media(prefers-reduced-motion:reduce){.rteq-public .public-expansion-page :is(.expansion-hero-image,.about-hero-art,.event-card-image):hover img{transform:none}}

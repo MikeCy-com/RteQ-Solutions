@@ -7,14 +7,15 @@ import {useApp} from '../context';
 import {api} from '../api';
 import {PageHeading,Button,Field,Modal,FormActions,Empty,Tabs,DateText,Badge} from '../components/Elements';
 import {CommunicationsTimeline} from '../components/customer360/CommunicationsPanel';
+import WebsiteChatInbox from '../components/WebsiteChatInbox';
 
 export default function Messages(){
  const{t,error,language}=useApp();const location=useLocation();const portal=location.pathname.startsWith('/portal');
  const requestedTab=new URLSearchParams(location.search).get('tab');
- const initialTab=requestedTab==='timeline'?'timeline':requestedTab==='website'&&!portal?'website':'messages';
+ const initialTab=requestedTab==='timeline'?'timeline':requestedTab==='website'&&!portal?'website':requestedTab==='live'&&!portal?'live':'messages';
  const[rows,setRows]=useState<any[]>([]),[customers,setCustomers]=useState<any[]>([]),[tab,setTab]=useState(initialTab),[selected,setSelected]=useState<any>(null),[open,setOpen]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[f,setF]=useState({customer_id:'',subject:'',body:''});
  const[accounts,setAccounts]=useState<any[]>([]),[timelineCid,setTimelineCid]=useState(''),[timelineVersion,setTimelineVersion]=useState(0);
- const load=()=>{if(tab==='timeline'){setTimelineVersion(value=>value+1);return Promise.resolve();}return api(tab==='messages'?'/conversations':'/admin/enquiries').then(setRows).catch(error);};
+ const load=()=>{if(tab==='live')return Promise.resolve();if(tab==='timeline'){setTimelineVersion(value=>value+1);return Promise.resolve();}return api(tab==='messages'?'/conversations':'/admin/enquiries').then(setRows).catch(error);};
  useResourceEffect(()=>{load();setSelected(null);if(!portal)api('/customers').then(setCustomers).catch(error);},[tab,portal]);
  useResourceEffect(()=>{let current=true;api('/conversations/accounts').then(values=>{if(!current)return;setAccounts(values);setTimelineCid(previous=>values.some((row:any)=>row.id===previous)?previous:values[0]?.id||'');}).catch(error);return()=>{current=false;};},[portal]);
  useEffect(()=>{if(new URLSearchParams(location.search).get('conversation'))setTab('messages');},[location.search]);
@@ -34,9 +35,9 @@ export default function Messages(){
   if(target&&selected?.id!==target.id)select(target);
  },[location.search,rows,tab,selected?.id,select]);
  return <>
-  <PageHeading title={t('messages')} subtitle={t('support_subtitle')} action={<Button data-testid="new-conversation" onClick={()=>setOpen(true)}><Plus size={17}/>{t('new_message')}</Button>}/>
-  <Tabs items={[{id:'messages',label:language==='el'?'Συνομιλίες':'Conversations'},{id:'timeline',label:language==='el'?'Ιστορικό επικοινωνίας':'Communication timeline'},...(!portal?[{id:'website',label:t('website')}]:[])]} value={tab} onChange={setTab}/>
-  {tab==='timeline'?<section>
+  <PageHeading title={t('messages')} subtitle={t('support_subtitle')} action={tab==='live'?undefined:<Button data-testid="new-conversation" onClick={()=>setOpen(true)}><Plus size={17}/>{t('new_message')}</Button>}/>
+  <Tabs items={[{id:'messages',label:language==='el'?'Συνομιλίες':'Conversations'},{id:'timeline',label:language==='el'?'Ιστορικό επικοινωνίας':'Communication timeline'},...(!portal?[{id:'website',label:t('website')},{id:'live',label:language==='el'?'Ζωντανό chat ιστοσελίδας':'Website live chat'}]:[])]} value={tab} onChange={setTab}/>
+  {tab==='live'?<WebsiteChatInbox/>:tab==='timeline'?<section>
    <Field label={t('customer')}><select aria-label={t('customer')} data-testid="communication-account" value={timelineCid} onChange={e=>setTimelineCid(e.target.value)}>{accounts.map(row=><option key={row.id} value={row.id}>{row.business_name}</option>)}</select></Field>
    {timelineCid?<CommunicationsTimeline key={timelineCid} cid={timelineCid} portal={portal} version={timelineVersion}/>:<Empty/>}
   </section>:<div className="inbox-layout">
