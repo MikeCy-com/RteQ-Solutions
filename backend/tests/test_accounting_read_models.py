@@ -156,8 +156,19 @@ def test_finance_csv_export_is_scoped_filtered_audited_and_private(monkeypatch):
             self.query = query
             return Cursor()
 
+    class VerifiedLinkCursor:
+        def sort(self, *args):return self
+        def limit(self, amount):return self
+        async def to_list(self, amount):return []
+
+    class VerifiedLinks:
+        def find(self, query, projection):
+            assert query['status']=='paid' and query['payment_status']=='paid'
+            return VerifiedLinkCursor()
+
     class Database:
         collection = Collection()
+        payment_links = VerifiedLinks()
 
         def __getitem__(self, _name):
             return self.collection
