@@ -43,7 +43,7 @@ PRODUCT_REFERENCES={
     'shop_presentation_history':('draft.featured_product_ids',),
     'shop_presentations':('draft.featured_product_ids',),
     'product_collections':('product_ids',),
-    'products':('bundle_components.product_id','related_ids','cross_sell_ids','upsell_ids'),
+    'products':('bundle_components.product_id','related_ids','cross_sell_ids','upsell_ids','eligible_tool_ids'),
     'license_definitions':('eligible_product_ids',),
 }
 
