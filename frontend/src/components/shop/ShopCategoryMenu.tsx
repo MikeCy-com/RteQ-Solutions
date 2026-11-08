@@ -28,3 +28,4 @@ export default function ShopCategoryMenu({categories,selected,onSelect,local,lan
     </button>)}
   </div>)}
  </nav>;
+}
