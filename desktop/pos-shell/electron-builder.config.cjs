@@ -18,6 +18,7 @@ module.exports = {
   asar: true,
   forceCodeSigning: true,
   win: {
+    icon: 'build/rteq-pos.ico',
     target: [{ target: 'nsis', arch: ['x64'] }],
     ...(certificateSubjectName ? { certificateSubjectName } : {}),
     signAndEditExecutable: true,
