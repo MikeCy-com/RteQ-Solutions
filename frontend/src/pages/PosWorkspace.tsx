@@ -1,3 +1,4 @@
+import ../portal-invitations.css';
 import React,{useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {Link} from 'react-router-dom';
 import {AlertTriangle,Barcode,CheckCircle2,Clock3,Minus,Monitor,Plus,Printer,RefreshCw,Search,ShieldAlert,Store,Trash2} from 'lucide-react';

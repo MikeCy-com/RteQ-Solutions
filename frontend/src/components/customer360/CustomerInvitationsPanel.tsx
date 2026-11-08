@@ -1,3 +1,4 @@
+import '../../portal-invitations.css';
 import React,{useState} from 'react';
 import {MailPlus,Copy,RefreshCcw,XCircle} from 'lucide-react';
 import {useApp} from '../../context';

@@ -1,3 +1,4 @@
+import ../portal-invitations.css';
 import React,{useState} from 'react';
 import {ExternalLink,MailPlus,Download,RefreshCcw,ShieldCheck} from 'lucide-react';
 import {toast} from 'sonner';

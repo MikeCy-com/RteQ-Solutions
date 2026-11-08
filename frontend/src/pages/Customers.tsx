@@ -1,3 +1,4 @@
+import ../portal-invitations.css';
 import React,{useRef,useState} from 'react';
 import {useResourceEffect} from '../hooks';
 import {Link,Navigate,useLocation} from 'react-router-dom';
