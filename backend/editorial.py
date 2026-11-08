@@ -228,7 +228,13 @@ async def public_list(kind:str,q:str='',category:str='',brand:str='',category_id
         return await public_articles(q,category,limit)
     query={'publication':{'$type':'object'}}
     if category:query['publication.category']=category
-    if category_id:query['publication.category_id']=category_id
+    if kind=='products' and category_id:
+        from shop_category_tree import descendants_of
+        descendant_ids=await descendants_of(category_id)
+        if not descendant_ids:return []
+        query['publication.category_ids']={'$in':descendant_ids}
+    elif category_id:
+        query['publication.category_id']=category_id
     if brand:query['publication.brand']={'$regex':'^'+re.escape(brand)+'$','$options':'i'}
     if q:
         match={'$regex':re.escape(q[:100]),'$options':'i'}

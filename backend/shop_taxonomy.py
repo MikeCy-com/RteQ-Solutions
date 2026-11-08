@@ -5,6 +5,7 @@ from auth import current_user
 from core import db,Input,Result,document,now,fail,audit
 from shop_policy import action
 from editorial import safe_url
+from shop_category_tree import active_categories,nested_categories
 
 router=APIRouter(prefix='/shop')
 TABLES={'categories':'product_categories','collections':'product_collections','brands':'brands','license-definitions':'license_definitions','dealer-tiers':'dealer_price_tiers'}
@@ -45,6 +46,10 @@ def capability(kind,write=False):
     if kind=='dealer-tiers':return 'shop.pricing.edit' if write else 'shop.pricing.view'
     return 'shop.products.edit' if write else 'shop.products.view'
 
+@router.get('/public-categories',response_model=list[Result])
+async def public_categories():
+    return nested_categories(await active_categories())
+
 @router.get('/taxonomy/{kind}',response_model=list[Result])
 async def listing(kind:str,user=Depends(current_user)):
     if kind not in TABLES:fail(404,'NOT_FOUND','Directory not found.')
@@ -72,6 +77,9 @@ async def save(kind,body,user,id=None):
             visited.add(parent);r=await table.find_one({'id':parent,'status':'active'},{'_id':0,'parent_id':1})
             if not r:fail(422,'INVALID_PARENT','Select an active category parent.')
             parent=r.get('parent_id')
+    if kind=='categories' and data['status']=='archived' and old:
+        if await db.product_categories.find_one({'parent_id':id,'status':'active'},{'_id':0,'id':1}):
+            fail(409,'CATEGORY_HAS_CHILDREN','Move or archive active subcategories first.')
     for pid in data.get('product_ids',[])+data.get('eligible_product_ids',[]):
         if not await db.products.find_one({'id':pid},{'_id':0,'id':1}):fail(422,'INVALID_PRODUCT','Select an existing product.')
     if kind=='collections':

@@ -46,7 +46,7 @@ def product_projection(row,user=None,public=False):
     if public:
         p=row.get('publication')
         if not p:return None
-        allowed=('title','slug','description','body','sections','image','gallery','alt','seo_title','seo_description','noindex','category','category_ids','brand','brand_id','price_minor','currency','purchase_mode','product_type','specifications','package_contents','warranty_terms','related_ids','bundle_components','variant_options','published_at','tax_category_id')
+        allowed=('title','slug','description','body','sections','image','gallery','alt','seo_title','seo_description','noindex','category','category_ids','brand','brand_id','brand_title','price_minor','currency','purchase_mode','product_type','specifications','package_contents','warranty_terms','related_ids','bundle_components','variant_options','published_at','tax_category_id')
         out={'id':row['id'],**{k:p.get(k) for k in allowed},'path':'/products/'+p['slug'],'kind':'products','sku':p.get('sku'),'variants':[]}
         for v in p.get('variants',[]):
             if v.get('status','active')!='active':continue
