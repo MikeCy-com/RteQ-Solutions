@@ -45,9 +45,11 @@ async def notify(kind,entity_id=None,assigned_user_id=None,customer_id=None,summ
     prefix=kind.split('.',1)[0]
     if prefix in ('support','file','file_order','file_service','tuning','remote','remote_session'):
         if not assigned_user_id and entity_id:
-            collection=db.tickets if prefix=='support' else db.file_orders
-            assigned=await collection.find_one({'id':entity_id},{'_id':0,'assigned_user_id':1})
-            assigned_user_id=(assigned or {}).get('assigned_user_id')
+            collection=(db.tickets if prefix=='support' else db.remote_sessions
+                        if prefix in ('remote','remote_session') else db.file_orders)
+            assigned=await collection.find_one({'id':entity_id},
+                {'_id':0,'assigned_user_id':1,'assigned_technician_id':1,'technician_id':1})
+            assigned_user_id=(assigned or {}).get('assigned_user_id') or (assigned or {}).get('assigned_technician_id') or (assigned or {}).get('technician_id')
         # Assigned technical events go to that technician, not to every technician.
         # Unassigned requests are routed to support/team managers.
         role_names.discard('technician')
