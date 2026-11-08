@@ -14,7 +14,8 @@ export default function WebsiteChatInbox(){
  const select=useCallback(async(id:string)=>{try{const data=await api<any>('/staff/website-chats/'+id);setSelected(data);await api('/staff/website-chats/'+id+'/read','POST');setRows(old=>old.map(row=>row.id===id?{...row,unread:false}:row));}catch(e){error(e);}},[error]);
  useEffect(()=>{void refresh();const timer=window.setInterval(()=>{void refresh();},15000);return()=>window.clearInterval(timer);},[refresh]);
  useEffect(()=>{const chat=new URLSearchParams(route.search).get('chat');if(chat)void select(chat);},[route.search,select]);
- useEffect(()=>{if(!selected)return;const timer=window.setInterval(()=>{void api<any>('/staff/website-chats/'+selected.chat.id).then(setSelected).catch(()=>{});},10000);return()=>window.clearInterval(timer);},[selected?.chat?.id]);
+ const selectedChatId=selected?.chat?.id;
+ useEffect(()=>{if(!selectedChatId)return;const timer=window.setInterval(()=>{void api<any>('/staff/website-chats/'+selectedChatId).then(setSelected).catch(()=>{});},10000);return()=>window.clearInterval(timer);},[selectedChatId]);
  const loadSettings=async()=>{try{setSettings(await api<any>('/staff/website-chats/settings'));setShowSettings(true);}catch(e){error(e);}};
  const saveSettings=async(e:React.FormEvent)=>{e.preventDefault();setSettingsBusy(true);try{await api('/staff/website-chats/settings','PUT',settings);setShowSettings(false);}catch(e){error(e);}finally{setSettingsBusy(false);}};
  const send=async(e:React.FormEvent)=>{e.preventDefault();if(!selected||!reply.trim()||busy)return;setBusy(true);try{await api('/staff/website-chats/'+selected.chat.id+'/reply','POST',{text:reply.trim()});setReply('');await select(selected.chat.id);await refresh();}catch(e){error(e);}finally{setBusy(false);}};
