@@ -32,6 +32,7 @@ PROMPTS={
   'location_missing':"Our complete store location hasn't been published here yet. I'll ask a live agent to confirm it.",
   'quote_prompt':"I can help prepare a key quotation. Please provide the car make, model, year and a clear photo of the key. Our team will review your request and contact you.",
   'product_missing':"I couldn't identify a matching item in our published shop. Please tell me the product name or model and I'll forward your request to our team.",
+  'product_prompt':"Certainly! Which product, brand or model are you interested in? I can look for it in our shop.",
   'hours':"Our published business hours are: {value}",
   'location':"Our listed location is: {value}",
   'product':"I found this in our shop: {value}. You can view the product using the link below.",
@@ -44,6 +45,7 @@ PROMPTS={
   'location_missing':"Η πλήρης διεύθυνση του καταστήματος δεν έχει καταχωρηθεί ακόμα εδώ. Θα ζητήσω επιβεβαίωση από εκπρόσωπό μας.",
   'quote_prompt':"Μπορώ να ετοιμάσω αίτημα προσφοράς για κλειδί. Χρειάζομαι μάρκα, μοντέλο, έτος οχήματος και καθαρή φωτογραφία του κλειδιού. Η ομάδα μας θα εξετάσει το αίτημα και θα επικοινωνήσει μαζί σας.",
   'product_missing':"Δεν εντόπισα με βεβαιότητα το προϊόν στο δημοσιευμένο κατάστημα. Πείτε μου την ονομασία ή το μοντέλο και θα προωθήσω το αίτημά σας.",
+  'product_prompt':"Βεβαίως! Ποιο προϊόν, ποια μάρκα ή ποιο μοντέλο σας ενδιαφέρει; Μπορώ να το αναζητήσω στο κατάστημά μας.",
   'hours':"Το δημοσιευμένο ωράριό μας είναι: {value}",
   'location':"Η καταχωρημένη τοποθεσία μας είναι: {value}",
   'product':"Βρήκα αυτό το προϊόν στο κατάστημά μας: {value}. Μπορείτε να το δείτε στον παρακάτω σύνδεσμο.",
@@ -242,6 +244,8 @@ async def auto_answer(question,lang,category=None):
     if cat=='product':
         match=await shop_match(question,lang)
         if match:return templates['product'].format(value=match['title']),False,[match],[]
+        if len(product_tokens(question) - {'product','price','shop','buy','purchase','tool','diagnostic','scanner','find','want','need','help','ψάχνω','προϊόν','προϊόντα','εργαλείο','εργαλεία'})==0:
+            return templates['product_prompt'],False,[],[]
         return templates['product_missing'],True,[],[]
     sources=await retrieve_public(redact(question),limit=4)
     if not sources:return templates['handoff'],True,[],[]
@@ -279,8 +283,9 @@ async def send_guest(id:str,body:PublicSend,request:Request):
     new_status='waiting_agent' if needs_agent and row['status']!='human' else row['status']
     category=category if category!='general' else row.get('category','general')
     roles=recipient_roles(category)
-    await db.website_chats.update_one({'id':id},{'$set':{'updated_at':now(),'last_message_at':now(),'status':new_status,
-        'category':category,'recipient_roles':roles,'subject':question[:120]},'$inc':{'message_count':1}})
+    changes={'updated_at':now(),'last_message_at':now(),'status':new_status,'category':category,'recipient_roles':roles,'subject':question[:120]}
+    if category=='product' and links and links[0].get('id'):changes['product_interest']=links[0]
+    await db.website_chats.update_one({'id':id},{'$set':changes,'$inc':{'message_count':1}})
     await notify('website_chat.message',entity_id=id,assigned_user_id=row.get('assigned_user_id'),
         summary='New website chat message')
     if needs_agent and row['status']=='bot':
