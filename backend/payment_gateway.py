@@ -155,6 +155,11 @@ class RevolutGateway(Gateway):
         live=self.is_live()
         if tax_mode!='diy':
             fail(409,'TAX_MODE_UNSUPPORTED','Revolut requires verified externally calculated VAT.')
+        if order.get('shipping_address_countries'):
+            address=order.get('shipping_address') or {}
+            required=('name','line1','city','postal_code','country_code')
+            if not isinstance(address,dict) or any(not address.get(k) for k in required) or address.get('country_code') not in order['shipping_address_countries']:
+                fail(409,'SHIPPING_ADDRESS_REQUIRED','Revolut physical checkout requires a prevalidated RTEQ delivery address.')
         amount=order.get('checkout_subtotal_minor',order['subtotal_minor'])
         if type(amount) is not int or amount<=0:
             fail(409,'AMOUNT_INVALID','Approved checkout amount is invalid.')
