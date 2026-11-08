@@ -304,7 +304,8 @@ def make_product(row,existing=None):
         if weight:
             try:fields['weight_g']=int(Decimal(weight)*1000)
             except (InvalidOperation,ValueError):pass
-    return Product(**{**baseline,**fields})
+    merged={**baseline,**fields}
+    return Product(**{key:value for key,value in merged.items() if key in Product.model_fields})
 
 async def link_license(row,product,user):
     """Create a manual-activation entitlement definition; product is never auto-published."""
@@ -333,8 +334,9 @@ async def link_license(row,product,user):
     else:definition=await save('license-definitions',desired,user)
     old=await db.products.find_one({'id':product['id']},{'_id':0})
     if not old:fail(409,'IMPORT_PRODUCT_MISSING','License product was removed.')
-    payload=Product(**{**old,'license_definition_ids':[definition['id']],
-                       'eligible_tool_ids':target_ids,'revision':old['revision']})
+    updated={**old,'license_definition_ids':[definition['id']],
+             'eligible_tool_ids':target_ids,'revision':old['revision']}
+    payload=Product(**{key:value for key,value in updated.items() if key in Product.model_fields})
     await update_product(product['id'],payload,user)
     return {'status':'linked' if target_ids or scope=='customer' else 'target_review',
             'eligible_tool_ids':target_ids}
