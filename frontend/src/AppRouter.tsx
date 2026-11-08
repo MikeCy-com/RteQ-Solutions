@@ -10,6 +10,7 @@ import {BlogLibrary,BlogCategoryPage} from './pages/BlogPages';
 import {ServicesLandingPage,ServiceDetailPage,TrainingPage,EventsPage,EventDetailPage,PartnerCentresPage,LegalPage,AboutPage,ContactLandingPage} from './pages/PublicExpansion';
 import AuthPage from './pages/AuthPage';
 import EmailAccountPage from './pages/EmailAccountPage';
+import AcceptInvitationPage from './pages/AcceptInvitationPage';
 import QuoteResponsePage from './pages/QuoteResponsePage';
 import Dashboard from './pages/Dashboard';
 import Appointments from './pages/Appointments';
@@ -54,7 +55,7 @@ const publicRoutes=()=> <>
  </>;
 export default function AppRouter(){return <BrowserRouter><AppProvider><CartProvider><Routes>
  <Route path="/" element={<PublicLayoutV2/>}>{publicRoutes()}</Route><Route path="/el" element={<PublicLayoutV2/>}>{publicRoutes()}</Route>
- <Route path="/login" element={<AuthPage key="login"/>}/><Route path="/register" element={<AuthPage mode="register" key="register"/>}/><Route path="/setup" element={<AuthPage mode="setup" key="setup"/>}/><Route path="/verify-email" element={<EmailAccountPage mode="verify"/>}/><Route path="/password-reset" element={<EmailAccountPage mode="reset"/>}/><Route path="/quote-response" element={<QuoteResponsePage/>}/><Route path="/payment/success" element={<PaymentResult/>}/>
+ <Route path="/accept-invitation" element={<AcceptInvitationPage/>}/><Route path="/login" element={<AuthPage key="login"/>}/><Route path="/register" element={<AuthPage mode="register" key="register"/>}/><Route path="/setup" element={<AuthPage mode="setup" key="setup"/>}/><Route path="/verify-email" element={<EmailAccountPage mode="verify"/>}/><Route path="/password-reset" element={<EmailAccountPage mode="reset"/>}/><Route path="/quote-response" element={<QuoteResponsePage/>}/><Route path="/payment/success" element={<PaymentResult/>}/>
  <Route path="/workspace/ai/*" element={<AiLegacyRedirect/>}/>
  <Route path="/workspace/shop/:section?" element={<WorkspaceLayout/>}><Route index element={<ShopWorkspace/>}/></Route>
  <Route path="/workspace/sales" element={<WorkspaceLayout/>}><Route index element={<SalesWorkspace/>}/><Route path="quotes" element={<SalesQuotes/>}/><Route path="orders" element={<SalesOrders/>}/><Route path="social" element={<Navigate to="/workspace/marketing/social" replace/>}/><Route path="partners" element={<SalesPartners/>}/></Route>
