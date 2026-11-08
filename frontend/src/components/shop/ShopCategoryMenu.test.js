@@ -3,15 +3,32 @@ import {createRoot} from 'react-dom/client';
 import ShopCategoryMenu from './ShopCategoryMenu';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT=true;
-test('selected parent shows child and grandchild category levels',async()=>{
+test('shop menu presents parent, child, grandchild and navigates to a category',async()=>{
  const children=[{id:'child',title:{en:'Diagnostic tools'},children:[{id:'leaf',title:{en:'ADAS'},children:[]}]}];
  const categories=[{id:'parent',title:{en:'Workshop'},children}];
  const onSelect=jest.fn();
  const el=document.createElement('div'),root=createRoot(el);
- await act(async()=>root.render(<ShopCategoryMenu categories={categories} selected="child" local={title=>title.en} language="en" onSelect={onSelect}/>));
- expect(el.querySelectorAll('[data-testid^="shop-category-level-"]')).toHaveLength(3);
+ await act(async()=>root.render(<ShopCategoryMenu categories={categories} selected="" local={title=>title.en} language="en" onSelect={onSelect}/>));
+ expect(el.querySelectorAll('[data-testid^="shop-category-level-"]')).toHaveLength(1);
+ await act(async()=>el.querySelector('[data-testid="shop-category-link-parent"]').click());
+ expect(el.querySelector('[data-testid="shop-mega-panel"]')).not.toBeNull();
  expect(el.textContent).toContain('ADAS');
+ expect(el.querySelectorAll('[data-testid^="shop-category-level-"]')).toHaveLength(3);
  await act(async()=>el.querySelector('[data-testid="shop-category-link-leaf"]').click());
  expect(onSelect).toHaveBeenCalledWith('leaf');
+ expect(el.querySelector('[data-testid="shop-mega-panel"]')).toBeNull();
+ await act(async()=>root.unmount());
+});
+
+test('mobile-friendly toggle and bilingual category links remain usable by keyboard',async()=>{
+ const categories=[{id:'diagnostics',title:{el:'Διαγνωστικά'},children:[{id:'adas',title:{el:'ADAS'},children:[]}]}];
+ const el=document.createElement('div'),root=createRoot(el);
+ await act(async()=>root.render(<ShopCategoryMenu categories={categories} selected="" local={title=>title.el} language="el" onSelect={()=>{}}/>));
+ const toggle=el.querySelector('[data-testid="shop-category-link-diagnostics"]');
+ expect(toggle.getAttribute('aria-expanded')).toBe('false');
+ await act(async()=>toggle.click());
+ expect(toggle.getAttribute('aria-expanded')).toBe('true');
+ await act(async()=>el.querySelector('nav').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})));
+ expect(toggle.getAttribute('aria-expanded')).toBe('false');
  await act(async()=>root.unmount());
 });

@@ -167,3 +167,62 @@
 .rebrand-story .story-problem-grid h3{font-size:1.21rem;margin:20px 0 12px}
 .rebrand-story .story-problem-grid p{font-size:.96rem;margin:0}
 @media(max-width:800px){.rebrand-story .story-problem-grid{grid-template-columns:1fr}}
+
+/* RTEQ website-aligned editorial palette: light technical surfaces, amber signals,
+   strong readable ink. Dark is reserved for intentional product/CTA moments. */
+.rteq-public .company-story{
+ --story-orange:var(--accent);--story-ink:#162228;--story-muted:#617079;--story-border:#dce4e7;
+ background:#f6f8f8;color:var(--story-ink);font-family:var(--font);
+}
+.rteq-public .company-story :is(h1,h2,h3){font-family:var(--heading);color:var(--story-ink)}
+.rteq-public .company-story p{color:#52636b}
+.rteq-public .company-story .story-kicker{color:var(--accent-ink)}
+.rteq-public .company-story .story-button-primary{color:#152126;background:var(--accent);border-color:var(--accent)}
+.rteq-public .company-story .story-button-secondary{color:#17272d;border-color:#b8c5c9;background:transparent}
+.rteq-public .company-story .story-button-secondary:hover{background:#e9efef}
+.rteq-public .company-story .story-text-link{color:var(--accent-ink)}
+.rteq-public .company-story .story-section{padding-inline:var(--rteq-gutter)}
+.rteq-public .company-story .story-section>*{max-width:var(--site-content-max,1440px)}
+.rteq-public .about-story .about-new-hero{
+ background:linear-gradient(122deg,#f6f8f8 0%,#e8eeee 55%,#dde7e7 100%);
+ border-bottom:1px solid #d4dee0;
+}
+.rteq-public .about-story .about-new-copy{padding-left:var(--rteq-gutter)}
+.rteq-public .about-story .about-new-copy h1{color:#162329}
+.rteq-public .about-story .about-new-copy .story-lead{color:#51636c}
+.rteq-public .about-story .about-new-image{border-left-color:var(--accent)}
+.rteq-public .about-story .about-new-identity{background:#fff}
+.rteq-public .about-story .about-pillar{background:#f5f7f7;border:1px solid #dbe3e4;border-top:3px solid var(--accent)}
+.rteq-public .about-story .about-pillar svg{color:var(--accent-ink)}
+.rteq-public .about-story .about-founder-feature{background:#edf2f2}
+.rteq-public .about-story .about-founder-photo{background:#e3e9e9;border-left-color:var(--accent)}
+.rteq-public .about-story .about-founder-photo span{background:var(--accent)}
+.rteq-public .about-story .about-founder-vision{background:#fff;border-left-color:var(--accent)}
+.rteq-public .about-story .about-founder-vision span{color:var(--accent-ink)}
+.rteq-public .about-story .about-rebrand-preview{background:#fff}
+.rteq-public .about-story .about-rebrand-logos{background:#f5f7f8;border-color:#dce4e7}
+.rteq-public .rebrand-story .story-rebrand-hero{background:linear-gradient(130deg,#f5f7f8,#e6eeee);border-bottom-color:#dce4e7}
+.rteq-public .rebrand-story .story-back{color:#4d636d}
+.rteq-public .rebrand-story .story-split{background:#fff;border-color:#e1e7e9}
+.rteq-public .rebrand-story .story-split.story-light{background:#f2f5f5}
+.rteq-public .rebrand-story .story-ceo-decision{background:#e9efef;border-color:#d3dfe1}
+.rteq-public .rebrand-story .story-ceo-decision blockquote{background:#fff;color:#23343c;border-left-color:var(--accent)}
+.rteq-public .rebrand-story .story-ceo-decision small{color:var(--accent-ink)}
+.rteq-public .rebrand-story .story-ceo-decision>img{border-color:var(--accent)}
+.rteq-public .rebrand-story .story-compare{background:#f4f7f7}
+.rteq-public .rebrand-story .story-compare-card.story-before{background:#e2e9ea;color:#1b2a30;border-color:#abbcc1}
+.rteq-public .rebrand-story .story-compare-card.story-after{background:#fff;color:#172329;border-color:var(--accent)}
+.rteq-public .rebrand-story .story-compare-card.story-after p{color:#52636b}
+.rteq-public .rebrand-story .story-os-features{background:#fff}
+.rteq-public .rebrand-story .story-feature{background:#f5f7f7;border-color:#dae3e5;color:#162329}
+.rteq-public .rebrand-story .story-feature-icon{background:#fff2d4;color:#80500e}
+.rteq-public .rebrand-story .story-benefits{background:#edf2f2}
+.rteq-public .rebrand-story .story-benefits li{color:#344a52}
+.rteq-public .rebrand-story .story-pathway div{background:#fff;border-color:#dce6e8;color:#2a414b}
+.rteq-public .rebrand-story .story-problems{background:#fff}
+.rteq-public .rebrand-story .story-problem-grid article{background:#f5f7f7;border:1px solid #dae4e5;border-top:3px solid var(--accent)}
+.rteq-public .rebrand-story .story-problem-grid article>span{color:var(--accent-ink)}
+.rteq-public .rebrand-story .story-last-section{background:#152329}
+.rteq-public .rebrand-story .story-last-section :is(h2,h3){color:#fff}
+.rteq-public .rebrand-story .story-last-section p{color:#c9d4d8}
+@media(max-width:900px){.rteq-public .about-story .about-new-image{border-left:0;border-top-color:var(--accent)}}

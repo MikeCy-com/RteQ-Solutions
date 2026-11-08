@@ -4,7 +4,9 @@ const loopback=(host:string)=>['localhost','127.0.0.1','[::1]'].includes(host);
 
 export function browserSessionTransportAvailable(pageAddress:string,apiAddress:string){
  try{
-  const page=new URL(pageAddress),backend=new URL(apiAddress);
+  // Production API is a same-origin relative path (/api/v1). Resolve it against
+  // the page URL; never weaken the HTTPS requirement for remote hosts.
+  const page=new URL(pageAddress),backend=new URL(apiAddress,page);
   if(page.protocol==='https:'&&backend.protocol==='https:')return true;
   return page.protocol==='http:'&&backend.protocol==='http:'&&loopback(page.hostname)&&loopback(backend.hostname);
  }catch{return false;}
