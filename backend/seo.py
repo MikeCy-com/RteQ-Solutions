@@ -80,6 +80,20 @@ async def metadata(path):
             items=await public_list(kind,limit=100)
             links=[{'title':loc(i['title'],lang),'description':loc(i['description'],lang),'path':local_path(i['path'],lang)} for i in items]
         if bare in ('/search','/cart','/assistant','/products/compare'):noindex=True
+    elif re.fullmatch(r'/shop/category/[a-z0-9][a-z0-9-]{0,99}',bare):
+        from shop_category_tree import active_categories,category_by_slug
+        category_info=category_by_slug(await active_categories(),bare.rsplit('/',1)[-1])
+        if category_info:
+            category=category_info['category']
+            title=loc(category.get('seo_title'),lang) or loc(category['title'],lang)
+            description=loc(category.get('seo_description'),lang) or loc(category.get('description'),lang) or description
+            image=category.get('image') or image
+            body=description
+            schema={'@type':'CollectionPage','name':title,'description':description}
+            entries=await public_list('products',category_id=category['id'],limit=100)
+            links=[{'title':loc(i['title'],lang),'description':loc(i.get('description'),lang),'path':local_path(i['path'],lang)} for i in entries]
+        else:
+            status=404;title='Η κατηγορία δεν βρέθηκε' if lang=='el' else 'Category not found';body='';noindex=True
     else:
         found=None
         for kind,prefix in PREFIX.items():
@@ -126,6 +140,8 @@ async def sitemap():
     cfg=await db.settings.find_one({'id':'site'},{'_id':0})
     overrides=cfg['composition']['seo'].get('page_metadata',{})
     paths=[p for p in STATIC if p not in ('/search','/cart','/assistant','/products/compare','/partners') and not overrides.get(p,{}).get('noindex',False)]
+    from shop_category_tree import active_categories
+    paths.extend('/shop/category/'+row['slug'] for row in await active_categories())
     for kind,coll in COLLECTIONS.items():
         if kind=='articles':
             paths.extend('/knowledge/'+slug for slug in await public_slugs());continue
