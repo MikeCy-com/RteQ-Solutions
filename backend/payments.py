@@ -751,13 +751,71 @@ def normalize_stripe_event(evt):
         return {'object_id':object_id,'payment_intent':payment_intent if isinstance(payment_intent,str) and payment_intent.startswith('pi_') else None}
     return {}
 
+async def reconcile_revolut_refund_order(refund_session):
+    """A refund is not final until Revolut verifies its separate refund order."""
+    if refund_session.get('provider_type')!='refund' or refund_session.get('provider_state')!='completed':
+        return False
+    original_id=refund_session.get('related_order_id')
+    if not valid_revolut_uuid(original_id):
+        fail(409,'REFUND_REFERENCE_MISSING','Refund does not identify a verified original payment.')
+    source=await gateway('revolut').retrieve(original_id)
+    if source.get('provider_type')!='payment' or source.get('provider_state')!='completed':
+        fail(409,'REFUND_PAYMENT_UNVERIFIED','The original merchant order is not a completed payment.')
+    amount=source.get('refunded_amount')
+    if type(amount) is not int or amount<=0 or amount>source.get('amount_total',0):
+        fail(409,'REFUND_AMOUNT_UNVERIFIED','The provider refund total is not valid.')
+    order=await db.checkout_orders.find_one({'provider':'revolut','provider_session_id':original_id},{'_id':0})
+    if order:
+        if (source.get('client_reference_id')!=order['id']
+                or source.get('metadata',{}).get('customer_id')!=order['customer_id']
+                or source.get('currency')!=order['currency']
+                or source.get('amount_total')!=order.get('amount_total_minor')
+                or bool(source.get('livemode'))!=bool(order.get('livemode'))):
+            fail(409,'REFUND_ORDER_MISMATCH','Provider refund does not match the original RTEQ order.')
+        full=amount==order['amount_total_minor']
+        await db.checkout_orders.update_one({
+            'id':order['id'],'provider':'revolut',
+            'payment_status':{'$in':['paid','partially_refunded','refunded']},
+            '$or':[{'refunded_minor':{'$exists':False}},{'refunded_minor':{'$lt':amount}}],
+        },{'$set':{'refunded_minor':amount,'payment_status':'refunded' if full else 'partially_refunded',
+                   'updated_at':now(),'refund_verified_source':'revolut_merchant_api'}})
+        return True
+    link=await db.payment_links.find_one({'provider':'revolut','provider_session_id':original_id},{'_id':0})
+    if link:
+        if (source.get('client_reference_id')!=link['id']
+                or source.get('metadata',{}).get('invoice_id')!=link['invoice_id']
+                or source.get('metadata',{}).get('customer_id')!=link['customer_id']
+                or source.get('currency')!=link['currency'].lower()
+                or source.get('amount_total')!=link['amount_minor']
+                or bool(source.get('livemode'))!=bool(link.get('provider_livemode'))):
+            fail(409,'REFUND_INVOICE_MISMATCH','The refunded merchant order does not match the issued invoice.')
+        # Refunds do not silently void legally issued invoices or destroy
+        # already posted allocations. Finance must issue/reconcile a credit note.
+        await db.financial_exceptions.update_one({
+            'provider':'revolut','provider_ref':original_id,'kind':'invoice_payment_refund'
+        },{'$setOnInsert':document(
+            provider='revolut',provider_ref=original_id,kind='invoice_payment_refund',
+            payment_link_id=link['id'],invoice_id=link['invoice_id'],
+            customer_id=link['customer_id'],status='review_required',
+            refunded_minor=amount,currency=link['currency'],
+            reason_code='CREDIT_NOTE_REVIEW_REQUIRED')},upsert=True)
+        await db.payment_links.update_one({'id':link['id']},{'$max':{'refunded_minor':amount}})
+        return True
+    # A merchant refund may relate to a payment made outside this RTEQ instance.
+    # Do not create a customer credit without a matching original RTEQ order.
+    return False
+
 async def process_payment_event(event):
     event_type=event.get('event_type')
     data=event.get('event_data') or {}
     if event.get('provider')=='revolut':
-        if event_type in {'ORDER_COMPLETED','ORDER_CANCELLED','ORDER_FAILED','ORDER_AUTHORISED','ORDER_PAYMENT_DECLINED'}:
+        if event_type in {'ORDER_COMPLETED','ORDER_CANCELLED','ORDER_FAILED','ORDER_AUTHORISED','ORDER_PAYMENT_DECLINED','ORDER_PAYMENT_FAILED'}:
             # Provider API state, not webhook or success redirect, is authoritative.
-            await record_verified_session('revolut',await gateway('revolut').retrieve(data['object_id']))
+            session=await gateway('revolut').retrieve(data['object_id'])
+            if session.get('provider_type')=='refund':
+                await reconcile_revolut_refund_order(session)
+            else:
+                await record_verified_session('revolut',session)
         return
     if event_type in CHECKOUT_EVENTS:
         # Retrieve authoritative provider state; signed event metadata alone cannot credit an order.
