@@ -55,7 +55,7 @@ def safe_settings(raw):
 
 @router.get('/software-distribution',response_model=Result)
 async def get_distribution(user=Depends(current_user)):
-    if not staff(user) or not ({'settings.write','pos.read','pos.manage'}&permissions(user)):
+    if not staff(user) or not ({'settings.write','pos.read','pos.manage','pos.sell','customer.read'}&permissions(user)):
         fail(403,'FORBIDDEN','Software distribution is available to authorized staff.')
     return safe_settings(await db.software_distribution_settings.find_one({'id':'global'},{'_id':0}))
 
