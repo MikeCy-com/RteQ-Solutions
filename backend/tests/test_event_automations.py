@@ -52,6 +52,7 @@ def test_cancellation_or_wrong_contact_blocks_delivery():
     contact={'id':'lead-1','email':'person@example.com'}
     config={'steps':DEFAULT_STEPS}
     assert delivery_allowed(job,registration,config,contact)
+    assert not delivery_allowed(job,{**registration,'contact_required':True},config,contact)
     assert not delivery_allowed(job,{**registration,'status':'cancelled'},config,contact)
     assert not delivery_allowed(job,{**registration,'event_id':'event-2'},config,contact)
     assert not delivery_allowed(job,registration,config,{**contact,'id':'different-lead'})
