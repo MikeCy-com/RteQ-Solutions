@@ -85,6 +85,11 @@ async def gather_metrics(moment=None):
         'failed_payments': await db.payment_events.count_documents({'status': 'failed'}),
         'event_contact_required': await db.event_registrations.count_documents({'status':'registered','contact_required':True}),
         'event_delivery_review': await db.event_automation_jobs.count_documents({'status':'needs_review'}),
+        'event_schedule_offer_review': await db.event_registrations.count_documents({
+            'status': 'registered', 'schedule_offer.delivery_status': 'needs_review'}),
+        'event_schedule_notification_pending': await db.event_registrations.count_documents({
+            'status': 'registered', 'schedule_acceptance_status': 'accepted',
+            'schedule_notification_pending': True}),
         'queues': queues,
     }
 
@@ -127,6 +132,22 @@ def active_alerts(metrics, moment=None):
             'summary':f"{metrics['event_delivery_review']} event email job(s) need delivery or schedule review.",
             'observed_value':metrics['event_delivery_review'],'threshold':0,
             'window_minutes':None,'action_path':'/workspace/marketing',
+        })
+    if metrics.get('event_schedule_offer_review', 0):
+        results.append({
+            'alert_key': 'event_schedule_offer_delivery_review',
+            'title': 'Schedule-change emails have uncertain delivery',
+            'summary': f"{metrics['event_schedule_offer_review']} schedule offer(s) need manual delivery review. Never blindly resend.",
+            'observed_value': metrics['event_schedule_offer_review'], 'threshold': 0,
+            'window_minutes': None, 'action_path': '/workspace/website',
+        })
+    if metrics.get('event_schedule_notification_pending', 0):
+        results.append({
+            'alert_key': 'event_schedule_confirmation_pending',
+            'title': 'Accepted schedule changes await notification processing',
+            'summary': f"{metrics['event_schedule_notification_pending']} accepted event update(s) have notification work outstanding.",
+            'observed_value': metrics['event_schedule_notification_pending'], 'threshold': 0,
+            'window_minutes': None, 'action_path': '/workspace/marketing',
         })
     queue_destinations = {
         'email': ('Email delivery queue is backing up', '/workspace/settings?tab=integrations&integration=email_outbox'),
