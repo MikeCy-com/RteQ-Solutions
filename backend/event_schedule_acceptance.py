@@ -87,7 +87,8 @@ async def approve_schedule_offer(registration_id: str, body: OfferApproval, user
     expiry = (datetime.now(timezone.utc) + timedelta(hours=OFFER_LIFETIME_HOURS)).isoformat()
     offer = {'token_hash': digest, 'expires_at': expiry, 'session': session,
              'contact_signature': registration.get('contact_signature'),
-             'approved_by': user['id'], 'approved_at': now(), 'delivery_status': 'sending'}
+             'approved_by': user['id'], 'approved_at': now(), 'approval_note': body.note.strip(),
+             'delivery_status': 'sending'}
     updated = await db.event_registrations.update_one({
         'id': registration_id, 'status': 'registered',
         'schedule_acceptance_status': 'pending', 'contact_signature': registration.get('contact_signature'),
