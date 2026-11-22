@@ -19,7 +19,17 @@ class CartItem(Input):
     product_id:str
     variant_id:str|None=None
     quantity:int=Field(ge=1,le=20)
+class CartShippingAddress(Input):
+    name:str=Field(min_length=2,max_length=160)
+    line1:str=Field(min_length=3,max_length=200)
+    line2:str=Field(default='',max_length=200)
+    city:str=Field(min_length=2,max_length=100)
+    region:str=Field(default='',max_length=100)
+    postal_code:str=Field(min_length=2,max_length=32)
+    country_code:str=Field(pattern=r'^[A-Z]{2}$')
+
 class Cart(Input):
+    shipping_address:CartShippingAddress|None=None
     items:list[CartItem]=Field(min_length=1,max_length=30)
     coupon_code:str|None=Field(default=None,min_length=3,max_length=40,pattern=r'^[A-Za-z0-9_-]+$')
     campaign_session_id:UUID|None=None
@@ -145,6 +155,19 @@ async def checkout_customer_context(user):
     customer_type='dealer' if dealer_org_id else customer.get('customer_type')
     return cid,customer,dealer_org_id,customer_type
 
+@router.get('/payments/checkout-options',response_model=Result)
+async def checkout_options():
+    """Public display-only information. No credentials, provider mode or secrets."""
+    settings=await db.payment_settings.find_one({'id':'gateways'},{'_id':0,'active_provider':1,'enabled':1,'tax_mode':1}) or {}
+    provider=settings.get('active_provider','stripe')
+    methods=await db.shop_settings.find_one({'id':'shop'},{'_id':0,'shipping_methods':1}) or {}
+    countries=checkout_shipping_countries(methods)
+    return {'active_provider':provider if provider in ('stripe','revolut') else 'stripe',
+            'provider_name':'Revolut Business' if provider=='revolut' else 'Stripe',
+            'enabled':bool(settings.get('enabled')),'requires_shipping_address':provider=='revolut',
+            'shipping_countries':countries,
+            'tax_is_external':settings.get('tax_mode')=='diy'}
+
 @router.post('/payments/quote',response_model=Result)
 async def customer_quote(body:Cart,user=Depends(current_user)):
     await rate_limit('shop-coupon-quote:'+user['id'],20,300)
@@ -159,7 +182,10 @@ async def checkout(body:Cart,user=Depends(current_user),idempotency_key:str=Head
     await rate_limit('checkout:'+user['id'],10,300)
     cid,customer,dealer_org_id,customer_type=await checkout_customer_context(user)
     # Campaign attribution is optional analytics metadata and must not change cart idempotency.
-    request_hash=hashlib.sha256(json.dumps(body.model_dump(include={'items','coupon_code'}),sort_keys=True).encode()).hexdigest()
+    request_fields=body.model_dump(include={'items','coupon_code'})
+    if body.shipping_address is not None:
+        request_fields['shipping_address']=body.shipping_address.model_dump()
+    request_hash=hashlib.sha256(json.dumps(request_fields,sort_keys=True).encode()).hexdigest()
     previous=await db.checkout_orders.find_one({'customer_id':cid,'idempotency_key':idempotency_key},{'_id':0})
     if previous:
         if previous['request_hash']!=request_hash:fail(409,'IDEMPOTENCY_CONFLICT','This checkout identifier belongs to a different cart.')
@@ -192,9 +218,22 @@ async def checkout(body:Cart,user=Depends(current_user),idempotency_key:str=Head
         promotion_id=(promotion.get('promotion') or {}).get('id'),promotion_code=(promotion.get('promotion') or {}).get('code'),
         promotion_name=(promotion.get('promotion') or {}).get('name'),promotion_snapshot=promotion.get('promotion_snapshot'),currency=currency,
         provider=provider.id,status='initiated',payment_status='pending',idempotency_key=idempotency_key,request_hash=request_hash,tax_mode=settings['tax_mode'],livemode=is_live)
+    # Hosted Revolut checkout does not collect a Stripe-compatible shipping
+    # address. Collect it *before* redirect; require a warehouse review before
+    # fulfilment rather than claiming the provider verified this address.
+    revolut_shipping=None
     if provider.id=='revolut' and shipping_countries:
-        fail(409,'SHIPPING_PROVIDER_UNVERIFIED','Revolut checkout is currently limited to non-shippable EUR products.')
+        if not body.shipping_address:
+            fail(422,'SHIPPING_ADDRESS_REQUIRED','Enter your delivery address before Revolut checkout.')
+        revolut_shipping=body.shipping_address.model_dump()
+        if revolut_shipping['country_code'] not in shipping_countries:
+            fail(409,'SHIPPING_COUNTRY_UNAVAILABLE','Delivery is not available for this country.')
+        revolut_shipping['country']=revolut_shipping['country_code']
     if shipping_countries:order['shipping_address_countries']=shipping_countries
+    if revolut_shipping:
+        order.update(shipping_address=revolut_shipping,shipping_address_verified=False,
+                     shipping_address_source='customer_supplied',
+                     shipping_address_issue='warehouse_review_required')
     # Persist identity and immutable quote BEFORE the external provider call; SDK retries use this ID.
     await db.checkout_orders.insert_one(order.copy())
     if order.get('promotion_id'):
@@ -230,16 +269,24 @@ async def checkout(body:Cart,user=Depends(current_user),idempotency_key:str=Head
     await audit(user,'checkout.created','checkout_order',order['id'])
     return {**session,'order_id':order['id']}
 
+def valid_revolut_uuid(value):
+    try:
+        from uuid import UUID
+        return isinstance(value,str) and str(UUID(value))==value.lower()
+    except (TypeError,ValueError,AttributeError):
+        return False
+
 def _payment_link_public(row):
     return {key:row.get(key) for key in ('id','invoice_id','invoice_no','customer_id','customer_name','amount_minor',
         'currency','status','expires_at','provider','created_at','created_by','verified_at','review_code') if row.get(key) is not None}
 
-def _verified_checkout_url(value):
+def _verified_checkout_url(value,provider_id='stripe'):
     try:
         parsed=urlsplit(value or '')
         port=parsed.port
     except (TypeError,ValueError):return None
-    if parsed.scheme!='https' or parsed.hostname!='checkout.stripe.com' or parsed.username or parsed.password or port not in (None,443):
+    hosts={'stripe':{'checkout.stripe.com'},'revolut':{'checkout.revolut.com','sandbox-checkout.revolut.com'}}
+    if parsed.scheme!='https' or parsed.hostname not in hosts.get(provider_id,set()) or parsed.username or parsed.password or port not in (None,443):
         return None
     return value
 
@@ -277,8 +324,6 @@ async def _payment_link_settings():
     settings=await db.payment_settings.find_one({'id':'gateways'},{'_id':0})
     if not settings or not settings.get('enabled'):
         fail(503,'PAYMENT_LINKS_NOT_ENABLED','Payment links await approved payment and tax setup.')
-    if settings.get('active_provider')!='stripe':
-        fail(503,'PROVIDER_UNAVAILABLE','This payment provider does not have a verified invoice-link adapter.')
     provider=gateway(settings['active_provider'])
     live=provider.is_live()
     if live:
@@ -292,9 +337,11 @@ async def _create_payment_link_session(row,provider,actor):
         session=await provider.checkout_payment_request(row,
             ORIGIN+'/payment/success?session_id={CHECKOUT_SESSION_ID}',
             ORIGIN+'/workspace/accounting?payment_cancelled=1')
-        checkout_url=_verified_checkout_url(session.get('checkout_url'))
-        if (not isinstance(session.get('session_id'),str) or not session['session_id'].startswith('cs_')
-                or bool(session.get('livemode'))!=bool(row.get('provider_livemode'))
+        checkout_url=_verified_checkout_url(session.get('checkout_url'),provider.id)
+        session_id=session.get('session_id')
+        valid_id=isinstance(session_id,str) and (
+            session_id.startswith('cs_') if provider.id=='stripe' else valid_revolut_uuid(session_id))
+        if (not valid_id or bool(session.get('livemode'))!=bool(row.get('provider_livemode'))
                 or not checkout_url):
             await db.payment_links.update_one({'id':row['id'],'status':'creating'},{'$set':{'status':'review_required','review_code':'PROVIDER_URL_INVALID','updated_at':now()},'$unset':{'active_invoice_id':''}})
             fail(503,'PAYMENT_LINK_UNAVAILABLE','The payment provider returned an invalid hosted checkout URL.')
@@ -307,9 +354,9 @@ async def _create_payment_link_session(row,provider,actor):
             'checkout_url':session['checkout_url']}
     except HTTPException:
         raise
-    except stripe.StripeError as exc:
+    except (stripe.StripeError,PaymentProviderError) as exc:
         await db.payment_links.update_one({'id':row['id'],'status':'creating'},{'$set':{'status':'setup_required','updated_at':now()}})
-        logging.warning('payment_link_provider_request_failed link_id=%s provider_code=%s',row['id'],getattr(exc,'code',None))
+        logging.warning('payment_link_provider_request_failed link_id=%s provider_exception=%s',row['id'],type(exc).__name__)
         fail(503,'PAYMENT_LINK_SETUP_REQUIRED','The payment provider could not prepare this link. Retry the same request or review provider settings.')
 
 @router.post('/finance/accounting/invoices/{invoice_id}/payment-links',response_model=Result)
@@ -335,13 +382,15 @@ async def create_invoice_payment_link(invoice_id:str,body:InvoicePaymentLinkCrea
             fail(409,'REQUEST_CONFLICT','This request identifier was used for different payment-link details.')
         if existing.get('status') in ('creating','setup_required'):
             _,provider,_=await _payment_link_settings()
+            if provider.id!=existing['provider']:
+                fail(409,'PAYMENT_PROVIDER_CHANGED','Retry with the original payment provider.')
             return await _create_payment_link_session(existing,provider,user)
         if existing.get('status')=='open' and existing.get('provider_session_id'):
-            _,provider,_=await _payment_link_settings()
+            provider=gateway(existing['provider'])
             session=await provider.retrieve(existing['provider_session_id'])
             await record_verified_session(existing['provider'],session)
             refreshed=await db.payment_links.find_one({'id':existing['id']},{'_id':0})
-            checkout_url=_verified_checkout_url(session.get('url'))
+            checkout_url=_verified_checkout_url(session.get('url'),provider.id)
             if refreshed.get('status')=='open' and session.get('status')=='open' and checkout_url:
                 return {'payment_link':_payment_link_public(refreshed),'checkout_url':checkout_url}
             return {'payment_link':_payment_link_public(refreshed or existing),'checkout_url':None}
@@ -406,7 +455,7 @@ async def invoice_payment_link_url(link_id:str,user=Depends(current_user)):
     await record_verified_session(row['provider'],session)
     row=await db.payment_links.find_one({'id':link_id},{'_id':0})
     if row.get('status')!='open' or session.get('status')!='open':fail(409,'PAYMENT_LINK_NOT_OPEN','This payment link is no longer open.')
-    checkout_url=_verified_checkout_url(session.get('url'))
+    checkout_url=_verified_checkout_url(session.get('url'),row['provider'])
     if not checkout_url:fail(503,'PAYMENT_LINK_UNAVAILABLE','The provider payment link could not be verified.')
     return {'payment_link':_payment_link_public(row),'checkout_url':checkout_url}
 
@@ -420,7 +469,7 @@ async def cancel_invoice_payment_link(link_id:str,user=Depends(current_user)):
     if row.get('status')!='open' or not row.get('provider_session_id'):fail(409,'PAYMENT_LINK_NOT_OPEN','This payment link is no longer open.')
     provider=gateway(row['provider'])
     try:session=await provider.expire(row['provider_session_id'])
-    except stripe.StripeError:
+    except (stripe.StripeError,PaymentProviderError):
         session=await provider.retrieve(row['provider_session_id'])
         if session.get('status')=='complete':
             await record_verified_session(row['provider'],session)
@@ -440,7 +489,7 @@ async def _record_unallocated_payment_link_payment(row,session,reason_code):
     currency=str(session.get('currency') or '').upper()
     if isinstance(amount,bool) or not isinstance(amount,int) or amount<=0 or not re.fullmatch(r'[A-Z]{3}',currency):
         await db.financial_exceptions.update_one({'payment_link_id':row['id']},{'$setOnInsert':document(
-            provider='stripe',provider_ref=row.get('provider_session_id'),payment_link_id=row['id'],invoice_id=row['invoice_id'],
+            provider=row['provider'],provider_ref=row.get('provider_session_id'),payment_link_id=row['id'],invoice_id=row['invoice_id'],
             kind='invoice_payment_link',status='review_required',reason_code=reason_code,
             expected_amount_minor=row['amount_minor'],expected_currency=row['currency'])},upsert=True)
         await db.payment_links.update_one({'id':row['id'],'status':{'$in':['open','creating','setup_required','review_required']}},{'$set':{
@@ -450,12 +499,12 @@ async def _record_unallocated_payment_link_payment(row,session,reason_code):
     payment_intent=session.get('payment_intent')
     payment=document(customer_id=row['customer_id'],customer_name=row.get('customer_name',''),
         amount_minor=amount,allocated_minor=0,currency=currency,status='confirmed',
-        payment_date=now(),method='online',reference=row['invoice_no'],verified_by='stripe',verified_at=now(),
-        provider='stripe',provider_session_id=row['provider_session_id'],payment_intent=payment_intent,
+        payment_date=now(),method='online',reference=row['invoice_no'],verified_by=row['provider'],verified_at=now(),
+        provider=row['provider'],provider_session_id=row['provider_session_id'],payment_intent=payment_intent,
         payment_link_id=row['id'],review_reason=reason_code)
     await db.payments.update_one({'payment_link_id':row['id']},{'$setOnInsert':payment},upsert=True)
     await db.financial_exceptions.update_one({'payment_link_id':row['id']},{'$setOnInsert':document(
-        provider='stripe',provider_ref=row['provider_session_id'],payment_link_id=row['id'],invoice_id=row['invoice_id'],
+        provider=row['provider'],provider_ref=row['provider_session_id'],payment_link_id=row['id'],invoice_id=row['invoice_id'],
         kind='invoice_payment_link',status='review_required',reason_code=reason_code,amount_minor=amount,currency=currency,
         expected_amount_minor=row['amount_minor'],expected_currency=row['currency'])},upsert=True)
     await db.payment_links.update_one({'id':row['id'],'status':{'$in':['open','creating','setup_required','review_required']}},{'$set':{
@@ -481,7 +530,7 @@ async def _record_verified_payment_link_session(provider_id,session,row):
         await _record_unallocated_payment_link_payment(row,session,'PROVIDER_PAYMENT_MISMATCH') if session.get('payment_status')=='paid' else None
         if session.get('payment_status')!='paid':
             await db.financial_exceptions.update_one({'payment_link_id':row['id']},{'$setOnInsert':document(
-                provider='stripe',provider_ref=row.get('provider_session_id'),payment_link_id=row['id'],invoice_id=row['invoice_id'],
+                provider=row['provider'],provider_ref=row.get('provider_session_id'),payment_link_id=row['id'],invoice_id=row['invoice_id'],
                 kind='invoice_payment_link',status='review_required',reason_code='PROVIDER_PAYMENT_MISMATCH')},upsert=True)
             await db.payment_links.update_one({'id':row['id'],'status':{'$in':['open','creating','setup_required']}},{'$set':{
                 'status':'review_required','review_code':'PROVIDER_PAYMENT_MISMATCH','updated_at':now()},'$unset':{'active_invoice_id':''}})
@@ -493,7 +542,7 @@ async def _record_verified_payment_link_session(provider_id,session,row):
         return
     if session.get('payment_status')!='paid':return
     payment_intent=session.get('payment_intent')
-    if not isinstance(payment_intent,str) or not payment_intent.startswith('pi_'):
+    if not isinstance(payment_intent,str) or not (payment_intent.startswith('pi_') if provider_id=='stripe' else valid_revolut_uuid(payment_intent)):
         await _record_unallocated_payment_link_payment(row,session,'PROVIDER_PAYMENT_REFERENCE_MISSING')
         return
     invoice=await db.invoices.find_one({'id':row['invoice_id'],'customer_id':row['customer_id']},{'_id':0})
@@ -511,10 +560,10 @@ async def _record_verified_payment_link_session(provider_id,session,row):
             await db.payments.update_one({'payment_link_id':row['id']},{'$setOnInsert':{
                 **document(customer_id=row['customer_id'],customer_name=row.get('customer_name',''),amount_minor=row['amount_minor'],
                 allocated_minor=0,currency=row['currency'],status='confirmed',payment_date=now(),method='online',reference=row['invoice_no'],
-                verified_by='stripe',verified_at=now(),provider='stripe',provider_session_id=row['provider_session_id'],payment_intent=payment_intent,
+                verified_by=row['provider'],verified_at=now(),provider=row['provider'],provider_session_id=row['provider_session_id'],payment_intent=payment_intent,
                 payment_link_id=row['id'],review_reason='INVOICE_NO_LONGER_PAYABLE')}},upsert=True,session=tx)
             await db.financial_exceptions.update_one({'payment_link_id':row['id']},{'$setOnInsert':document(
-                provider='stripe',provider_ref=row['provider_session_id'],payment_link_id=row['id'],invoice_id=row['invoice_id'],
+                provider=row['provider'],provider_ref=row['provider_session_id'],payment_link_id=row['id'],invoice_id=row['invoice_id'],
                 kind='invoice_payment_link',status='review_required',reason_code='INVOICE_NO_LONGER_PAYABLE',
                 amount_minor=row['amount_minor'],currency=row['currency'])},upsert=True,session=tx)
             await db.payment_links.update_one({'id':row['id']},{'$set':{'status':'review_required','payment_status':'paid',
@@ -526,7 +575,7 @@ async def _record_verified_payment_link_session(provider_id,session,row):
         payment=document(customer_id=row['customer_id'],customer_name=row.get('customer_name',''),
             amount_minor=row['amount_minor'],allocated_minor=0 if review_code else row['amount_minor'],currency=row['currency'],
             status='confirmed',payment_date=now(),method='online',reference=row['invoice_no'],
-            invoice_id=None if review_code else row['invoice_id'],verified_by='stripe',verified_at=now(),provider='stripe',
+            invoice_id=None if review_code else row['invoice_id'],verified_by=row['provider'],verified_at=now(),provider=row['provider'],
             provider_session_id=row['provider_session_id'],payment_intent=payment_intent,payment_link_id=row['id'],
             **({'review_reason':review_code} if review_code else {}))
         payment_fields={key:value for key,value in payment.items() if key not in ('id','created_at')}
@@ -535,7 +584,7 @@ async def _record_verified_payment_link_session(provider_id,session,row):
         await db.payments.update_one({'payment_link_id':row['id']},payment_update,upsert=True,session=tx)
         if review_code:
             await db.financial_exceptions.update_one({'payment_link_id':row['id']},{'$setOnInsert':document(
-                provider='stripe',provider_ref=row['provider_session_id'],payment_link_id=row['id'],invoice_id=row['invoice_id'],
+                provider=row['provider'],provider_ref=row['provider_session_id'],payment_link_id=row['id'],invoice_id=row['invoice_id'],
                 kind='invoice_payment_link',status='review_required',reason_code=review_code,amount_minor=row['amount_minor'],currency=row['currency'])},upsert=True,session=tx)
             await db.payment_links.update_one({'id':row['id']},{'$set':{'status':'review_required','payment_status':'paid',
                 'review_code':review_code,'payment_intent':payment_intent,'verified_at':now(),'updated_at':now()},
@@ -559,14 +608,14 @@ async def _record_verified_payment_link_session(provider_id,session,row):
         if not updated.modified_count:fail(409,'INVOICE_CHANGED','The invoice changed while recording this payment. The provider event will be retried.')
         allocation=document(customer_id=row['customer_id'],customer_name=row.get('customer_name',''),payment_id=(await db.payments.find_one({'payment_link_id':row['id']},{'_id':0,'id':1},session=tx))['id'],
             invoice_id=row['invoice_id'],amount_minor=row['amount_minor'],currency=row['currency'],status='confirmed',
-            reference='Stripe Checkout '+row['provider_session_id'],source='stripe_payment_link',payment_link_id=row['id'],
-            request_key='stripe-payment-link:'+row['id'],created_by='system:stripe')
+            reference=row['provider'].title()+' Checkout '+row['provider_session_id'],source=row['provider']+'_payment_link',payment_link_id=row['id'],
+            request_key=row['provider']+'-payment-link:'+row['id'],created_by='system:'+row['provider'])
         await db.payment_allocations.update_one({'request_key':allocation['request_key']},{'$setOnInsert':allocation},upsert=True,session=tx)
         await db.payment_links.update_one({'id':row['id']},{'$set':{'status':'paid','payment_status':'paid','payment_intent':payment_intent,
             'verified_at':now(),'updated_at':now()},'$unset':{'active_invoice_id':''}},session=tx)
         await db.financial_exceptions.update_one({'payment_link_id':row['id'],'status':'review_required'},
             {'$set':{'status':'resolved','resolution_code':'payment_posted','resolved_at':now(),'resolved_by':'system:stripe','updated_at':now()}},session=tx)
-        await audit({'id':'system:stripe','name':'Stripe payment processor'},'payment_link.paid','payment_link',row['id'],
+        await audit({'id':'system:'+row['provider'],'name':row['provider'].title()+' payment processor'},'payment_link.paid','payment_link',row['id'],
             after={'invoice_id':row['invoice_id'],'amount_minor':row['amount_minor'],'currency':row['currency']},session=tx)
         return {'status':'paid'}
     try:
@@ -597,7 +646,7 @@ async def record_verified_session(provider_id,session):
     if session.get('payment_status')=='paid':
         update={'payment_status':'paid','status':'paid_awaiting_fulfilment','payment_intent':session.get('payment_intent'),'amount_total_minor':session.get('amount_total'),
             'tax_minor':session.get('total_details',{}).get('amount_tax',0),'verified_at':now(),'verified_source':'provider_api'}
-        if order.get('shipping_address_countries'):
+        if order.get('shipping_address_countries') and provider_id=='stripe':
             shipping_address=verified_checkout_shipping_address(session,order['shipping_address_countries'])
             update.update({'shipping_address':shipping_address,'shipping_address_verified':shipping_address is not None,
                 'shipping_address_source':provider_id+'_checkout','shipping_address_issue':None if shipping_address else 'missing_or_unverified'})
@@ -613,9 +662,10 @@ async def record_verified_session(provider_id,session):
 async def payment_status(session_id:str):
     # Opaque session IDs reveal only these three non-personal status fields.
     link=await db.payment_links.find_one({'provider_session_id':session_id},{'_id':0})
+    if not link:link=await db.payment_links.find_one({'id':session_id,'provider':'revolut'},{'_id':0})
     if link:
         if link.get('status') in ('open','creating','setup_required'):
-            try:await record_verified_session(link['provider'],await gateway(link['provider']).retrieve(session_id))
+            try:await record_verified_session(link['provider'],await gateway(link['provider']).retrieve(link['provider_session_id']))
             except (stripe.StripeError,PaymentProviderError):pass
             link=await db.payment_links.find_one({'id':link['id']},{'_id':0})
         payment_status=link.get('payment_status') or ('paid' if link.get('status')=='paid' else 'pending')
@@ -701,13 +751,71 @@ def normalize_stripe_event(evt):
         return {'object_id':object_id,'payment_intent':payment_intent if isinstance(payment_intent,str) and payment_intent.startswith('pi_') else None}
     return {}
 
+async def reconcile_revolut_refund_order(refund_session):
+    """A refund is not final until Revolut verifies its separate refund order."""
+    if refund_session.get('provider_type')!='refund' or refund_session.get('provider_state')!='completed':
+        return False
+    original_id=refund_session.get('related_order_id')
+    if not valid_revolut_uuid(original_id):
+        fail(409,'REFUND_REFERENCE_MISSING','Refund does not identify a verified original payment.')
+    source=await gateway('revolut').retrieve(original_id)
+    if source.get('provider_type')!='payment' or source.get('provider_state')!='completed':
+        fail(409,'REFUND_PAYMENT_UNVERIFIED','The original merchant order is not a completed payment.')
+    amount=source.get('refunded_amount')
+    if type(amount) is not int or amount<=0 or amount>source.get('amount_total',0):
+        fail(409,'REFUND_AMOUNT_UNVERIFIED','The provider refund total is not valid.')
+    order=await db.checkout_orders.find_one({'provider':'revolut','provider_session_id':original_id},{'_id':0})
+    if order:
+        if (source.get('client_reference_id')!=order['id']
+                or source.get('metadata',{}).get('customer_id')!=order['customer_id']
+                or source.get('currency')!=order['currency']
+                or source.get('amount_total')!=order.get('amount_total_minor')
+                or bool(source.get('livemode'))!=bool(order.get('livemode'))):
+            fail(409,'REFUND_ORDER_MISMATCH','Provider refund does not match the original RTEQ order.')
+        full=amount==order['amount_total_minor']
+        await db.checkout_orders.update_one({
+            'id':order['id'],'provider':'revolut',
+            'payment_status':{'$in':['paid','partially_refunded','refunded']},
+            '$or':[{'refunded_minor':{'$exists':False}},{'refunded_minor':{'$lt':amount}}],
+        },{'$set':{'refunded_minor':amount,'payment_status':'refunded' if full else 'partially_refunded',
+                   'updated_at':now(),'refund_verified_source':'revolut_merchant_api'}})
+        return True
+    link=await db.payment_links.find_one({'provider':'revolut','provider_session_id':original_id},{'_id':0})
+    if link:
+        if (source.get('client_reference_id')!=link['id']
+                or source.get('metadata',{}).get('invoice_id')!=link['invoice_id']
+                or source.get('metadata',{}).get('customer_id')!=link['customer_id']
+                or source.get('currency')!=link['currency'].lower()
+                or source.get('amount_total')!=link['amount_minor']
+                or bool(source.get('livemode'))!=bool(link.get('provider_livemode'))):
+            fail(409,'REFUND_INVOICE_MISMATCH','The refunded merchant order does not match the issued invoice.')
+        # Refunds do not silently void legally issued invoices or destroy
+        # already posted allocations. Finance must issue/reconcile a credit note.
+        await db.financial_exceptions.update_one({
+            'provider':'revolut','provider_ref':original_id,'kind':'invoice_payment_refund'
+        },{'$setOnInsert':document(
+            provider='revolut',provider_ref=original_id,kind='invoice_payment_refund',
+            payment_link_id=link['id'],invoice_id=link['invoice_id'],
+            customer_id=link['customer_id'],status='review_required',
+            refunded_minor=amount,currency=link['currency'],
+            reason_code='CREDIT_NOTE_REVIEW_REQUIRED')},upsert=True)
+        await db.payment_links.update_one({'id':link['id']},{'$max':{'refunded_minor':amount}})
+        return True
+    # A merchant refund may relate to a payment made outside this RTEQ instance.
+    # Do not create a customer credit without a matching original RTEQ order.
+    return False
+
 async def process_payment_event(event):
     event_type=event.get('event_type')
     data=event.get('event_data') or {}
     if event.get('provider')=='revolut':
-        if event_type in {'ORDER_COMPLETED','ORDER_CANCELLED','ORDER_FAILED','ORDER_AUTHORISED','ORDER_PAYMENT_DECLINED'}:
+        if event_type in {'ORDER_COMPLETED','ORDER_CANCELLED','ORDER_FAILED','ORDER_AUTHORISED','ORDER_PAYMENT_DECLINED','ORDER_PAYMENT_FAILED'}:
             # Provider API state, not webhook or success redirect, is authoritative.
-            await record_verified_session('revolut',await gateway('revolut').retrieve(data['object_id']))
+            session=await gateway('revolut').retrieve(data['object_id'])
+            if session.get('provider_type')=='refund':
+                await reconcile_revolut_refund_order(session)
+            else:
+                await record_verified_session('revolut',session)
         return
     if event_type in CHECKOUT_EVENTS:
         # Retrieve authoritative provider state; signed event metadata alone cannot credit an order.
@@ -850,8 +958,8 @@ async def providers(user=Depends(current_user)):
         {'id':'revolut','name':'Revolut Business','implemented':True,
          'configured':bool(os.environ.get('REVOLUT_SECRET_KEY') and os.environ.get('REVOLUT_WEBHOOK_SECRET')
                            and os.environ.get('REVOLUT_MODE') in ('sandbox','live')),
-         'mode':os.environ.get('REVOLUT_MODE'),'supports_invoice_links':False,
-         'supports_physical_shipping':False}
+         'mode':os.environ.get('REVOLUT_MODE'),'supports_invoice_links':True,
+         'supports_physical_shipping':True}
     ],'tax':tax,'mode':os.environ.get('STRIPE_MODE'),
        'claim_url':os.environ.get('STRIPE_ONBOARDING_URL'),'currency':'EUR'}
 
