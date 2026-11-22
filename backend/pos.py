@@ -11,6 +11,7 @@ from auth import current_user
 from core import db, client, Input, Result, document, now, uid, fail, audit, require, staff, permissions
 from shop_pricing import resolve_price
 from shop_inventory import stock_key, _stock_status
+from payment_gateway import gateway
 
 router = APIRouter(prefix='/pos')
 
@@ -31,6 +32,16 @@ class TerminalStatus(Input):
     reason: str = Field(min_length=3, max_length=500)
     inventory_location_id: str | None = Field(default=None, min_length=1, max_length=100)
 
+
+class RevolutTerminalBinding(Input):
+    location_id: str = Field(pattern=r'^[0-9a-fA-F-]{36}$')
+    provider_terminal_id: str = Field(pattern=r'^[0-9a-fA-F-]{36}$')
+    revision: int = Field(ge=1)
+    reason: str = Field(min_length=3, max_length=500)
+
+class RevolutTerminalUnbind(Input):
+    revision: int = Field(ge=1)
+    reason: str = Field(min_length=3, max_length=500)
 
 class ShiftOpen(Input):
     opening_float_minor: int = Field(ge=0, le=10000000000)
@@ -126,7 +137,8 @@ def terminal_status_blocker(status, has_open_shift):
 
 def terminal_report_view(row):
     """Safe terminal status fields for Finance and read-only accountant reports."""
-    fields = ('id', 'name', 'location_name', 'location_country', 'timezone', 'status', 'app_version', 'last_seen_at', 'created_at')
+    fields = ('id','name','location_name','location_country','timezone','status','app_version',
+        'last_seen_at','created_at','payment_provider','revolut_terminal_name')
     return {field: row[field] for field in fields if field in row}
 
 
@@ -194,7 +206,9 @@ async def bootstrap(terminal_id: str = '', user=Depends(current_user)):
         'country': 'CY', 'timezone': 'Europe/Nicosia', 'currency': 'EUR',
         'terminal': terminal, 'available_terminals': available, 'shift': shift, 'gates': await release_gates(),
         'offline_policy': 'No offline sale finalization. Drafts are stored centrally and require connectivity.',
-        'capabilities': {'keyboard_wedge_scanner': True, 'windows_printer_selection': True, 'cash_drawer': False, 'card_terminal': False},
+        'capabilities': {'keyboard_wedge_scanner': True, 'windows_printer_selection': True, 'cash_drawer': False,
+            'card_terminal': False, 'revolut_terminal_binding': True,
+            'revolut_terminal_bound':bool(terminal and terminal.get('revolut_terminal_id'))},
     }
 
 
@@ -209,6 +223,88 @@ async def terminals(user=Depends(current_user)):
         'created_at': 1}).sort('created_at', -1).limit(200).to_list(200)
     return [terminal_report_view(row) for row in rows]
 
+
+
+@router.get('/revolut/locations/{location_id}/terminals', response_model=Result)
+async def discover_revolut_terminals(location_id: str, user=Depends(current_user)):
+    """Read-only merchant device discovery. This never initiates a charge."""
+    await authorize(user,'pos.manage')
+    if not user.get('_session',{}).get('mfa_verified'):
+        fail(403,'MFA_REQUIRED','MFA is required to configure card terminals.')
+    devices=await gateway('revolut').list_pos_terminals(location_id)
+    return {'location_id':location_id,'provider':'revolut',
+            'terminal_type':'Revolut Terminal','terminals':devices,'payments_enabled':False}
+
+@router.put('/terminals/{terminal_id}/revolut-binding', response_model=Result)
+async def bind_revolut_terminal(terminal_id: str, body: RevolutTerminalBinding, user=Depends(current_user)):
+    """Pair a Revolut Terminal in Pay at Counter mode with one RTEQ register."""
+    await authorize(user,'pos.manage')
+    if not user.get('_session',{}).get('mfa_verified'):
+        fail(403,'MFA_REQUIRED','MFA is required to pair card terminals.')
+    current=await get_terminal(terminal_id)
+    if await db.pos_shifts.find_one({'terminal_id':terminal_id,'status':'open'},{'_id':1}):
+        fail(409,'POS_SHIFT_OPEN','Close the cashier shift before changing payment terminals.')
+    adapter=gateway('revolut')
+    location=adapter.merchant_uuid(body.location_id,'Location')
+    provider_terminal=adapter.merchant_uuid(body.provider_terminal_id,'Terminal')
+    devices=await adapter.list_pos_terminals(location)
+    device=next((item for item in devices if item['id']==provider_terminal),None)
+    if not device:
+        fail(409,'REVOLUT_TERMINAL_NOT_FOUND','Choose an authorised Pay at Counter terminal at the Merchant location.')
+    other=await db.pos_terminals.find_one({'id':{'$ne':terminal_id},
+        'status':'active','revolut_terminal_id':provider_terminal},{'_id':0,'id':1})
+    if other:
+        fail(409,'REVOLUT_TERMINAL_ALREADY_BOUND','This device is paired to a different RTEQ register.')
+    changed=await db.pos_terminals.update_one(
+        {'id':terminal_id,'revision':body.revision,'status':'active'},
+        {'$set':{'payment_provider':'revolut','revolut_location_id':location,
+                 'revolut_terminal_id':provider_terminal,'revolut_terminal_name':device['name'],
+                 'revolut_terminal_online':device['online'],
+                 'payment_terminal_verified_at':now(),'updated_at':now()},'$inc':{'revision':1}})
+    if not changed.modified_count:
+        fail(409,'VERSION_CONFLICT','Register configuration changed. Reload and retry.')
+    await audit(user,'pos.revolut_terminal_bound','pos_terminal',terminal_id,
+                before={'provider':current.get('payment_provider')},
+                after={'provider':'revolut','location_id':location,'terminal_id':provider_terminal,'reason':body.reason})
+    return await get_terminal(terminal_id)
+
+@router.post('/terminals/{terminal_id}/revolut-unbind',response_model=Result)
+async def unbind_revolut_terminal(terminal_id:str,body:RevolutTerminalUnbind,user=Depends(current_user)):
+    await authorize(user,'pos.manage')
+    if not user.get('_session',{}).get('mfa_verified'):
+        fail(403,'MFA_REQUIRED','MFA is required to unpair card terminals.')
+    current=await get_terminal(terminal_id,include_disabled=True)
+    if await db.pos_shifts.find_one({'terminal_id':terminal_id,'status':'open'},{'_id':1}):
+        fail(409,'POS_SHIFT_OPEN','Close the cashier shift before unpairing a terminal.')
+    changed=await db.pos_terminals.update_one({'id':terminal_id,'revision':body.revision},
+        {'$unset':{'payment_provider':'','revolut_location_id':'','revolut_terminal_id':'',
+                   'revolut_terminal_name':'','revolut_terminal_online':'','payment_terminal_verified_at':''},
+         '$inc':{'revision':1},'$set':{'updated_at':now()}})
+    if not changed.modified_count:
+        fail(409,'VERSION_CONFLICT','Register configuration changed. Reload and retry.')
+    await audit(user,'pos.revolut_terminal_unbound','pos_terminal',terminal_id,
+                before={'provider':current.get('payment_provider'),'terminal_id':current.get('revolut_terminal_id')},
+                after={'provider':None,'reason':body.reason})
+    return await get_terminal(terminal_id,include_disabled=True)
+
+@router.get('/terminals/{terminal_id}/revolut-status',response_model=Result)
+async def revolut_binding_status(terminal_id:str,user=Depends(current_user)):
+    assigned=permissions(user)
+    required='pos.read' if 'pos.read' in assigned else 'pos.manage' if 'pos.manage' in assigned else 'pos.sell'
+    await authorize(user,required)
+    row=await get_terminal(terminal_id)
+    loc=row.get('revolut_location_id');ref=row.get('revolut_terminal_id')
+    if not loc or not ref:
+        return {'provider':'revolut','bound':False,'connected':False,'payments_enabled':False}
+    try:
+        devices=await gateway('revolut').list_pos_terminals(loc)
+    except Exception:
+        return {'provider':'revolut','bound':True,'connected':False,
+                'terminal_name':row.get('revolut_terminal_name'),'payments_enabled':False}
+    device=next((d for d in devices if d['id']==ref),None)
+    return {'provider':'revolut','bound':True,'connected':bool(device and device['online']),
+            'terminal_name':(device or {}).get('name') or row.get('revolut_terminal_name'),
+            'payments_enabled':False}
 
 @router.get('/inventory-locations', response_model=list[Result])
 async def pos_inventory_locations(user=Depends(current_user)):

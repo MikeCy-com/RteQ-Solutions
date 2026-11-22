@@ -29,7 +29,7 @@ ACCOUNTING_EXPORT_MAX_BYTES = 8 * 1024 * 1024
 
 RECORDS = {
     'invoices': ('invoices', ('id', 'invoice_no', 'customer_id', 'customer_name', 'currency', 'subtotal_minor', 'amount_total_minor', 'total_minor', 'paid_minor', 'status', 'due_date', 'lines', 'notes', 'tax_status', 'revision', 'voided_at', 'voided_by', 'void_reason', 'created_at', 'issued_at')),
-    'payments': ('payments', ('id', 'customer_id', 'customer_name', 'amount_minor', 'allocated_minor', 'currency', 'status', 'payment_date', 'method', 'reference', 'invoice_id', 'created_at', 'verified_at', 'verified_by', 'reviewed_by', 'verification_reference', 'verification_reason', 'rejected_at')),
+    'payments': ('payments', ('id', 'customer_id', 'customer_name', 'amount_minor', 'allocated_minor', 'currency', 'status', 'payment_date', 'method', 'reference', 'invoice_id', 'created_at', 'verified_at', 'verified_by', 'reviewed_by', 'verification_reference', 'verification_reason', 'rejected_at', 'provider', 'provider_session_id', 'payment_link_id', 'verified_source')),
     'allocations': ('payment_allocations', ('id', 'customer_id', 'customer_name', 'amount_minor', 'currency', 'status', 'reference', 'invoice_id', 'payment_id', 'created_at')),
     'credit_notes': ('credit_notes', ('id', 'credit_note_no', 'invoice_id', 'invoice_no', 'customer_id', 'customer_name', 'amount_minor', 'subtotal_minor', 'amount_total_minor', 'currency', 'status', 'reason', 'tax_status', 'revision', 'voided_at', 'void_reason', 'created_at', 'issued_at')),
     'expenses': ('expenses', ('id', 'expense_no', 'customer_id', 'vendor_name', 'category', 'description', 'amount_minor', 'currency', 'status', 'reference', 'expense_date', 'notes', 'tax_status', 'amount_basis', 'revision', 'submitted_at', 'reviewed_at', 'review_reason', 'voided_at', 'voided_by', 'void_reason', 'created_at')),
@@ -927,7 +927,7 @@ async def accounting_payment_details(
         }
 
     event_clauses = []
-    if provider_id == 'stripe':
+    if provider_id in ('stripe','revolut'):
         if provider_session_id:
             event_clauses.append({'event_data.object_id': provider_session_id})
         if payment_intent:
@@ -951,12 +951,101 @@ async def accounting_payment_details(
         'source': source,
         'payment': view,
         'allocations': allocations,
-        'webhook_status': ('not_applicable' if source == 'manual' and provider_id != 'stripe'
+        'webhook_status': ('not_applicable' if source == 'manual' and provider_id not in ('stripe','revolut')
                            else events[-1].get('status', 'not_received') if events else 'not_received'),
         'webhook_events': events,
         'audit_trail': audit_rows,
     }
 
+
+def provider_payment_label(provider_id):
+    """Provider labels are distinct from card / Revolut Pay payment methods."""
+    return {'stripe':'Stripe','revolut':'Revolut Business'}.get(provider_id)
+
+async def annotate_verified_invoice_payments(invoices):
+    """Read-only settled-payment attribution; never rewrite an issued invoice."""
+    if not invoices:return invoices
+    ids=[item['id'] for item in invoices]
+    maximum=min(12500,len(ids)*50)
+    records=await db.payment_links.find({
+        'invoice_id':{'$in':ids},
+        'provider':{'$in':['stripe','revolut']},
+        'status':'paid','payment_status':'paid','verified_at':{'$type':'string'},
+    },{'_id':0,'id':1,'invoice_id':1,'provider':1,'amount_minor':1,'currency':1,'verified_at':1}
+    ).sort('verified_at',-1).limit(maximum).to_list(maximum)
+    by_invoice={}
+    seen=set()
+    for record in records:
+        if record.get('id') in seen:continue
+        seen.add(record.get('id'))
+        amount=record.get('amount_minor')
+        if type(amount) is not int or amount<=0:continue
+        item={'payment_link_id':record['id'],'provider':record['provider'],
+              'provider_name':provider_payment_label(record['provider']),
+              'amount_minor':amount,'currency':record.get('currency','EUR'),
+              'verified_at':record.get('verified_at')}
+        by_invoice.setdefault(record['invoice_id'],[]).append(item)
+    for invoice in invoices:
+        invoice['payment_methods']=by_invoice.get(invoice['id'],[])
+    return invoices
+
+@router.get('/finance/accounting/provider-collections', response_model=Result)
+async def payment_provider_collections(
+    start_date: str = Query('',max_length=10),
+    end_date: str = Query('',max_length=10),
+    user=Depends(current_user),
+):
+    """Finance-only verified collections, segmented by originating provider AND
+    channel. Never mix invoice links and online Shop orders or treat authorisations
+    as collected funds. POS is an explicitly separate, unreleased channel."""
+    await require(user,'finance.read')
+    customer_ids=await _customer_ids(user)
+    end=_date(end_date,'end') or now()[:10]
+    start=_date(start_date,'start') or (datetime.fromisoformat(end)-timedelta(days=29)).date().isoformat()
+    if start>end or (datetime.fromisoformat(end)-datetime.fromisoformat(start)).days>366:
+        fail(422,'INVALID_PERIOD','Choose a valid date range up to one year.')
+    beginning=start+'T00:00:00'
+    ending=end+'T23:59:59.999999'
+    scope={'customer_id':{'$in':customer_ids},'provider':{'$in':['stripe','revolut']}}
+    shop_pipeline=[
+        {'$match':{**scope,'payment_status':{'$in':['paid','refunded','partially_refunded']},
+                   'verified_source':'provider_api','created_at':{'$gte':beginning,'$lte':ending}}},
+        {'$group':{'_id':{'provider':'$provider','currency':'$currency'},
+                   'transactions':{'$sum':1},
+                   'gross_verified_minor':{'$sum':{'$ifNull':['$amount_total_minor',{'$ifNull':['$checkout_subtotal_minor',0]}]}},
+                   'refunded_minor':{'$sum':{'$ifNull':['$refunded_minor',0]}}}},
+    ]
+    invoice_pipeline=[
+        {'$match':{**scope,'status':'paid','payment_status':'paid',
+                   'verified_at':{'$gte':beginning,'$lte':ending}}},
+        {'$group':{'_id':{'provider':'$provider','currency':'$currency'},
+                   'transactions':{'$sum':1},
+                   'gross_verified_minor':{'$sum':'$amount_minor'}}},
+    ]
+    shops=await db.checkout_orders.aggregate(shop_pipeline).to_list(100)
+    invoices=await db.payment_links.aggregate(invoice_pipeline).to_list(100)
+    result=[]
+    for channel,rows in [('online_shop',shops),('issued_invoices',invoices)]:
+        for record in rows:
+            group=record.get('_id') or {}
+            provider=group.get('provider')
+            currency=str(group.get('currency') or 'EUR').upper()
+            if provider not in ('stripe','revolut'):continue
+            gross=record.get('gross_verified_minor',0)
+            if type(gross) is not int or gross<0:continue
+            refunded=record.get('refunded_minor',0) if channel=='online_shop' else 0
+            if type(refunded) is not int or refunded<0:continue
+            result.append({'provider':provider,'provider_name':provider_payment_label(provider),
+                           'channel':channel,'currency':currency,
+                           'transactions':record.get('transactions',0),
+                           'gross_verified_minor':gross,'refunded_minor':refunded,
+                           'net_collected_minor':gross-refunded if channel=='online_shop' else None})
+    return {'period':{'start':start,'end':end},'rows':sorted(result,key=lambda r:(r['provider'],r['channel'],r['currency'])),
+            'pos_sales_enabled':False,
+            'definitions':{
+             'online_shop':'Verified Shop order charges less confirmed provider refunds; not merchant settlements.',
+             'issued_invoices':'Only payment links confirmed as paid by their original provider; invoice refund exceptions require manual Finance reconciliation.',
+             'pos':'POS finalization and legal receipts remain disabled until tax, stock and Finance gates are approved.'}}
 
 @router.get('/finance/accounting/{kind}', response_model=Result)
 async def accounting_records(
@@ -1013,6 +1102,8 @@ async def accounting_records(
     rows = await db[collection].find(query, projection).sort([('created_at', -1), ('id', -1)]).limit(limit + 1).to_list(limit + 1)
     has_more = len(rows) > limit
     rows = rows[:limit]
+    if kind == 'invoices' and rows:
+        await annotate_verified_invoice_payments(rows)
     if kind == 'payments' and rows:
         payment_ids = [row['id'] for row in rows]
         allocation_totals = await db.payment_allocations.aggregate([
@@ -1094,11 +1185,21 @@ async def export_accounting_records(
         .limit(ACCOUNTING_EXPORT_MAX_ROWS + 1).to_list(ACCOUNTING_EXPORT_MAX_ROWS + 1)
     if len(rows) > ACCOUNTING_EXPORT_MAX_ROWS:
         fail(413, 'EXPORT_TOO_LARGE', 'Narrow the filters; a single Finance export can contain at most 10,000 records.')
+    if kind == 'invoices' and rows:
+        for start_index in range(0,len(rows),200):
+            await annotate_verified_invoice_payments(rows[start_index:start_index+200])
     output = io.StringIO()
     writer = csv.writer(output)
-    writer.writerow(fields)
+    columns=fields+('verified_payment_methods',) if kind=='invoices' else fields
+    writer.writerow(columns)
     for row in rows:
-        writer.writerow([_accounting_csv_value(row.get(field)) for field in fields])
+        data=[_accounting_csv_value(row.get(field)) for field in fields]
+        if kind=='invoices':
+            methods=[{'provider':item['provider'],'provider_name':item['provider_name'],
+                'verified_amount_minor':item['amount_minor'],'currency':item['currency'],
+                'verified_at':item['verified_at']} for item in row.get('payment_methods',[])]
+            data.append(_accounting_csv_value(methods))
+        writer.writerow(data)
     csv_content = '\ufeff' + output.getvalue()
     if len(csv_content.encode('utf-8')) > ACCOUNTING_EXPORT_MAX_BYTES:
         fail(413, 'EXPORT_TOO_LARGE', 'Narrow the filters; this Finance export exceeds the 8 MB limit.')

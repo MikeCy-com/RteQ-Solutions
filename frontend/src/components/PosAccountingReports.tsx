@@ -31,7 +31,9 @@ export default function PosAccountingReports(){
   {loading?<div className="page-loading"><span className="loader"/></div>:<>
    {canReadTerminals&&<section className="workspace-section" data-testid="accounting-pos-terminals">
     <h3>{el?'Τερματικά':'Terminals'}</h3>
-    {terminals.length?<div className="table-wrap"><table><thead><tr><th>{el?'Τερματικό':'Terminal'}</th><th>{el?'Τοποθεσία':'Location'}</th><th>{el?'Κατάσταση':'Status'}</th><th>{el?'Τελευταία σύνδεση':'Last seen'}</th></tr></thead><tbody>{terminals.map(row=><tr key={row.id} data-testid={'accounting-pos-terminal-'+row.id}><td>{row.name}</td><td>{row.location_name||'—'}</td><td><Badge value={row.status}/></td><td>{date(row.last_seen_at,language)}</td></tr>)}</tbody></table></div>:<Empty title={el?'Δεν υπάρχουν τερματικά':'No POS terminals'} detail={el?'Δεν έχουν εγγραφεί τερματικά POS.':'No POS terminals have been registered.'}/>}
+    {terminals.length?<div className="table-wrap"><table><thead><tr><th>{el?'Τερματικό':'Terminal'}</th><th>{el?'Τοποθεσία':'Location'}</th><th>{el?'Κατάσταση':'Status'}</th><th>{el?'Πάροχος καρτών':'Card provider'}</th><th>{el?'Τελευταία σύνδεση':'Last seen'}</th></tr></thead><tbody>{terminals.map(row=><tr key={row.id} data-testid={'accounting-pos-terminal-'+row.id}><td>{row.name}</td><td>{row.location_name||'—'}</td><td><Badge value={row.status}/></td>
+   <td data-testid={'accounting-pos-provider-'+row.id}>{row.payment_provider==='revolut'?'Revolut Business':row.payment_provider==='stripe'?'Stripe':'—'}</td>
+   <td>{date(row.last_seen_at,language)}</td></tr>)}</tbody></table></div>:<Empty title={el?'Δεν υπάρχουν τερματικά':'No POS terminals'} detail={el?'Δεν έχουν εγγραφεί τερματικά POS.':'No POS terminals have been registered.'}/>}
    </section>}
    {canReadShifts&&<section className="workspace-section" data-testid="accounting-pos-shifts">
     <h3>{el?'Βάρδιες ταμείου':'Cashier shifts'}</h3>
