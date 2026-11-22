@@ -174,11 +174,21 @@ async def schedule_accepted_revision(record):
     signature = record.get('contact_signature')
     if not signature:
         return False
+    # Preserve the actual acceptance time so downtime cannot send an arbitrarily
+    # late 'immediate' confirmation when the worker returns days later.
+    try:
+        accepted_at = datetime.fromisoformat(
+            record['schedule_responded_at'].replace('Z', '+00:00'))
+        if accepted_at.tzinfo is None:
+            return False
+        accepted_at = accepted_at.astimezone(timezone.utc)
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return False
     config = await get_config(record['event_id'])
     for step in config['steps']:
         if not step['enabled'] or step['kind'] != 'operational' or step['channel'] != 'email':
             continue
-        due = current_time if step['offset_hours'] == 0 else schedule_time(
+        due = accepted_at if step['offset_hours'] == 0 else schedule_time(
             current['starts_at'], step['offset_hours'])
         if due is None or (step['offset_hours'] > 0 and due <= current_time):
             continue
@@ -243,7 +253,8 @@ async def deliver(job):
     try:due=datetime.fromisoformat(job['due_at'].replace('Z','+00:00'))
     except (ValueError,AttributeError,KeyError):return 'needs_review'
     grace=timedelta(hours=6 if step['offset_hours']==0 else 1)
-    if datetime.now(timezone.utc)>due+grace:return 'expired'
+    if datetime.now(timezone.utc)>due+grace:
+        return 'needs_review' if job.get('schedule_signature') else 'expired'
     session=registration['session_snapshot']
     from event_registration import event_sessions
     current_session=next((item for item in event_sessions(event['publication']) if item['id']==registration['session_id']),None)
