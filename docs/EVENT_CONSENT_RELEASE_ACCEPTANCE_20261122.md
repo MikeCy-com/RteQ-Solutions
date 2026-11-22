@@ -37,3 +37,9 @@ This document is an execution checklist, **not** evidence of a staging or produc
 5. Backout, database backup and monitoring runbook; then a separate, explicitly authorized deployment.
 
 **Production release remains blocked until steps 2–5 are completed.**
+
+## Integration review note (PR #32 + #33)
+- The combined branch preserves PR #32's durable `schedule_notification_pending` recovery and unique `schedule_response_id` delivery keys. An accepted response does not claim that SMTP delivery has already happened; an enabled worker creates the new confirmation and reminders idempotently.
+- On an accepted schedule revision, every original-registration email job lacks the accepted revision ID and must be rejected by delivery validation. On a later revision, the prior accepted-revision jobs must also be rejected.
+- An interrupted staff-approved SMTP schedule offer must be quarantined to manual review rather than automatically retried. Marketing and SMS sending remain disabled.
+- CI and branch merging are separate from deployment. The staging/provider/security release gates above remain unresolved until independently verified and signed off.
