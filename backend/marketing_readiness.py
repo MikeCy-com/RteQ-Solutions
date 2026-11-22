@@ -24,6 +24,23 @@ def email_marketing_eligible(contact):
                 and contact.get('marketing_unsubscribed_at') is None
                 and not contact.get('marketing_opt_in_pending'))
 
+def sample_email_counts(rows):
+    """Count distinct, currently verified addresses; duplicates are not recipients."""
+    seen = set()
+    eligible = excluded = 0
+    for contact in rows:
+        if not email_marketing_eligible(contact):
+            excluded += 1
+            continue
+        email = str(contact['email']).strip().lower()
+        if email in seen:
+            excluded += 1
+            continue
+        seen.add(email)
+        eligible += 1
+    return eligible, excluded
+
+
 def delivery_caps(channel):
     """Conservative defaults for a future approved sender, not an activation switch."""
     return {'per_hour': DEFAULT_HOURLY_CAP if channel == 'email' else 0,
@@ -51,9 +68,9 @@ async def campaign_audience_preview(campaign_id: str, user=Depends(current_user)
         'marketing_unsubscribed_at': 1, 'marketing_opt_in_pending': 1}).limit(MAX_PREVIEW_CONTACTS + 1)
     rows = await cursor.to_list(MAX_PREVIEW_CONTACTS + 1)
     reviewed = rows[:MAX_PREVIEW_CONTACTS]
-    count = sum(email_marketing_eligible(row) for row in reviewed)
+    count, excluded = sample_email_counts(reviewed)
     return {'campaign_id': campaign_id, 'channel': 'email',
-            'eligible': count, 'reviewed': len(reviewed),
+            'eligible': count, 'excluded': excluded, 'reviewed': len(reviewed),
             'sample_limit': MAX_PREVIEW_CONTACTS, 'complete': len(rows) <= MAX_PREVIEW_CONTACTS,
             'explanation': 'Verified CRM contacts only. Sample preview; not permission to send.',
             'limits': caps}
