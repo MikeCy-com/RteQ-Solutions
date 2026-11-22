@@ -2,7 +2,7 @@
 import asyncio
 import hashlib
 import logging
-from core import db, now
+from core import db, now, fail
 from event_registration import event_sessions
 
 def session_identity(session):
@@ -11,6 +11,22 @@ def session_identity(session):
     return (session.get('starts_at') or '',session.get('ends_at') or '',
             (session.get('location') or {}).get('en') or '',
             (session.get('location') or {}).get('el') or '')
+
+async def ensure_published_capacity(event_id,sessions):
+    """Do not publish a limited slot with fewer seats than accepted bookings."""
+    capped={session['id']:session.get('capacity',0)
+            for session in (sessions or []) if session.get('capacity',0)>0}
+    if not capped:return
+    counts=await db.event_registrations.aggregate([
+        {'$match':{'event_id':event_id,'session_id':{'$in':list(capped)},
+                   'status':{'$in':['registered','attended','no_show']}}},
+        {'$group':{'_id':'$session_id','booked':{'$sum':1}}},
+    ]).to_list(len(capped))
+    for row in counts:
+        if row['booked']>capped[row['_id']]:
+            fail(409,'EVENT_CAPACITY_BELOW_BOOKINGS',
+                 'An event session already has more accepted registrations than the proposed capacity. Increase its capacity or coordinate the existing bookings before publishing.')
+
 
 def publication_for_followup(action,publication):
     """Withdrawing or archiving is a cancellation of all remaining bookings."""
