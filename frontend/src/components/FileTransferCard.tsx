@@ -41,7 +41,11 @@ export default function FileTransferCard({orderId,role,category,itemId,disabled=
   setFileName(file.name);
   if(!validFile(file)){
    setPhase('error');setPending(null);
-   setHint(el?'Επιλέξτε αρχείο έως 20 MB: BIN, ORI, MOD, TXT, CSV, LOG, PDF, PNG ή JPG.':'Choose a file under 20 MB: BIN, ORI, MOD, TXT, CSV, LOG, PDF, PNG or JPG.');
+   const ext=file.name.split('.').pop()?.toLowerCase();
+   const isToolArchive=ext==='zip'||ext==='bak'||ext==='rar'||ext==='7z';
+   setHint(isToolArchive
+    ?(el?'Τα κρυπτογραφημένα αρχεία Slave/backup ZIP ή BAK δεν υποστηρίζονται ακόμη. Επικοινωνήστε με την ομάδα μας· μην αλλάξετε απλώς την επέκταση του αρχείου.':'Encrypted Slave/backup ZIP or BAK archives are not supported yet. Contact our file desk; do not rename the file extension.')
+    :(el?'Επιλέξτε αρχείο έως 20 MB: BIN, ORI, MOD, TXT, CSV, LOG, PDF, PNG ή JPG.':'Choose a file under 20 MB: BIN, ORI, MOD, TXT, CSV, LOG, PDF, PNG or JPG.'));
    return;
   }
   if(disabled)return;
