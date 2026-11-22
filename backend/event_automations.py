@@ -89,6 +89,20 @@ async def list_automations(user=Depends(current_user)):
     by_id={row['event_id']:row for row in configs}
     return [{**event,'automation':by_id.get(event['id'],{'revision':1,'steps':DEFAULT_STEPS})} for event in events]
 
+@router.get('/marketing/event-automations/{event_id}/deliveries',response_model=Result)
+async def event_automation_delivery_summary(event_id:str,user=Depends(current_user)):
+    await require(user,'marketing.write')
+    await get_config(event_id)
+    rows=await db.event_automation_jobs.find({'event_id':event_id},
+        {'_id':0,'step_id':1,'status':1,'due_at':1,'updated_at':1}
+        ).sort('created_at',-1).limit(300).to_list(300)
+    counts={}
+    for item in rows:counts[item['status']]=counts.get(item['status'],0)+1
+    return {'total':await db.event_automation_jobs.count_documents({'event_id':event_id}),
+            'recent':rows[:30], 'recent_status_counts':counts,
+            'email_send_enabled':os.environ.get('EVENT_AUTOMATION_EMAIL_ENABLED')=='1' and smtp_configured(),
+            'sms_send_enabled':False,'marketing_send_enabled':False}
+
 @router.get('/marketing/event-automations/{event_id}',response_model=Result)
 async def get_event_automation(event_id:str,user=Depends(current_user)):
     await require(user,'marketing.write')
