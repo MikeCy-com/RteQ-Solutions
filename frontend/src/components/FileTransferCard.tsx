@@ -78,7 +78,8 @@ export default function FileTransferCard({orderId,role,category,itemId,disabled=
   }
  },[category,disabled,el,itemId,onError,onUploaded,orderId,role]);
  const pick=(file?:File)=>{if(file)void handle(file);};
- const disconnected=phase==='offline'||(!online&&phase!=='uploading'&&phase!=='scanning');
+ const connectionHint=!online&&phase!=='uploading'&&phase!=='scanning';
+ const disconnected=phase==='offline'||connectionHint;
  const title=role==='input'
   ?(el?'Μεταφόρτωση αρχικού αρχείου ECU / TCU':'Upload your original ECU / TCU read')
   :(el?'Μεταφόρτωση επεξεργασμένου αρχείου':'Upload modified file version');
@@ -92,8 +93,8 @@ export default function FileTransferCard({orderId,role,category,itemId,disabled=
    <span className="file-transfer-cloud">{disconnected?<WifiOff size={29}/>:phase==='scanning'?<FileCheck2 size={29}/>:<CloudUpload size={29}/>}</span>
   </div>
   <div className="file-transfer-copy">
-   <h3>{disconnected?(el?'Χωρίς σύνδεση':'Connection lost'):phase==='scanning'?(el?'Το αρχείο παραλήφθηκε — ελέγχεται':'File received — safety check in progress'):title}</h3>
-   <p>{disconnected?(el?'Δεν χάθηκε η παραγγελία σας. Συνδεθείτε στο διαδίκτυο και πατήστε Επανάληψη.':'Your order is safe. Reconnect to the internet, then press Retry.'):phase==='scanning'?(el?'Θα είναι διαθέσιμο μόνο αφού ολοκληρωθεί ο έλεγχος ασφαλείας.':'Your file remains quarantined until the security scan is complete.'):help}</p>
+   <h3>{phase==='offline'?(el?'Η μεταφορά διακόπηκε':'Connection interrupted'):connectionHint?(el?'Ίσως είστε εκτός σύνδεσης':'Connection may be unavailable'):phase==='scanning'?(el?'Το αρχείο παραλήφθηκε — ελέγχεται':'File received — safety check in progress'):title}</h3>
+   <p>{phase==='offline'?(el?'Η παραγγελία παραμένει αποθηκευμένη. Ελέγξτε τη σύνδεση και πατήστε Επανάληψη.':'Your order remains saved. Check your connection, then choose Retry.'):connectionHint?(el?'Ο φυλλομετρητής αναφέρει πιθανή αποσύνδεση. Μπορείτε ακόμη να δοκιμάσετε τη μεταφόρτωση.':'Your browser reports possible offline status. You can still attempt the upload.'):phase==='scanning'?(el?'Θα είναι διαθέσιμο μόνο αφού ολοκληρωθεί ο έλεγχος ασφαλείας.':'Your file remains quarantined until the security scan is complete.'):help}</p>
   </div>
   {phase==='uploading'&&<div className="file-transfer-progress" aria-live="polite"><div className="file-transfer-progress-label"><span>{el?'Μεταφόρτωση':'Uploading'}: {fileName}</span><strong>{progress}%</strong></div><progress value={progress} max={100} aria-label={el?'Πρόοδος μεταφόρτωσης':'File upload progress'}/></div>}
   {hint&&<p className="file-transfer-warning" role="alert">{hint}</p>}
