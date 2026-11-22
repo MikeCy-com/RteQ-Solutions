@@ -110,7 +110,7 @@ async def issue_customer_invitation(cid:str,body:IssueCustomerInvite,
         {'_id':0,'id':1}).limit(10).to_list(10)
     for entry in old:
         await db.customer_portal_invites.update_one({'id':entry['id'],'status':'pending'},
-            {'$set':{'status':'revoked','revoked_at':now()}})
+            {'$set':{'status':'revoked','revoked_at':now()},'$unset':{'token_hash':''}})
     token=new_email_action_token()
     expires=(datetime.now(timezone.utc)+timedelta(hours=INVITE_TTL_HOURS)).isoformat()
     invite=document(customer_id=cid,contact_id=contact['id'],email=email,
@@ -128,7 +128,7 @@ async def issue_customer_invitation(cid:str,body:IssueCustomerInvite,
         fail(409,'INVITATION_CONFLICT','Another invitation is being prepared. Refresh the customer profile.')
     except Exception as exc:
         await db.customer_portal_invites.update_one({'id':invite['id'],'status':'pending'},
-            {'$set':{'status':'revoked','revoked_at':now()}})
+            {'$set':{'status':'revoked','revoked_at':now()},'$unset':{'token_hash':''}})
         logging.warning('customer_invite_queue_failed type=%s',type(exc).__name__)
         fail(503,'INVITATION_QUEUE_UNAVAILABLE','Invitation delivery cannot be queued.')
     await audit(user,'customer.portal_invitation_issued','customer',cid,
@@ -152,6 +152,7 @@ async def revoke_customer_invitation(cid:str,invite_id:str,user=Depends(current_
 async def accept_customer_invitation(body:AcceptCustomerInvite,request:Request):
     ip=request.client.host if request.client else 'unknown'
     await rate_limit('customer-invite-accept-ip:'+ip,12,600)
+    await rate_limit('customer-invite-accept-token:'+email_action_token_digest(body.token),5,600)
     token_hash=email_action_token_digest(body.token)
     if not body.existing_account:
         if body.password!=body.confirm_password:fail(422,'PASSWORD_MISMATCH','The passwords do not match.')
@@ -202,7 +203,7 @@ async def accept_customer_invitation(body:AcceptCustomerInvite,request:Request):
              '$unset':{'token_hash':''}},session=session)
         if not claimed.modified_count:fail(409,'INVITATION_USED','This invitation was already used.')
         linked=await db.customer_contacts.update_one(
-            {'id':contact['id'],'customer_id':customer['id'],'email':invite['email'],
+            {'id':contact['id'],'customer_id':customer['id'],'email':contact['email'],
              '$or':[{'portal_user_id':None},{'portal_user_id':{'$exists':False}}]},
             {'$set':{'portal_user_id':user_id,'portal_enabled':True,'portal_access':'enabled',
                      'updated_at':now()},
