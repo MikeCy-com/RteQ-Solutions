@@ -227,11 +227,11 @@ async def set_event_email(body:Activation,user=Depends(current_user)):
             fail(409,'SMTP_VERIFICATION_REQUIRED','Verify the saved SMTP provider before enabling event messages.')
         if os.environ.get('EVENT_AUTOMATION_EMAIL_ENABLED','managed')=='0':
             fail(409,'ENV_KILL_SWITCH','Environment setting explicitly disables event emails.')
-    await db.delivery_provider_settings.update_one({'id':'event_policy','revision':body.revision},
+    changed=await db.delivery_provider_settings.update_one({'id':'event_policy','revision':body.revision},
        {'$set':{'enabled':body.enabled,'updated_at':now()},'$inc':{'revision':1}})
-    row=await db.delivery_provider_settings.find_one({'id':'event_policy'},{'_id':0})
-    if not row:
-        if body.revision!=1:fail(409,'VERSION_CONFLICT','Policy revision changed.')
+    if not changed.matched_count:
+        existing=await db.delivery_provider_settings.find_one({'id':'event_policy'},{'_id':0,'revision':1})
+        if existing or body.revision!=1:fail(409,'VERSION_CONFLICT','Policy revision changed.')
         try:await db.delivery_provider_settings.insert_one({'id':'event_policy','revision':2,'enabled':body.enabled,'updated_at':now()})
         except Exception:fail(409,'VERSION_CONFLICT','Policy revision changed.')
     await audit(user,'settings.event_email_policy_changed','delivery_provider','event_policy',after={'enabled':body.enabled})
