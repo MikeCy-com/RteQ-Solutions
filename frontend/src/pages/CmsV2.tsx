@@ -199,6 +199,8 @@ function EntryEditor({kind,initial,onClose,onSaved}:{kind:string;initial:any;onC
 }
 
 function EventRegistrationRoster({eventId,language}:{eventId:string;language:string}){
+ const {user}=useApp();
+ const canApprove=!!user?.roles?.some((role:string)=>role==='admin'||role==='super_admin');
  const [rows,setRows]=useState<any[]>([]),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
  const [contactId,setContactId]=useState(''),[contactMethod,setContactMethod]=useState('phone'),[contactNote,setContactNote]=useState('');
  const load=()=>api('/cms/events/'+encodeURIComponent(eventId)+'/registrations').then((r:any)=>setRows(r.items||[])).catch((e:any)=>setMessage(e.message));
