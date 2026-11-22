@@ -517,3 +517,40 @@ async def update_event_registration(registration_id: str, body: RegistrationDeci
                 registration_id, before={'status': row['status']},
                 after={'status': body.status})
     return {'id': registration_id, 'status': body.status}
+
+
+
+class LeadOpportunity(Input):
+    title: str = Field(min_length=3, max_length=200)
+    priority: Literal['low', 'normal', 'high'] = 'normal'
+    next_action: str = Field(default='Contact lead', max_length=1000)
+
+
+@router.post('/crm/leads/{contact_id}/opportunity', response_model=Result)
+async def opportunity_from_lead(contact_id: str, body: LeadOpportunity,
+                                user=Depends(current_user)):
+    await require(user, 'sales.opportunities.create')
+    contact = await scoped_contact(user, contact_id)
+    existing = await db.sales_opportunities.find_one(
+        {'crm_contact_id': contact_id, 'status': 'open'},
+        {'_id': 0, 'id': 1, 'title': 1})
+    if existing:
+        return {'id': existing['id'], 'title': existing['title'], 'already_exists': True}
+    from sales import OpportunityCreate, create_opportunity
+    company = contact.get('business_name') or contact['full_name']
+    payload = OpportunityCreate(
+        title=body.title, company_name=company,
+        contact_name=contact['full_name'], contact_email=contact.get('email') or '',
+        contact_phone=contact.get('phone') or '',
+        customer_id=contact.get('customer_id'),
+        source='event' if contact.get('first_source') == 'event' else 'website',
+        priority=body.priority, next_action=body.next_action)
+    created = await create_opportunity(payload, user=user)
+    await db.sales_opportunities.update_one({'id': created['id']},
+        {'$set': {'crm_contact_id': contact_id}})
+    await db.crm_activities.insert_one(document(contact_id=contact_id,
+        kind='opportunity_created', source='staff', source_id=created['id'],
+        summary='Sales opportunity created', actor_user_id=user['id']))
+    await audit(user, 'crm.opportunity_created', 'crm_contact', contact_id,
+                after={'opportunity_id': created['id']})
+    return {'id': created['id'], 'title': body.title, 'already_exists': False}
