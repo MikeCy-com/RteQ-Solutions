@@ -34,7 +34,7 @@ import partner_locations
 import operational_alerts
 import inbound_support
 import mobile_push
-import website_chat,notification_center,event_registration,event_automations,delivery_settings
+import website_chat,notification_center,event_registration,event_automations,delivery_settings,marketing_consent
 
 @asynccontextmanager
 async def lifespan(app):
@@ -101,6 +101,7 @@ for module in (auth,cms,crm,support,inbound_support,support_attachments,finance_
 api.include_router(event_registration.router)
 api.include_router(event_automations.router)
 api.include_router(delivery_settings.router)
+api.include_router(marketing_consent.router)
 api.include_router(dealer_access_admin.router)
 for module in (customer360,customer360_records,customer360_finance,customer360_documents):api.include_router(module.router)
 api.include_router(customer360_notifications.router)
