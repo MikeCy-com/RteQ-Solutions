@@ -186,7 +186,7 @@ async def register_event(slug: str, body: EventSignup, request: Request):
         contact_id = await upsert_contact(body.email, body.full_name, body.phone,
                                           body.business_name, body.marketing_opt_in, 'event')
         record = document(event_id=row['id'], event_slug=slug, contact_id=contact_id,
-                          full_name=body.full_name, language=body.language,
+                          full_name=body.full_name, business_name=body.business_name, language=body.language,
                           email_key=email_key, session_id=body.session_id,
                           session_snapshot=session, status='registered',
                           marketing_opt_in=body.marketing_opt_in,
