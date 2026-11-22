@@ -11,6 +11,7 @@ import os
 import re
 import secrets
 from datetime import datetime, timezone, timedelta
+from zoneinfo import ZoneInfo
 from typing import Literal
 from fastapi import APIRouter, Depends
 from pydantic import Field
@@ -127,11 +128,11 @@ async def schedule_registration(record):
           attempts=0,created_at=now())
         await db.event_automation_jobs.update_one({'delivery_key':key},{'$setOnInsert':job},upsert=True)
 
-def registration_values(contact,event,session,language):
+def registration_values(contact,event,session,language,registration=None):
     locale='el' if language=='el' else 'en'
     localized=lambda obj:(obj or {}).get(locale) or (obj or {}).get('en') or (obj or {}).get('el') or ''
-    dt=datetime.fromisoformat(session['starts_at'].replace('Z','+00:00')).astimezone(timezone(timedelta(hours=2)))
-    return {'name':contact.get('full_name') or '',
+    dt=datetime.fromisoformat(session['starts_at'].replace('Z','+00:00')).astimezone(ZoneInfo('Asia/Nicosia'))
+    return {'name':(registration or {}).get('full_name') or contact.get('full_name') or '',
       'event':localized(event['title']),'location':localized(session['location']),
       'date':dt.strftime('%d/%m/%Y'),'time':dt.strftime('%H:%M'),
       'business':contact.get('business_name') or ''}
@@ -156,8 +157,8 @@ async def deliver(job):
     session=registration['session_snapshot']
     if schedule_time(session.get('starts_at',''),0) is None:return 'cancelled'
     if schedule_time(session['starts_at'],0)<=datetime.now(timezone.utc) and step['offset_hours']:return 'cancelled'
-    lang='el' if contact.get('language')=='el' else 'en'
-    values=registration_values(contact,event['publication'],session,lang)
+    lang='el' if registration.get('language')=='el' else 'en'
+    values=registration_values(contact,event['publication'],session,lang,registration)
     subject=render(step['subject'][lang],values)
     body=render(step['body'][lang],values)
     await send_account_email(contact['email'],subject,body,'<div style="white-space:pre-line">'+html.escape(body)+'</div>')
