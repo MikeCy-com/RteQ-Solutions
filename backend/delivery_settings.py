@@ -36,7 +36,10 @@ def redact(row,provider):
     return {**base,**{k:row.get(k) for k in ('account_sid','sender_number','messaging_service_sid')},
       'token_configured':bool(row.get('token_ciphertext')),
       'ready':bool(row.get('validated') and row.get('account_sid') and row.get('token_ciphertext')),
-      'sms_send_enabled':False}
+      'sms_send_enabled':False,
+      'sms_release_gates':{'verified_phone_ownership':False,
+        'verified_sms_consent':False,'stop_start_webhook_tested':False,
+        'sandbox_delivery_tested':False}}
 
 async def config(provider):
     if provider not in PROVIDERS:fail(404,'PROVIDER_UNKNOWN','Unsupported delivery provider.')
