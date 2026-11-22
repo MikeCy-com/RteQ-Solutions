@@ -70,8 +70,8 @@ def test_stale_send_cutoff_is_five_minutes_and_timezone_aware():
     clock=datetime(2027,1,3,12,0,tzinfo=timezone.utc)
     assert stale_send_cutoff(clock)==(clock-timedelta(minutes=5)).isoformat()
 
-@pytest.mark.asyncio
-async def test_interrupted_send_is_quarantined_not_retried(monkeypatch):
+def test_interrupted_send_is_quarantined_not_retried(monkeypatch):
+    import asyncio
     from unittest.mock import AsyncMock
     import event_automations
     class Result:
@@ -79,7 +79,7 @@ async def test_interrupted_send_is_quarantined_not_retried(monkeypatch):
     mock=AsyncMock(return_value=Result())
     from types import SimpleNamespace
     monkeypatch.setattr(event_automations,'db',SimpleNamespace(event_automation_jobs=SimpleNamespace(update_many=mock)))
-    assert await event_automations.quarantine_stale_sends()==2
+    assert asyncio.run(event_automations.quarantine_stale_sends())==2
     args,kwargs=mock.call_args
     assert args[0]['status']=='sending'
     assert args[0]['updated_at']['$lte']
