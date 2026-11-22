@@ -2,11 +2,13 @@
 import re
 from datetime import datetime, timezone
 from typing import Literal
+from secrets import token_urlsafe
+from hashlib import sha256
 from fastapi import APIRouter, Depends, Request, Query
 from pydantic import EmailStr, Field
 from pymongo.errors import DuplicateKeyError
 from auth import current_user
-from core import db, Input, Result, document, now, fail, require, rate_limit, audit, permissions
+from core import db, Input, Result, document, now, fail, require, rate_limit, audit
 
 router = APIRouter()
 SLUG = re.compile(r'^[a-z0-9][a-z0-9-]{0,99}$')
@@ -79,6 +81,7 @@ async def upsert_contact(email, name, phone, business, marketing_opt_in, source)
             status='lead', customer_id=None, first_source=source,
             marketing_consent=bool(marketing_opt_in),
             marketing_consent_at=now() if marketing_opt_in else None,
+            marketing_unsubscribed_at=None, owner_user_id=None,
         )
         if key:
             candidate['email_key'] = key
@@ -95,7 +98,7 @@ async def upsert_contact(email, name, phone, business, marketing_opt_in, source)
                             ('phone_key', phone_key), ('business_name', business)):
         if value and not row.get(key_name):
             changes[key_name] = value
-    if marketing_opt_in and not row.get('marketing_consent'):
+    if marketing_opt_in and not row.get('marketing_consent') and not row.get('marketing_unsubscribed_at'):
         changes.update(marketing_consent=True, marketing_consent_at=now())
     await db.crm_contacts.update_one({'id': row['id']}, {'$set': changes})
     return row['id']
@@ -195,24 +198,37 @@ async def staff_crm_access(user):
     await require(user, 'sales.opportunities.view')
 
 
+def manager(user):
+    return bool({'super_admin', 'admin', 'sales_manager'} & set(user.get('roles', [])))
+
+
+def contact_scope(user):
+    return {} if manager(user) else {'owner_user_id': user['id']}
+
+
+async def scoped_contact(user, contact_id):
+    await staff_crm_access(user)
+    row = await db.crm_contacts.find_one({'id': contact_id, **contact_scope(user)}, {'_id': 0})
+    if not row:
+        fail(404, 'LEAD_NOT_FOUND', 'Contact not found.')
+    return row
+
+
 @router.get('/crm/leads', response_model=list[Result])
 async def list_leads(search: str = Query('', max_length=100),
                      limit: int = Query(50, ge=1, le=100), user=Depends(current_user)):
     await staff_crm_access(user)
-    query = {}
+    query = contact_scope(user)
     if search.strip():
         term = {'$regex': re.escape(search.strip()), '$options': 'i'}
-        query = {'$or': [{field: term} for field in
+        query = {**query, '$or': [{field: term} for field in
                          ('full_name', 'email', 'phone', 'business_name')]}
     return await db.crm_contacts.find(query, {'_id': 0}).sort('updated_at', -1).limit(limit).to_list(limit)
 
 
 @router.get('/crm/leads/{contact_id}', response_model=Result)
 async def lead_detail(contact_id: str, user=Depends(current_user)):
-    await staff_crm_access(user)
-    contact = await db.crm_contacts.find_one({'id': contact_id}, {'_id': 0})
-    if not contact:
-        fail(404, 'LEAD_NOT_FOUND', 'Contact not found.')
+    contact = await scoped_contact(user, contact_id)
     activities = await db.crm_activities.find({'contact_id': contact_id}, {'_id': 0}).sort('created_at', -1).limit(200).to_list(200)
     registrations = await db.event_registrations.find({'contact_id': contact_id}, {'_id': 0}).sort('created_at', -1).limit(100).to_list(100)
     return {**contact, 'activities': activities, 'registrations': registrations}
@@ -224,9 +240,7 @@ class LeadNote(Input):
 
 @router.post('/crm/leads/{contact_id}/notes', response_model=Result)
 async def add_lead_note(contact_id: str, body: LeadNote, user=Depends(current_user)):
-    await staff_crm_access(user)
-    if not await db.crm_contacts.find_one({'id': contact_id}, {'id': 1}):
-        fail(404, 'LEAD_NOT_FOUND', 'Contact not found.')
+    await scoped_contact(user, contact_id)
     activity = document(contact_id=contact_id, kind='note', source='staff',
                         source_id=None, summary=body.note, actor_user_id=user['id'])
     await db.crm_activities.insert_one(activity.copy())
@@ -243,14 +257,12 @@ async def convert_lead(contact_id: str, body: LinkCustomer, user=Depends(current
     """Link to a real customer record; preserve CRM identity, registrations and activity."""
     await require(user, 'customer.write')
     await staff_crm_access(user)
-    contact = await db.crm_contacts.find_one({'id': contact_id}, {'_id': 0})
-    if not contact:
-        fail(404, 'LEAD_NOT_FOUND', 'Contact not found.')
+    contact = await scoped_contact(user, contact_id)
     from core import customer_record
     customer = await customer_record(user, body.customer_id)
     if contact.get('customer_id') and contact['customer_id'] != customer['id']:
         fail(409, 'ALREADY_CONVERTED', 'This lead is linked to another customer.')
-    await db.crm_contacts.update_one({'id': contact_id}, {'$set': {
+    await db.crm_contacts.update_one({'id': contact_id, **contact_scope(user)}, {'$set': {
         'customer_id': customer['id'], 'status': 'customer', 'updated_at': now()}})
     if contact.get('customer_id') != customer['id']:
         await db.crm_activities.insert_one(document(contact_id=contact_id,
@@ -259,3 +271,115 @@ async def convert_lead(contact_id: str, body: LinkCustomer, user=Depends(current
         await audit(user, 'crm.customer_linked', 'crm_contact', contact_id,
                     after={'customer_id': customer['id']})
     return {'contact_id': contact_id, 'customer_id': customer['id'], 'status': 'customer'}
+
+
+
+class LeadUpdate(Input):
+    status: Literal['lead', 'contacted', 'qualified', 'opportunity', 'lost'] | None = None
+    owner_user_id: str | None = Field(default=None, max_length=100)
+    tags: list[str] | None = Field(default=None, max_length=20)
+
+
+@router.patch('/crm/leads/{contact_id}', response_model=Result)
+async def update_lead(contact_id: str, body: LeadUpdate, user=Depends(current_user)):
+    if not manager(user):
+        fail(403, 'CRM_MANAGER_REQUIRED', 'Only sales managers can assign or classify leads.')
+    contact = await scoped_contact(user, contact_id)
+    changes = {}
+    if 'status' in body.model_fields_set:
+        if contact.get('customer_id'):
+            fail(409, 'ALREADY_CUSTOMER', 'Do not change customer status using the lead workflow.')
+        changes['status'] = body.status or 'lead'
+    if 'owner_user_id' in body.model_fields_set:
+        if body.owner_user_id:
+            agent = await db.users.find_one({'id': body.owner_user_id}, {'_id': 0, 'roles': 1})
+            if not agent or not set(agent.get('roles', [])) & {'sales_rep', 'sales_manager', 'admin', 'super_admin'}:
+                fail(422, 'INVALID_OWNER', 'Select a sales team member.')
+        changes['owner_user_id'] = body.owner_user_id
+    if body.tags is not None:
+        if any(not re.fullmatch(r'[\w -]{1,40}', tag) for tag in body.tags):
+            fail(422, 'INVALID_TAG', 'Use short tags without special characters.')
+        changes['tags'] = sorted(set(body.tags))
+    if changes:
+        changes['updated_at'] = now()
+        await db.crm_contacts.update_one({'id': contact_id}, {'$set': changes})
+        await db.crm_activities.insert_one(document(contact_id=contact_id, source='staff',
+            kind='lead_updated', summary='Lead profile updated', actor_user_id=user['id'],
+            details={'fields': sorted(k for k in changes if k != 'updated_at')}))
+        await audit(user, 'crm.lead_updated', 'crm_contact', contact_id,
+                    after={'fields': sorted(changes)})
+    return await lead_detail(contact_id, user)
+
+
+class LeadFollowUp(Input):
+    title: str = Field(min_length=3, max_length=200)
+    due_at: datetime
+    note: str = Field(default='', max_length=1000)
+
+
+@router.post('/crm/leads/{contact_id}/follow-ups', response_model=Result)
+async def create_follow_up(contact_id: str, body: LeadFollowUp, user=Depends(current_user)):
+    await scoped_contact(user, contact_id)
+    if body.due_at.tzinfo is None:
+        fail(422, 'TIMEZONE_REQUIRED', 'Include a timezone in the follow-up date.')
+    activity = document(contact_id=contact_id, kind='follow_up', source='staff',
+        summary=body.title, due_at=body.due_at.isoformat(), note=body.note,
+        state='open', actor_user_id=user['id'])
+    await db.crm_activities.insert_one(activity.copy())
+    await audit(user, 'crm.follow_up_created', 'crm_contact', contact_id)
+    return activity
+
+
+class ConsentUpdate(Input):
+    consent: bool
+    reason: str = Field(min_length=3, max_length=500)
+
+
+@router.post('/crm/leads/{contact_id}/marketing-consent', response_model=Result)
+async def change_marketing_consent(contact_id: str, body: ConsentUpdate, user=Depends(current_user)):
+    # Staff can suppress marketing, but cannot grant consent on somebody else's behalf.
+    if body.consent:
+        fail(422, 'SELF_OPT_IN_REQUIRED', 'Marketing opt-in must come from the contact.')
+    await scoped_contact(user, contact_id)
+    await db.crm_contacts.update_one({'id': contact_id},
+        {'$set': {'marketing_consent': False, 'marketing_unsubscribed_at': now(), 'updated_at': now()}})
+    await db.crm_activities.insert_one(document(contact_id=contact_id, kind='marketing_opt_out',
+        source='staff', summary='Marketing consent withdrawn', actor_user_id=user['id']))
+    await audit(user, 'crm.marketing_opt_out', 'crm_contact', contact_id,
+                after={'reason': body.reason})
+    return {'contact_id': contact_id, 'marketing_consent': False}
+
+
+class CreateCustomerFromLead(Input):
+    country_code: str = Field(default='CY', pattern=r'^[A-Z]{2}$')
+
+
+@router.post('/crm/leads/{contact_id}/create-customer', response_model=Result)
+async def create_customer_from_lead(contact_id: str, body: CreateCustomerFromLead,
+                                    user=Depends(current_user)):
+    await require(user, 'customer.write')
+    contact = await scoped_contact(user, contact_id)
+    if contact.get('customer_id'):
+        fail(409, 'ALREADY_CONVERTED', 'This contact already has a customer account.')
+    # Never create another customer when an existing account may match.
+    conditions = []
+    if contact.get('email'):
+        conditions.append({'email': contact['email']})
+    if contact.get('phone_key'):
+        conditions.append({'phone_normalized': contact['phone_key']})
+    if conditions and await db.customers.find_one({'$or': conditions,
+                                                   'onboarding_state': {'$ne': 'pending'}},
+                                                  {'_id': 0, 'id': 1}):
+        fail(409, 'EXISTING_CUSTOMER_POSSIBLE',
+             'A matching customer exists. Review and link the existing account.')
+    from crm import Customer, create_customer
+    company = contact.get('business_name') or contact['full_name']
+    payload = Customer(business_name=company, name=contact['full_name'],
+        email=contact.get('email') or '', phone=contact.get('phone') or '',
+        customer_type='business' if contact.get('business_name') else 'individual',
+        country_code=body.country_code, status='active', creation_method='manual')
+    customer = await create_customer(payload, user=user,
+        idempotency_key='crm-lead-' + contact_id)
+    await convert_lead(contact_id, LinkCustomer(customer_id=customer['id']), user=user)
+    return {'contact_id': contact_id, 'customer_id': customer['id'],
+            'status': 'customer'}
