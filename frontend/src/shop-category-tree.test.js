@@ -33,3 +33,13 @@ test('drag ordering permutes only siblings while preserving revision records',()
  ]});
  expect(reorderCategorySiblings(rows,'child-a','unrelated',localized)).toBeNull();
 });
+
+test('exiting a category landing restores all products and preserves other filters',()=>{
+ const {shopCategoryFilterDestination}=require('./shop-category-tree');
+ expect(shopCategoryFilterDestination('en',new URLSearchParams('brand=topdon&q=scanner&category_id=leaf')))
+   .toBe('/shop?brand=topdon&q=scanner');
+ expect(shopCategoryFilterDestination('el',new URLSearchParams('category_id=leaf')))
+   .toBe('/el/shop');
+ expect(shopCategoryFilterDestination('el',new URLSearchParams('brand=topdon'),'different'))
+   .toBe('/el/shop?brand=topdon&category_id=different');
+});

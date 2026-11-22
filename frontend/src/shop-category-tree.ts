@@ -42,3 +42,12 @@ export function reorderCategorySiblings(rows:any[],sourceId:string,targetId:stri
  const sourceById=new Map(siblings.map(row=>[row.id,row]));
  return {parent_id:source.parent_id||null,items:ids.map(id=>({id,revision:sourceById.get(id)?.revision||1}))};
 }
+
+/** Leave a category landing page without keeping its enforced category filter. */
+export function shopCategoryFilterDestination(language:string,search:URLSearchParams,categoryId=''){
+ const next=new URLSearchParams(search);
+ next.delete('category_id');
+ if(categoryId)next.set('category_id',categoryId);
+ const query=next.toString();
+ return (language==='el'?'/el/shop':'/shop')+(query?'?'+query:'');
+}
