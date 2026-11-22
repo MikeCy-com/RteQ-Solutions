@@ -71,3 +71,24 @@ test('technician output uses the same order and exact service item',async()=>{
  expect(uploadFileWithProgress).toHaveBeenCalledWith('/file-orders/order-1/upload',file,'output',{category:'return_file',item_id:'service-item-77'},expect.any(Function),expect.anything());
  await act(async()=>root.unmount());
 });
+
+
+test('successful server receipt is not retried when the order status refresh fails',async()=>{
+ uploadFileWithProgress.mockResolvedValue({id:'asset-accepted',status:'quarantined'});
+ const onUploaded=jest.fn().mockRejectedValue(new Error('refresh failed'));
+ const onError=jest.fn();
+ const {host,root}=await render({onUploaded,onError});
+ const input=host.querySelector('input');
+ const file=new File(['original'],'accepted.bin');
+ await act(async()=>{
+  Object.defineProperty(input,'files',{configurable:true,value:[file]});
+  input.dispatchEvent(new Event('change',{bubbles:true}));
+  await Promise.resolve();
+ });
+ expect(uploadFileWithProgress).toHaveBeenCalledTimes(1);
+ expect(onError).toHaveBeenCalledTimes(1);
+ expect(host.textContent).toMatch(/file received, but its status could not be refreshed/i);
+ expect(host.querySelector('[data-testid="customer-file-transfer-retry"]')).toBeNull();
+ expect(host.textContent).toMatch(/safety check in progress/i);
+ await act(async()=>root.unmount());
+});
