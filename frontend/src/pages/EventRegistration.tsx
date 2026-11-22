@@ -7,6 +7,8 @@ import '../editorial-pages.css';
 type Session={id:string;starts_at:string;ends_at?:string;location:{en?:string;el?:string};capacity?:number};
 type EventDetails={event_id:string;title:{en?:string;el?:string};description:{en?:string;el?:string};status:string;sessions:Session[]};
 
+const locationKey=(session:Session)=>session.location?.en||session.location?.el||session.id;
+
 export default function EventRegistration(){
  const {slug}=useParams();
  const [searchParams]=useSearchParams();
@@ -21,7 +23,6 @@ export default function EventRegistration(){
  const [form,setForm]=useState({full_name:'',email:'',phone:'',business_name:'',session_id:'',marketing_opt_in:false,privacy_accepted:false});
  const greek=language==='el';
  const local=(value:{en?:string;el?:string}|undefined)=>value?.[greek?'el':'en']||value?.en||value?.el||'';
- const locationKey=(session:Session)=>session.location?.en||session.location?.el||session.id;
  const locations=Array.from(new Set((event?.sessions||[]).map(locationKey)));
  const availableSessions=(event?.sessions||[]).filter(s=>locationKey(s)===selectedLocation).sort((a,b)=>a.starts_at.localeCompare(b.starts_at));
  useEffect(()=>{
