@@ -386,10 +386,10 @@ async def review(kind:str,entry_id:str,body:Review,user=Depends(current_user)):
     await db.cms_revisions.insert_one(document(entity_kind=kind,entity_id=entry_id,snapshot=old,actor_id=user['id']))
     await audit(user,'cms.'+body.action,kind,entry_id,after={'revision':body.revision,'reason':body.reason})
     if kind=='events' and oldpub and body.action in ('publish','withdraw','archive'):
-        from event_rescheduling import reconcile_published_event
+        from event_rescheduling import reconcile_published_event,publication_for_followup
         # Publishing, withdrawing and archiving can all invalidate an agreed
         # appointment; do not silently discard the contact follow-up.
-        published=update.get('publication') if body.action=='publish' else {'event_status':'cancelled','event_sessions':[]}
+        published=publication_for_followup(body.action,update.get('publication'))
         try:
             await reconcile_published_event(entry_id,oldpub,published)
         except Exception as exc:
