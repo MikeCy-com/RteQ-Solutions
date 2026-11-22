@@ -58,7 +58,18 @@ async def wallet(customer_id:str,user=Depends(current_user)):
     if not row:fail(404,'NOT_FOUND','Wallet not found.')
     entries=await db.wallet_entries.find({'customer_id':customer_id},{'_id':0}).sort('created_at',-1).to_list(200)
     funding=await db.funding_requests.find({'customer_id':customer_id},{'_id':0}).sort('created_at',-1).to_list(200)
-    return {**row,'entries':entries,'funding_requests':funding}
+    refunds=await db.refund_requests.find(
+        {'customer_id':customer_id},
+        {'_id':0,'id':1,'order_id':1,'item_id':1,'amount_tokens':1,'status':1,'created_at':1,'reviewed_at':1}
+    ).sort('created_at',-1).limit(200).to_list(200)
+    if not staff(user):
+        # Customers can reconcile their own tokens but must not receive
+        # private finance verification notes or reviewers' identifiers.
+        entries=[{k:v for k,v in entry.items() if k in
+            ('id','type','amount_tokens','reference_id','item_id','created_at')} for entry in entries]
+        funding=[{k:v for k,v in request.items() if k in
+            ('id','amount_tokens','method','reference','status','created_at')} for request in funding]
+    return {**row,'entries':entries,'funding_requests':funding,'refund_requests':refunds}
 
 @router.get('/mobile/wallet-accounts',response_model=list[Result])
 async def mobile_wallet_accounts(user=Depends(current_user)):
