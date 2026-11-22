@@ -100,13 +100,11 @@ services:
     command:
       - |
         mkdir -p /tmp/rteq-pip-cache /tmp/rteq-home
-        requirements_hash=$(sha256sum /src/backend/requirements.txt | cut -d ' ' -f1)
-        installed_hash=$(cat /tmp/rteq-python-libs/.requirements-sha 2>/dev/null || true)
-        if [ "$requirements_hash" != "$installed_hash" ]; then
+        if [ ! -f /tmp/rteq-python-libs/.requirements-applied ] || ! cmp -s /src/backend/requirements.txt /tmp/rteq-python-libs/.requirements-applied; then
           rm -rf /tmp/rteq-python-libs
           mkdir -p /tmp/rteq-python-libs
           PIP_CACHE_DIR=/tmp/rteq-pip-cache python -m pip install --quiet --upgrade --disable-pip-version-check --no-cache-dir --target /tmp/rteq-python-libs -r /src/backend/requirements.txt
-          printf '%s\n' "$requirements_hash" > /tmp/rteq-python-libs/.requirements-sha
+          cp /src/backend/requirements.txt /tmp/rteq-python-libs/.requirements-applied
         fi
         export HOME=/tmp/rteq-home PYTHONPATH=/tmp/rteq-python-libs PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
         exec python -m uvicorn server:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips 172.16.0.0/12,127.0.0.1
