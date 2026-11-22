@@ -127,8 +127,21 @@ def schedule_time(starts,offset):
     except (ValueError,AttributeError):return None
     return dt.astimezone(timezone.utc)-timedelta(hours=offset) if dt.tzinfo else None
 
+def event_delivery_key(record, step_id):
+    """A newly accepted schedule gets fresh keys; old jobs cannot be revived."""
+    if record.get('schedule_acceptance_status') == 'accepted':
+        signature = record.get('contact_signature')
+        if not signature:
+            return None
+        return f"event:{record['id']}:{step_id}:{signature[:24]}"
+    return f"event:{record['id']}:{step_id}"
+
 async def schedule_registration(record):
     """Idempotent, deterministic queue jobs tied to a real DB registration."""
+    if record.get('contact_required') or record.get('schedule_acceptance_status') in ('pending', 'declined'):
+        return False
+    if record.get('schedule_acceptance_status') == 'accepted' and not record.get('contact_signature'):
+        return False
     event=await db.events.find_one({'id':record['event_id'],'publication':{'$type':'object'}},{'_id':0,'publication':1})
     if not event:return
     config=await get_config(record['event_id'])
@@ -139,11 +152,12 @@ async def schedule_registration(record):
         if not step['enabled'] or step['kind']!='operational' or step['channel']!='email':continue
         due=utcnow if step['offset_hours']==0 else schedule_time(start,step['offset_hours'])
         if due is None or (step['offset_hours']>0 and due<=utcnow):continue
-        key=f"event:{record['id']}:{step['id']}"
+        key=event_delivery_key(record,step['id'])
         job=document(delivery_key=key,event_id=record['event_id'],registration_id=record['id'],
           step_id=step['id'],status='pending',due_at=due.isoformat(),
           attempts=0,created_at=now())
         await db.event_automation_jobs.update_one({'delivery_key':key},{'$setOnInsert':job},upsert=True)
+    return True
 
 def registration_values(contact,event,session,language,registration=None):
     locale='el' if language=='el' else 'en'
@@ -159,6 +173,8 @@ def delivery_allowed(job,registration,config,contact):
     if registration.get('contact_required'):return False
     # A staff contact acknowledgement is not customer agreement to a revised session.
     if registration.get('schedule_acceptance_status') in ('pending', 'declined'):return False
+    if registration.get('schedule_acceptance_status') == 'accepted':
+        if job.get('delivery_key') != event_delivery_key(registration, job['step_id']):return False
     if registration.get('event_id')!=job['event_id']:return False
     if registration.get('contact_id')!=contact.get('id'):return False
     if str(registration.get('email_key') or '').strip().lower()!=str(contact.get('email') or '').strip().lower():return False
@@ -217,6 +233,8 @@ async def run_event_automation_worker():
     while True:
         try:
             await quarantine_stale_sends()
+            from event_schedule_acceptance import quarantine_interrupted_schedule_offers
+            await quarantine_interrupted_schedule_offers()
             from delivery_settings import event_email_enabled
             if not await event_email_enabled():
                 await asyncio.sleep(10);continue
