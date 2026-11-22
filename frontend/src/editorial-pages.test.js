@@ -19,6 +19,8 @@ test('event detail preserves localized registration links, status and CMS body s
  expect(event).toContain('event.sections?.length>0');
  expect(event).toContain('event-editorial-facts');
  expect(event).toContain('event-detail-body');
+ expect(event).toContain('href={localizedPath(event.registration_url,language)}');
+ expect(event).toContain('import {PublicLink as A,localizedPath}');
 });
 
 test('blog journal retains CMS categories, featured links, all remaining posts and empty state',()=>{
