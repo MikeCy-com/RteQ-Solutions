@@ -35,7 +35,7 @@ export default function EventRegistration(){
  const submit=async(e:React.FormEvent)=>{
    e.preventDefault();setBusy(true);setError('');
    try{
-     await publicApi('/public/events/'+encodeURIComponent(slug||'')+'/registration','POST',form);
+     await publicApi('/public/events/'+encodeURIComponent(slug||'')+'/registration','POST',{...form,language:greek?'el':'en'});
      setSubmitted(true);
    }catch(err:any){setError(err.message||'Registration failed.');}
    finally{setBusy(false);}
