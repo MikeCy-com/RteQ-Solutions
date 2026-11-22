@@ -64,7 +64,8 @@ async def list_email_outbox(
         "token_expires_at": 1,
         "last_error": 1,
     }
-    relay_ready = smtp_configured()
+    from delivery_settings import smtp_delivery_ready
+    relay_ready = await smtp_delivery_ready()
     rows = await db.account_email_outbox.find(query, projection).sort("created_at", -1).limit(limit).to_list(limit)
     return {
         "items": [_job_summary(row, relay_ready) for row in rows],
@@ -77,7 +78,8 @@ async def list_email_outbox(
 async def retry_email_outbox_job(job_id: str, body: EmailRetryRequest, user=Depends(current_user)):
     await _authorize(user)
     await rate_limit("email-outbox-retry:" + user["id"], 5, 60)
-    if not smtp_configured():
+    from delivery_settings import smtp_delivery_ready
+    if not await smtp_delivery_ready():
         fail(409, "EMAIL_NOT_CONFIGURED", "Configure the SMTP relay and public application URL before retrying delivery.")
 
     job = await db.account_email_outbox.find_one(
