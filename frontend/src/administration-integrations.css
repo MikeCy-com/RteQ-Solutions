@@ -12,3 +12,23 @@
 .integration-directory article footer small{color:#64717c;font-size:var(--fs-sm);line-height:1.7}
 .integration-workflow-links{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:24px}
 @media(max-width:520px){.integration-overview-heading{flex-direction:column;gap:12px}.integration-directory article{padding:18px}}
+
+
+/* Settings-only delivery forms: no changes to public website font sizes. */
+.delivery-settings-page{max-width:1200px;margin:0 auto;color:#24333a}
+.delivery-settings-page>h2{margin-bottom:12px}
+.delivery-settings-page>p{margin:0 0 25px;line-height:1.7;color:#718087}
+.delivery-settings-page .integration-directory{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
+.delivery-settings-page .integration-directory>article{background:#fff;border:1px solid var(--line,#dfe4e6);padding:26px;min-width:0}
+.delivery-settings-page .integration-directory h3{margin:0 0 12px;display:block}
+.delivery-settings-page .integration-directory .field{margin:16px 0}
+.delivery-settings-page .integration-directory input,.delivery-settings-page .integration-directory select{width:100%;min-width:0}
+.delivery-settings-page .integration-directory .badge{margin-bottom:12px}
+.delivery-settings-actions{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin-top:23px}
+.delivery-settings-actions .btn{min-height:40px}
+.delivery-settings-policy{padding:25px;margin-top:22px;background:#f9faf9;border:1px solid #dce4e2}
+.delivery-settings-policy>p{color:#68777c;line-height:1.7}
+.delivery-settings-confirm{position:fixed;inset:0;z-index:120;display:flex;align-items:center;justify-content:center;padding:20px;background:#111b20bb}
+.delivery-settings-confirm form{width:min(100%,510px);background:white;border:1px solid #d9e3e3;padding:30px;max-height:90vh;overflow:auto;box-shadow:0 20px 70px #070d1260}
+.delivery-settings-confirm h3{margin:0 0 12px}.delivery-settings-confirm p{color:#65747a}
+@media(max-width:800px){.delivery-settings-page .integration-directory{grid-template-columns:1fr}.delivery-settings-page .integration-directory>article{padding:18px}}
