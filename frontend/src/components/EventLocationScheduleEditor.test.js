@@ -43,5 +43,6 @@ test('another date at a venue preserves its bilingual name and session hours',as
  expect(host.querySelector('[data-testid="entry-location-en-1"]').value).toBe('Crete');
  expect(host.querySelector('[data-testid="entry-location-el-1"]').value).toBe('Κρήτη');
  expect(host.querySelector('[data-testid="entry-location-start-1"]').value).toBe('10:00');
+ expect(host.querySelector('[data-testid="entry-location-date-1"]').value).toBe('2027-02-11');
  await act(async()=>root.unmount());
 });
