@@ -107,6 +107,8 @@ jobs:
           tests/test_file_scan_worker.py
           tests/test_clamd_scan.py
           tests/test_private_file_storage.py
+          tests/test_remote_claim_policy.py
+          tests/test_wallet_customer_visibility.py
           tests/test_tuning_order_access.py
           tests/test_customer360_relationship_history.py
           tests/test_dealer_access_admin.py
