@@ -63,6 +63,14 @@ async def valid_offer(token):
     if (not session or session_identity(session) != session_identity(offer['session'])
             or offer.get('contact_signature') != registration.get('contact_signature')):
         fail(409, 'OFFER_CHANGED', 'The event schedule has changed. Please contact the organizer.')
+    # The address that received a one-time offer must remain the booking's
+    # current verified recipient; CRM edits cannot silently transfer approval.
+    contact = await db.crm_contacts.find_one(
+        {'id': registration.get('contact_id')}, {'_id': 0, 'email': 1})
+    email = str((contact or {}).get('email') or '').strip().lower()
+    if not email or email != str(registration.get('email_key') or '').strip().lower():
+        fail(409, 'OFFER_RECIPIENT_CHANGED',
+             'The appointment recipient changed. Please contact the organizer.')
     return registration, session
 
 @router.post('/cms/event-registrations/{registration_id}/schedule-offer', response_model=Result)
