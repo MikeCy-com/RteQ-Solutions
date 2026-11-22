@@ -232,7 +232,8 @@ async def lead_detail(contact_id: str, user=Depends(current_user)):
     contact = await scoped_contact(user, contact_id)
     activities = await db.crm_activities.find({'contact_id': contact_id}, {'_id': 0}).sort('created_at', -1).limit(200).to_list(200)
     registrations = await db.event_registrations.find({'contact_id': contact_id}, {'_id': 0}).sort('created_at', -1).limit(100).to_list(100)
-    return {**contact, 'activities': activities, 'registrations': registrations}
+    appointments = await db.crm_appointment_requests.find({'contact_id': contact_id}, {'_id': 0}).sort('created_at', -1).limit(100).to_list(100)
+    return {**contact, 'activities': activities, 'registrations': registrations, 'appointment_requests': appointments}
 
 
 class LeadNote(Input):
@@ -384,3 +385,70 @@ async def create_customer_from_lead(contact_id: str, body: CreateCustomerFromLea
     await convert_lead(contact_id, LinkCustomer(customer_id=customer['id']), user=user)
     return {'contact_id': contact_id, 'customer_id': customer['id'],
             'status': 'customer'}
+
+
+
+class PublicAppointmentRequest(Input):
+    full_name: str = Field(min_length=2, max_length=160)
+    email: EmailStr
+    phone: str = Field(min_length=5, max_length=40)
+    business_name: str = Field(default='', max_length=180)
+    requested_at: datetime
+    location: str = Field(min_length=2, max_length=180)
+    reason: str = Field(min_length=5, max_length=1000)
+    privacy_accepted: bool
+
+
+@router.post('/public/appointment-requests', response_model=Result, status_code=201)
+async def request_appointment(body: PublicAppointmentRequest, request: Request):
+    """A request is not a confirmed appointment or calendar reservation."""
+    await rate_limit('appointment-request:' + str(request.client.host if request.client else 'unknown'),
+                     limit=5, seconds=300)
+    if not body.privacy_accepted:
+        fail(422, 'PRIVACY_REQUIRED', 'Accept the appointment privacy notice.')
+    if body.requested_at.tzinfo is None:
+        fail(422, 'TIMEZONE_REQUIRED', 'Include a timezone in your preferred date and time.')
+    if body.requested_at.astimezone(timezone.utc) <= datetime.now(timezone.utc):
+        fail(422, 'APPOINTMENT_PASSED', 'Choose a future date and time.')
+    if len(normalized_phone(body.phone)) < 5:
+        fail(422, 'PHONE_INVALID', 'Enter a valid phone number.')
+    contact_id = await upsert_contact(body.email, body.full_name, body.phone,
+                                      body.business_name, False, 'appointment_request')
+    row = document(contact_id=contact_id, requested_at=body.requested_at.isoformat(),
+                   location=body.location, reason=body.reason, status='requested',
+                   privacy_accepted_at=now())
+    await db.crm_appointment_requests.insert_one(row.copy())
+    await db.crm_activities.insert_one(document(contact_id=contact_id,
+        kind='appointment_request', source='appointment_request', source_id=row['id'],
+        summary='Requested an appointment', details={
+            'requested_at': row['requested_at'], 'location': body.location}))
+    return {'id': row['id'], 'status': 'requested', 'confirmed': False}
+
+
+class AppointmentRequestDecision(Input):
+    status: Literal['contacted', 'confirmed', 'declined', 'cancelled']
+    note: str = Field(default='', max_length=1000)
+
+
+@router.patch('/crm/appointment-requests/{request_id}', response_model=Result)
+async def decide_appointment_request(request_id: str, body: AppointmentRequestDecision,
+                                     user=Depends(current_user)):
+    await staff_crm_access(user)
+    row = await db.crm_appointment_requests.find_one({'id': request_id}, {'_id': 0})
+    if not row:
+        fail(404, 'APPOINTMENT_NOT_FOUND', 'Request not found.')
+    await scoped_contact(user, row['contact_id'])
+    if row.get('status') in ('declined', 'cancelled') and body.status == 'confirmed':
+        fail(409, 'APPOINTMENT_CLOSED', 'Closed requests must be reviewed before confirming.')
+    result = await db.crm_appointment_requests.update_one(
+        {'id': request_id, 'status': row['status']},
+        {'$set': {'status': body.status, 'updated_at': now(),
+                  'reviewed_by': user['id'], 'decision_note': body.note}})
+    if not result.modified_count:
+        fail(409, 'APPOINTMENT_CHANGED', 'Request status changed. Reload and retry.')
+    await db.crm_activities.insert_one(document(contact_id=row['contact_id'],
+        kind='appointment_request_updated', source='staff', summary='Appointment request ' + body.status,
+        actor_user_id=user['id'], details={'appointment_request_id': request_id}))
+    await audit(user, 'crm.appointment_request_updated', 'crm_appointment_request',
+                request_id, before={'status': row['status']}, after={'status': body.status})
+    return {'id': request_id, 'status': body.status, 'confirmed': body.status == 'confirmed'}
