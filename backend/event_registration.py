@@ -482,16 +482,50 @@ async def decide_appointment_request(request_id: str, body: AppointmentRequestDe
 async def event_registration_roster(event_id: str,
                                     user=Depends(current_user)):
     await require(user, 'cms.write')
-    if not await db.events.find_one({'id': event_id}, {'id': 1}):
+    event=await db.events.find_one({'id': event_id}, {'_id':0,'id':1,'publication':1})
+    if not event:
         fail(404, 'EVENT_NOT_FOUND', 'Event not found.')
+    current_sessions={slot['id']:slot for slot in event_sessions(event.get('publication') or {})}
     rows = await db.event_registrations.find({'event_id': event_id}, {'_id': 0}).sort('created_at', -1).limit(500).to_list(500)
     ids = list({row['contact_id'] for row in rows})
     contacts = await db.crm_contacts.find({'id': {'$in': ids}},
         {'_id': 0, 'id': 1, 'full_name': 1, 'email': 1, 'phone': 1, 'business_name': 1}).to_list(len(ids)) if ids else []
     contact_by_id = {contact['id']: contact for contact in contacts}
-    return {'event_id': event_id, 'total': len(rows), 'items': [
-        {**row, 'contact': contact_by_id.get(row['contact_id'])} for row in rows]}
+    return {'event_id': event_id, 'total': len(rows),
+            'contact_required_count':sum(1 for row in rows if row.get('status')=='registered' and row.get('contact_required')),
+            'items': [
+        {**row, 'contact': contact_by_id.get(row['contact_id']),
+         'current_session':current_sessions.get(row.get('session_id'))} for row in rows]}
 
+
+class EventContactAcknowledgement(Input):
+    method:Literal['phone','email','in_person','other']
+    note:str=Field(min_length=3,max_length=1000)
+
+@router.post('/cms/event-registrations/{registration_id}/contact-acknowledgement',response_model=Result)
+async def acknowledge_registration_contact(registration_id:str,body:EventContactAcknowledgement,
+                                            user=Depends(current_user)):
+    await require(user,'cms.write')
+    row=await db.event_registrations.find_one({'id':registration_id},{'_id':0})
+    if not row:fail(404,'REGISTRATION_NOT_FOUND','Registration not found.')
+    if row.get('status')!='registered' or not row.get('contact_required'):
+        fail(409,'CONTACT_NOT_REQUIRED','This registration has no outstanding schedule contact.')
+    stamp=now()
+    changed=await db.event_registrations.update_one(
+        {'id':registration_id,'status':'registered','contact_required':True,
+         'contact_signature':row.get('contact_signature')},
+        {'$set':{'contact_required':False,'contacted_at':stamp,'contacted_by':user['id'],
+                 'contact_method':body.method,'updated_at':stamp}})
+    if not changed.modified_count:
+        fail(409,'CONTACT_CHANGED','Registration follow-up changed; reload.')
+    await db.crm_activities.insert_one(document(
+        contact_id=row['contact_id'],kind='event_schedule_contacted',source='staff',
+        source_id=registration_id,summary='Staff confirmed event schedule contact',
+        actor_user_id=user['id'],details={'event_id':row['event_id'],'method':body.method,
+                                          'note':body.note,'contact_signature':row.get('contact_signature')}))
+    await audit(user,'cms.event_schedule_contact_acknowledged','event_registration',registration_id,
+                after={'contact_method':body.method,'event_id':row['event_id']})
+    return {'id':registration_id,'contact_required':False,'contacted_at':stamp}
 
 class RegistrationDecision(Input):
     status: Literal['cancelled', 'attended', 'no_show']

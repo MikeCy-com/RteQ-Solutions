@@ -385,6 +385,15 @@ async def review(kind:str,entry_id:str,body:Review,user=Depends(current_user)):
             await db.redirects.update_one({'old_path':path},{'$set':{'destination':destination,'status':301,'active':True,'created_source':'slug_change','updated_at':now()}},upsert=True)
     await db.cms_revisions.insert_one(document(entity_kind=kind,entity_id=entry_id,snapshot=old,actor_id=user['id']))
     await audit(user,'cms.'+body.action,kind,entry_id,after={'revision':body.revision,'reason':body.reason})
+    if kind=='events' and body.action=='publish':
+        from event_rescheduling import reconcile_published_event
+        # Publication succeeded; do not misreport it as failed if follow-up
+        # work cannot be indexed immediately. A later reconciliation is safe.
+        try:
+            await reconcile_published_event(entry_id,oldpub,update['publication'])
+        except Exception as exc:
+            import logging
+            logging.error('event_schedule_reconciliation_failed event_id=%s error_type=%s',entry_id,type(exc).__name__)
     return await collection(kind).find_one({'id':entry_id},{'_id':0})
 
 @router.get('/cms/entries/{kind}/{entry_id}/history',response_model=list[Result])
