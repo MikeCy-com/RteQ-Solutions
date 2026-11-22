@@ -1,11 +1,10 @@
 """Drafts are never public. Publication is an explicit, audited, revision-checked action."""
-import re, copy, io, asyncio
+import re, copy, asyncio
 from datetime import datetime, timezone
 from typing import Literal
 from urllib.parse import urlsplit
 from fastapi import APIRouter, Depends, Query, UploadFile, File, Response
 from pydantic import Field, EmailStr
-from PIL import Image, UnidentifiedImageError
 from auth import current_user
 from core import db, Input, Result, document, now, fail, require, audit, permissions, rate_limit
 from cms import validate_text_tree, validate_localized
@@ -600,15 +599,14 @@ async def media_list(user=Depends(current_user)):
 @router.post('/cms/media',response_model=Result)
 async def upload_media(file:UploadFile=File(...),user=Depends(current_user)):
     await require(user,'cms.write');await rate_limit('cms-upload:'+user['id'],15,300)
-    raw=await file.read(10*1024*1024+1)
-    if len(raw)>10*1024*1024:fail(422,'FILE_SIZE_REJECTED','Images must be under 10 MB.')
+    from media_image import sanitize_public_image,InvalidMediaImage,MAX_UPLOAD_BYTES
+    raw=await file.read(MAX_UPLOAD_BYTES+1)
     try:
-        with Image.open(io.BytesIO(raw)) as im:
-            if im.width*im.height>30000000:raise ValueError()
-            im.thumbnail((2400,2400));out=io.BytesIO();im.convert('RGB').save(out,format='WEBP',quality=88);clean=out.getvalue();size=[im.width,im.height]
-    except (UnidentifiedImageError,ValueError,OSError):fail(422,'INVALID_IMAGE','Upload a valid JPEG, PNG or WebP image.')
+        clean,width,height=await asyncio.to_thread(sanitize_public_image,raw)
+    except InvalidMediaImage:
+        fail(422,'INVALID_IMAGE','Upload a static JPEG, PNG or WebP under 10 MB and 30 megapixels.')
     from media_storage import put_media_object, MediaStorageUnavailable
-    row=document(name=(file.filename or 'image')[:180],alt={'en':'','el':''},size=len(clean),width=size[0],height=size[1],archived=False,created_by=user['id'])
+    row=document(name=(file.filename or 'image')[:180],alt={'en':'','el':''},size=len(clean),width=width,height=height,archived=False,created_by=user['id'])
     try:
         stored=await asyncio.to_thread(put_media_object,'cms',row['id'],clean)
     except MediaStorageUnavailable:
