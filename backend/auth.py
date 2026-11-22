@@ -355,11 +355,15 @@ async def register(body: Registration, request: Request, response: Response):
     verification_queued=await queue_verification_email(user)
     result=await issue_session(user, response)
     result['email_verification_queued']=verification_queued
-    result['email_verification_available']=smtp_configured()
+    result['email_verification_available']=await _managed_mail_ready()
     return result
 
+async def _managed_mail_ready():
+    from delivery_settings import smtp_delivery_ready
+    return await smtp_delivery_ready()
+
 async def queue_verification_email(user):
-    if user.get('email_verified') or not smtp_configured():return False
+    if user.get('email_verified') or not await _managed_mail_ready():return False
     token=new_email_action_token();expires=(datetime.now(timezone.utc)+timedelta(minutes=30)).isoformat()
     result=await db.users.update_one({'id':user['id'],'email':user['email'],'email_verified':{'$ne':True}},
         {'$set':{'email_verification':{'token_hash':email_action_token_digest(token),'email':user['email'],'expires_at':expires,'created_at':now()},
@@ -547,18 +551,18 @@ async def password_reset_request(body:PasswordResetRequest,request:Request):
     await rate_limit('password-reset-ip:'+ip,20,300)
     await rate_limit('password-reset-email:'+email,5,900)
     user=await db.users.find_one({'email':email,'status':'active'},{'_id':0,'id':1,'name':1,'email':1,'language':1})
-    if user and smtp_configured():
+    if user and await _managed_mail_ready():
         token=new_email_action_token();expires=(datetime.now(timezone.utc)+timedelta(minutes=30)).isoformat()
         issued=await db.users.update_one({'id':user['id'],'email':email,'status':'active'},
             {'$set':{'password_reset':{'token_hash':email_action_token_digest(token),'expires_at':expires,'created_at':now()}}})
-        if not issued.modified_count:return {'ok':True,'delivery_available':smtp_configured()}
+        if not issued.modified_count:return {'ok':True,'delivery_available':await _managed_mail_ready()}
         try:await queue_account_email(user,'reset',token,expires)
         except Exception as exc:
             try:await db.users.update_one({'id':user['id'],'password_reset.token_hash':email_action_token_digest(token)},{'$unset':{'password_reset':''}})
             except Exception:pass
             logging.warning('account_email_enqueue_failed error_type=%s',type(exc).__name__)
     # The same successful response is used for known and unknown addresses.
-    return {'ok':True,'delivery_available':smtp_configured()}
+    return {'ok':True,'delivery_available':await _managed_mail_ready()}
 
 @router.post('/password-reset/complete', response_model=Result)
 async def password_reset_complete(body:PasswordResetComplete,request:Request):
