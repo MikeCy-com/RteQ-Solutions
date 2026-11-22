@@ -184,5 +184,5 @@ def test_server_rejects_partial_hour_overlap_at_same_venue():
     data['kind']='events'
     with pytest.raises(HTTPException):
         validate_entry(data)
-    b['location']={'en':'Nicosia','el':'Λευκωσία'}
+    data['event_sessions'][1]['location']={'en':'Nicosia','el':'Λευκωσία'}
     validate_entry(data)
