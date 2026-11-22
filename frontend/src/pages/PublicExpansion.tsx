@@ -5,6 +5,7 @@ import {useApp} from '../context';
 import {api} from '../api';
 import {useResourceEffect} from '../hooks';
 import {PublicSEO} from './PublicV2';
+import {PublicLink as A,localizedPath} from '../public-links';
 import {ContactDetails,PageSectionsView} from '../components/CmsPageContent';
 import PartnerGoogleMap from '../components/PartnerGoogleMap';
 import {Field,Button} from '../components/Elements';
@@ -68,7 +69,7 @@ export const EventDetailPage=()=>{
  if(!event)return <div className="page-loading"><span className="loader"/></div>;
  const status=language==='el'?({scheduled:'Προγραμματισμένη',postponed:'Αναβλήθηκε',cancelled:'Ακυρώθηκε',completed:'Ολοκληρώθηκε'} as any)[event.event_status]||'Εκδήλωση':event.event_status;
  return <article className="public-expansion-page event-detail-page rteq-event-editorial"><PublicSEO/>
-  <div className="event-detail-topline"><Link className="event-editorial-back" to="/events" data-testid="event-back-top"><ArrowLeft size={17} aria-hidden="true"/><span>{language==='el'?'Εκδηλώσεις':'Events'}</span></Link><span className="event-detail-index">RTEQ / {language==='el'?'ΕΚΔΗΛΩΣΕΙΣ':'EVENTS'}</span></div>
+  <div className="event-detail-topline"><A className="event-editorial-back" to="/events" data-testid="event-back-top"><ArrowLeft size={17} aria-hidden="true"/><span>{language==='el'?'Εκδηλώσεις':'Events'}</span></A><span className="event-detail-index">RTEQ / {language==='el'?'ΕΚΔΗΛΩΣΕΙΣ':'EVENTS'}</span></div>
   <header className="event-editorial-hero">
    <div className="event-editorial-hero-art" aria-hidden="true">{event.image&&<img src={event.image} alt="" loading="eager" decoding="async"/>}<span className="event-editorial-monogram">R/</span></div>
    <div className="event-editorial-hero-content">
@@ -93,11 +94,11 @@ export const EventDetailPage=()=>{
     <span className="ref-eyebrow">RTEQ EVENTS</span>
     <h2>{language==='el'?'Γίνετε μέρος της εμπειρίας.':'Be part of the experience.'}</h2>
     <p>{language==='el'?'Εκδηλώσεις και συναντήσεις για επαγγελματίες που θέλουν να εξελίσσονται.':'Sessions and conversations for professionals who keep moving forward.'}</p>
-    {event.registration_url&&event.event_status==='scheduled'?<a className="event-editorial-cta" data-testid="event-register-cta" href={language==='el'&&event.registration_url.startsWith('/')?'/el'+event.registration_url:event.registration_url} {...(event.registration_url.startsWith('https://')?{target:'_blank',rel:'noopener noreferrer'}:{})}>{language==='el'?'Εγγραφή στην εκδήλωση':'Register for this event'}<ArrowUpRight size={18}/></a>:<Link className="event-editorial-cta" to="/events">{language==='el'?'Όλες οι εκδηλώσεις':'Explore all events'}<ArrowRight size={18}/></Link>}
+    {event.registration_url&&event.event_status==='scheduled'?<a className="event-editorial-cta" data-testid="event-register-cta" href={localizedPath(event.registration_url,language)} {...(event.registration_url.startsWith('https://')?{target:'_blank',rel:'noopener noreferrer'}:{})}>{language==='el'?'Εγγραφή στην εκδήλωση':'Register for this event'}<ArrowUpRight size={18}/></a>:<A className="event-editorial-cta" to="/events">{language==='el'?'Όλες οι εκδηλώσεις':'Explore all events'}<ArrowRight size={18}/></A>}
    </aside>
   </div>
   {event.sections?.length>0&&<div className="event-editorial-sections"><PageSectionsView sections={event.sections} local={local}/></div>}
-  <Link className="event-editorial-bottom-back" to="/events"><ArrowLeft size={17} aria-hidden="true"/>{language==='el'?'Πίσω στις εκδηλώσεις':'Back to all events'}</Link>
+  <A className="event-editorial-bottom-back" to="/events"><ArrowLeft size={17} aria-hidden="true"/>{language==='el'?'Πίσω στις εκδηλώσεις':'Back to all events'}</A>
  </article>;
 };
 
