@@ -976,19 +976,17 @@ async def edit_article(article_id:str,body:Draft,user=Depends(current_user)):
 @router.get('/marketing',response_model=Result)
 async def marketing(user=Depends(current_user)):
     await require(user,'marketing.write')
-    from marketing_readiness import email_marketing_eligible, MAX_PREVIEW_CONTACTS
+    from marketing_readiness import sample_email_counts, email_marketing_eligible, MAX_PREVIEW_CONTACTS
     sample=await db.crm_contacts.find({'marketing_consent':True,'marketing_unsubscribed_at':None},
         {'_id':0,'email':1,'email_key':1,'marketing_consent':1,'marketing_consent_at':1,
-         'marketing_unsubscribe_token_hash':1,'marketing_unsubscribe_ciphertext':1,'marketing_consent_source':1,
-         'marketing_unsubscribed_at':1,'marketing_opt_in_pending':1,
-         'marketing_suppressed_at':1,'marketing_bounced_at':1,
-         'marketing_complained_at':1}).limit(MAX_PREVIEW_CONTACTS+1).to_list(MAX_PREVIEW_CONTACTS+1)
-    reviewed=sample[:MAX_PREVIEW_CONTACTS]
-    verified={c['email_key'] for c in reviewed if email_marketing_eligible(c)}
-    eligible=len(verified)
+         'marketing_unsubscribe_token_hash':1,'marketing_unsubscribe_ciphertext':1,
+         'marketing_consent_source':1,'marketing_unsubscribed_at':1,'marketing_opt_in_pending':1,
+         'marketing_suppressed_at':1,'marketing_bounced_at':1,'marketing_complained_at':1}).limit(MAX_PREVIEW_CONTACTS+1).to_list(MAX_PREVIEW_CONTACTS+1)
+    eligible,excluded=sample_email_counts(sample[:MAX_PREVIEW_CONTACTS])
+    duplicate_verified_count=sum(1 for c in sample[:MAX_PREVIEW_CONTACTS] if email_marketing_eligible(c))-eligible
     twilio=await db.delivery_provider_settings.find_one({'id':'twilio'},{'_id':0,'validated':1})
     twilio_ready=bool(twilio and twilio.get('validated'))
-    return {'eligible':eligible,'excluded':sum(not email_marketing_eligible(c) for c in reviewed),'duplicate_verified_count':sum(email_marketing_eligible(c) for c in reviewed)-eligible,'audience_preview_only':True,'audience_sample_complete':len(sample)<=MAX_PREVIEW_CONTACTS,'campaigns':await db.campaigns.find({},{'_id':0}).to_list(200),
+    return {'eligible':eligible,'excluded':excluded,'duplicate_verified_count':duplicate_verified_count,'audience_preview_only':True,'audience_sample_complete':len(sample)<=MAX_PREVIEW_CONTACTS,'campaigns':await db.campaigns.find({},{'_id':0}).to_list(200),
         'channels':{'email':{'configured':await _smtp_delivery_ready()},'phone':{'provider':'Twilio','configured':bool(twilio_ready),'send_enabled':False}},
         'automations':[{'id':'cart_reminder','enabled':False,'state':'not_configured'},
             {'id':'order_status','enabled':False,'state':'not_configured'},

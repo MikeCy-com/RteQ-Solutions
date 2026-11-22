@@ -17,15 +17,17 @@ Staff can edit EN and EL subject/body text, timing in hours, and operational ste
 
 ## Delivery and privacy gates
 
-The system's existing SMTP delivery adapter is reused. Even with a configured SMTP relay, event delivery is OFF by default. Only after staff approve test delivery and infrastructure should an operator set the **private** environment variable:
+The system's existing SMTP delivery adapter is reused. Even with a configured SMTP relay, event delivery is OFF by default. Only after staff approve staging provider tests should an administrator enable the event email policy in **Settings → Integrations → SMTP & Twilio**. The managed database policy defaults **OFF** and is gated by verified SMTP and a successful self-test to the administrator's verified address. For an emergency hard stop, set the **private** environment variable:
 
 ```dotenv
-EVENT_AUTOMATION_EMAIL_ENABLED=1
+EVENT_AUTOMATION_EMAIL_ENABLED=0
 ```
 
 This also requires valid `SMTP_HOST`, `SMTP_FROM`, `SMTP_SECURITY`, `SMTP_PORT`, credentials as applicable, and `PUBLIC_APP_URL`. Do not put secrets in Git. Recreate **API only** when changing container env, preserving all MongoDB volumes and production state.
 
 The event worker atomically claims due messages, revalidates recipient/email, registration status, event publication, and session time immediately before delivery. A failed or ambiguous SMTP attempt is marked `needs_review`, never blindly retried; manual inspection must establish provider acceptance first. Outbox receipt status and send history are kept in the event automation queue.
+
+On an explicit acceptance of a revised schedule, the worker may create a second set of revision-specific operational jobs using a unique schedule fingerprint. Previous jobs are never reopened, and stale-revision jobs fail sender-side validation. A durable pending flag means accepted revisions recover after a worker crash. The operations monitor alerts when confirmation work or uncertain schedule-offer delivery needs staff review.
 
 **Phone/SMS delivery is NOT implemented or enabled here.** Marketing's Twilio settings are still advisory and no consented sender is available. The registration's optional marketing-interest checkbox is **pending only**, not verified double opt-in; therefore all promotional email/SMS remain prohibited by the backend and cannot be enabled through UI/API.
 
@@ -39,4 +41,4 @@ The event worker atomically claims due messages, revalidates recipient/email, re
 6. Verify multiple app replicas do not claim the same job; reconcile any `needs_review` rows manually before enabling live email.
 7. Review GDPR purpose notice, notification preference controls, unsubscribe/double opt-in, email domain authentication (SPF/DKIM/DMARC), rate limits, retention, monitoring and ability to stop the worker. Promotional lifecycle remains blocked pending separate acceptance.
 
-**Status:** Source integration and CI coverage only until staging SMTP and real user/browser acceptance complete. No production delivery approval is implied.
+**Status:** Source integration and CI coverage only until staging SMTP and real user/browser acceptance complete. No production delivery approval is implied. See `docs/EVENT_MESSAGING_STAGING_ACCEPTANCE.md`.

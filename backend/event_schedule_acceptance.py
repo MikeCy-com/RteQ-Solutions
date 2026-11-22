@@ -3,7 +3,7 @@ from datetime import datetime, timezone, timedelta
 from html import escape
 from fastapi import APIRouter, Depends, Request
 from pydantic import Field
-from core import db, Input, Result, now, fail, require, rate_limit, audit, document
+from core import db, Input, Result, now, uid, fail, require, rate_limit, audit, document
 from auth import current_user
 from event_registration import event_sessions
 from event_rescheduling import session_identity
@@ -16,7 +16,7 @@ OFFER_LIFETIME_HOURS = 48
 INTERRUPTED_OFFER_MINUTES = 10
 
 async def quarantine_interrupted_schedule_offers():
-    """Ambiguous SMTP deliveries require staff review, never automatic resend."""
+    """Ambiguous SMTP offer delivery must be reviewed, never automatically retried."""
     cutoff = (datetime.now(timezone.utc) - timedelta(minutes=INTERRUPTED_OFFER_MINUTES)).isoformat()
     result = await db.event_registrations.update_many(
         {'schedule_acceptance_status': 'pending',
@@ -26,7 +26,6 @@ async def quarantine_interrupted_schedule_offers():
                   'schedule_offer.review_reason': 'smtp_outcome_unknown',
                   'updated_at': now()}})
     return result.modified_count
-
 
 class OfferApproval(Input):
     note: str = Field(min_length=3, max_length=1000)
@@ -63,14 +62,14 @@ async def valid_offer(token):
     if (not session or session_identity(session) != session_identity(offer['session'])
             or offer.get('contact_signature') != registration.get('contact_signature')):
         fail(409, 'OFFER_CHANGED', 'The event schedule has changed. Please contact the organizer.')
-    # The address that received a one-time offer must remain the booking's
-    # current verified recipient; CRM edits cannot silently transfer approval.
+    # A valid offer must remain bound to the exact recipient email it was sent to.
+    # Changing a CRM contact address invalidates the previously issued link.
     contact = await db.crm_contacts.find_one(
         {'id': registration.get('contact_id')}, {'_id': 0, 'email': 1})
-    email = str((contact or {}).get('email') or '').strip().lower()
-    if not email or email != str(registration.get('email_key') or '').strip().lower():
-        fail(409, 'OFFER_RECIPIENT_CHANGED',
-             'The appointment recipient changed. Please contact the organizer.')
+    recipient = str((contact or {}).get('email') or '').strip().lower()
+    if (not recipient or recipient != registration.get('email_key')
+            or recipient != offer.get('recipient_email_key')):
+        fail(409, 'RECIPIENT_CHANGED', 'The registration email has changed. Contact the organizer.')
     return registration, session
 
 @router.post('/cms/event-registrations/{registration_id}/schedule-offer', response_model=Result)
@@ -78,6 +77,8 @@ async def approve_schedule_offer(registration_id: str, body: OfferApproval, user
     await require(user, 'cms.write')
     if not ({'admin', 'super_admin'} & set(user.get('roles') or [])):
         fail(403, 'APPROVAL_REQUIRED', 'Administrator approval is required.')
+    if not user.get('_session', {}).get('mfa_verified'):
+        fail(403, 'MFA_REQUIRED', 'Administrator MFA is required to approve a schedule offer.')
     if not await event_email_enabled():
         fail(409, 'EMAIL_DISABLED', 'Verified transactional event email is required.')
     registration = await db.event_registrations.find_one({'id': registration_id}, {'_id': 0})
@@ -108,6 +109,7 @@ async def approve_schedule_offer(registration_id: str, body: OfferApproval, user
     digest = email_action_token_digest(token)
     expiry = (datetime.now(timezone.utc) + timedelta(hours=OFFER_LIFETIME_HOURS)).isoformat()
     offer = {'token_hash': digest, 'expires_at': expiry, 'session': session,
+             'recipient_email_key': email,
              'contact_signature': registration.get('contact_signature'),
              'approved_by': user['id'], 'approved_at': now(), 'approval_note': body.note.strip(),
              'delivery_status': 'sending'}
@@ -166,6 +168,12 @@ async def respond_to_schedule_offer(body: OfferDecision, request: Request):
                'updated_at': stamp}
     if accepted:
         changes['session_snapshot'] = session
+        # The worker durably creates new revision-specific confirmation/reminder
+        # jobs. Keep this flag in the same atomic update as the acceptance.
+        changes['schedule_notification_pending'] = True
+        # A fresh identifier must never be reused even if the event later
+        # cycles back to an earlier published schedule fingerprint.
+        changes['schedule_response_id'] = uid()
     result = await db.event_registrations.update_one({
         'id': registration['id'], 'status': 'registered',
         'schedule_acceptance_status': 'pending',
@@ -175,29 +183,16 @@ async def respond_to_schedule_offer(body: OfferDecision, request: Request):
     }, {'$set': changes, '$unset': {'schedule_offer': ''}})
     if not result.modified_count:
         fail(409, 'OFFER_ALREADY_PROCESSED', 'This offer was already answered.')
-    queued = False
-    if accepted:
-        try:
-            from event_automations import schedule_registration
-            queued = bool(await schedule_registration({
-                **registration, 'session_snapshot': session,
-                'schedule_acceptance_status': 'accepted', 'contact_required': False}))
-        except Exception:
-            queued = False
-        if not queued:
-            # A consumed token cannot be reused to recover a queue failure.
-            # Keep any partially enqueued jobs blocked and put the booking back
-            # in the existing staff contact-required queue for manual follow-up.
-            await db.event_registrations.update_one(
-                {'id': registration['id'], 'schedule_acceptance_status': 'accepted'},
-                {'$set': {'schedule_jobs_need_review': True,
-                          'contact_required': True,
-                          'contact_reason': 'accepted_schedule_notification_needs_review',
-                          'updated_at': now()}})
-    await db.crm_activities.insert_one(document(
-        contact_id=registration['contact_id'], kind='event_schedule_response',
-        source='public', source_id=registration['id'],
-        summary='Registrant ' + ('accepted' if accepted else 'declined') + ' revised event schedule',
-        details={'event_id': registration['event_id'], 'session_id': registration['session_id']}))
+    try:
+        await db.crm_activities.insert_one(document(
+            contact_id=registration['contact_id'], kind='event_schedule_response',
+            source='public', source_id=registration['id'],
+            summary='Registrant ' + ('accepted' if accepted else 'declined') + ' revised event schedule',
+            details={'event_id': registration['event_id'], 'session_id': registration['session_id']}))
+    except Exception:
+        # The booking acceptance is already committed and single-use. Never
+        # turn a successful response into a misleading error or invite a replay.
+        import logging
+        logging.warning('event_schedule_response_activity_write_failed')
     return {'decision': body.decision, 'accepted': accepted,
-            'confirmation_sent': False, 'operational_jobs_queued': queued}
+            'confirmation_sent': False}

@@ -24,7 +24,8 @@ def test_only_current_verified_and_unsubscribable_contact_is_eligible():
         {'marketing_consent':False}, {'marketing_consent_at':None},
         {'marketing_unsubscribed_at':'2026-11-22T01:00:00+00:00'},
         {'marketing_opt_in_pending':True}, {'email_key':'changed@example.com'},
-        {'marketing_consent_source':None},
+        {'marketing_consent_source':None}, {'marketing_suppressed_at':'2026-11-22'},
+        {'marketing_bounced_at':'2026-11-22'}, {'marketing_complained_at':'2026-11-22'},
         {'marketing_unsubscribe_token_hash':None},
         {'marketing_unsubscribe_ciphertext':None}, {'email':'not-an-email'}):
         assert not readiness.email_marketing_eligible({**valid,**updates})
@@ -45,6 +46,7 @@ def test_campaign_preview_is_aggregated_and_does_not_expose_email(monkeypatch):
     result=asyncio.run(readiness.campaign_audience_preview('campaign-1',{'id':'admin'}))
     assert result['eligible']==1
     assert result['reviewed']==2
+    assert result['excluded']==1
     assert result['complete'] is True
     assert result['limits']['send_enabled'] is False
     assert 'person@example.com' not in str(result)
@@ -57,3 +59,11 @@ def test_sms_campaign_preview_must_be_zero_even_if_twilio_is_configured(monkeypa
     result=asyncio.run(readiness.campaign_audience_preview('campaign-1',{'id':'admin'}))
     assert result['eligible']==0
     assert result['limits']['send_enabled'] is False
+
+
+def test_preview_deduplicates_addresses_without_disclosing_contacts():
+    rows=[verified(),{**verified(),'email':'PERSON@example.com',
+                        'email_key':'person@example.com'},verified()]
+    # A differently cased email address is still the same verified recipient.
+    assert readiness.sample_email_counts(rows)==(1,2)
+    assert readiness.sample_email_counts([{**verified(),'marketing_opt_in_pending':True}])==(0,1)

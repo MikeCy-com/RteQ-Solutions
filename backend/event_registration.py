@@ -226,7 +226,7 @@ async def register_event(slug: str, body: EventSignup, request: Request):
 
 
 def crm_contact_response(row):
-    """Staff may see CRM profile data, never confirmation tokens or ciphertext."""
+    """Staff CRM responses must not disclose bearer-token digests or encrypted secrets."""
     return {key: value for key, value in row.items()
             if key != 'marketing_optin'
             and not key.endswith(('_token_hash', '_ciphertext'))
@@ -234,7 +234,7 @@ def crm_contact_response(row):
 
 
 def event_registration_response(row):
-    """Expose only schedule-offer state, not its bearer-token digest or staff note."""
+    """Only show safe schedule-offer status, never the token or staff note."""
     result = {key: value for key, value in row.items() if key != 'schedule_offer'}
     offer = row.get('schedule_offer')
     if offer:
