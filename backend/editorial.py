@@ -385,12 +385,13 @@ async def review(kind:str,entry_id:str,body:Review,user=Depends(current_user)):
             await db.redirects.update_one({'old_path':path},{'$set':{'destination':destination,'status':301,'active':True,'created_source':'slug_change','updated_at':now()}},upsert=True)
     await db.cms_revisions.insert_one(document(entity_kind=kind,entity_id=entry_id,snapshot=old,actor_id=user['id']))
     await audit(user,'cms.'+body.action,kind,entry_id,after={'revision':body.revision,'reason':body.reason})
-    if kind=='events' and body.action=='publish':
-        from event_rescheduling import reconcile_published_event
-        # Publication succeeded; do not misreport it as failed if follow-up
-        # work cannot be indexed immediately. A later reconciliation is safe.
+    if kind=='events' and oldpub and body.action in ('publish','withdraw','archive'):
+        from event_rescheduling import reconcile_published_event,publication_for_followup
+        # Publishing, withdrawing and archiving can all invalidate an agreed
+        # appointment; do not silently discard the contact follow-up.
+        published=publication_for_followup(body.action,update.get('publication'))
         try:
-            await reconcile_published_event(entry_id,oldpub,update['publication'])
+            await reconcile_published_event(entry_id,oldpub,published)
         except Exception as exc:
             import logging
             logging.error('event_schedule_reconciliation_failed event_id=%s error_type=%s',entry_id,type(exc).__name__)

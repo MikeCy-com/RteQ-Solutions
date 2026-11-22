@@ -485,7 +485,7 @@ async def event_registration_roster(event_id: str,
     event=await db.events.find_one({'id': event_id}, {'_id':0,'id':1,'publication':1})
     if not event:
         fail(404, 'EVENT_NOT_FOUND', 'Event not found.')
-    current_sessions={slot['id']:slot for slot in event_sessions(event.get('publication') or {})}
+    current_sessions={slot['id']:slot for slot in event_sessions(event['publication'])} if event.get('publication') else {}
     rows = await db.event_registrations.find({'event_id': event_id}, {'_id': 0}).sort('created_at', -1).limit(500).to_list(500)
     ids = list({row['contact_id'] for row in rows})
     contacts = await db.crm_contacts.find({'id': {'$in': ids}},

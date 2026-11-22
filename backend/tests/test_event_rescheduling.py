@@ -63,3 +63,14 @@ def test_operations_monitor_event_contact_and_ambiguous_email_backlogs():
     assert {a['alert_key'] for a in alerts}=={'event_schedule_contacts','event_email_delivery_review'}
     assert all('name' not in a and 'email' not in a for a in alerts)
     assert all(a['action_path'].startswith('/workspace/') for a in alerts)
+
+def test_withdrawn_or_archived_event_requires_contact_without_fake_session():
+    from event_rescheduling import publication_for_followup,appointment_change
+    session={'id':'one','starts_at':'2027-02-01T10:00:00+02:00',
+             'location':{'en':'Limassol','el':'Λεμεσός'}}
+    for action in ('withdraw','archive'):
+        pub=publication_for_followup(action,None)
+        assert pub['event_status']=='cancelled'
+        assert pub['event_sessions']==[]
+        assert appointment_change(session,None,'scheduled',pub['event_status'])=='event_cancelled'
+    assert publication_for_followup('publish',{'event_sessions':[session]})=={'event_sessions':[session]}
