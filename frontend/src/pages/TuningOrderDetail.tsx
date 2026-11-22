@@ -30,7 +30,7 @@ export default function TuningOrderDetail(){
    api(`/file-orders/${id}`).then((row:any)=>{if(active)setData(row);}).catch(error);
   },12000);
   return()=>{active=false;window.clearInterval(timer);};
- },[id,scanPending]);
+ },[id,scanPending,error]);
  const perform=async()=>{if(!action)return;setBusy(true);try{
   if(action.type==='submit')await api(`/file-orders/${id}/fulfil`,'POST',{item_id:action.item.id,asset_id:assetId,note:reason});
   else await api(`/file-orders/${id}/items/${action.item.id}/quality-review`,'POST',{action:action.type,reason,
