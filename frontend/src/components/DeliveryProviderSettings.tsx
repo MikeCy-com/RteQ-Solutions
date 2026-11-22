@@ -65,7 +65,7 @@ export default function DeliveryProviderSettings(){
    <p>{el?'Δώστε τον κωδικό και MFA για να συνεχίσετε.':'Enter your password and MFA code to authorize.'}</p>
    <Field label={el?'Κωδικός':'Current password'}><input required autoComplete="current-password" type="password" value={proof.current_password} onChange={e=>setProof({...proof,current_password:e.target.value})}/></Field>
    <Field label="MFA"><input autoComplete="one-time-code" value={proof.current_code} onChange={e=>setProof({...proof,current_code:e.target.value})}/></Field>
-   <div className="delivery-settings-actions"><Button variant="secondary" onClick={()=>{setAction('');setProof({current_password:'',current_code:''});}}>{el?'Άκυρο':'Cancel'}</Button><Button type="submit" disabled={busy}>{busy?(el?'Έλεγχος…':'Checking…'):(el?'Επιβεβαίωση':'Confirm')}</Button></div>
+   <div className="delivery-settings-actions"><Button type="button" variant="secondary" onClick={()=>{setAction('');setProof({current_password:'',current_code:''});}}>{el?'Άκυρο':'Cancel'}</Button><Button type="submit" disabled={busy}>{busy?(el?'Έλεγχος…':'Checking…'):(el?'Επιβεβαίωση':'Confirm')}</Button></div>
   </form></div>}
   {message&&<p role="status">{message}</p>}
  </section>;
