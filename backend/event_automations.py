@@ -192,10 +192,28 @@ async def deliver(job):
     await send_account_email(contact['email'],subject,body,'<div style="white-space:pre-line">'+html.escape(body)+'</div>')
     return 'sent'
 
+def stale_send_cutoff(reference=None):
+    """Leases are not retried: ambiguous acceptance requires review."""
+    point=reference or datetime.now(timezone.utc)
+    return (point-timedelta(minutes=5)).isoformat()
+
+async def quarantine_stale_sends():
+    """Recover interrupted workers without ever re-sending an ambiguous email."""
+    instant=now()
+    result=await db.event_automation_jobs.update_many(
+        {'status':'sending','updated_at':{'$lte':stale_send_cutoff()}},
+        {'$set':{'status':'needs_review','updated_at':instant,
+                 'review_reason':'worker_interrupted_delivery_unknown'},
+         '$unset':{'lease_token':''}})
+    if result.modified_count:
+        logging.warning('event_automation_ambiguous_jobs_quarantined count=%d',result.modified_count)
+    return result.modified_count
+
 async def run_event_automation_worker():
     """One leased job at a time; disabled unless explicitly enabled in private environment."""
     while True:
         try:
+            await quarantine_stale_sends()
             from delivery_settings import event_email_enabled
             if not await event_email_enabled():
                 await asyncio.sleep(10);continue
