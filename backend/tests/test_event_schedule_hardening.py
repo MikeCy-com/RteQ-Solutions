@@ -102,6 +102,31 @@ def test_accepting_customer_action_enqueues_new_operational_notice(monkeypatch):
     assert queued_record['contact_required'] is False
 
 
+def test_accepted_booking_is_flagged_for_staff_if_queue_fails(monkeypatch):
+    session = future_session()
+    registration = {'id': 'registration', 'event_id': 'event', 'contact_id': 'contact',
+                    'session_id': 'slot', 'status': 'registered',
+                    'contact_signature': 'a' * 64, 'schedule_acceptance_status': 'pending'}
+    regs = SimpleNamespace(update_one=AsyncMock(return_value=SimpleNamespace(modified_count=1)),
+                           count_documents=AsyncMock(return_value=1))
+    monkeypatch.setattr(offers, 'db', SimpleNamespace(
+        event_registrations=regs, crm_activities=SimpleNamespace(insert_one=AsyncMock())))
+    monkeypatch.setattr(offers, 'rate_limit', AsyncMock())
+    monkeypatch.setattr(offers, 'valid_offer', AsyncMock(return_value=(registration, session)))
+    monkeypatch.setattr(automations, 'schedule_registration',
+                        AsyncMock(side_effect=RuntimeError('simulated queue outage')))
+    result = asyncio.run(offers.respond_to_schedule_offer(
+        offers.OfferDecision(token='a' * 43, decision='accept'),
+        SimpleNamespace(client=SimpleNamespace(host='127.0.0.1'))))
+    assert result['accepted'] is True
+    assert result['operational_jobs_queued'] is False
+    assert regs.update_one.await_count == 2
+    review_update = regs.update_one.await_args.args[1]['$set']
+    assert review_update['schedule_jobs_need_review'] is True
+    assert review_update['contact_required'] is True
+    assert review_update['contact_reason'] == 'accepted_schedule_notification_needs_review'
+
+
 def test_abandoned_smtp_offer_is_quarantined_without_retry(monkeypatch):
     update = AsyncMock(return_value=SimpleNamespace(modified_count=2))
     monkeypatch.setattr(offers, 'db', SimpleNamespace(
