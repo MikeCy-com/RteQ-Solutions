@@ -46,9 +46,9 @@ def test_changed_publication_flags_real_registrations_and_quarantines_queued_ema
     assert changes['$set']['contact_required'] is True
     assert changes['$set']['contact_reason']=='session_changed'
     assert changes['$set'].get('session_snapshot') is None
-    jobs.assert_awaited_once()
-    assert jobs.await_args.args[0]['registration_id']=='registered-1'
-    assert jobs.await_args.args[1]['$set']['status']=='needs_review'
+    jobs.update_many.assert_awaited_once()
+    assert jobs.update_many.await_args.args[0]['registration_id']=='registered-1'
+    assert jobs.update_many.await_args.args[1]['$set']['status']=='needs_review'
 
 def test_first_publication_with_no_existing_appointments_does_not_create_work(monkeypatch):
     async def broken(*args,**kwargs):raise AssertionError('No customer data access expected')
