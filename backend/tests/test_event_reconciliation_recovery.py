@@ -92,3 +92,45 @@ def test_newer_publication_revision_is_not_cleared_by_stale_worker(monkeypatch):
     monkeypatch.setattr(review,'reconcile_published_event',concurrent_publish)
     assert asyncio.run(review.reconcile_pending_event('event-1'))==1
     assert events.row['reconciliation_pending']['revision']==8
+
+
+
+def test_publication_commits_retry_marker_even_if_immediate_reconciliation_fails(monkeypatch):
+    import editorial
+    from datetime import datetime,timezone
+    original={
+        'id':'event-1','slug':'demo','revision':2,'workflow':'in_review',
+        'publication':{'slug':'demo','event_status':'scheduled'},
+        'event_status':'scheduled','event_sessions':[],
+    }
+    class FakeEvents:
+        def __init__(self):self.row=deepcopy(original)
+        async def find_one(self,query,projection=None):
+            return deepcopy(self.row)
+        async def update_one(self,query,update):
+            assert query=={'id':'event-1','revision':2}
+            self.row.update(update['$set'])
+            self.row['revision']+=update['$inc']['revision']
+            return SimpleNamespace(modified_count=1)
+    events=FakeEvents()
+    class Revisions:
+        async def insert_one(self,row):
+            return SimpleNamespace(inserted_id=row['id'])
+    async def no_op(*args,**kwargs):return None
+    async def failed_immediate_reconciliation(event_id):
+        raise RuntimeError('temporary reconciliation failure')
+    monkeypatch.setattr(editorial,'db',SimpleNamespace(
+        events=events,cms_revisions=Revisions()))
+    monkeypatch.setattr(editorial,'require',no_op)
+    monkeypatch.setattr(editorial,'audit',no_op)
+    monkeypatch.setattr(editorial,'validate_entry',lambda *args,**kwargs:None)
+    monkeypatch.setattr(review,'reconcile_pending_event',failed_immediate_reconciliation)
+    saved=asyncio.run(editorial.review(
+        'events','event-1',editorial.Review(
+            action='publish',revision=2,reason='Rescheduled approved event'),
+        user={'id':'staff-1','name':'Staff','roles':['admin']}))
+    assert saved['workflow']=='published'
+    assert saved['revision']==3
+    assert saved['reconciliation_pending']['revision']==3
+    assert saved['reconciliation_pending']['old_status']=='scheduled'
+    assert saved['reconciliation_pending']['action']=='publish'
