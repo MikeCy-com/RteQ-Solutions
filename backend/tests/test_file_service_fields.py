@@ -11,7 +11,7 @@ from fastapi import HTTPException
 
 from finance_files import (
     order_status_history_entry, order_status_history_push, validate_fields,
-    validate_file_answers, visible_order_status_history,
+    validate_file_answers, visible_order_status_history, has_clean_original_upload,
 )
 from customer360_notifications import file_order_status_notice_document
 
@@ -147,3 +147,17 @@ def test_answers_reject_invalid_types_ranges_formats_and_unknown_fields(answers)
     with pytest.raises(HTTPException) as error:
         validate_file_answers([{'id': 'svc-1', 'fields': fields()}], answers)
     assert error.value.status_code == 422
+
+
+def test_newer_original_must_be_scanned_even_when_previous_original_is_clean():
+    assets=[{'id':'v1','role':'input','category':'original','version_no':1,'status':'clean'},
+            {'id':'v2','role':'input','category':'original','version_no':2,'status':'quarantined'}]
+    assert has_clean_original_upload(assets) is False
+    assets[1]['status']='rejected'
+    assert has_clean_original_upload(assets) is False
+    assets[1]['status']='clean'
+    assert has_clean_original_upload(assets) is True
+    assets[1]['is_deleted']=True
+    assert has_clean_original_upload(assets) is True
+    assets[0]['is_deleted']=True
+    assert has_clean_original_upload(assets) is False
