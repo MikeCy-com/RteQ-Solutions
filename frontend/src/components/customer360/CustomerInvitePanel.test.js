@@ -14,7 +14,7 @@ async function mount(customer){
  api.mockImplementation((path,method)=>{
   if(method==='POST')return Promise.resolve({ok:true});
   if(path.endsWith('/records/contacts'))return Promise.resolve([
-   {id:'contact-1',name:'Existing Contact',email:'contact@example.com',portal_user_id:null}
+   {id:'contact-1',name:'Existing Contact',email:'contact@example.com',portal_user_id:null,portal_permissions:['customer.read']}
   ]);
   if(path.endsWith('/invitations'))return Promise.resolve({invitations:[],delivery_available:true});
   return Promise.reject(new Error('Unexpected API call: '+path));
