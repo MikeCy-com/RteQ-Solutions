@@ -129,6 +129,9 @@ def schedule_time(starts,offset):
 
 async def schedule_registration(record):
     """Idempotent, deterministic queue jobs tied to a real DB registration."""
+    # Revised schedules must use the accepted-revision worker, never this path.
+    if record.get("contact_required") or record.get("schedule_acceptance_status") in ("pending", "declined", "accepted"):
+        return False
     event=await db.events.find_one({'id':record['event_id'],'publication':{'$type':'object'}},{'_id':0,'publication':1})
     if not event:return
     config=await get_config(record['event_id'])
@@ -145,6 +148,80 @@ async def schedule_registration(record):
           attempts=0,created_at=now())
         await db.event_automation_jobs.update_one({'delivery_key':key},{'$setOnInsert':job},upsert=True)
 
+async def schedule_accepted_revision(record):
+    """Queue a newly accepted event revision once, using distinct delivery keys.
+
+    Jobs from the original schedule are never reopened. A changed or withdrawn
+    publication leaves this registration pending staff review instead.
+    """
+    if (record.get('status') != 'registered'
+            or record.get('schedule_acceptance_status') != 'accepted'
+            or record.get('contact_required')):
+        return False
+    from event_registration import event_sessions
+    from event_rescheduling import session_identity
+    event = await db.events.find_one(
+        {'id': record['event_id'], 'publication': {'$type': 'object'}},
+        {'_id': 0, 'publication': 1})
+    if not event or event['publication'].get('event_status') != 'scheduled':
+        return False
+    current = next((item for item in event_sessions(event['publication'])
+                    if item.get('id') == record.get('session_id')), None)
+    snapshot = record.get('session_snapshot')
+    if not current or session_identity(current) != session_identity(snapshot):
+        return False
+    starts = schedule_time(current.get('starts_at', ''), 0)
+    current_time = datetime.now(timezone.utc)
+    if starts is None or starts <= current_time:
+        return False
+    revision_id = record.get('schedule_response_id')
+    if not revision_id:
+        return False
+    # Preserve the actual acceptance time so downtime cannot send an arbitrarily
+    # late 'immediate' confirmation when the worker returns days later.
+    try:
+        accepted_at = datetime.fromisoformat(
+            record['schedule_responded_at'].replace('Z', '+00:00'))
+        if accepted_at.tzinfo is None:
+            return False
+        accepted_at = accepted_at.astimezone(timezone.utc)
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return False
+    config = await get_config(record['event_id'])
+    for step in config['steps']:
+        if not step['enabled'] or step['kind'] != 'operational' or step['channel'] != 'email':
+            continue
+        due = accepted_at if step['offset_hours'] == 0 else schedule_time(
+            current['starts_at'], step['offset_hours'])
+        if due is None or (step['offset_hours'] > 0 and due <= current_time):
+            continue
+        key = f"event:{record['id']}:accepted:{revision_id}:{step['id']}"
+        job = document(delivery_key=key, event_id=record['event_id'],
+            registration_id=record['id'], step_id=step['id'],
+            schedule_response_id=revision_id, status='pending', due_at=due.isoformat(),
+            attempts=0, created_at=now())
+        await db.event_automation_jobs.update_one(
+            {'delivery_key': key}, {'$setOnInsert': job}, upsert=True)
+    return True
+
+
+async def reconcile_accepted_schedule_notifications():
+    """Recover pending notification work after process restarts without resending."""
+    cursor = db.event_registrations.find(
+        {'status': 'registered', 'schedule_acceptance_status': 'accepted',
+         'schedule_notification_pending': True}, {'_id': 0}).limit(25)
+    async for record in cursor:
+        if await schedule_accepted_revision(record):
+            await db.event_registrations.update_one(
+                {'id': record['id'], 'status': 'registered',
+                 'contact_signature': record['contact_signature'],
+                 'schedule_response_id': record['schedule_response_id'],
+                 'schedule_acceptance_status': 'accepted',
+                 'schedule_notification_pending': True},
+                {'$set': {'schedule_notification_pending': False,
+                          'schedule_notifications_scheduled_at': now()}})
+
+
 def registration_values(contact,event,session,language,registration=None):
     locale='el' if language=='el' else 'en'
     localized=lambda obj:(obj or {}).get(locale) or (obj or {}).get('en') or (obj or {}).get('el') or ''
@@ -154,9 +231,37 @@ def registration_values(contact,event,session,language,registration=None):
       'date':dt.strftime('%d/%m/%Y'),'time':dt.strftime('%H:%M'),
       'business':(registration or {}).get('business_name') or contact.get('business_name') or ''}
 
+def accepted_schedule_confirmation(values, language):
+    """Non-promotional receipt for a customer-approved revised event session."""
+    if language == 'el':
+        return (
+            'Επιβεβαίωση νέου προγράμματος: ' + values['event'],
+            f"Γεια σας {values['name']},\n\n"
+            f"Επιβεβαιώσατε το νέο πρόγραμμα για την εκδήλωση {values['event']}.\n"
+            f"Τοποθεσία: {values['location']}\n"
+            f"Ημερομηνία: {values['date']}, ώρα {values['time']}.\n\n"
+            "Ομάδα RTEQ",
+        )
+    return (
+        'Updated event schedule confirmed: ' + values['event'],
+        f"Hello {values['name']},\n\n"
+        f"You accepted the updated schedule for {values['event']}.\n"
+        f"Location: {values['location']}\n"
+        f"Date: {values['date']} at {values['time']}.\n\n"
+        "RTEQ Team",
+    )
+
+
 def delivery_allowed(job,registration,config,contact):
     if registration.get('status')!='registered':return False
     if registration.get('contact_required'):return False
+    # A staff contact acknowledgement is not customer agreement to a revised session.
+    if registration.get('schedule_acceptance_status') in ('pending', 'declined'):return False
+    # Block every pre-change job after explicit acceptance of a revision.
+    if registration.get('schedule_acceptance_status') == 'accepted':
+        if (not registration.get('schedule_response_id')
+                or job.get('schedule_response_id') != registration['schedule_response_id']):return False
+    elif job.get('schedule_response_id'):return False
     if registration.get('event_id')!=job['event_id']:return False
     if registration.get('contact_id')!=contact.get('id'):return False
     if str(registration.get('email_key') or '').strip().lower()!=str(contact.get('email') or '').strip().lower():return False
@@ -177,7 +282,8 @@ async def deliver(job):
     try:due=datetime.fromisoformat(job['due_at'].replace('Z','+00:00'))
     except (ValueError,AttributeError,KeyError):return 'needs_review'
     grace=timedelta(hours=6 if step['offset_hours']==0 else 1)
-    if datetime.now(timezone.utc)>due+grace:return 'expired'
+    if datetime.now(timezone.utc)>due+grace:
+        return 'needs_review' if job.get('schedule_response_id') else 'expired'
     session=registration['session_snapshot']
     from event_registration import event_sessions
     current_session=next((item for item in event_sessions(event['publication']) if item['id']==registration['session_id']),None)
@@ -188,8 +294,12 @@ async def deliver(job):
     if starts is None or starts<=datetime.now(timezone.utc):return 'cancelled'
     lang='el' if registration.get('language')=='el' else 'en'
     values=registration_values(contact,event['publication'],session,lang,registration)
-    subject=render(step['subject'][lang],values).replace('\r',' ').replace('\n',' ')[:200]
-    body=render(step['body'][lang],values)
+    if job.get('schedule_response_id') and job['step_id'] == 'confirmation' and step['offset_hours'] == 0:
+        subject, body = accepted_schedule_confirmation(values, lang)
+    else:
+        subject = render(step['subject'][lang], values)
+        body = render(step['body'][lang], values)
+    subject = subject.replace('\r', ' ').replace('\n', ' ')[:200]
     await send_account_email(contact['email'],subject,body,'<div style="white-space:pre-line">'+html.escape(body)+'</div>')
     return 'sent'
 
@@ -215,9 +325,14 @@ async def run_event_automation_worker():
     while True:
         try:
             await quarantine_stale_sends()
+            from event_schedule_acceptance import quarantine_interrupted_schedule_offers
+            await quarantine_interrupted_schedule_offers()
             from delivery_settings import event_email_enabled
             if not await event_email_enabled():
                 await asyncio.sleep(10);continue
+            # Accepted revisions are durable even if the API process crashed
+            # immediately after recording the customer's response.
+            await reconcile_accepted_schedule_notifications()
             lease=secrets.token_urlsafe(18);instant=now()
             job=await db.event_automation_jobs.find_one_and_update(
                 {'status':'pending','due_at':{'$lte':instant}},

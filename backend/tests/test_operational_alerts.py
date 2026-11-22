@@ -112,3 +112,24 @@ def test_new_alert_is_open_and_notifies_only_active_administrators(monkeypatch):
     assert notice_query['dedupe_key'] == f"operational-alert:api_5xx_rate:1:admin-1"
     assert notice_update['$setOnInsert']['kind'] == 'operational_alert'
     assert upsert is True
+
+
+def test_event_schedule_delivery_alerts_are_staff_only_and_privacy_safe():
+    moment = datetime(2026, 11, 22, 15, 0, tzinfo=timezone.utc)
+    alerts = operational_alerts.active_alerts({
+        'api_errors': 0, 'auth_failures': 0, 'failed_payments': 0,
+        'event_schedule_offer_review': 2,
+        'event_schedule_notification_pending': 1,
+        'queues': {},
+    }, moment)
+    assert {a['alert_key'] for a in alerts} == {
+        'event_schedule_offer_delivery_review',
+        'event_schedule_confirmation_pending'}
+    assert all(a['action_path'].startswith('/workspace/') for a in alerts)
+    assert all('@' not in a['summary'] and 'token' not in a['summary'].lower()
+               for a in alerts)
+    assert operational_alerts.active_alerts({
+        'event_schedule_offer_review': 0,
+        'event_schedule_notification_pending': 0,
+        'queues': {},
+    }, moment) == []

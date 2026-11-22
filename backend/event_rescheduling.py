@@ -48,8 +48,10 @@ async def reconcile_published_event(event_id,old_publication,new_publication):
             {'id':registration['id'],'status':'registered',
              'contact_signature':{'$ne':signature}},
             {'$set':{'contact_required':True,'contact_signature':signature,'contact_reason':reason,
-                     'contact_requested_at':stamp,'updated_at':stamp},
-             '$unset':{'contacted_at':'','contacted_by':''}})
+                     'contact_requested_at':stamp,'schedule_acceptance_status':'pending',
+                     'schedule_notification_pending':False,'updated_at':stamp},
+             '$unset':{'contacted_at':'','contacted_by':'','schedule_offer':'',
+                       'schedule_response_id':'','schedule_notifications_scheduled_at':''}})
         # Stop pending reminders even for records already flagged in earlier
         # publications. In-flight SMTP remains covered by sender revalidation.
         await db.event_automation_jobs.update_many(

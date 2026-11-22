@@ -201,6 +201,8 @@ function EntryEditor({kind,initial,onClose,onSaved}:{kind:string;initial:any;onC
 }
 
 function EventRegistrationRoster({eventId,language}:{eventId:string;language:string}){
+ const {user}=useApp();
+ const canApprove=!!user?.roles?.some((role:string)=>role==='admin'||role==='super_admin');
  const [rows,setRows]=useState<any[]>([]),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
  const [contactId,setContactId]=useState(''),[contactMethod,setContactMethod]=useState('phone'),[contactNote,setContactNote]=useState('');
  const load=()=>api('/cms/events/'+encodeURIComponent(eventId)+'/registrations').then((r:any)=>setRows(r.items||[])).catch((e:any)=>setMessage(e.message));
@@ -210,6 +212,12 @@ function EventRegistrationRoster({eventId,language}:{eventId:string;language:str
    try{await api('/cms/event-registrations/'+id,'PATCH',{status});await load();}
    catch(e:any){setMessage(e.message);}
    finally{setBusy(false);}
+ };
+ const offer=async(id:string)=>{
+   if(!window.confirm(language==='el'?'Έγκριση και αποστολή email για τη νέα ώρα;':'Approve and send a new-schedule offer email?'))return;
+   setBusy(true);setMessage('');
+   try{await api('/cms/event-registrations/'+encodeURIComponent(id)+'/schedule-offer','POST',{note:'Staff approved the revised published session'});await load();}
+   catch(e:any){setMessage(e.message);}finally{setBusy(false);}
  };
  const acknowledge=async(id:string)=>{
    if(contactNote.trim().length<3){setMessage(language==='el'?'Γράψτε μια σύντομη σημείωση επαφής.':'Add a short contact note.');return;}
@@ -237,6 +245,7 @@ function EventRegistrationRoster({eventId,language}:{eventId:string;language:str
          <button type="button" disabled={busy} onClick={()=>{setContactId('');setContactNote('');}}>{language==='el'?'Άκυρο':'Cancel'}</button>
        </div>:<button type="button" disabled={busy} onClick={()=>{setContactId(row.id);setContactNote('');}}>{language==='el'?'Καταχώριση ενημέρωσης':'Log contact with registrant'}</button>}
      </div>}
+     {row.schedule_acceptance_status==='pending'&&row.status==='registered'&&<div data-testid="schedule-acceptance-pending"><strong>{language==='el'?'Εκκρεμεί αποδοχή νέας ώρας':'New schedule awaiting acceptance'}</strong><p>{language==='el'?'Η καταχώριση επικοινωνίας δεν ισοδυναμεί με αποδοχή.':'Logging contact is not customer acceptance.'}</p>{row.schedule_offer?<p>{language==='el'?'Προσφορά σε επεξεργασία':'Schedule offer'}: {row.schedule_offer.delivery_status}</p>:canApprove&&row.current_session&&<button type="button" disabled={busy} onClick={()=>offer(row.id)}>{language==='el'?'Έγκριση και αποστολή νέας ώρας':'Approve and email revised schedule'}</button>}</div>}
      <label>{language==='el'?'Κατάσταση':'Status'} <select disabled={busy||row.status!=='registered'} value={row.status} onChange={e=>change(row.id,e.target.value)}>
        {['registered','attended','no_show','cancelled'].map(status=><option key={status} value={status}>{status}</option>)}
      </select></label>

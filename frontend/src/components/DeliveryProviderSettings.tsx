@@ -50,6 +50,17 @@ export default function DeliveryProviderSettings(){
     <Field label={data.twilio.token_configured?'Replace auth token':'Auth token'}><input type="password" autoComplete="new-password" value={twilio.auth_token} onChange={e=>setTwilio({...twilio,auth_token:e.target.value})} placeholder={data.twilio.token_configured?'••••••':''}/></Field>
     <div className="delivery-settings-actions"><Button onClick={()=>setAction('twilio')}>{el?'Αποθήκευση Twilio':'Save Twilio'}</Button><Button variant="secondary" onClick={()=>setAction('verify-twilio')} disabled={!data.twilio.token_configured}>{el?'Έλεγχος λογαριασμού':'Verify account'}</Button></div>
     <p>{el?'Η επαλήθευση λογαριασμού δεν ενεργοποιεί SMS marketing.':'Account verification does not enable SMS marketing.'}</p>
+    <div data-testid="sms-compliance-status">
+     <strong>{el?'Αποστολή SMS: ΑΠΕΝΕΡΓΟΠΟΙΗΜΕΝΗ':'SMS sending: DISABLED'}</strong>
+     <ul>
+      {[
+       ['verified_phone_ownership',el?'Επαλήθευση αριθμού':'Phone ownership verification'],
+       ['verified_sms_consent',el?'Επιβεβαιωμένη συγκατάθεση SMS':'Verified SMS-specific consent'],
+       ['stop_start_webhook_tested',el?'Δοκιμές STOP / START':'STOP / START webhook testing'],
+       ['sandbox_delivery_tested',el?'Δοκιμές SMS sandbox':'SMS sandbox delivery testing'],
+      ].map(([key,label])=><li key={key}>{label}: {data.twilio.sms_release_gates?.[key]?(el?'Ολοκληρώθηκε':'Complete'):(el?'Εκκρεμεί':'Pending')}</li>)}
+     </ul>
+    </div>
    </article>
   </div>
   <article className="delivery-settings-policy">

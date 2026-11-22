@@ -28,6 +28,9 @@ async def initialize():
         name='crm_marketing_unsubscribe_token_unique')
     await db.event_registrations.create_index([('event_id',1),('email_key',1)],unique=True,name='event_email_unique')
     await db.event_registrations.create_index([('event_id',1),('session_id',1)],name='event_registration_session')
+    await db.event_registrations.create_index(
+        [('schedule_offer.delivery_status',1),('schedule_acceptance_status',1),
+         ('schedule_offer.approved_at',1)],name='event_schedule_offer_recovery')
     await db.delivery_provider_settings.create_index('id',unique=True,name='delivery_provider_id_unique')
     await db.event_automation_configs.create_index('event_id',unique=True,name='event_automation_event_unique')
     await db.event_automation_jobs.create_index('delivery_key',unique=True,name='event_automation_delivery_unique')
