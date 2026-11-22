@@ -3,7 +3,7 @@ import {api} from '../api';
 import {useApp} from '../context';
 type Contact={id:string;full_name:string;email:string;phone:string;business_name?:string;status:string;customer_id?:string;first_source?:string;owner_user_id?:string;marketing_consent?:boolean;marketing_opt_in_pending?:boolean};
 type Activity={id:string;kind:string;summary:string;created_at:string;details?:Record<string,unknown>};
-type Detail=Contact&{activities:Activity[];registrations:any[]};
+type Detail=Contact&{activities:Activity[];registrations:any[];appointment_requests:{id:string;status:string;requested_at:string;location:string;reason:string}[]};
 export default function CrmLeads(){
  const {user}=useApp();
  const canManage=['super_admin','admin','sales_manager'].some(role=>user?.roles?.includes(role));
@@ -21,6 +21,7 @@ export default function CrmLeads(){
  const createCustomer=async()=>{if(!selected||!window.confirm('Create a customer account from this lead?'))return;setError('');try{await api('/crm/leads/'+selected.id+'/create-customer','POST',{country_code:'CY'});await open(selected.id);refresh();}catch(e:any){setError(e.message);}};
  const addFollowUp=async(e:React.FormEvent)=>{e.preventDefault();if(!selected)return;try{await api('/crm/leads/'+selected.id+'/follow-ups','POST',{title:followUp.title,due_at:new Date(followUp.due_at).toISOString(),note:followUp.note});setFollowUp({title:'',due_at:'',note:''});await open(selected.id);}catch(e:any){setError(e.message);}};
  const updateLead=async(patch:Record<string,unknown>)=>{if(!selected)return;try{await api('/crm/leads/'+selected.id,'PATCH',patch);await open(selected.id);refresh();}catch(e:any){setError(e.message);}};
+ const updateAppointment=async(id:string,status:string)=>{if(!selected)return;try{await api('/crm/appointment-requests/'+id,'PATCH',{status,note:''});await open(selected.id);}catch(e:any){setError(e.message);}};
  const suppressMarketing=async()=>{if(!selected||!window.confirm('Withdraw this contact from marketing messages?'))return;try{await api('/crm/leads/'+selected.id+'/marketing-consent','POST',{consent:false,reason:'Contact requested removal from marketing'});await open(selected.id);}catch(e:any){setError(e.message);}};
  return <main style={{padding:24}}><h1>CRM · Leads & Contacts</h1><p>Event registrations and pre-customer contact history.</p>
    <input aria-label="Search contacts" placeholder="Search name, email, business, phone" value={search} onChange={e=>setSearch(e.target.value)} style={{width:'100%',maxWidth:480,marginBottom:18}}/>
@@ -50,6 +51,13 @@ export default function CrmLeads(){
          <label>Details <textarea maxLength={1000} value={followUp.note} onChange={e=>setFollowUp({...followUp,note:e.target.value})}/></label>
          <button type="submit">Create follow-up</button>
        </form>
+       <h3>Appointment requests</h3>
+       {selected.appointment_requests?.length?selected.appointment_requests.map(r=><article key={r.id} style={{padding:12,border:'1px solid #999',borderRadius:8,marginBottom:8}}>
+         <strong>{new Date(r.requested_at).toLocaleString()}</strong> · {r.location}
+         <p>{r.reason}</p><label>Status <select value={r.status} onChange={e=>updateAppointment(r.id,e.target.value)}>
+           {['requested','contacted','confirmed','declined','cancelled'].map(status=><option key={status} value={status}>{status}</option>)}
+         </select></label>
+       </article>):<p>No appointment requests.</p>}
        <h3>Event registrations</h3><ul>{selected.registrations.map(r=><li key={r.id}>{r.event_slug} · {r.session_id} · {r.status}</li>)}</ul>
      </>:<p>Choose a contact to view their activity and event history.</p>}</section>
    </div>
