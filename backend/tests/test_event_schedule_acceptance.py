@@ -119,9 +119,11 @@ def test_customer_response_commits_even_if_secondary_crm_activity_fails(monkeypa
     assert changes['contact_required'] is (not accepted)
     if accepted:
         assert changes['schedule_notification_pending'] is True
+        assert changes['schedule_response_id']
         assert changes['session_snapshot']==session
     else:
         assert 'schedule_notification_pending' not in changes
+        assert 'schedule_response_id' not in changes
         assert 'session_snapshot' not in changes
 
 
