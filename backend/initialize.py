@@ -17,6 +17,7 @@ async def initialize():
     await db.crm_contacts.create_index('email_key',unique=True,name='crm_contact_email_unique')
     await db.crm_contacts.create_index([('updated_at',-1)],name='crm_contact_recent')
     await db.crm_activities.create_index([('contact_id',1),('created_at',-1)],name='crm_contact_activity')
+    await db.crm_activities.create_index([('source',1),('source_id',1)],unique=True,partialFilterExpression={'source_id':{'$type':'string'}},name='crm_activity_source_unique')
     await db.event_registrations.create_index([('event_id',1),('email_key',1)],unique=True,name='event_email_unique')
     await db.event_registrations.create_index([('event_id',1),('session_id',1)],name='event_registration_session')
     await db.website_chats.create_index('token_hash',unique=True,name='website_chat_token_hash_unique')
