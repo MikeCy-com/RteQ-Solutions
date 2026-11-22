@@ -172,3 +172,17 @@ def test_server_rejects_duplicate_location_appointment_and_negative_duration():
     data['event_sessions']=[{**base,'ends_at':'2027-02-10T09:00:00+02:00'}]
     with pytest.raises(HTTPException):
         validate_entry(data)
+
+def test_server_rejects_partial_hour_overlap_at_same_venue():
+    a={'id':'one','starts_at':'2027-02-10T10:00:00+02:00',
+       'ends_at':'2027-02-10T11:00:00+02:00',
+       'location':{'en':'Crete','el':'Κρήτη'},'capacity':1}
+    b={'id':'two','starts_at':'2027-02-10T10:30:00+02:00',
+       'ends_at':'2027-02-10T11:30:00+02:00',
+       'location':{'en':'Crete','el':'Κρήτη'},'capacity':1}
+    data=Entry(slug='tour',event_sessions=[a,b]).model_dump()
+    data['kind']='events'
+    with pytest.raises(HTTPException):
+        validate_entry(data)
+    b['location']={'en':'Nicosia','el':'Λευκωσία'}
+    validate_entry(data)
