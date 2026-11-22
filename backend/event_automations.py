@@ -100,7 +100,7 @@ async def event_automation_delivery_summary(event_id:str,user=Depends(current_us
     for item in rows:counts[item['status']]=counts.get(item['status'],0)+1
     return {'total':await db.event_automation_jobs.count_documents({'event_id':event_id}),
             'recent':rows[:30], 'recent_status_counts':counts,
-            'email_send_enabled':os.environ.get('EVENT_AUTOMATION_EMAIL_ENABLED')=='1' and smtp_configured(),
+            'email_send_enabled':await event_email_enabled(),
             'sms_send_enabled':False,'marketing_send_enabled':False}
 
 @router.get('/marketing/event-automations/{event_id}',response_model=Result)
@@ -196,7 +196,8 @@ async def run_event_automation_worker():
     """One leased job at a time; disabled unless explicitly enabled in private environment."""
     while True:
         try:
-            if os.environ.get('EVENT_AUTOMATION_EMAIL_ENABLED')!='1' or not smtp_configured():
+            from delivery_settings import event_email_enabled
+            if not await event_email_enabled():
                 await asyncio.sleep(10);continue
             lease=secrets.token_urlsafe(18);instant=now()
             job=await db.event_automation_jobs.find_one_and_update(
