@@ -503,7 +503,11 @@ async def event_registration_roster(event_id: str,
     return {'event_id': event_id, 'total': len(rows),
             'contact_required_count':sum(1 for row in rows if row.get('status')=='registered' and row.get('contact_required')),
             'items': [
-        {**row, 'contact': contact_by_id.get(row['contact_id']),
+        {**{key:value for key,value in row.items() if key!='schedule_offer'},
+         'schedule_offer':({'delivery_status':row['schedule_offer'].get('delivery_status'),
+                            'expires_at':row['schedule_offer'].get('expires_at')}
+                           if row.get('schedule_offer') else None),
+         'contact': contact_by_id.get(row['contact_id']),
          'current_session':current_sessions.get(row.get('session_id'))} for row in rows]}
 
 
