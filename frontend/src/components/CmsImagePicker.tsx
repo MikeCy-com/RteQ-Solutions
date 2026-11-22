@@ -1,8 +1,9 @@
-import React,{useEffect,useState} from 'react';
+import React,{useLayoutEffect,useRef,useState} from 'react';
 import {ImagePlus,Images,Link2,X} from 'lucide-react';
 import {toast} from 'sonner';
 import {api,uploadFile} from '../api';
 import {useApp} from '../context';
+import {useResourceEffect} from '../hooks';
 import '../cms-managed-images.css';
 
 type MediaAsset={id:string;url:string;name:string;archived?:boolean};
@@ -19,7 +20,11 @@ export default function CmsImagePicker({value,onChange,id,label}:Props){
  const [showLibrary,setShowLibrary]=useState(false);
  const [library,setLibrary]=useState<MediaAsset[]>([]);
  const [loading,setLoading]=useState(false);
- useEffect(()=>{
+ const currentChange=useRef(onChange);
+ const mounted=useRef(false);
+ useLayoutEffect(()=>{currentChange.current=onChange;});
+ useLayoutEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
+ useResourceEffect(()=>{
   if(!showLibrary)return;
   let active=true;
   setLoading(true);
@@ -37,10 +42,11 @@ export default function CmsImagePicker({value,onChange,id,label}:Props){
   setBusy(true);
   try{
    const asset:MediaAsset=await uploadFile('/cms/media',file);
-   onChange(asset.url);
+   if(!mounted.current)return;
+   currentChange.current(asset.url);
    setLibrary(rows=>[asset,...rows.filter(r=>r.id!==asset.id)]);
    toast.success(el?'Η εικόνα αποθηκεύτηκε στη βιβλιοθήκη.':'Image saved to the media library.');
-  }catch(e){error(e);}finally{setBusy(false);}
+  }catch(e){if(mounted.current)error(e);}finally{if(mounted.current)setBusy(false);}
  };
  return <div className="cms-managed-image-picker" data-testid={id?undefined:'cms-image-picker'}>
   {label&&<span className="cms-managed-image-label">{label}</span>}
@@ -57,16 +63,16 @@ export default function CmsImagePicker({value,onChange,id,label}:Props){
   {showLibrary&&<div className="cms-managed-image-library" data-testid={id?id+'-library-grid':undefined}>
    {loading?<p>{el?'Φόρτωση…':'Loading…'}</p>:library.length?
     <div className="cms-managed-image-library-grid">{library.map(asset=><button type="button" key={asset.id}
-     title={asset.name} aria-label={asset.name} onClick={()=>{onChange(asset.url);setShowLibrary(false);}}>
+     title={asset.name} aria-label={asset.name} disabled={busy} onClick={()=>{onChange(asset.url);setShowLibrary(false);}}>
      <img src={asset.url} alt={asset.name} loading="lazy"/><span>{asset.name}</span></button>)}</div>
     :<p>{el?'Δεν υπάρχουν ακόμη εικόνες.':'No uploaded images yet.'}</p>}
   </div>}
   <div className="cms-managed-image-link"><Link2 size={15}/>
    <input id={id} data-testid={id} aria-label={el?'Σύνδεσμος εικόνας':'Image URL'}
-    value={value||''} onChange={e=>onChange(e.target.value)}
+    value={value||''} disabled={busy} onChange={e=>onChange(e.target.value)}
     placeholder={el?'URL εικόνας ή αποθηκευμένη διαδρομή':'Image URL or saved media path'}/>
    {!!value&&<button type="button" title={el?'Αφαίρεση επιλογής':'Clear image'} aria-label={el?'Αφαίρεση επιλογής':'Clear image'}
-    onClick={()=>onChange('')}><X size={15}/></button>}
+    disabled={busy} onClick={()=>onChange('')}><X size={15}/></button>}
   </div>
   {!!value&&<img className="cms-managed-image-preview" src={value} alt={el?'Προεπισκόπηση επιλεγμένης εικόνας':'Selected image preview'}/>}
  </div>;
