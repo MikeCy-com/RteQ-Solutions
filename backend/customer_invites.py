@@ -50,6 +50,7 @@ def invite_valid(invite,contact,customer):
             and bool(contact) and contact.get('customer_id')==invite.get('customer_id')
             and contact.get('email','').casefold()==invite.get('email','').casefold()
             and not contact.get('portal_user_id')
+            and 'customer.read' in (contact.get('portal_permissions') or [])
             and bool(customer) and customer.get('status')=='active'
             and customer.get('onboarding_state')!='pending'
             and customer.get('portal_enabled') is not False
@@ -117,6 +118,8 @@ async def issue_customer_invitation(cid:str,body:IssueCustomerInvite,
     contact=await db.customer_contacts.find_one({'id':body.contact_id,'customer_id':cid},{'_id':0})
     if not customer or not contact:fail(404,'NOT_FOUND','Contact not found for this customer.')
     if contact.get('portal_user_id'):fail(409,'ALREADY_LINKED','This contact already has a portal account.')
+    if 'customer.read' not in (contact.get('portal_permissions') or []):
+        fail(409,'CONTACT_ACCESS_REQUIRED','Give this contact Customer read access before inviting them.')
     if customer.get('status')!='active' or customer.get('onboarding_state')=='pending' or customer.get('portal_enabled') is False:
         fail(409,'CUSTOMER_ACCESS_DISABLED','Enable and approve customer portal access before inviting contacts.')
     if customer.get('customer_type') not in ('individual','business'):
@@ -148,12 +151,14 @@ async def issue_customer_invitation(cid:str,body:IssueCustomerInvite,
         current_contact=await db.customer_contacts.find_one(
             {'id':contact['id'],'customer_id':cid,'email':contact['email'],
              '$or':[{'portal_user_id':None},{'portal_user_id':{'$exists':False}}]},
-            {'_id':0,'id':1},session=session)
+            {'_id':0,'id':1,'portal_permissions':1},session=session)
         active_customer=await db.customers.find_one(
             {'id':cid,'status':'active','portal_enabled':{'$ne':False},
              'onboarding_state':{'$ne':'pending'}},{'_id':0,'id':1},session=session)
         if not current_contact or not active_customer:
             fail(409,'INVITATION_CHANGED','Customer or contact details changed. Refresh and try again.')
+        if 'customer.read' not in (current_contact.get('portal_permissions') or []):
+            fail(409,'CONTACT_ACCESS_REQUIRED','Give this contact Customer read access before inviting them.')
         old_pending=await db.customer_portal_invites.find(
             {'customer_id':cid,'contact_id':contact['id'],'status':'pending'},
             {'_id':0,'id':1},session=session).to_list(10)
