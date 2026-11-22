@@ -5,11 +5,13 @@ import './FileOrderJourney.css';
 
 type Props={order:any;language:string;onRefresh:()=>void};
 export function originalFileState(order:any){
- const originals=(order?.assets||[]).filter((asset:any)=>asset.role==='input'&&categoryForFileAsset(asset)==='original');
- if(originals.some((asset:any)=>asset.status==='clean'))return 'clean';
- if(originals.some((asset:any)=>asset.status==='quarantined'))return 'scanning';
- if(originals.some((asset:any)=>asset.status==='rejected'))return 'rejected';
- return 'missing';
+ const originals=(order?.assets||[]).filter((asset:any)=>asset.role==='input'&&asset.is_deleted!==true&&categoryForFileAsset(asset)==='original');
+ if(!originals.length)return 'missing';
+ const latest=[...originals].sort((a:any,b:any)=>
+  (b.version_no||0)-(a.version_no||0)
+  ||String(b.created_at||'').localeCompare(String(a.created_at||''))
+  ||String(b.id||'').localeCompare(String(a.id||'')))[0];
+ return latest.status==='clean'?'clean':latest.status==='quarantined'?'scanning':'rejected';
 }
 export function customerCanSubmit(order:any){
  if(order?.status!=='draft')return false;
