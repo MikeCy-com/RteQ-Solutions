@@ -73,6 +73,18 @@ async def mark_invitation_sent(invite_id):
         {'$set':{'delivery_status':'sent','sent_at':now()}})
 
 
+async def mark_invitation_delivery_failed(invite_id):
+    await db.customer_portal_invites.update_one(
+        {'id':invite_id,'status':'pending','delivery_status':'queued'},
+        {'$set':{'delivery_status':'failed','updated_at':now()}})
+
+
+async def mark_invitation_expired(invite_id):
+    await db.customer_portal_invites.update_one(
+        {'id':invite_id,'status':'pending','expires_at':{'$lte':now()}},
+        {'$set':{'status':'expired','updated_at':now()},'$unset':{'token_hash':''}})
+
+
 @router.get('/customers/{cid}/360/invitations',response_model=Result)
 async def list_customer_invitations(cid:str,user=Depends(current_user)):
     await authorize(user,cid,'customer.settings.write')
