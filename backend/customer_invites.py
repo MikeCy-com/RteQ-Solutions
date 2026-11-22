@@ -131,35 +131,43 @@ async def issue_customer_invitation(cid:str,body:IssueCustomerInvite,
     existing=await db.users.find_one({'email':email},{'_id':0,'roles':1,'account_type':1})
     if existing and (set(existing.get('roles') or [])!={'customer'} or existing.get('account_type') not in (None,customer['customer_type'])):
         fail(409,'ACCOUNT_REVIEW_REQUIRED','This email belongs to a different account type; ask an administrator to review it.')
-    old=await db.customer_portal_invites.find({'customer_id':cid,'contact_id':contact['id'],'status':'pending'},
-        {'_id':0,'id':1}).limit(10).to_list(10)
-    for entry in old:
-        await db.customer_portal_invites.update_one({'id':entry['id'],'status':'pending'},
-            {'$set':{'status':'revoked','revoked_at':now()},'$unset':{'token_hash':''}})
     token=new_email_action_token()
     expires=(datetime.now(timezone.utc)+timedelta(hours=INVITE_TTL_HOURS)).isoformat()
     invite=document(customer_id=cid,contact_id=contact['id'],email=email,
                     status='pending',delivery_status='queued',token_hash=email_action_token_digest(token),
                     expires_at=expires,issued_by=user['id'])
-    # A crash between the two inserts is fail-closed: an invitation without an
-    # outbox job is never sent and cannot be redeemed until delivery_status=sent.
+    outbox=document(kind='customer_invite',invite_id=invite['id'],
+                    token_ciphertext=crypto.encrypt(token.encode()).decode(),
+                    token_expires_at=expires,state='pending',attempts=0,next_attempt_at=now())
+    hello=await client.admin.command('hello')
+    if not hello.get('setName') and hello.get('msg')!='isdbgrid':
+        fail(503,'TRANSACTIONS_REQUIRED','Customer invitations require a transaction-capable database.')
+    async def commit(session):
+        # Recheck the contact within the same atomic operation, including the
+        # exact intended recipient, so a concurrently edited address is rejected.
+        current_contact=await db.customer_contacts.find_one(
+            {'id':contact['id'],'customer_id':cid,'email':contact['email'],
+             '$or':[{'portal_user_id':None},{'portal_user_id':{'$exists':False}}]},
+            {'_id':0,'id':1},session=session)
+        active_customer=await db.customers.find_one(
+            {'id':cid,'status':'active','portal_enabled':{'$ne':False},
+             'onboarding_state':{'$ne':'pending'}},{'_id':0,'id':1},session=session)
+        if not current_contact or not active_customer:
+            fail(409,'INVITATION_CHANGED','Customer or contact details changed. Refresh and try again.')
+        await db.customer_portal_invites.update_many(
+            {'customer_id':cid,'contact_id':contact['id'],'status':'pending'},
+            {'$set':{'status':'revoked','revoked_at':now()},
+             '$unset':{'token_hash':''}},session=session)
+        await db.customer_portal_invites.insert_one(invite.copy(),session=session)
+        await db.account_email_outbox.insert_one(outbox.copy(),session=session)
+        await audit(user,'customer.portal_invitation_issued','customer',cid,
+                    after={'contact_id':contact['id'],'invite_id':invite['id']},session=session)
     try:
-        await db.customer_portal_invites.insert_one(invite.copy())
-        outbox=document(kind='customer_invite',invite_id=invite['id'],
-                        token_ciphertext=crypto.encrypt(token.encode()).decode(),
-                        token_expires_at=expires,state='pending',attempts=0,next_attempt_at=now())
-        await db.account_email_outbox.insert_one(outbox.copy())
+        async with await client.start_session() as session:
+            await session.with_transaction(commit)
     except DuplicateKeyError:
         fail(409,'INVITATION_CONFLICT','Another invitation is being prepared. Refresh the customer profile.')
-    except Exception as exc:
-        await db.customer_portal_invites.update_one({'id':invite['id'],'status':'pending'},
-            {'$set':{'status':'revoked','revoked_at':now()},'$unset':{'token_hash':''}})
-        logging.warning('customer_invite_queue_failed type=%s',type(exc).__name__)
-        fail(503,'INVITATION_QUEUE_UNAVAILABLE','Invitation delivery cannot be queued.')
-    await audit(user,'customer.portal_invitation_issued','customer',cid,
-                after={'contact_id':contact['id'],'invite_id':invite['id']})
     return {'ok':True,'invitation':invite_public(invite),'delivery_queued':True}
-
 
 @router.post('/customers/{cid}/360/invitations/{invite_id}/revoke',response_model=Result)
 async def revoke_customer_invitation(cid:str,invite_id:str,user=Depends(current_user)):
