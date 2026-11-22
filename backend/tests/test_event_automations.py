@@ -57,8 +57,8 @@ def test_cancellation_or_wrong_contact_blocks_delivery():
     assert not delivery_allowed(job,{**registration,'contact_required':False,
                                     'schedule_acceptance_status':'pending'},config,contact)
     assert not delivery_allowed(job,{**registration,'schedule_acceptance_status':'declined'},config,contact)
-    assert not delivery_allowed({**job,'schedule_signature':'older'},
-        {**registration,'contact_signature':'newer','schedule_acceptance_status':'accepted'},config,contact)
+    assert not delivery_allowed({**job,'schedule_response_id':'older'},
+        {**registration,'schedule_response_id':'newer','schedule_acceptance_status':'accepted'},config,contact)
     assert not delivery_allowed(job,{**registration,'status':'cancelled'},config,contact)
     assert not delivery_allowed(job,{**registration,'event_id':'event-2'},config,contact)
     assert not delivery_allowed(job,registration,config,{**contact,'id':'different-lead'})
@@ -108,6 +108,7 @@ def test_accepted_schedule_creates_revision_specific_jobs_without_reopening_old_
              'location':{'en':'Limassol','el':'Λεμεσός'}}
     record={'id':'reg','event_id':'event','session_id':'slot','contact_signature':'rev-123',
             'schedule_responded_at':datetime.now(timezone.utc).isoformat(),
+            'schedule_response_id':'accepted-revision-1',
             'session_snapshot':session,'status':'registered',
             'schedule_acceptance_status':'accepted','contact_required':False}
     jobs=SimpleNamespace(update_one=AsyncMock())
@@ -117,10 +118,10 @@ def test_accepted_schedule_creates_revision_specific_jobs_without_reopening_old_
     monkeypatch.setattr(module,'get_config',AsyncMock(return_value={'steps':module.DEFAULT_STEPS}))
     assert asyncio.run(module.schedule_accepted_revision(record))
     keys=[call.args[0]['delivery_key'] for call in jobs.update_one.await_args_list]
-    assert set(keys)=={'event:reg:accepted:rev-123:confirmation',
-                      'event:reg:accepted:rev-123:reminder_24h'}
+    assert set(keys)=={'event:reg:accepted:accepted-revision-1:confirmation',
+                      'event:reg:accepted:accepted-revision-1:reminder_24h'}
     assert all(call.kwargs['upsert'] is True and
-               call.args[1]['$setOnInsert']['schedule_signature']=='rev-123'
+               call.args[1]['$setOnInsert']['schedule_response_id']=='accepted-revision-1'
                for call in jobs.update_one.await_args_list)
 
     jobs.update_one.reset_mock()
