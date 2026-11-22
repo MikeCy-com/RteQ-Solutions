@@ -225,6 +225,25 @@ async def register_event(slug: str, body: EventSignup, request: Request):
             'marketing_confirmation_queued':confirmation_queued}
 
 
+def crm_contact_response(row):
+    """Staff may see CRM profile data, never confirmation tokens or ciphertext."""
+    return {key: value for key, value in row.items()
+            if key != 'marketing_optin'
+            and not key.endswith(('_token_hash', '_ciphertext'))
+            and not key.startswith('_')}
+
+
+def event_registration_response(row):
+    """Expose only schedule-offer state, not its bearer-token digest or staff note."""
+    result = {key: value for key, value in row.items() if key != 'schedule_offer'}
+    offer = row.get('schedule_offer')
+    if offer:
+        result['schedule_offer'] = {
+            'delivery_status': offer.get('delivery_status'),
+            'expires_at': offer.get('expires_at')}
+    return result
+
+
 async def staff_crm_access(user):
     if not ({'super_admin', 'admin', 'sales_manager', 'sales_rep'} & set(user.get('roles', []))):
         fail(403, 'CRM_FORBIDDEN', 'CRM profiles are for authorized staff only.')
@@ -256,7 +275,8 @@ async def list_leads(search: str = Query('', max_length=100),
         term = {'$regex': re.escape(search.strip()), '$options': 'i'}
         query = {**query, '$or': [{field: term} for field in
                          ('full_name', 'email', 'phone', 'business_name')]}
-    return await db.crm_contacts.find(query, {'_id': 0}).sort('updated_at', -1).limit(limit).to_list(limit)
+    rows = await db.crm_contacts.find(query, {'_id': 0}).sort('updated_at', -1).limit(limit).to_list(limit)
+    return [crm_contact_response(row) for row in rows]
 
 
 @router.get('/crm/leads/{contact_id}', response_model=Result)
@@ -265,7 +285,9 @@ async def lead_detail(contact_id: str, user=Depends(current_user)):
     activities = await db.crm_activities.find({'contact_id': contact_id}, {'_id': 0}).sort('created_at', -1).limit(200).to_list(200)
     registrations = await db.event_registrations.find({'contact_id': contact_id}, {'_id': 0}).sort('created_at', -1).limit(100).to_list(100)
     appointments = await db.crm_appointment_requests.find({'contact_id': contact_id}, {'_id': 0}).sort('created_at', -1).limit(100).to_list(100)
-    return {**contact, 'activities': activities, 'registrations': registrations, 'appointment_requests': appointments}
+    return {**crm_contact_response(contact), 'activities': activities,
+            'registrations': [event_registration_response(row) for row in registrations],
+            'appointment_requests': appointments}
 
 
 class LeadNote(Input):
