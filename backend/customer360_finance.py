@@ -55,6 +55,27 @@ async def finance(cid:str,user=Depends(current_user)):
             if name=='payments':query['status']={'$in':['posted','confirmed']}
             if name=='credit_notes':query['status']='issued'
         rows[name]=await db[name].find(query,projection).sort('created_at',-1).limit(200).to_list(200)
+    invoice_ids=[item['id'] for item in rows.get('invoices',[])]
+    if invoice_ids:
+        links=await db.payment_links.find({
+            'customer_id':cid,'invoice_id':{'$in':invoice_ids},
+            'provider':{'$in':['stripe','revolut']},
+            'status':'paid','payment_status':'paid','verified_at':{'$type':'string'},
+        },{'_id':0,'id':1,'invoice_id':1,'provider':1,'amount_minor':1,'currency':1,'verified_at':1}
+        ).sort('verified_at',-1).limit(1000).to_list(1000)
+        by_invoice={}
+        for link in links:
+            amount=link.get('amount_minor')
+            if type(amount) is not int or amount<=0:continue
+            by_invoice.setdefault(link['invoice_id'],[]).append({
+                'payment_link_id':link['id'],
+                'provider':link['provider'],
+                'provider_name':'Revolut Business' if link['provider']=='revolut' else 'Stripe',
+                'amount_minor':amount,'currency':link.get('currency','EUR'),
+                'verified_at':link['verified_at'],
+            })
+        for invoice in rows['invoices']:
+            invoice['payment_methods']=by_invoice.get(invoice['id'],[])
     return {**rows,'wallet':await wallet_totals(cid),'totals_by_currency':await accounting_totals(cid),'posting_enabled':False,'gate':'Financial posting and invoice issue require approved tax/wallet rules and transaction-capable infrastructure.'}
 
 async def draft_invoice(cid,body,user,key):
