@@ -34,7 +34,7 @@ import partner_locations
 import operational_alerts
 import inbound_support
 import mobile_push
-import website_chat,notification_center,event_registration
+import website_chat,notification_center,event_registration,event_automations
 
 @asynccontextmanager
 async def lifespan(app):
@@ -44,6 +44,7 @@ async def lifespan(app):
     payment_worker=asyncio.create_task(payments.payment_event_worker())
     report_export_worker=asyncio.create_task(admin.report_export_worker())
     account_email_worker=asyncio.create_task(auth.account_email_worker())
+    event_automation_worker=asyncio.create_task(event_automations.run_event_automation_worker())
     mobile_push_worker=asyncio.create_task(mobile_push.run_worker())
     ai_outbox_worker=asyncio.create_task(outbox_worker.run_ai_event_worker())
     file_scan_worker_task=asyncio.create_task(file_scan_worker.run_file_scan_worker())
@@ -51,8 +52,8 @@ async def lifespan(app):
     try:
         yield
     finally:
-        for worker in (payment_worker,report_export_worker,account_email_worker,mobile_push_worker,ai_outbox_worker,file_scan_worker_task,operational_alert_worker):worker.cancel()
-        for worker in (payment_worker,report_export_worker,account_email_worker,mobile_push_worker,ai_outbox_worker,file_scan_worker_task,operational_alert_worker):
+        for worker in (payment_worker,report_export_worker,account_email_worker,event_automation_worker,mobile_push_worker,ai_outbox_worker,file_scan_worker_task,operational_alert_worker):worker.cancel()
+        for worker in (payment_worker,report_export_worker,account_email_worker,event_automation_worker,mobile_push_worker,ai_outbox_worker,file_scan_worker_task,operational_alert_worker):
             try:await worker
             except asyncio.CancelledError:pass
         client.close()
@@ -98,6 +99,7 @@ async def unexpected_error(request,exc):
 api=APIRouter(prefix='/api/v1')
 for module in (auth,cms,crm,support,inbound_support,support_attachments,finance_files,accounting,storage,admin,editorial,seo,payments,remote_workflow,file_workflow,vies,profile,ai_data,ai_settings,ai_knowledge,ai_gateway,tuning_catalog,email_outbox_ops,ai_outbox_admin,file_scan_admin,file_retention_admin,loyalty,operational_alerts):api.include_router(module.router)
 api.include_router(event_registration.router)
+api.include_router(event_automations.router)
 api.include_router(dealer_access_admin.router)
 for module in (customer360,customer360_records,customer360_finance,customer360_documents):api.include_router(module.router)
 api.include_router(customer360_notifications.router)
