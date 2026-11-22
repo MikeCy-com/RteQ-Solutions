@@ -4,11 +4,11 @@
 A customer may already exist in CRM / Customer 360° (imported or created by staff), with purchases, tools, licences, invoices, balance history and contacts, but have **no portal login**. The new invitation workflow attaches a customer-only login to the **existing customer ID** and contact. It never creates a second customer or wallet.
 
 ## Staff workflow
-1. Open Workspace → Customers → [customer] → Business → Contacts. Ensure the customer is **active**, classified Individual/Business, has portal access enabled, and the contact has a valid personal email. Review the contact's `portal_permissions` before inviting: this controls which domains they can access.
+1. Open Workspace → Customers → [customer] → Business → Contacts. Ensure the customer is **active**, classified Individual/Business, has portal access enabled, and the contact has a valid personal email. Ensure the contact has at least `customer.read` in `portal_permissions` before inviting: this is required for a usable Customer 360° portal, and remaining permissions control which domains they can access.
 2. Under **Customer portal invitations**, select the existing contact and press **Send invitation**.
 3. This is available only after the existing managed SMTP configuration has been tested/enabled under System Settings. If email is not ready, the button remains disabled; no insecure secret link is generated for staff.
 4. The server enqueues a single-use, 48-hour invitation bound to customer ID, contact ID and email. The email worker revalidates the binding before sending.
-5. The staff UI shows queued/sent/activated/revoked/expired status. **Revoke** invalidates a pending invitation. Sending again replaces the old pending token and invalidates older links.
+5. The staff UI shows queued/sent/activated/revoked/expired status. **Revoke** invalidates a pending invitation. Sending again replaces the old pending token, cancels pending old email jobs and removes their encrypted bearer material; links already sent are immediately invalidated.
 6. Staff may not select an arbitrary destination email; the invitation goes only to the stored contact address. Staff still use the existing audited `customer.settings.write` permission and mandatory MFA.
 
 ## Recipient workflow
@@ -31,3 +31,7 @@ The email link uses `https://.../customer-invitation#token=...`: the token is in
 - No invitations are emailed until staff actively send them with managed SMTP configured; no production messaging is activated by this PR. Do not deploy without SMTP staging, independent review, backups and rollback.
 
 Known limitation: company contacts that do not yet exist in `customer_contacts` must be added by staff before inviting. Highly privileged existing identities are intentionally not linked through this self-service process.
+
+## Audit and permissions review
+
+Activation transaction commits the user/contact membership and the acceptance audit record together; an audit write failure rolls back the linkage. A revoked or superseded invitation clears its token digest and cancels non-inflight email-outbox entries. Messages already being handed to an SMTP provider might still arrive after revocation, but such tokens cannot be redeemed. The Customer 360° panel displays eligibility blockers for disabled, unclassified or pending customers, and for contacts lacking the minimum `customer.read` permission. These are UX checks only; the backend enforces the same requirements.
