@@ -158,6 +158,11 @@ async def deliver(job):
     event=await db.events.find_one({'id':job['event_id'],'publication':{'$type':'object'}},{'_id':0,'publication':1})
     if not event or event['publication'].get('event_status')!='scheduled':return 'cancelled'
     step=next(s for s in config['steps'] if s['id']==job['step_id'])
+    # Do not blast old receipts/reminders after a mail outage or late activation.
+    try:due=datetime.fromisoformat(job['due_at'].replace('Z','+00:00'))
+    except (ValueError,AttributeError,KeyError):return 'needs_review'
+    grace=timedelta(hours=6 if step['offset_hours']==0 else 1)
+    if datetime.now(timezone.utc)>due+grace:return 'expired'
     session=registration['session_snapshot']
     from event_registration import event_sessions
     current_session=next((item for item in event_sessions(event['publication']) if item['id']==registration['session_id']),None)
