@@ -10,6 +10,12 @@ def session_identity(session):
             (session.get('location') or {}).get('en') or '',
             (session.get('location') or {}).get('el') or '')
 
+def publication_for_followup(action,publication):
+    """Withdrawing or archiving is a cancellation of all remaining bookings."""
+    if action in ('withdraw','archive'):
+        return {'event_status':'cancelled','event_sessions':[]}
+    return publication
+
 def appointment_change(snapshot,current,old_status='scheduled',new_status='scheduled'):
     if old_status!=new_status and new_status!='scheduled':
         return 'event_'+new_status
