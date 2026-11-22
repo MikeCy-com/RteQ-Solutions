@@ -64,6 +64,8 @@ async def approve_schedule_offer(registration_id: str, body: OfferApproval, user
     await require(user, 'cms.write')
     if not ({'admin', 'super_admin'} & set(user.get('roles') or [])):
         fail(403, 'APPROVAL_REQUIRED', 'Administrator approval is required.')
+    if not user.get('_session', {}).get('mfa_verified'):
+        fail(403, 'MFA_REQUIRED', 'Administrator MFA is required to approve a schedule offer.')
     if not await event_email_enabled():
         fail(409, 'EMAIL_DISABLED', 'Verified transactional event email is required.')
     registration = await db.event_registrations.find_one({'id': registration_id}, {'_id': 0})
