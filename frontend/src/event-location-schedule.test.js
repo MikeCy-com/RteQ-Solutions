@@ -47,7 +47,7 @@ describe('multi-location event appointment schedules',()=>{
   const a=scheduleSlots([block('a','2027-02-10','09:00','12:00','Crete','Κρήτη')]).slots;
   const b=scheduleSlots([block('b','2027-02-10','09:00','12:00','Nicosia','Λευκωσία')]).slots;
   const interleaved=[a[0],b[0],a[1],b[1],a[2],b[2]];
-  const grouped=scheduleBlocksFromSessions(interleaved,()=>crypto.randomUUID());
+  let groupIndex=0;const grouped=scheduleBlocksFromSessions(interleaved,()=>`group-${++groupIndex}`);
   expect(grouped).toHaveLength(2);
   expect(grouped.map(x=>x.source_slots.length)).toEqual([3,3]);
   expect(grouped.map(x=>x.to)).toEqual(['12:00','12:00']);
