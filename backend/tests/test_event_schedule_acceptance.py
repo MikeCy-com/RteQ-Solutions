@@ -123,3 +123,14 @@ def test_customer_response_commits_even_if_secondary_crm_activity_fails(monkeypa
     else:
         assert 'schedule_notification_pending' not in changes
         assert 'session_snapshot' not in changes
+
+
+def test_schedule_offer_staff_approval_requires_admin_mfa(monkeypatch):
+    monkeypatch.setattr(offers,'require',AsyncMock())
+    for user in ({'id':'staff','roles':['marketing'],'_session':{'mfa_verified':True}},
+                 {'id':'admin','roles':['admin'],'_session':{'mfa_verified':False}}):
+        with pytest.raises(HTTPException) as error:
+            asyncio.run(offers.approve_schedule_offer(
+                'reg',offers.OfferApproval(note='Updated event location'),
+                user=user))
+        assert error.value.status_code==403
