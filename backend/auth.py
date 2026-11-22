@@ -318,6 +318,12 @@ async def register(body: Registration, request: Request, response: Response):
     email = body.email.lower()
     if email == os.environ['OWNER_EMAIL'].lower() or await db.users.find_one({'email': email}, {'_id': 0, 'id': 1}):
         fail(409, 'REGISTRATION_UNAVAILABLE', 'Registration is unavailable for this address. Please sign in.')
+    # Imported CRM customers must be activated by a staff-issued invitation;
+    # public registration must not silently create a second customer profile.
+    if (await db.customers.find_one({'email':email,'onboarding_state':{'$ne':'pending'}},{'_id':0,'id':1})
+        or await db.customer_contacts.find_one({'email':email},{'_id':0,'id':1})):
+        fail(409,'REGISTRATION_UNAVAILABLE',
+             'Registration is unavailable for this address. Sign in or request an invitation from RTEQ.')
     is_business = body.account_type == 'business'
     if is_business and (len(body.business_name.strip()) < 2 or not body.vat_number.strip()):
         fail(422, 'BUSINESS_DETAILS_REQUIRED', 'Business registration requires a company name and VAT number.')
@@ -470,6 +476,10 @@ async def account_email_worker():
                 field='email_verification' if job['kind']=='verify' else 'password_reset'
                 user=await db.users.find_one({'id':job['user_id'],'status':'active',field+'.token_hash':email_action_token_digest(token),
                     field+'.expires_at':{'$gt':now()}},{'_id':0,'id':1,'name':1,'email':1,'language':1})
+            elif job['kind']=='customer_invite':
+                token=crypto.decrypt(job['token_ciphertext'].encode()).decode()
+                from customer_invites import invitation_email_context
+                user=await invitation_email_context(job,token)
             elif job['kind']=='marketing_opt_in':
                 token=crypto.decrypt(job['token_ciphertext'].encode()).decode()
                 from marketing_consent import pending_confirmation_context
@@ -489,11 +499,15 @@ async def account_email_worker():
                 await _set_sales_quote_delivery(job,'cancelled')
                 continue
             if job['kind']=='notification':link=public_app_url()+'/portal'
+            elif job['kind']=='customer_invite':link=account_action_link('/customer-invitation',token)
             elif job['kind']=='sales_quote':link=account_action_link('/quote-response',token)
             elif job['kind']=='marketing_opt_in':link=account_action_link('/marketing/consent',token)
             else:link=account_action_link('/verify-email' if job['kind']=='verify' else '/password-reset',token)
             subject,text_body,html_body=account_email_content(job['kind'],user.get('name',''),link,user.get('language','en'))
             await send_account_email(user['email'],subject,text_body,html_body)
+            if job['kind']=='customer_invite':
+                from customer_invites import mark_invitation_sent
+                await mark_invitation_sent(job['invite_id'])
             await collection.update_one({'id':job['id'],'state':'sending','lease_token':lease_token},
                 {'$set':{'state':'sent','sent_at':now(),'updated_at':now(),'purge_at':datetime.now(timezone.utc)+timedelta(days=30)},
                  '$unset':{'token_ciphertext':'','lease_expires_at':'','lease_token':'','last_error':''}})
