@@ -18,3 +18,18 @@ test('orphaned historic category remains visible for staff repair',()=>{
  const rows=[{id:'orphan',parent_id:'missing',title:{en:'Historic'},order:0}];
  expect(categoryRows(rows,localized).map(x=>x.id)).toEqual(['orphan']);
 });
+
+test('drag ordering permutes only siblings while preserving revision records',()=>{
+ const {reorderCategorySiblings}=require('./shop-category-tree');
+ const rows=[
+  {id:'root',title:{en:'Root'},parent_id:null,order:0,revision:2},
+  {id:'child-a',title:{en:'Child A'},parent_id:'root',order:0,revision:3},
+  {id:'child-b',title:{en:'Child B'},parent_id:'root',order:1,revision:8},
+  {id:'unrelated',title:{en:'Unrelated'},parent_id:null,order:1,revision:4},
+ ];
+ const reordered=reorderCategorySiblings(rows,'child-a','child-b',localized);
+ expect(reordered).toEqual({parent_id:'root',items:[
+  {id:'child-b',revision:8},{id:'child-a',revision:3}
+ ]});
+ expect(reorderCategorySiblings(rows,'child-a','unrelated',localized)).toBeNull();
+});
