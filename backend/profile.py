@@ -1,4 +1,5 @@
 """Self-only profile and step-up account management for every authenticated role."""
+from delivery_settings import smtp_delivery_ready as _smtp_delivery_ready
 import secrets,hmac,hashlib,io,asyncio,os
 from datetime import datetime,timezone,timedelta
 from zoneinfo import ZoneInfo,ZoneInfoNotFoundError,available_timezones
@@ -99,9 +100,9 @@ async def get_profile(user=Depends(current_user)):
     result={'details':fields,'user':safe_user(user),'mfa_required':needs_mfa(user),'can_disable_mfa':all(r in ('customer','dealer') for r in user['roles']),
         'recovery_codes_remaining':len(user.get('recovery_code_hashes') or []),
         'marketing_customer_id':customer['id'] if customer else None,'marketing_consent':bool(customer and customer.get('marketing_consent')),
-        'email_verified':bool(user.get('email_verified')),'email_verification_available':smtp_configured(),'authenticator_change_pending':bool(user.get('pending_mfa') and user['pending_mfa'].get('expires_at','')>now())}
+        'email_verified':bool(user.get('email_verified')),'email_verification_available':await _smtp_delivery_ready(),'authenticator_change_pending':bool(user.get('pending_mfa') and user['pending_mfa'].get('expires_at','')>now())}
     result['notification_preferences']=notification_preferences(user)
-    result['email_delivery_available']=smtp_configured()
+    result['email_delivery_available']=await _smtp_delivery_ready()
     result['push_delivery_available']=push_configured()
     return result
 
@@ -140,7 +141,7 @@ async def resend_email_verification(response:Response,user=Depends(current_user)
     response.headers['Pragma']='no-cache'
     queued=await queue_verification_email(user)
     await audit(user,'auth.email_verification_requested','user',user['id'],after={'queued':queued})
-    return {'ok':True,'queued':queued,'available':smtp_configured()}
+    return {'ok':True,'queued':queued,'available':await _smtp_delivery_ready()}
 
 @router.post('/recovery-codes',response_model=Result)
 async def regenerate_recovery_codes(body:StepUp,response:Response,user=Depends(current_user)):
