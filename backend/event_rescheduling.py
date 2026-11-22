@@ -1,4 +1,5 @@
 """Published event changes create staff follow-up work; never invent or send messages."""
+import hashlib
 from core import db, now
 from event_registration import event_sessions
 
@@ -36,10 +37,11 @@ async def reconcile_published_event(event_id,old_publication,new_publication):
         # Preserve the originally accepted appointment. Do NOT overwrite its
         # snapshot as that could falsely represent agreement to the new date.
         stamp=now()
+        signature=hashlib.sha256(repr((reason,new_status,session_identity(current.get(registration.get('session_id'))))).encode()).hexdigest()
         response=await db.event_registrations.update_one(
             {'id':registration['id'],'status':'registered',
-             'contact_required':{'$ne':True}},
-            {'$set':{'contact_required':True,'contact_reason':reason,
+             'contact_signature':{'$ne':signature}},
+            {'$set':{'contact_required':True,'contact_signature':signature,'contact_reason':reason,
                      'contact_requested_at':stamp,'updated_at':stamp},
              '$unset':{'contacted_at':'','contacted_by':''}})
         # Stop pending reminders even for records already flagged in earlier
