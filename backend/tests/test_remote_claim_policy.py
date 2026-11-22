@@ -90,3 +90,61 @@ def test_claim_rejects_race_without_duplicate_audit(monkeypatch):
         asyncio.run(remote_workflow.remote_claim('remote-1',user))
     assert exc.value.status_code==409
     assert audits==[]
+
+
+def test_admin_reassignment_requires_mfa_and_revalidates_scope(monkeypatch):
+    remote={'id':'remote-1','state':'assigned','technician_id':'tech-old',
+            'revoked_at':None,'consented_at':'2026-11-23T00:00:00+00:00'}
+    async def require(*args,**kwargs):return None
+    async def scoped_rows(*args,**kwargs):return [remote]
+    async def get_remote(*args,**kwargs):return {'state':'assigned','technician_id':'tech-new'}
+    async def audit(*args,**kwargs):pass
+    class TechUsers:
+        async def find_one(self,query,projection):
+            assert query['id']=='tech-new'
+            assert query['status']=='active'
+            return {'id':'tech-new','name':'Tech New','roles':['technician']}
+    col=Authorizations(remote)
+    monkeypatch.setattr(remote_workflow,'db',SimpleNamespace(remote_authorizations=col,users=TechUsers()))
+    monkeypatch.setattr(remote_workflow,'require',require)
+    monkeypatch.setattr(remote_workflow,'scoped_rows',scoped_rows)
+    monkeypatch.setattr(remote_workflow,'get_remote',get_remote)
+    monkeypatch.setattr(remote_workflow,'audit',audit)
+    monkeypatch.setattr(remote_workflow,'permissions',lambda actor:{'remote.start'})
+    body=remote_workflow.RemoteAssignment(technician_user_id='tech-new',reason='Shift handover')
+    user={'id':'manager','roles':['admin'],'_session':{'mfa_verified':False}}
+    with pytest.raises(HTTPException) as err:
+        asyncio.run(remote_workflow.remote_assign('remote-1',body,user))
+    assert err.value.status_code==403
+    assert col.calls==0
+    user['_session']['mfa_verified']=True
+    result=asyncio.run(remote_workflow.remote_assign('remote-1',body,user))
+    assert result['technician_id']=='tech-new'
+    assert col.query['technician_id']=='tech-old'
+    assert col.update['$set']['technician_id']=='tech-new'
+
+
+def test_admin_remote_assignment_race_and_nonmanager_denied(monkeypatch):
+    remote={'id':'remote-1','state':'ready','technician_id':None,
+            'revoked_at':None,'consented_at':'2026-11-23T00:00:00+00:00'}
+    async def require(*args,**kwargs):return None
+    async def scoped_rows(*args,**kwargs):return [remote]
+    class TechUsers:
+        async def find_one(self,*args,**kwargs):
+            return {'id':'tech-new','name':'Tech New','roles':['technician']}
+    col=Authorizations(remote,matched=False)
+    monkeypatch.setattr(remote_workflow,'db',SimpleNamespace(remote_authorizations=col,users=TechUsers()))
+    monkeypatch.setattr(remote_workflow,'require',require)
+    monkeypatch.setattr(remote_workflow,'scoped_rows',scoped_rows)
+    monkeypatch.setattr(remote_workflow,'permissions',lambda actor:{'remote.start'})
+    body=remote_workflow.RemoteAssignment(technician_user_id='tech-new',reason='Available expert')
+    user={'id':'manager','roles':['technician'],'_session':{'mfa_verified':True}}
+    with pytest.raises(HTTPException) as err:
+        asyncio.run(remote_workflow.remote_assign('remote-1',body,user))
+    assert err.value.status_code==403
+    assert col.calls==0
+    user['roles']=['admin']
+    with pytest.raises(HTTPException) as err:
+        asyncio.run(remote_workflow.remote_assign('remote-1',body,user))
+    assert err.value.status_code==409
+    assert col.calls==1
