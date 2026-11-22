@@ -1,0 +1,14 @@
+.customer-invite-public{min-height:100vh;background:var(--background,#0b0f17);color:var(--foreground,#f8fafc);padding:20px}
+.customer-invite-public>header{max-width:1050px;margin:auto;display:flex;align-items:center;justify-content:space-between;gap:16px}
+.customer-invite-public>header img{max-width:180px;max-height:58px}
+.customer-invite-public>main{max-width:490px;margin:45px auto;padding:30px;background:var(--card,#161c26);border:1px solid var(--border-color,#334155);border-radius:18px;display:grid;gap:16px}
+.customer-invite-public h1{font-size:clamp(25px,4vw,34px);margin:0}
+.customer-invite-public h2{font-size:22px;margin:0}
+.customer-invite-public p{margin:0;line-height:1.6;color:var(--muted-text,#a4acbc)}
+.customer-invite-public form{display:grid;gap:15px}
+.customer-invite-public form input:not([type=checkbox]){width:100%;min-height:42px}
+.customer-invite-public .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px}
+.customer-invite-switch{display:flex;align-items:center;gap:10px}
+.customer-invite-security{font-size:12px;display:flex;align-items:center;gap:7px}
+.customer-invite-public section[role=status]{display:grid;gap:15px}
+@media(max-width:550px){.customer-invite-public{padding:10px}.customer-invite-public>main{margin:25px auto;padding:18px}}
