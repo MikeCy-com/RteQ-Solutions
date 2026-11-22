@@ -85,6 +85,16 @@ async def mark_invitation_expired(invite_id):
         {'$set':{'status':'expired','updated_at':now()},'$unset':{'token_hash':''}})
 
 
+async def expire_old_invitations():
+    """Expire sent-but-unused links too: their email outbox jobs already exited."""
+    current=now()
+    return await db.customer_portal_invites.update_many(
+        {'status':'pending','expires_at':{'$lte':current}},
+        {'$set':{'status':'expired','updated_at':current},
+         '$unset':{'token_hash':''}})
+
+
+
 @router.get('/customers/{cid}/360/invitations',response_model=Result)
 async def list_customer_invitations(cid:str,user=Depends(current_user)):
     await authorize(user,cid,'customer.settings.write')
@@ -156,7 +166,7 @@ async def revoke_customer_invitation(cid:str,invite_id:str,user=Depends(current_
     await authorize(user,cid,'customer.settings.write')
     changed=await db.customer_portal_invites.update_one(
         {'id':invite_id,'customer_id':cid,'status':'pending'},
-        {'$set':{'status':'revoked','revoked_at':now()}})
+        {'$set':{'status':'revoked','revoked_at':now()},'$unset':{'token_hash':''}})
     if not changed.modified_count:fail(409,'INVITATION_NOT_PENDING','This invitation is no longer pending.')
     await audit(user,'customer.portal_invitation_revoked','customer',cid,
                 after={'invite_id':invite_id})
