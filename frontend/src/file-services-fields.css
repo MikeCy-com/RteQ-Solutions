@@ -74,3 +74,14 @@
 .file-reported-control-units fieldset{border:1px solid var(--border,#d9e1e8);border-radius:.75rem;padding:1rem}
 .file-reported-control-units legend{font-weight:600;padding:0 .35rem}
 .file-order-customer-details h4{margin-top:0}
+/* Guided customer file-service request: reuse inherited typography and colors. */
+.file-request-guide{border-left:3px solid var(--accent,#d1a04c);padding:4px 0 4px 13px;margin:22px 0 13px}
+.file-request-guide span{display:block;color:var(--muted,#667585);font-size:var(--fs-2xs,.7rem);letter-spacing:.08em;font-weight:800}
+.file-request-guide h3{margin:5px 0;color:var(--ink,#24303c);font-size:var(--fs-base,1rem)}
+.file-request-guide p,.file-request-advanced p{font-size:var(--fs-xs,.8rem);color:var(--muted,#667585);line-height:1.6;margin:7px 0}
+.file-request-advanced{border:1px solid var(--line,#dfe6ee);border-radius:10px;padding:12px 15px;margin:16px 0;background:var(--surface-soft,#f6f8fb)}
+.file-request-advanced summary{cursor:pointer;font-size:var(--fs-sm,.9rem);font-weight:700;color:var(--ink,#283544)}
+.file-request-advanced summary:focus-visible{outline:2px solid var(--accent,#d1a04c);outline-offset:4px}
+.file-request-advanced[open] summary{margin-bottom:12px}
+.file-request-next{border:1px solid var(--line,#dfe6ee);border-radius:9px;padding:11px 14px;background:var(--surface-soft,#f6f8fb);color:var(--ink,#283544);font-size:var(--fs-xs,.8rem);line-height:1.65;margin:18px 0}
+.tuning-file-instructions{font-size:var(--fs-sm,.86rem);line-height:1.6;color:var(--muted,#667585);margin:9px 0}
