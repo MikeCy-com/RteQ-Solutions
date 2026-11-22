@@ -31,6 +31,7 @@ def redact(row,provider):
     if provider=='smtp':
         return {**base,**{k:row.get(k) for k in ('host','port','security','sender','username')},
           'password_configured':bool(row.get('password_ciphertext')),
+          'test_sent_at':row.get('test_sent_at'),
           'ready':bool(row.get('validated') and row.get('host') and row.get('sender'))}
     return {**base,**{k:row.get(k) for k in ('account_sid','sender_number','messaging_service_sid')},
       'token_configured':bool(row.get('token_ciphertext')),
