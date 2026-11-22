@@ -442,10 +442,16 @@ async def notification_email_context(job):
 
 async def account_email_worker():
     collection=db.account_email_outbox
+    last_invite_expiry_sweep=0.0
     while True:
         job=None;lease_token=''
         try:
             current=now()
+            clock=asyncio.get_running_loop().time()
+            if clock-last_invite_expiry_sweep>=60:
+                from customer_invites import expire_old_invitations
+                await expire_old_invitations()
+                last_invite_expiry_sweep=clock
             expired=await collection.find_one_and_update({'state':{'$in':['waiting','pending','retry','sending']},'token_expires_at':{'$lte':current}},
                 {'$set':{'state':'expired','updated_at':current,'purge_at':datetime.now(timezone.utc)+timedelta(days=30)},
                  '$unset':{'token_ciphertext':'','lease_expires_at':'','lease_token':''}},
