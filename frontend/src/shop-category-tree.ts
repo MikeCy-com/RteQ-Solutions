@@ -30,3 +30,15 @@ export function categoryDescendantIds(rows:any[],id:string){
  }
  return descendants;
 }
+
+/** Build a safe sibling-only permutation with current revision checks for the API. */
+export function reorderCategorySiblings(rows:any[],sourceId:string,targetId:string,local:(title:any)=>string){
+ const source=rows.find(row=>row.id===sourceId),target=rows.find(row=>row.id===targetId);
+ if(!source||!target||sourceId===targetId||(source.parent_id||null)!==(target.parent_id||null))return null;
+ const siblings=categoryRows(rows,local).filter(row=>(row.parent_id||null)===(source.parent_id||null));
+ const ids=siblings.map(row=>row.id),from=ids.indexOf(sourceId),to=ids.indexOf(targetId);
+ if(from<0||to<0)return null;
+ const [moving]=ids.splice(from,1);ids.splice(to,0,moving);
+ const sourceById=new Map(siblings.map(row=>[row.id,row]));
+ return {parent_id:source.parent_id||null,items:ids.map(id=>({id,revision:sourceById.get(id)?.revision||1}))};
+}
