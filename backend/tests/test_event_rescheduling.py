@@ -90,3 +90,29 @@ def test_reconciliation_retry_backlog_has_privacy_safe_operator_alert():
     assert alert['observed_value']==2
     assert alert['action_path']=='/workspace/website'
     assert all(private not in alert['summary'].lower() for private in ('email','token','password'))
+
+
+
+def test_event_capacity_cannot_be_reduced_below_existing_bookings(monkeypatch):
+    from fastapi import HTTPException
+    class Registrations:
+        def __init__(self,booked):self.booked=booked;self.queries=[]
+        def aggregate(self,pipeline):
+            self.queries.append(pipeline)
+            return SimpleNamespace(to_list=lambda count:asyncio.sleep(
+                0,result=[{'_id':'session-one','booked':self.booked}]))
+    regs=Registrations(3)
+    monkeypatch.setattr(review,'db',SimpleNamespace(event_registrations=regs))
+    slots=[{'id':'session-one','capacity':2}]
+    try:
+        asyncio.run(review.ensure_published_capacity('event-one',slots))
+        raise AssertionError('Publishing with fewer seats than confirmed bookings was accepted')
+    except HTTPException as exc:
+        assert exc.status_code==409
+        assert exc.detail['code']=='EVENT_CAPACITY_BELOW_BOOKINGS'
+    assert regs.queries[0][0]['$match']['event_id']=='event-one'
+    regs.booked=2
+    assert asyncio.run(review.ensure_published_capacity('event-one',slots)) is None
+    count=len(regs.queries)
+    assert asyncio.run(review.ensure_published_capacity('event-one',[{'id':'session-one','capacity':0}])) is None
+    assert len(regs.queries)==count
