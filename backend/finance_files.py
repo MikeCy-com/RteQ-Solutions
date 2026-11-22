@@ -62,6 +62,8 @@ async def wallet(customer_id:str,user=Depends(current_user)):
         {'customer_id':customer_id},
         {'_id':0,'id':1,'order_id':1,'item_id':1,'amount_tokens':1,'status':1,'created_at':1,'reviewed_at':1}
     ).sort('created_at',-1).limit(200).to_list(200)
+    refund_public_fields={'id','order_id','item_id','amount_tokens','status','created_at','reviewed_at'}
+    refunds=[{k:v for k,v in refund.items() if k in refund_public_fields} for refund in refunds]
     if not staff(user):
         # Customers can reconcile their own tokens but must not receive
         # private finance verification notes or reviewers' identifiers.
