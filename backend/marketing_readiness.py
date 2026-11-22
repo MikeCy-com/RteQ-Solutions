@@ -22,7 +22,10 @@ def email_marketing_eligible(contact):
                 and contact.get('marketing_unsubscribe_token_hash')
                 and contact.get('marketing_unsubscribe_ciphertext')
                 and contact.get('marketing_unsubscribed_at') is None
-                and not contact.get('marketing_opt_in_pending'))
+                and not contact.get('marketing_opt_in_pending')
+                and not contact.get('marketing_suppressed_at')
+                and not contact.get('marketing_bounced_at')
+                and not contact.get('marketing_complained_at'))
 
 def delivery_caps(channel):
     """Conservative defaults for a future approved sender, not an activation switch."""
@@ -48,10 +51,14 @@ async def campaign_audience_preview(campaign_id: str, user=Depends(current_user)
     cursor = db.crm_contacts.find(query, {'_id': 0, 'email': 1, 'email_key': 1,
         'marketing_consent': 1, 'marketing_consent_at': 1,
         'marketing_unsubscribe_token_hash': 1, 'marketing_unsubscribe_ciphertext': 1,
-        'marketing_unsubscribed_at': 1, 'marketing_opt_in_pending': 1}).limit(MAX_PREVIEW_CONTACTS + 1)
+        'marketing_unsubscribed_at': 1, 'marketing_opt_in_pending': 1,
+        'marketing_suppressed_at': 1, 'marketing_bounced_at': 1,
+        'marketing_complained_at': 1}).limit(MAX_PREVIEW_CONTACTS + 1)
     rows = await cursor.to_list(MAX_PREVIEW_CONTACTS + 1)
     reviewed = rows[:MAX_PREVIEW_CONTACTS]
-    count = sum(email_marketing_eligible(row) for row in reviewed)
+    # Duplicate historical contacts must not inflate a campaign audience.
+    distinct = {row['email_key'] for row in reviewed if email_marketing_eligible(row)}
+    count = len(distinct)
     return {'campaign_id': campaign_id, 'channel': 'email',
             'eligible': count, 'reviewed': len(reviewed),
             'sample_limit': MAX_PREVIEW_CONTACTS, 'complete': len(rows) <= MAX_PREVIEW_CONTACTS,
