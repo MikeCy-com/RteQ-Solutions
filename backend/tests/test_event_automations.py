@@ -47,7 +47,7 @@ def test_session_relative_reminder_dates_and_timezone():
 
 def test_cancellation_or_wrong_contact_blocks_delivery():
     job={'event_id':'event-1','step_id':'confirmation'}
-    registration={'event_id':'event-1','status':'registered','contact_id':'lead-1',
+    registration={'event_id':'event-1','status':'registered','contact_id':'lead-1','email_key':'person@example.com',
                   'privacy_accepted_at':'2026-11-22T10:00:00+00:00'}
     contact={'id':'lead-1','email':'person@example.com'}
     config={'steps':DEFAULT_STEPS}
