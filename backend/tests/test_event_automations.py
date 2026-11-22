@@ -131,3 +131,18 @@ def test_accepted_schedule_creates_revision_specific_jobs_without_reopening_old_
     assert not asyncio.run(module.schedule_accepted_revision({
         **record,'session_snapshot':{**session,'starts_at':'2020-01-01T00:00:00+00:00'}}))
     jobs.update_one.assert_not_awaited()
+
+
+def test_revised_schedule_confirmation_is_explicit_bilingual_and_not_promotional():
+    from event_automations import accepted_schedule_confirmation
+    values={'name':'Alex','event':'Workshop','location':'Limassol',
+            'date':'12/12/2026','time':'17:30'}
+    en_subject,en_body=accepted_schedule_confirmation(values,'en')
+    el_subject,el_body=accepted_schedule_confirmation(values,'el')
+    assert 'Updated event schedule confirmed' in en_subject
+    assert '12/12/2026 at 17:30' in en_body
+    assert 'Limassol' in en_body and 'Alex' in en_body
+    assert 'Επιβεβαίωση νέου προγράμματος' in el_subject
+    assert '12/12/2026, ώρα 17:30' in el_body
+    assert 'Alex' in el_body and 'Workshop' in el_body
+    assert 'unsubscribe' not in en_body.lower()  # transactional, not a sales campaign
