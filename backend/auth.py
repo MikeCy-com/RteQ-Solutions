@@ -321,7 +321,8 @@ async def register(body: Registration, request: Request, response: Response):
     # Imported CRM customers must be activated by a staff-issued invitation;
     # public registration must not silently create a second customer profile.
     if (await db.customers.find_one({'email':email,'onboarding_state':{'$ne':'pending'}},{'_id':0,'id':1})
-        or await db.customer_contacts.find_one({'email':email},{'_id':0,'id':1})):
+        or await db.customer_contacts.find_one({'email':email},{'_id':0,'id':1})
+        or await db.crm_contacts.find_one({'email_key':email,'customer_id':{'$type':'string'}},{'_id':0,'id':1})):
         fail(409,'REGISTRATION_UNAVAILABLE',
              'Registration is unavailable for this address. Sign in or request an invitation from RTEQ.')
     is_business = body.account_type == 'business'
@@ -335,6 +336,9 @@ async def register(body: Registration, request: Request, response: Response):
         from vies import normalize_vat, check_provider
         country, vat = normalize_vat(body.country_code, body.vat_number)
         vat_number = country + vat
+        if await db.customers.find_one({'vat_number':vat_number,'onboarding_state':{'$ne':'pending'}},{'_id':0,'id':1}):
+            fail(409,'CUSTOMER_VAT_EXISTS',
+                 'This VAT number already belongs to an existing customer. Ask RTEQ staff for portal access instead of registering again.')
         result = await check_provider(country, vat) if os.environ.get('VIES_API_URL') else {'state':'unavailable'}
         vat_evidence = {'state':result['state'], 'source':'EC_VIES', 'checked_at':now(),
                         'request_identifier':result.get('request_identifier','')}
