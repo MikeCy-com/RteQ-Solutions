@@ -20,6 +20,12 @@ async def initialize():
     await db.crm_activities.create_index([('source',1),('source_id',1)],unique=True,partialFilterExpression={'source_id':{'$type':'string'}},name='crm_activity_source_unique')
     await db.crm_appointment_requests.create_index([('contact_id',1),('created_at',-1)],name='crm_appointment_contact')
     await db.crm_appointment_requests.create_index([('status',1),('requested_at',1)],name='crm_appointment_status_requested')
+    await db.crm_contacts.create_index('marketing_optin.token_hash',unique=True,
+        partialFilterExpression={'marketing_optin.token_hash':{'$type':'string'}},
+        name='crm_marketing_optin_token_unique')
+    await db.crm_contacts.create_index('marketing_unsubscribe_token_hash',unique=True,
+        partialFilterExpression={'marketing_unsubscribe_token_hash':{'$type':'string'}},
+        name='crm_marketing_unsubscribe_token_unique')
     await db.event_registrations.create_index([('event_id',1),('email_key',1)],unique=True,name='event_email_unique')
     await db.event_registrations.create_index([('event_id',1),('session_id',1)],name='event_registration_session')
     await db.delivery_provider_settings.create_index('id',unique=True,name='delivery_provider_id_unique')

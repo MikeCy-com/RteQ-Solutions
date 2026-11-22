@@ -148,3 +148,15 @@
 .event-gallery-editor-item{border:1px solid #d6dedb;padding:14px;margin:10px 0;background:#f9fbfa}
 .event-gallery-editor-item>button{margin-top:10px;border:1px solid #adbaa9;padding:8px 12px}
 @media(max-width:650px){.event-registration-schedule{grid-template-columns:1fr;padding:14px}}
+
+
+/* Consent is a deliberate visitor action; never auto-confirm from a link preview. */
+.marketing-consent-page{padding:clamp(48px,7vw,100px) 22px;min-height:55vh;background:#f5f7f8}
+.marketing-consent-panel{max-width:720px;margin:0 auto;background:#fff;padding:clamp(26px,5vw,54px);border-top:4px solid var(--accent,#e5a155);box-shadow:0 20px 54px #17232910}
+.marketing-consent-panel h1{font-size:clamp(32px,4vw,52px);line-height:1.12;letter-spacing:-.04em;color:#18272d;margin:18px 0}
+.marketing-consent-panel h2{font-size:clamp(23px,2.6vw,33px);line-height:1.25;margin:18px 0;color:#203237}
+.marketing-consent-panel p{line-height:1.8;color:#506067}
+.marketing-consent-panel button{border:0;min-height:46px;cursor:pointer}
+.marketing-consent-panel button:disabled{opacity:.6;cursor:wait}
+.marketing-consent-panel>a{display:inline-block;margin-top:28px;color:#33434b;font-size:14px;font-weight:750}
+.marketing-consent-panel [role=alert]{color:#b12b26}

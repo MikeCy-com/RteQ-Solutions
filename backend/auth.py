@@ -470,6 +470,10 @@ async def account_email_worker():
                 field='email_verification' if job['kind']=='verify' else 'password_reset'
                 user=await db.users.find_one({'id':job['user_id'],'status':'active',field+'.token_hash':email_action_token_digest(token),
                     field+'.expires_at':{'$gt':now()}},{'_id':0,'id':1,'name':1,'email':1,'language':1})
+            elif job['kind']=='marketing_opt_in':
+                token=crypto.decrypt(job['token_ciphertext'].encode()).decode()
+                from marketing_consent import pending_confirmation_context
+                user=await pending_confirmation_context(job,token)
             elif job['kind']=='sales_quote':
                 token=crypto.decrypt(job['token_ciphertext'].encode()).decode()
                 from sales_quotes import sales_quote_email_context
@@ -486,6 +490,7 @@ async def account_email_worker():
                 continue
             if job['kind']=='notification':link=public_app_url()+'/portal'
             elif job['kind']=='sales_quote':link=account_action_link('/quote-response',token)
+            elif job['kind']=='marketing_opt_in':link=account_action_link('/marketing/consent',token)
             else:link=account_action_link('/verify-email' if job['kind']=='verify' else '/password-reset',token)
             subject,text_body,html_body=account_email_content(job['kind'],user.get('name',''),link,user.get('language','en'))
             await send_account_email(user['email'],subject,text_body,html_body)

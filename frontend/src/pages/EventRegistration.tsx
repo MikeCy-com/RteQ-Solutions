@@ -17,6 +17,7 @@ export default function EventRegistration(){
  const [loading,setLoading]=useState(true);
  const [error,setError]=useState('');
  const [submitted,setSubmitted]=useState(false);
+ const [marketingConfirmationQueued,setMarketingConfirmationQueued]=useState(false);
  const [selectedLocation,setSelectedLocation]=useState('');
  const [busy,setBusy]=useState(false);
  const [form,setForm]=useState({full_name:'',email:'',phone:'',business_name:'',session_id:'',marketing_opt_in:false,privacy_accepted:false});
@@ -35,7 +36,8 @@ export default function EventRegistration(){
  const submit=async(e:React.FormEvent)=>{
    e.preventDefault();setBusy(true);setError('');
    try{
-     await publicApi('/public/events/'+encodeURIComponent(slug||'')+'/registration','POST',{...form,language:greek?'el':'en'});
+     const result=await publicApi<{marketing_confirmation_queued?:boolean}>('/public/events/'+encodeURIComponent(slug||'')+'/registration','POST',{...form,language:greek?'el':'en'});
+     setMarketingConfirmationQueued(Boolean(result.marketing_confirmation_queued));
      setSubmitted(true);
    }catch(err:any){setError(err.message||'Registration failed.');}
    finally{setBusy(false);}
@@ -48,6 +50,7 @@ export default function EventRegistration(){
      {submitted?<section role="status" className="contact-success">
        <h2>{greek?'Η εγγραφή σας καταχωρήθηκε':'Registration received'}</h2>
        <p>{greek?'Ευχαριστούμε για το ενδιαφέρον σας.':'Thank you for registering.'}</p>
+       {marketingConfirmationQueued&&<p>{greek?'Σας στείλαμε αίτημα επιβεβαίωσης email για προαιρετικές ενημερώσεις. Χωρίς την επιβεβαίωσή σας δεν ενεργοποιείται το marketing.':'An email verification request was queued for optional updates. Marketing consent is not active unless you confirm it.'}</p>}
        <Link to={greek?'/el/events':'/events'}>{greek?'Πίσω στις εκδηλώσεις':'Back to events'}</Link>
      </section>:event.status!=='scheduled'?<p>{greek?'Οι εγγραφές δεν είναι διαθέσιμες.':'Registration is unavailable.'}</p>:
      <form onSubmit={submit} className="public-contact-form" data-testid="event-registration-form" style={{maxWidth:'100%'}}>
@@ -78,7 +81,7 @@ export default function EventRegistration(){
        </label>
        <label style={{display:'flex',gap:10,alignItems:'start'}}>
          <input type="checkbox" checked={form.marketing_opt_in} onChange={e=>setForm({...form,marketing_opt_in:e.target.checked})}/>
-         <span>{greek?'Επιθυμώ να λαμβάνω προσφορές και ενημερώσεις μάρκετινγκ.':'I would like to receive promotional offers and marketing updates.'}</span>
+         <span>{greek?'Θέλω να λαμβάνω προαιρετικές εμπορικές ενημερώσεις. Θα χρειαστεί να επιβεβαιώσω το email μου πριν ενεργοποιηθεί αυτή η επιλογή.':'I would like optional promotional updates. I will need to verify my email before this choice is activated.'}</span>
        </label>
        {error&&<p role="alert" style={{color:'var(--error-color, #c33)'}}>{error}</p>}
        <button className="btn" type="submit" disabled={busy}>{busy?(greek?'Αποστολή…':'Submitting…'):(greek?'Εγγραφή στην εκδήλωση':'Register for event')}</button>
