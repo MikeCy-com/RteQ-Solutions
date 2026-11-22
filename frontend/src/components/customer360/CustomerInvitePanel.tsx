@@ -1,5 +1,5 @@
 import React,{useState} from 'react';
-import {Mail,RefreshCw,ShieldCheck,LockKeyhole} from 'lucide-react';
+import {Mail,ShieldCheck,LockKeyhole} from 'lucide-react';
 import {api} from '../../api';
 import {useApp} from '../../context';
 import {useResourceEffect} from '../../hooks';
