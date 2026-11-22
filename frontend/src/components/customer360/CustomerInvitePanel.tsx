@@ -1,0 +1,74 @@
+import React,{useState} from 'react';
+import {Mail,RefreshCw,ShieldCheck,LockKeyhole} from 'lucide-react';
+import {api} from '../../api';
+import {useApp} from '../../context';
+import {useResourceEffect} from '../../hooks';
+import {Button} from '../Elements';
+import {InlineError} from '../InlineError';
+import './CustomerInvitePanel.css';
+
+type Contact={id:string;name:string;email:string;portal_user_id?:string|null};
+type Invite={id:string;contact_id:string;email:string;status:string;delivery_status:string;expires_at:string;sent_at?:string};
+
+export default function CustomerInvitePanel({cid}:{cid:string}){
+ const{language}=useApp();const el=language==='el';
+ const[contacts,setContacts]=useState<Contact[]>([]);
+ const[invitations,setInvitations]=useState<Invite[]>([]);
+ const[deliveryAvailable,setDeliveryAvailable]=useState(false);
+ const[selected,setSelected]=useState('');
+ const[busy,setBusy]=useState(false);
+ const[error,setError]=useState<any>(null);
+ const[message,setMessage]=useState('');
+ const[revision,setRevision]=useState(0);
+ useResourceEffect(()=>{
+  let live=true;
+  Promise.all([api<Contact[]>(`/customers/${cid}/360/records/contacts`),api<{invitations:Invite[];delivery_available:boolean}>(`/customers/${cid}/360/invitations`)])
+   .then(([people,data])=>{if(!live)return;setContacts(people);setInvitations(data.invitations);setDeliveryAvailable(data.delivery_available);})
+   .catch(e=>{if(live)setError(e);});
+  return()=>{live=false;};
+ },[cid,revision]);
+ const eligible=contacts.filter(c=>c.email&&!c.portal_user_id);
+ const current=eligible.find(c=>c.id===selected);
+ const send=async()=>{
+  if(!current||busy)return;
+  setBusy(true);setError(null);setMessage('');
+  try{
+   await api(`/customers/${cid}/360/invitations`,'POST',{contact_id:current.id});
+   setMessage(el?'Η πρόσκληση προστέθηκε στην ουρά αποστολής.':'Invitation queued for email delivery.');
+   setRevision(v=>v+1);
+  }catch(e){setError(e);}finally{setBusy(false);}
+ };
+ const revoke=async(id:string)=>{
+  if(busy)return;
+  setBusy(true);setError(null);setMessage('');
+  try{
+   await api(`/customers/${cid}/360/invitations/${encodeURIComponent(id)}/revoke`,'POST',{});
+   setMessage(el?'Η πρόσκληση ακυρώθηκε.':'Invitation revoked.');
+   setRevision(v=>v+1);
+  }catch(e){setError(e);}finally{setBusy(false);}
+ };
+ return <section className="customer-invite-panel" data-testid="customer-invitations">
+  <div className="customer-invite-title"><div><h3><ShieldCheck size={18}/>{el?'Πρόσβαση στην πύλη πελατών':'Customer portal invitations'}</h3><p>{el?'Προσκαλέστε μια υπάρχουσα επαφή να ενεργοποιήσει τον λογαριασμό της. Ο λογαριασμός συνδέεται με τον ίδιο πελάτη, χωρίς δεύτερη εγγραφή.':'Invite an existing contact to set up portal access. Their login links to this customer record without creating a duplicate.'}</p></div><LockKeyhole size={22}/></div>
+  <InlineError error={error} id="customer-invite-error"/>
+  {message&&<p role="status" className="customer-invite-status">{message}</p>}
+  {!deliveryAvailable&&<p className="customer-invite-warning">{el?'Οι προσκλήσεις απαιτούν δοκιμασμένο SMTP στις Ρυθμίσεις επικοινωνίας. Η δημιουργία προσκλήσεων είναι απενεργοποιημένη.':'Invitations require verified managed SMTP in communication settings. Sending is disabled until email delivery is ready.'}</p>}
+  <div className="customer-invite-actions">
+   <label>{el?'Υπάρχουσα επαφή':'Existing customer contact'}
+    <select data-testid="customer-invite-contact" value={selected} onChange={e=>setSelected(e.target.value)}>
+     <option value="">{el?'Επιλέξτε επαφή':'Select contact'}</option>
+     {eligible.map(c=><option key={c.id} value={c.id}>{c.name} · {c.email}</option>)}
+    </select>
+   </label>
+   <Button data-testid="customer-invite-send" disabled={!deliveryAvailable||!current||busy} onClick={send}><Mail size={16}/>{busy?(el?'Αποστολή…':'Sending…'):(el?'Αποστολή πρόσκλησης':'Send invitation')}</Button>
+  </div>
+  {!contacts.length&&<p>{el?'Προσθέστε πρώτα μια επαφή στα Στοιχεία επιχείρησης.':'Add a contact to this customer first, under Business details.'}</p>}
+  <p className="customer-invite-footnote">{el?'Οι σύνδεσμοι λήγουν μετά από 48 ώρες και χρησιμοποιούνται μόνο μία φορά. Δεν εμφανίζονται σε υπαλλήλους.':'Links expire after 48 hours, are single-use, and are delivered to the contact email rather than shown to staff.'}</p>
+  {!!invitations.length&&<div className="customer-invite-list">
+   <h4>{el?'Ιστορικό προσκλήσεων':'Invitation history'}</h4>
+   {invitations.map(invite=><div key={invite.id} className="customer-invite-entry" data-testid="customer-invite-history">
+    <div><strong>{invite.email}</strong><span>{invite.status==='pending'&&invite.delivery_status==='queued'?(el?'Σε αναμονή αποστολής':'Awaiting email'):invite.status==='pending'?(el?'Αναμονή ενεργοποίησης':'Awaiting activation'):invite.status==='accepted'?(el?'Ενεργοποιήθηκε':'Activated'):invite.status==='revoked'?(el?'Ακυρώθηκε':'Revoked'):(el?'Έληξε':'Expired')}</span><small>{el?'Λήξη':'Expires'}: {new Date(invite.expires_at).toLocaleString(el?'el-CY':'en-GB')}</small></div>
+    {invite.status==='pending'&&<button type="button" disabled={busy} onClick={()=>revoke(invite.id)}>{el?'Ακύρωση':'Revoke'}</button>}
+   </div>)}
+  </div>}
+ </section>;
+}
