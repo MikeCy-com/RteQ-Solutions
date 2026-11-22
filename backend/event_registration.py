@@ -60,6 +60,7 @@ class EventSignup(Input):
     business_name: str = Field(default='', max_length=180)
     session_id: str = Field(min_length=1, max_length=100)
     marketing_opt_in: bool = False
+    language: Literal['en','el'] = 'en'
     # Explicitly accept terms about managing this registration; not marketing consent.
     privacy_accepted: bool
 
@@ -185,6 +186,7 @@ async def register_event(slug: str, body: EventSignup, request: Request):
         contact_id = await upsert_contact(body.email, body.full_name, body.phone,
                                           body.business_name, body.marketing_opt_in, 'event')
         record = document(event_id=row['id'], event_slug=slug, contact_id=contact_id,
+                          full_name=body.full_name, language=body.language,
                           email_key=email_key, session_id=body.session_id,
                           session_snapshot=session, status='registered',
                           marketing_opt_in=body.marketing_opt_in,
