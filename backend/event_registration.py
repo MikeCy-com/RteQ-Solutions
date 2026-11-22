@@ -109,6 +109,10 @@ async def set_registration_settings(event_id:str,body:EventRegistrationSettings,
             fail(409,'SLOT_HAS_REGISTRATIONS','Cannot remove a session that has registrations.')
     await db.event_registration_settings.update_one({'event_id':event_id},
         {'$set':{'enabled':body.enabled,'slots':[s.model_dump() for s in body.slots],'updated_at':now()}},upsert=True)
+    for slot in body.slots:
+        if slot.capacity is not None:
+            await db.event_slot_counts.update_one({'event_id':event_id,'slot_id':slot.id},
+                {'$setOnInsert':{'event_id':event_id,'slot_id':slot.id,'count':0}},upsert=True)
     await audit(user,'crm.event_settings_updated','event',event_id)
     return {'event_id':event_id,'registration_url':'/events/'+event.get('slug','')+'/register',**body.model_dump()}
 
