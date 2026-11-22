@@ -235,3 +235,43 @@ async def convert_lead(lead_id:str,user=Depends(current_user)):
         email=email,phone=lead.get('phone') or '',customer_type='business' if lead.get('business_name') else 'individual'),
         user=user,idempotency_key='crm-lead-'+lead_id)
     return await link_customer(lead_id,ConvertLead(customer_id=customer['id']),user)
+
+class PublicAppointmentRequest(Input):
+    name:str=Field(min_length=2,max_length=120)
+    email:EmailStr
+    phone:str=Field(min_length=7,max_length=40)
+    business_name:str=Field(default='',max_length=180)
+    requested_at:str=Field(min_length=20,max_length=40)
+    location:str=Field(min_length=2,max_length=180)
+    purpose:str=Field(min_length=5,max_length=2000)
+    privacy_accepted:bool=False
+    marketing_consent:bool=False
+    @model_validator(mode='after')
+    def validate_request(self):
+        from datetime import datetime
+        if not self.privacy_accepted:raise ValueError('Privacy acknowledgement is required.')
+        if len(normalize_phone(self.phone))<7:raise ValueError('Enter a valid phone.')
+        try:
+            start=datetime.fromisoformat(self.requested_at.replace('Z','+00:00'))
+            if start.tzinfo is None or start.utcoffset() is None:raise ValueError()
+        except ValueError:raise ValueError('Use a date and time with timezone.')
+        return self
+
+@router.post('/public/appointment-requests',response_model=Result)
+async def request_appointment(body:PublicAppointmentRequest,request:Request):
+    """Request only: staff confirms time separately; no automatic booking is implied."""
+    await rate_limit('public-appointment:'+(request.client.host if request.client else 'unknown'),5,3600)
+    row=document(**body.model_dump(),status='new',customer_id=None)
+    await db.public_appointment_requests.insert_one(row.copy())
+    lead=await intake_contact(name=body.name,email=str(body.email),phone=body.phone,
+        business_name=body.business_name,source='appointment_request',source_id=row['id'],
+        marketing_consent=body.marketing_consent)
+    await db.public_appointment_requests.update_one({'id':row['id']},{'$set':{'lead_id':lead['id']}})
+    await audit(None,'appointment.public_request_received','public_appointment_request',row['id'])
+    return {'ok':True,'request_id':row['id'],'status':'pending_confirmation'}
+
+@router.get('/crm/appointment-requests',response_model=list[Result])
+async def list_public_appointment_requests(limit:int=Query(100,ge=1,le=200),user=Depends(current_user)):
+    await require(user,'crm.read')
+    if not staff(user):fail(403,'FORBIDDEN','CRM is staff only.')
+    return await db.public_appointment_requests.find({},{'_id':0}).sort('created_at',-1).limit(limit).to_list(limit)
