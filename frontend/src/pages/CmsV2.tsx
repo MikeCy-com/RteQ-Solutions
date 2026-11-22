@@ -1,3 +1,4 @@
+import EventRegistrationSettings from '../components/EventRegistrationSettings';
 import React,{useState,useRef} from 'react';
 import {Link} from 'react-router-dom';
 import {Plus,ArrowUpRight,Save,Eye,FileText,ChevronUp,ChevronDown,Trash2,History,Check,Send,ImagePlus,Copy,Search,Settings2,Layers,ShieldCheck,GripVertical} from 'lucide-react';
@@ -164,7 +165,6 @@ function ContactMethodsEditor({methods,onChange,language}:{methods:any[];onChang
  </section>;
 }
 
-import EventRegistrationSettings from '../components/EventRegistrationSettings';
 function EntryEditor({kind,initial,onClose,onSaved}:{kind:string;initial:any;onClose:()=>void;onSaved:()=>void}){
   const{t,local,error,user,language}=useApp();const[blogCategories,setBlogCategories]=useState<any[]>([]);const[row,setRow]=useState({...makeEntry(),...initial,sections:initial.sections||[],event_starts_at:localDateTime(initial.event_starts_at||''),event_ends_at:localDateTime(initial.event_ends_at||'')}),[tab,setTab]=useState('content'),[busy,setBusy]=useState(false),[history,setHistory]=useState<any[]>([]),[action,setAction]=useState<string|null>(null),[reason,setReason]=useState('');
  const canPublish=user.permissions.includes('cms.publish');const update=(k:string,v:any)=>setRow({...row,[k]:v});
