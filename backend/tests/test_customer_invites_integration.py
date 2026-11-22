@@ -104,6 +104,29 @@ def test_first_time_invitation_links_existing_customer_without_cloning(run_invit
     run_invite_case(scenario)
 
 
+def test_activated_contact_permissions_gate_real_customer_scope(run_invite_case,monkeypatch):
+    import core
+    async def scenario(db):
+        await prepare(db)()
+        _,token=await issue_delivered(db,request())
+        await ci.accept_customer_invitation(ci.AcceptCustomerInvite(
+            token=token,email='member@example.com',name='Existing Contact',
+            password='a unique passphrase of 32 chars',
+            confirm_password='a unique passphrase of 32 chars'),request())
+        user=await db.users.find_one({'email':'member@example.com'},{'_id':0})
+        monkeypatch.setattr(core,'db',db)
+        assert await core.customer_scope(user,'customer.read')=={'id':{'$in':['original-customer']}}
+        assert await core.customer_scope(user,'tools.read')=={'id':{'$in':['original-customer']}}
+        await db.customer_contacts.update_one({'id':'original-contact'},
+            {'$set':{'portal_enabled':False}})
+        assert await core.customer_scope(user,'customer.read')=={'id':{'$in':[]}}
+        await db.customer_contacts.update_one({'id':'original-contact'},
+            {'$set':{'portal_enabled':True,'portal_permissions':['customer.read']}})
+        assert await core.customer_scope(user,'tools.read')=={'id':{'$in':[]}}
+        assert await core.customer_scope(user,'customer.read')=={'id':{'$in':['original-customer']}}
+    run_invite_case(scenario)
+
+
 def test_existing_verified_customer_login_can_link_another_customer_without_duplicate_user(run_invite_case):
     async def scenario(db):
         await prepare(db)()
