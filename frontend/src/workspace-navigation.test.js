@@ -67,3 +67,28 @@ test('payment providers and commercial partners belong to Accounting instead of 
  expect(nav.items.map(item=>item.id)).toEqual(['accounting']);
  expect(nav.accountingChildren.map(item=>item.id)).toEqual(['payments','sales_partners']);
 });
+
+test('CRM Leads is a standalone workspace item, never an Accounting child',()=>{
+ const configured=[
+  {id:'accounting',label_key:'accounting',path:'/workspace/accounting',permission:'finance.read'},
+  {id:'crm_leads',label_key:'crm_leads',path:'/workspace/crm/leads',permission:'sales.opportunities.view'},
+ ];
+ const nav=buildWorkspaceNavigation(configured,['finance.read','sales.opportunities.view']);
+ expect(nav.items.map(item=>item.id)).toEqual(['accounting','crm_leads']);
+ expect(nav.accountingChildren.map(item=>item.id)).not.toContain('crm_leads');
+ expect(nav.items.find(item=>item.id==='crm_leads').path).toBe('/workspace/crm/leads');
+});
+
+test('sales staff can open CRM even without any accounting permission',()=>{
+ const nav=buildWorkspaceNavigation([{id:'accounting',permission:'finance.read'}],['sales.opportunities.view']);
+ expect(nav.items.some(item=>item.id==='crm_leads')).toBe(true);
+ expect(nav.items.some(item=>item.id==='accounting')).toBe(true); // Sales links remain under non-clickable accounting navigation.
+ expect(nav.items.find(item=>item.id==='accounting').canNavigate).toBe(false);
+ expect(nav.items.find(item=>item.id==='crm_leads').canNavigate).toBeUndefined();
+});
+
+test('CRM navigation respects permission and explicit visibility',()=>{
+ const source=[{id:'crm_leads',path:'/workspace/crm/leads',permission:'sales.opportunities.view'}];
+ expect(buildWorkspaceNavigation(source,[]).items.some(item=>item.id==='crm_leads')).toBe(false);
+ expect(buildWorkspaceNavigation([{...source[0],visible:false}],['sales.opportunities.view']).items.some(item=>item.id==='crm_leads')).toBe(false);
+});
