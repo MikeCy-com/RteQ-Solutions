@@ -66,24 +66,27 @@ class EventSignup(Input):
 
 async def upsert_contact(email, name, phone, business, marketing_opt_in, source):
     """Return an existing contact by verified identifier; do not fuse ambiguous phone-only matches."""
-    key = str(email).lower().strip()
+    key = str(email or '').lower().strip()
     phone_key = normalized_phone(phone)
     if len(phone_key) < 5:
         fail(422, 'PHONE_INVALID', 'Enter a valid contact number.')
-    row = await db.crm_contacts.find_one({'email_key': key}, {'_id': 0})
+    lookup = {'email_key': key} if key else {'phone_key': phone_key, 'email_key': {'$exists': False}}
+    row = await db.crm_contacts.find_one(lookup, {'_id': 0})
     if not row:
         candidate = document(
-            full_name=name, email=key, email_key=key,
+            full_name=name, email=key,
             phone=phone, phone_key=phone_key, business_name=business,
             status='lead', customer_id=None, first_source=source,
             marketing_consent=bool(marketing_opt_in),
             marketing_consent_at=now() if marketing_opt_in else None,
         )
+        if key:
+            candidate['email_key'] = key
         try:
             await db.crm_contacts.insert_one(candidate.copy())
             row = candidate
         except DuplicateKeyError:
-            row = await db.crm_contacts.find_one({'email_key': key}, {'_id': 0})
+            row = await db.crm_contacts.find_one(lookup, {'_id': 0})
             if not row:
                 raise
     changes = {'updated_at': now()}
@@ -96,6 +99,26 @@ async def upsert_contact(email, name, phone, business, marketing_opt_in, source)
         changes.update(marketing_consent=True, marketing_consent_at=now())
     await db.crm_contacts.update_one({'id': row['id']}, {'$set': changes})
     return row['id']
+
+
+async def ingest_external_contact(*, source, source_id, name, email='', phone='', business_name='', summary):
+    """Attach a source to the contact timeline. Source records remain authoritative."""
+    if not email and len(normalized_phone(phone)) < 5:
+        return None
+    existing = await db.crm_activities.find_one({'source': source, 'source_id': source_id}, {'_id': 0})
+    if existing:
+        return existing['contact_id']
+    contact_id = await upsert_contact(email, name, phone or '00000', business_name, False, source)
+    activity = document(contact_id=contact_id, kind='source_contact', source=source,
+                        source_id=source_id, summary=summary)
+    try:
+        await db.crm_activities.insert_one(activity.copy())
+    except DuplicateKeyError:
+        existing = await db.crm_activities.find_one({'source': source, 'source_id': source_id}, {'_id': 0})
+        if existing:
+            return existing['contact_id']
+        raise
+    return contact_id
 
 
 @router.post('/public/events/{slug}/registration', response_model=Result, status_code=201)
