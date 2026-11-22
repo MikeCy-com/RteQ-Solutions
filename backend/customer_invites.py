@@ -243,21 +243,22 @@ async def accept_customer_invitation(body:AcceptCustomerInvite,request:Request):
              '$inc':{'record_version':1}},session=session)
         if not linked.modified_count:fail(409,'INVITATION_CHANGED','The contact was linked by someone else.')
         if existing:
-            await db.users.update_one({'id':user_id,'email':invite['email'],'status':'active'},
+            updated=await db.users.update_one({'id':user_id,'email':invite['email'],'status':'active'},
                 {'$addToSet':{'customer_ids':customer['id']},
                  '$inc':{'security_version':1,'record_version':1}},session=session)
+            if not updated.matched_count:
+                fail(409,'ACCOUNT_CHANGED','Your account changed during activation. Sign in and request a new invitation.')
         else:
             await db.users.insert_one(fresh.copy(),session=session)
+        # Auditing the customer membership change is part of the same commit.
+        # A database failure must not grant portal access without a trace.
+        await audit({'id':user_id,'name':existing.get('name','Customer portal member') if existing else fresh['name']},
+            'customer.portal_invitation_accepted','customer',customer['id'],
+            after={'invite_id':invite['id'],'contact_id':contact['id'],'user_id':user_id},session=session)
         return {'id':user_id,'customer_id':customer['id'],'invite_id':invite['id']}
     try:
         async with await client.start_session() as session:
             result=await session.with_transaction(commit)
     except DuplicateKeyError:
         fail(409,'ACCOUNT_CONFLICT','This account was updated during invitation acceptance. Sign in or contact RTEQ support.')
-    try:
-        await audit({'id':result['id'],'name':'Customer portal member'},
-                    'customer.portal_invitation_accepted','customer',result['customer_id'],
-                    after={'invite_id':result['invite_id']})
-    except Exception as exc:
-        logging.error('customer_invite_audit_failed type=%s',type(exc).__name__)
     return {'ok':True,'next':'/login'}
