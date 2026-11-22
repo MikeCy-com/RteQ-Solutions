@@ -27,6 +27,12 @@ def get_object(path):
     r=requests.get(STORAGE_URL+'/objects/'+path,headers={'X-Storage-Key':init_storage()},timeout=60)
     r.raise_for_status();return r.content
 
+def get_tuning_file_object(path):
+    """Both scanner and authenticated downloads must use the same adapter."""
+    if path.startswith(PRIVATE_PREFIX):
+        return read_private_file(path)
+    return get_object(path)
+
 def scanner_executable():
     configured=(os.environ.get('MALWARE_SCANNER') or '').strip()
     return shutil.which(configured) if configured else None
@@ -147,10 +153,7 @@ async def download_file(file_id:str,user=Depends(current_user)):
         is_customer_delivery=is_return_file_asset(meta) and any(i.get('state')=='fulfilled' and i.get('delivery_asset_id')==file_id for i in order['items'])
         if not is_customer_delivery and not can_access_internal_file_assets(user):fail(404,'NOT_FOUND','File not found.')
     try:
-        if meta['storage_path'].startswith(PRIVATE_PREFIX):
-            data=await asyncio.to_thread(read_private_file,meta['storage_path'])
-        else:
-            data=await asyncio.to_thread(get_object,meta['storage_path'])
+        data=await asyncio.to_thread(get_tuning_file_object,meta['storage_path'])
     except (requests.RequestException,PrivateFileStorageUnavailable,KeyError):
         fail(503,'STORAGE_UNAVAILABLE','File download is temporarily unavailable.')
     if hashlib.sha256(data).hexdigest()!=meta['sha256']:fail(503,'INTEGRITY_FAILED','File integrity verification failed.')
