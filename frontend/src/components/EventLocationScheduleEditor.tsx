@@ -11,11 +11,19 @@ export default function EventLocationScheduleEditor({blocks,onChange,greek,prima
   if(blocks.length>=MAX_LOCATION_BLOCKS)return;
   const first=!blocks.length;
   let date=copy?.date||'';
+  if(copy&&date){
+   // "Another date here" should not initially conflict with the date copied.
+   const nextDay=new Date(`${date}T12:00:00Z`);
+   if(Number.isFinite(nextDay.getTime())){
+    nextDay.setUTCDate(nextDay.getUTCDate()+1);
+    date=nextDay.toISOString().slice(0,10);
+   }
+  }
   let from=copy?.from||'09:00';
   let to=copy?.to||'10:00';
   if(first&&primaryStart){
    const [d,t]=primaryStart.split('T');
-   if(d&&t){date=d;from=t.slice(0,5);const nextHour=(Number(from.slice(0,2))+1)%24;to=`${String(nextHour).padStart(2,'0')}:${from.slice(3,5)}`;}
+   if(d&&t){date=d;from=t.slice(0,5);const hour=Number(from.slice(0,2));to=`${String(hour+1).padStart(2,'0')}:${from.slice(3,5)}`;if(hour>=23){from='22:00';to='23:00';}}
   }
   const created=newLocationBlock(crypto.randomUUID(),copy?.location||(first?primaryVenue:{}),date,from,to);
   if(copy)created.capacity=copy.capacity;
