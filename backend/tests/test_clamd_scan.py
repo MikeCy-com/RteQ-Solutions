@@ -45,6 +45,9 @@ def test_clamd_ping_verifies_daemon_not_merely_config(monkeypatch):
     sock=connect_to(monkeypatch,b'PONG\0')
     assert clamd_scan.clamd_available() is True
     assert sock.sent==[b'zPING\0']
+    # Each PING opens a new connection; create another one-shot fake for
+    # the readiness call rather than reusing an already consumed response.
+    connect_to(monkeypatch,b'PONG\0')
     assert storage.scanner_configured() is True
     sock=connect_to(monkeypatch,b'ERROR\0')
     assert storage.scanner_configured() is False
