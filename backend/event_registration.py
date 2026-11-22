@@ -358,7 +358,7 @@ async def change_marketing_consent(contact_id: str, body: ConsentUpdate, user=De
         fail(422, 'SELF_OPT_IN_REQUIRED', 'Marketing opt-in must come from the contact.')
     await scoped_contact(user, contact_id)
     await db.crm_contacts.update_one({'id': contact_id},
-        {'$set': {'marketing_consent': False, 'marketing_unsubscribed_at': now(), 'updated_at': now()}})
+        {'$set': {'marketing_consent': False, 'marketing_opt_in_pending': False, 'marketing_unsubscribed_at': now(), 'updated_at': now()}})
     await db.crm_activities.insert_one(document(contact_id=contact_id, kind='marketing_opt_out',
         source='staff', summary='Marketing consent withdrawn', actor_user_id=user['id']))
     await audit(user, 'crm.marketing_opt_out', 'crm_contact', contact_id,
