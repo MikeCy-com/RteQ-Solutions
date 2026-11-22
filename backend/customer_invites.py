@@ -12,7 +12,7 @@ from typing import Literal
 
 from argon2.exceptions import VerificationError,VerifyMismatchError
 from fastapi import APIRouter,Depends,Request
-from pydantic import EmailStr,Field
+from pydantic import EmailStr,Field,TypeAdapter,ValidationError
 from pymongo.errors import DuplicateKeyError
 
 from auth import current_user,hasher,password_policy,crypto
@@ -100,7 +100,10 @@ async def issue_customer_invitation(cid:str,body:IssueCustomerInvite,
     if customer.get('customer_type') not in ('individual','business'):
         fail(409,'CUSTOMER_TYPE_REQUIRED','Classify this customer before inviting a portal member.')
     email=str(contact.get('email') or '').strip().lower()
-    if not email:fail(422,'EMAIL_REQUIRED','Add a valid email address to this contact.')
+    try:
+        email=str(TypeAdapter(EmailStr).validate_python(email)).lower()
+    except ValidationError:
+        fail(422,'EMAIL_REQUIRED','Add a valid email address to this contact.')
     if email==str(__import__('os').environ.get('OWNER_EMAIL') or '').lower():
         fail(409,'STAFF_ACCOUNT_RESTRICTED','Administrative identities cannot be invited as customer members.')
     existing=await db.users.find_one({'email':email},{'_id':0,'roles':1,'account_type':1})
