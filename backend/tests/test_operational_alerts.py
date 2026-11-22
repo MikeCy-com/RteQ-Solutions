@@ -35,6 +35,19 @@ def test_alert_thresholds_cover_api_auth_payments_and_stale_queues():
     assert all('customer' not in alert and 'request_id' not in alert for alert in alerts)
 
 
+def test_uncertain_schedule_offer_delivery_produces_admin_review_alert():
+    metrics = {
+        'api_errors': 0, 'auth_failures': 0, 'failed_payments': 0,
+        'event_schedule_offer_review': 3, 'queues': {},
+    }
+    alerts = operational_alerts.active_alerts(metrics)
+    assert [item['alert_key'] for item in alerts] == [
+        'event_schedule_offer_delivery_review']
+    assert alerts[0]['observed_value'] == 3
+    assert 'Do not resend automatically' in alerts[0]['summary']
+    assert alerts[0]['action_path'] == '/workspace/website'
+
+
 def test_alert_thresholds_do_not_raise_for_normal_metrics():
     moment = datetime(2026, 10, 25, 12, 0, tzinfo=timezone.utc)
     metrics = {
