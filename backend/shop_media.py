@@ -1,7 +1,6 @@
 """Product image uploads reuse the existing public media store, but Shop permissions."""
-import io,asyncio
+import asyncio
 from fastapi import APIRouter,Depends,UploadFile,File
-from PIL import Image,UnidentifiedImageError,ImageOps
 from auth import current_user
 from core import db,Result,document,audit,rate_limit,fail,permissions,staff
 from shop_policy import action
@@ -24,19 +23,12 @@ async def media_list(user=Depends(current_user)):
 async def upload_image(file:UploadFile=File(...),user=Depends(current_user)):
     await media_permission(user,True)
     await rate_limit('shop-media-upload:'+user['id'],30,300)
-    raw=await file.read(10*1024*1024+1)
-    if not raw or len(raw)>10*1024*1024:
-        fail(422,'IMAGE_SIZE','Upload an image smaller than 10 MB.')
+    from media_image import sanitize_public_image,InvalidMediaImage,MAX_UPLOAD_BYTES
+    raw=await file.read(MAX_UPLOAD_BYTES+1)
     try:
-        with Image.open(io.BytesIO(raw)) as im:
-            if im.format not in ('JPEG','PNG','WEBP') or im.width*im.height>30_000_000:
-                raise ValueError('Unsupported format or dimensions')
-            im=ImageOps.exif_transpose(im)
-            im.thumbnail((2400,2400))
-            out=io.BytesIO();im.convert('RGB').save(out,format='WEBP',quality=88)
-            clean=out.getvalue();width,height=im.size
-    except (ValueError,UnidentifiedImageError,OSError,Image.DecompressionBombError):
-        fail(422,'INVALID_IMAGE','Upload a JPEG, PNG or WebP image under 30 megapixels.')
+        clean,width,height=await asyncio.to_thread(sanitize_public_image,raw)
+    except InvalidMediaImage:
+        fail(422,'INVALID_IMAGE','Upload a static JPEG, PNG or WebP under 10 MB and 30 megapixels.')
     from media_storage import put_media_object,MediaStorageUnavailable
     row=document(name=(file.filename or 'product-image')[:180],purpose='shop',
         alt={'en':'','el':''},size=len(clean),width=width,height=height,
