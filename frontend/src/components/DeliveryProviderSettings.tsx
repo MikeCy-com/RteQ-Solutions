@@ -23,6 +23,7 @@ export default function DeliveryProviderSettings(){
    if(action==='smtp')await api('/settings/delivery/smtp','PUT',{...smtp,revision:data.smtp.revision,...proof});
    else if(action==='twilio')await api('/settings/delivery/twilio','PUT',{...twilio,revision:data.twilio.revision,...proof});
    else if(action==='verify-smtp'||action==='verify-twilio'){const key=action.split('-')[1];await api('/settings/delivery/'+key+'/verify','POST',{revision:data[key].revision,...proof});}
+   else if(action==='smtp-test')await api('/settings/delivery/smtp/test-email','POST',{revision:data.smtp.revision,...proof});
    else if(action==='enable'||action==='disable')await api('/settings/delivery/events/email','PUT',{revision:data.event_email.revision,enabled:action==='enable',...proof});
    await load();setAction('');setProof({current_password:'',current_code:''});setMessage(el?'Οι ρυθμίσεις ενημερώθηκαν.':'Settings updated.');
   }catch(exc){error(exc);}finally{setBusy(false);}
@@ -40,7 +41,7 @@ export default function DeliveryProviderSettings(){
     <Field label="Sender email"><input type="email" value={smtp.sender} onChange={e=>setSmtp({...smtp,sender:e.target.value})}/></Field>
     <Field label="Username"><input autoComplete="username" value={smtp.username} onChange={e=>setSmtp({...smtp,username:e.target.value})}/></Field>
     <Field label={data.smtp.password_configured?'Replace password':'Password'}><input type="password" autoComplete="new-password" value={smtp.password} onChange={e=>setSmtp({...smtp,password:e.target.value})} placeholder={data.smtp.password_configured?'••••••':''}/></Field>
-    <div className="delivery-settings-actions"><Button onClick={()=>setAction('smtp')}>{el?'Αποθήκευση SMTP':'Save SMTP'}</Button><Button variant="secondary" onClick={()=>setAction('verify-smtp')} disabled={!data.smtp.host}>{el?'Έλεγχος σύνδεσης':'Verify connection'}</Button></div>
+    <div className="delivery-settings-actions"><Button onClick={()=>setAction('smtp')}>{el?'Αποθήκευση SMTP':'Save SMTP'}</Button><Button variant="secondary" onClick={()=>setAction('verify-smtp')} disabled={!data.smtp.host}>{el?'Έλεγχος σύνδεσης':'Verify connection'}</Button><Button variant="secondary" onClick={()=>setAction('smtp-test')} disabled={!data.smtp.validated}>{el?'Αποστολή δοκιμαστικού email':'Send test email to my account'}</Button></div>
    </article>
    <article><h3>Twilio · SMS</h3><Badge value={data.twilio.validated?'verified':'pending'}/>
     <Field label="Account SID"><input data-testid="twilio-sid" value={twilio.account_sid} onChange={e=>setTwilio({...twilio,account_sid:e.target.value})} placeholder="AC..."/></Field>
@@ -54,6 +55,7 @@ export default function DeliveryProviderSettings(){
   <article className="delivery-settings-policy">
    <h3>{el?'Αποστολές email εκδηλώσεων':'Event registration emails'}</h3>
    <p>{el?'Ενεργοποιήστε μόνο μετά από δοκιμές με ελεγχόμενους παραλήπτες. Προωθητικό marketing και SMS παραμένουν απενεργοποιημένα.':'Enable after controlled delivery tests. Promotional marketing and SMS remain disabled.'}</p>
+   {data.smtp.test_sent_at&&<p>{el?'Τελευταία επιτυχής δοκιμή':'Last successful test'}: {new Date(data.smtp.test_sent_at).toLocaleString()}</p>}
    <strong>{el?'Πραγματική κατάσταση':'Effective status'}: {data.event_email.effective_enabled?'ON':'OFF'}</strong>
    <p>{el?'Διακόπτης περιβάλλοντος':'Environment override'}: {data.event_email.environment_override}</p>
    <div className="delivery-settings-actions"><Button disabled={!data.smtp.validated||data.event_email.enabled} onClick={()=>setAction('enable')}>{el?'Ενεργοποίηση email':'Enable emails'}</Button><Button variant="secondary" disabled={!data.event_email.enabled} onClick={()=>setAction('disable')}>{el?'Απενεργοποίηση':'Disable emails'}</Button></div>
