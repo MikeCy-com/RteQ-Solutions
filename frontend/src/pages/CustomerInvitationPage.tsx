@@ -38,31 +38,45 @@ export default function CustomerInvitationPage(){
    setDone(true);setPassword('');setConfirm('');
   }catch(err){setError(err);}finally{setBusy(false);}
  };
- return <div className="customer-invite-public">
-  <header><Link to="/"><img src="/brand/rteq-logo.svg" alt={config.brand.name}/></Link><LanguageSwitch/></header>
-  <main data-testid="customer-invitation-page">
-   <ShieldCheck size={32}/>
-   <span className="eyebrow">RTEQ SOLUTIONS · CUSTOMER PORTAL</span>
-   <h1>{el?'Ενεργοποίηση πρόσβασης πελάτη':'Activate your customer access'}</h1>
-   <p>{el?'Αυτή η πρόσκληση συνδέει τον λογαριασμό σας με το ήδη υπάρχον προφίλ πελάτη στην RTEQ. Δεν δημιουργείται νέα καρτέλα πελάτη.':'This invitation connects your login to an existing RTEQ customer profile. No duplicate customer record will be created.'}</p>
-   {!transportAvailable&&<p role="alert">{el?'Χρειάζεται ασφαλής σύνδεση HTTPS.':'A secure HTTPS connection is required.'}</p>}
-   {!token&&<p role="alert">{el?'Ο σύνδεσμος ενεργοποίησης λείπει ή είναι άκυρος. Ζητήστε νέα πρόσκληση.':'Your activation token is missing. Please request another invitation.'}</p>}
-   {done?<section role="status"><ShieldCheck size={26}/><h2>{el?'Η πρόσβαση ενεργοποιήθηκε':'Account access activated'}</h2><p>{el?'Συνδεθείτε με τα στοιχεία σας για να δείτε το υπάρχον προφίλ πελάτη.':'Sign in to see your existing customer profile.'}</p><Link className="btn" to="/login">{el?'Σύνδεση':'Sign in'} <ArrowRight size={16}/></Link></section>:
-   <form onSubmit={submit} data-testid="customer-invitation-form">
-    <InlineError error={error} id="customer-invitation-error"/>
-    <label className="customer-invite-switch"><input type="checkbox" checked={existing} onChange={e=>setExisting(e.target.checked)}/>{el?'Έχω ήδη λογαριασμό RTEQ':'I already have an RTEQ login'}</label>
-    <Field label={el?'Email πρόσκλησης':'Invited email'}><input data-testid="customer-invite-email" type="email" autoComplete="email" value={email} onChange={e=>setEmail(e.target.value)} required/></Field>
-    {!existing&&<Field label={el?'Ονοματεπώνυμο':'Your name'}><input data-testid="customer-invite-name" value={name} autoComplete="name" onChange={e=>setName(e.target.value)} required minLength={2}/></Field>}
-    <Field label={existing?(el?'Τρέχων κωδικός':'Current account password'):(el?'Νέος κωδικός':'New password')}>
-     <input data-testid="customer-invite-password" type="password" autoComplete={existing?'current-password':'new-password'} required minLength={existing?1:12} value={password} onChange={e=>setPassword(e.target.value)}/>
-    </Field>
-    {!existing&&<Field label={el?'Επιβεβαίωση κωδικού':'Confirm password'}>
-     <input data-testid="customer-invite-confirm" type="password" autoComplete="new-password" required minLength={12} value={confirm} onChange={e=>setConfirm(e.target.value)}/>
-    </Field>}
-    <p className="customer-invite-security"><LockKeyhole size={15}/>{el?'Μία χρήση · Λήξη 48 ώρες · Ασφαλής πρόσβαση':'Single use · Expires in 48 hours · Secure access'}</p>
-    <Button data-testid="customer-invite-activate" disabled={busy||!token||!transportAvailable}>{busy?(el?'Ενεργοποίηση…':'Activating…'):(el?'Ενεργοποίηση πρόσβασης':'Activate access')}<ArrowRight size={16}/></Button>
-   </form>}
-   <p><Link to="/login">{el?'Πίσω στη σύνδεση':'Back to login'}</Link></p>
-  </main>
+ return <div className="auth-page" data-testid="customer-invitation-page">
+  <div className="auth-visual" style={{backgroundImage:`url(${config.brand.hero_image||'/brand/hero.jpg'})`}}>
+   <Link to="/" aria-label={config.brand.name}><img src="/brand/rteq-logo.svg" alt={config.brand.name}/></Link>
+   <div><span className="eyebrow">RTEQ SOLUTIONS</span>
+    <h2>{el?'Η πρόσβασή σας στην RTEQ':'Your access to RTEQ'}<span>{el?' · Υπάρχων πελάτης':' · Existing customer'}</span></h2>
+    <p>{el?'Ο ίδιος λογαριασμός πελάτη. Μια ασφαλής ενεργοποίηση.':'Your existing customer profile. One secure activation.'}</p>
+   </div>
+   <span className="auth-visual-footer">RTEQ OS · CUSTOMER PORTAL</span>
+  </div>
+  <div className="auth-panel">
+   <div className="auth-top"><Link to="/login"><ArrowRight size={16}/>{el?'Πίσω στη σύνδεση':'Back to login'}</Link><LanguageSwitch/></div>
+   <main className="auth-form-wrap">
+    <div className="auth-symbol"><ShieldCheck size={25}/></div>
+    <span className="eyebrow">RTEQ SOLUTIONS · CUSTOMER PORTAL</span>
+    <h1>{el?'Ενεργοποίηση πρόσβασης':'Activate your customer access'}</h1>
+    <p>{el?'Συνδέστε τον λογαριασμό σας με το ήδη υπάρχον προφίλ πελάτη στην RTEQ. Δεν δημιουργείται δεύτερη καρτέλα.':'Connect your login to your existing RTEQ customer profile. No duplicate customer record will be created.'}</p>
+    {!transportAvailable&&<p role="alert">{el?'Χρειάζεται ασφαλής σύνδεση HTTPS.':'A secure HTTPS connection is required.'}</p>}
+    {!token&&<p role="alert">{el?'Ο σύνδεσμος ενεργοποίησης λείπει ή είναι άκυρος. Ζητήστε νέα πρόσκληση.':'Your activation token is missing. Please request another invitation.'}</p>}
+    {done?<section className="auth-action-result" role="status"><ShieldCheck size={26}/>
+     <h2>{el?'Η πρόσβαση ενεργοποιήθηκε':'Account access activated'}</h2>
+     <p>{el?'Συνδεθείτε με τα στοιχεία σας για να δείτε το υπάρχον προφίλ πελάτη.':'Sign in to see your existing customer profile.'}</p>
+     <Link className="btn" to="/login">{el?'Σύνδεση':'Sign in'} <ArrowRight size={16}/></Link>
+    </section>:
+    <form onSubmit={submit} data-testid="customer-invitation-form" className="customer-invitation-form">
+     <InlineError error={error} id="customer-invitation-error"/>
+     <label className="customer-invite-switch"><input type="checkbox" checked={existing} onChange={e=>setExisting(e.target.checked)}/>{el?'Έχω ήδη λογαριασμό RTEQ':'I already have an RTEQ login'}</label>
+     <Field label={el?'Email πρόσκλησης':'Invited email'}><input data-testid="customer-invite-email" type="email" autoComplete="email" value={email} onChange={e=>setEmail(e.target.value)} required/></Field>
+     {!existing&&<Field label={el?'Ονοματεπώνυμο':'Your name'}><input data-testid="customer-invite-name" value={name} autoComplete="name" onChange={e=>setName(e.target.value)} required minLength={2}/></Field>}
+     <Field label={existing?(el?'Τρέχων κωδικός':'Current account password'):(el?'Νέος κωδικός':'New password')}>
+      <input data-testid="customer-invite-password" type="password" autoComplete={existing?'current-password':'new-password'} required minLength={existing?1:12} value={password} onChange={e=>setPassword(e.target.value)}/>
+     </Field>
+     {!existing&&<Field label={el?'Επιβεβαίωση κωδικού':'Confirm password'}>
+      <input data-testid="customer-invite-confirm" type="password" autoComplete="new-password" required minLength={12} value={confirm} onChange={e=>setConfirm(e.target.value)}/>
+     </Field>}
+     <p className="customer-invite-security"><LockKeyhole size={15}/>{el?'Μία χρήση · Λήξη 48 ώρες · Ασφαλής πρόσβαση':'Single use · Expires in 48 hours · Secure access'}</p>
+     <Button data-testid="customer-invite-activate" disabled={busy||!token||!transportAvailable}>{busy?(el?'Ενεργοποίηση…':'Activating…'):(el?'Ενεργοποίηση πρόσβασης':'Activate access')}<ArrowRight size={16}/></Button>
+    </form>}
+    <div className="auth-security"><ShieldCheck size={14}/>RTEQ SOLUTIONS · SECURE ACCESS</div>
+   </main>
+  </div>
  </div>;
 }
