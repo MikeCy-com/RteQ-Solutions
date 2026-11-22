@@ -56,6 +56,7 @@ def test_cancellation_or_wrong_contact_blocks_delivery():
     # Recording a completed staff call must not imply customer acceptance.
     assert not delivery_allowed(job,{**registration,'contact_required':False,
                                     'schedule_acceptance_status':'pending'},config,contact)
+    assert not delivery_allowed(job,{**registration,'schedule_acceptance_status':'declined'},config,contact)
     assert not delivery_allowed(job,{**registration,'status':'cancelled'},config,contact)
     assert not delivery_allowed(job,{**registration,'event_id':'event-2'},config,contact)
     assert not delivery_allowed(job,registration,config,{**contact,'id':'different-lead'})
