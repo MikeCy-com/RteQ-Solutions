@@ -27,9 +27,22 @@ export const FinancePanel=({cid,version,refresh,request}:{cid:string;version:num
  <p className="c360-muted" data-testid="c360-token-conversion">1 EUR = 1 token · {language==='el'?'Εμπορική προεπιλογή, όχι φορολογική έγκριση.':'Commercial default, not tax approval.'}</p>
  {Object.entries(d.totals_by_currency).map(([currency,v]:any)=><div className="c360-metrics" key={currency}>{Object.entries(v).map(([k,amount]:any)=><div key={k}><span>{L(k)}</span><strong data-testid={`c360-finance-${currency}-${k}`}>{money(amount,currency,language)}</strong></div>)}</div>)}
  <div className="c360-subnav">{['invoices','payments','credit_notes','funding_requests','wallet_entries'].map(k=><button data-testid={`c360-finance-tab-${k}`} className={tab===k?'active':''} key={k} onClick={()=>setTab(k)}>{L(k)}</button>)}</div>
- {d[tab].length?<div className="c360-record-list">{d[tab].map((r:any)=><article className="c360-record" key={r.id} data-testid={`c360-finance-record-${r.id}`}><div className="c360-record-title"><button data-testid={`c360-finance-open-${r.id}`} onClick={()=>setSelected(r)}>{r.invoice_no||r.reference||r.id.slice(0,8)}</button><Badge value={r.status||r.type}/></div><p>{r.amount_tokens!==undefined?`${r.amount_tokens} tokens`:money(r.amount_minor??r.amount_total_minor??r.subtotal_minor??0,r.currency||'EUR',language)}</p><small><DateText value={r.created_at}/>{r.status==='draft'?' · '+L('new_invoice'):''}</small></article>)}</div>:<div className="c360-empty" data-testid="c360-finance-empty">{L('no_records')}</div>}
+ {d[tab].length?<div className="c360-record-list">{d[tab].map((r:any)=><article className="c360-record" key={r.id} data-testid={`c360-finance-record-${r.id}`}><div className="c360-record-title"><button data-testid={`c360-finance-open-${r.id}`} onClick={()=>setSelected(r)}>{r.invoice_no||r.reference||r.id.slice(0,8)}</button><Badge value={r.status||r.type}/></div><p>{r.amount_tokens!==undefined?`${r.amount_tokens} tokens`:money(r.amount_minor??r.amount_total_minor??r.subtotal_minor??0,r.currency||'EUR',language)}</p><small><DateText value={r.created_at}/>{r.status==='draft'?' · '+L('new_invoice'):''}</small>
+  {tab==='invoices'&&r.payment_methods?.length>0&&<div data-testid={'c360-invoice-paid-via-'+r.id}>
+   {r.payment_methods.map((payment:any)=><small key={payment.payment_link_id} style={{display:'block'}}>
+    {r.status==='paid'?(language==='el'?'Πληρώθηκε μέσω':'Paid via'):(language==='el'?'Είσπραξη μέσω':'Received via')}
+    {' '}{payment.provider_name} · {money(payment.amount_minor,payment.currency,language)}
+   </small>)}
+  </div>}</article>)}</div>:<div className="c360-empty" data-testid="c360-finance-empty">{L('no_records')}</div>}
  {mode&&<FinanceForm cid={cid} mode={mode} options={d} onClose={()=>setMode('')} onSaved={refresh}/>}
- {selected&&<Modal open title={L(tab)} onClose={()=>setSelected(null)}><dl className="c360-finance-detail">{Object.entries(selected).filter(([k,v])=>!['request_hash','request_key','customer_id'].includes(k)&&typeof v!=='object'&&v!==null).map(([k,v])=><div key={k}><dt>{L(k)}</dt><dd data-testid={`c360-finance-detail-${k}`}>{String(v)}</dd></div>)}</dl>{selected.lines?.map((l:any,i:number)=><div className="c360-invoice-line" data-testid={`c360-invoice-line-${i}`} key={i}><strong>{l.description}</strong><p>{l.quantity} × {money(l.unit_price_minor,selected.currency,language)} − {money(l.discount_minor,selected.currency,language)}</p><p>{l.tax_treatment} · {money(l.subtotal_minor,selected.currency,language)}</p></div>)}</Modal>}
+ {selected&&<Modal open title={L(tab)} onClose={()=>setSelected(null)}>{selected.payment_methods?.length>0&&<div data-testid="c360-invoice-payment-history">
+   <h3>{language==='el'?'Επιβεβαιωμένες πληρωμές':'Verified payments'}</h3>
+   {selected.payment_methods.map((payment:any)=><p key={payment.payment_link_id}>
+    {language==='el'?'Είσπραξη μέσω':'Received via'} <strong>{payment.provider_name}</strong>
+    {' · '}{money(payment.amount_minor,payment.currency,language)}
+    {' · '}{new Date(payment.verified_at).toLocaleDateString(language==='el'?'el-GR':'en-GB')}
+   </p>)}
+  </div>}<dl className="c360-finance-detail">{Object.entries(selected).filter(([k,v])=>!['request_hash','request_key','customer_id'].includes(k)&&typeof v!=='object'&&v!==null).map(([k,v])=><div key={k}><dt>{L(k)}</dt><dd data-testid={`c360-finance-detail-${k}`}>{String(v)}</dd></div>)}</dl>{selected.lines?.map((l:any,i:number)=><div className="c360-invoice-line" data-testid={`c360-invoice-line-${i}`} key={i}><strong>{l.description}</strong><p>{l.quantity} × {money(l.unit_price_minor,selected.currency,language)} − {money(l.discount_minor,selected.currency,language)}</p><p>{l.tax_treatment} · {money(l.subtotal_minor,selected.currency,language)}</p></div>)}</Modal>}
  </section>;
 };
 const FinanceForm=({cid,mode,options,onClose,onSaved}:{cid:string;mode:string;options:any;onClose:()=>void;onSaved:()=>void})=>{
