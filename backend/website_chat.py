@@ -244,6 +244,8 @@ async def start_chat(body:StartChat,request:Request):
         status='bot',category='general',subject='Website chat',assigned_user_id=None,recipient_roles=recipient_roles('general'),
         token_hash=token_hash(token),privacy_accepted_at=now(),message_count=0)
     await db.website_chats.insert_one(row.copy())
+    from event_registration import ingest_external_contact
+    await ingest_external_contact(source='website_chat',source_id=row['id'],name=body.name,email=body.email,phone=body.phone,summary='Website chat started')
     greeting=document(chat_id=row['id'],role='assistant',body=cfg['greeting'],mode='greeting',language=body.language)
     await db.website_chat_messages.insert_one(greeting.copy())
     await audit(None,'website_chat.started','website_chat',row['id'],after={'language':body.language,'consented':True})
