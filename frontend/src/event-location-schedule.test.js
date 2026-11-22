@@ -1,4 +1,4 @@
-import {newLocationBlock,scheduleSlots,scheduleBlocksFromSessions,MAX_EVENT_SLOTS} from './event-location-schedule';
+import {newLocationBlock,scheduleSlots,scheduleBlocksFromSessions,nicosiaLocalDateTime,nicosiaLocalToUtc,MAX_EVENT_SLOTS} from './event-location-schedule';
 
 const block=(id,date,from,to,en,el)=>{
  const result=newLocationBlock(id,{en,el},date,from,to);
@@ -42,6 +42,24 @@ describe('multi-location event appointment schedules',()=>{
   const regenerated=scheduleSlots(grouped);
   expect(regenerated.errors).toEqual([]);
   expect(regenerated.slots.map(s=>s.id)).toEqual(original.map(s=>s.id));
+ });
+ test('groups interleaved hourly slots into one schedule for each location',()=>{
+  const a=scheduleSlots([block('a','2027-02-10','09:00','12:00','Crete','Κρήτη')]).slots;
+  const b=scheduleSlots([block('b','2027-02-10','09:00','12:00','Nicosia','Λευκωσία')]).slots;
+  const interleaved=[a[0],b[0],a[1],b[1],a[2],b[2]];
+  const grouped=scheduleBlocksFromSessions(interleaved,()=>crypto.randomUUID());
+  expect(grouped).toHaveLength(2);
+  expect(grouped.map(x=>x.source_slots.length)).toEqual([3,3]);
+  expect(grouped.map(x=>x.to)).toEqual(['12:00','12:00']);
+  const rebuilt=scheduleSlots(grouped);
+  expect(rebuilt.errors).toEqual([]);
+  expect(new Set(rebuilt.slots.map(x=>x.id))).toEqual(new Set(interleaved.map(x=>x.id)));
+ });
+ test('converts event overview time in Cyprus regardless of browser locale',()=>{
+  expect(nicosiaLocalToUtc('2027-02-10T10:00').toISOString()).toBe('2027-02-10T08:00:00.000Z');
+  expect(nicosiaLocalToUtc('2027-07-10T10:00').toISOString()).toBe('2027-07-10T07:00:00.000Z');
+  expect(nicosiaLocalDateTime('2027-07-10T07:00:00.000Z')).toBe('2027-07-10T10:00');
+  expect(()=>nicosiaLocalToUtc('2027-03-28T03:00')).toThrow();
  });
  test('keeps existing single manual sessions editable',()=>{
   const old=[{id:'legacy',starts_at:'2027-02-10T09:00:00+02:00',location:{en:'Crete',el:'Κρήτη'},capacity:0}];
