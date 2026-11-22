@@ -92,3 +92,34 @@ def test_schedule_offer_requires_original_recipient_identity(monkeypatch, contac
         with pytest.raises(HTTPException) as error:
             asyncio.run(offers.valid_offer(token))
         assert error.value.status_code==409
+
+
+@pytest.mark.parametrize('decision, accepted', [('accept', True), ('decline', False)])
+def test_customer_response_commits_even_if_secondary_crm_activity_fails(monkeypatch, decision, accepted):
+    session=future_session()
+    record={'id':'reg','event_id':'event','session_id':'slot','contact_id':'contact',
+            'contact_signature':'revision','schedule_acceptance_status':'pending',
+            'status':'registered'}
+    changed=SimpleNamespace(modified_count=1)
+    updates=AsyncMock(return_value=changed)
+    registrations=SimpleNamespace(update_one=updates,
+                                  count_documents=AsyncMock(return_value=1))
+    activities=SimpleNamespace(insert_one=AsyncMock(side_effect=RuntimeError('staging activity unavailable')))
+    monkeypatch.setattr(offers,'db',SimpleNamespace(
+        event_registrations=registrations,crm_activities=activities))
+    monkeypatch.setattr(offers,'rate_limit',AsyncMock())
+    monkeypatch.setattr(offers,'valid_offer',AsyncMock(return_value=(record,session)))
+    result=asyncio.run(offers.respond_to_schedule_offer(
+        offers.OfferDecision(token='c'*43,decision=decision),
+        SimpleNamespace(client=SimpleNamespace(host='127.0.0.1'))))
+    assert result['accepted'] is accepted
+    assert result['confirmation_sent'] is False
+    changes=updates.await_args.args[1]['$set']
+    assert changes['schedule_acceptance_status']==('accepted' if accepted else 'declined')
+    assert changes['contact_required'] is (not accepted)
+    if accepted:
+        assert changes['schedule_notification_pending'] is True
+        assert changes['session_snapshot']==session
+    else:
+        assert 'schedule_notification_pending' not in changes
+        assert 'session_snapshot' not in changes
