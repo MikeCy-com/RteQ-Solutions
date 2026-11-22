@@ -20,9 +20,9 @@ from email_delivery import SMTPSettings, smtp_settings, public_app_url
 
 router=APIRouter(prefix='/settings/delivery')
 PROVIDERS=('smtp','twilio')
-HOST=re.compile(r'^(?=.{4,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[A-Za-z]{2,63}$')
+HOST=re.compile(r'^(?=.{4,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$')
 TWILIO_SID=re.compile(r'^AC[a-f0-9]{32}$')
-SENDER=re.compile(r'^\\+[1-9][0-9]{7,14}$')
+SENDER=re.compile(r'^\+[1-9][0-9]{7,14}$')
 DEFAULTS={'smtp':{'host':'','port':587,'security':'starttls','sender':'','username':'','password_ciphertext':None},
           'twilio':{'account_sid':'','sender_number':'','messaging_service_sid':'','token_ciphertext':None}}
 
