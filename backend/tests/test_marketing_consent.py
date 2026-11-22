@@ -85,3 +85,20 @@ def test_only_real_opted_in_registered_contact_gets_confirmation_link(monkeypatc
     assert asyncio.run(marketing_consent.pending_confirmation_context({
         'contact_id':'contact-1','event_id':'event-2',
         'recipient_email_key':'person@example.com'},TOKEN)) is None
+
+def test_unrelated_crm_contact_cannot_receive_optin_verification(monkeypatch):
+    contact={'id':'contact-1','email_key':'person@example.com'}
+    lookup=AsyncMock(side_effect=[contact])
+    registration=AsyncMock(return_value=None)
+    enqueue=AsyncMock()
+    monkeypatch.setattr(marketing_consent,'db',SimpleNamespace(
+        crm_contacts=SimpleNamespace(find_one=lookup),
+        event_registrations=SimpleNamespace(find_one=registration),
+        account_email_outbox=SimpleNamespace(insert_one=enqueue)))
+    result=asyncio.run(marketing_consent.queue_marketing_confirmation(
+        'contact-1','different-event','person@example.com'))
+    assert result is False
+    enqueue.assert_not_awaited()
+    q=registration.await_args.args[0]
+    assert q['event_id']=='different-event'
+    assert q['marketing_opt_in'] is True and q['status']=='registered'
