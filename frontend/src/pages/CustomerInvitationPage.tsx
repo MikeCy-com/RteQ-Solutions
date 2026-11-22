@@ -1,4 +1,4 @@
-import React,{useState} from 'react';
+import React,{useEffect,useState} from 'react';
 import {Link} from 'react-router-dom';
 import {ArrowRight,ShieldCheck,LockKeyhole} from 'lucide-react';
 import {useApp} from '../context';
@@ -11,14 +11,13 @@ import './CustomerInvitationPage.css';
 
 function consumeInvitationFragment(){
  const value=new URLSearchParams(window.location.hash.replace(/^#/,'' )).get('token')||'';
- // Avoid retaining the bearer link in browsing history after opening the page.
- if(window.location.hash)window.history.replaceState(window.history.state,'',window.location.pathname);
  return value;
 }
 
 export default function CustomerInvitationPage(){
  const{language,config}=useApp();const el=language==='el';
  const[token]=useState(consumeInvitationFragment);
+ useEffect(()=>{if(window.location.hash)window.history.replaceState(window.history.state,'',window.location.pathname);},[]);
  const[existing,setExisting]=useState(false);
  const[email,setEmail]=useState('');
  const[name,setName]=useState('');
