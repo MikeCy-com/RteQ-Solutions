@@ -156,6 +156,7 @@ def registration_values(contact,event,session,language,registration=None):
 
 def delivery_allowed(job,registration,config,contact):
     if registration.get('status')!='registered':return False
+    if registration.get('contact_required'):return False
     if registration.get('event_id')!=job['event_id']:return False
     if registration.get('contact_id')!=contact.get('id'):return False
     if str(registration.get('email_key') or '').strip().lower()!=str(contact.get('email') or '').strip().lower():return False
