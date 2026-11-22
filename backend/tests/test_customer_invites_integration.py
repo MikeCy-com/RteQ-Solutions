@@ -195,3 +195,26 @@ def test_resending_invite_invalidates_old_token_and_preserves_audit_trace(run_in
                 password='a strong secret passphrase 2027',
                 confirm_password='a strong secret passphrase 2027'),request())
     run_invite_case(scenario)
+
+
+def test_failed_link_audit_rolls_back_invitation_contact_and_user(run_invite_case,monkeypatch):
+    async def scenario(db):
+        await prepare(db)()
+        original,token=await issue_delivered(db,request())
+        async def reject_acceptance_audit(actor,action,*args,**kwargs):
+            if action=='customer.portal_invitation_accepted':
+                raise RuntimeError('audit storage unavailable')
+        monkeypatch.setattr(ci,'audit',reject_acceptance_audit)
+        payload=ci.AcceptCustomerInvite(
+            token=token,email='member@example.com',name='New Portal Member',
+            password='a unique passphrase of 32 chars',
+            confirm_password='a unique passphrase of 32 chars')
+        with pytest.raises(RuntimeError,match='audit storage unavailable'):
+            await ci.accept_customer_invitation(payload,request())
+        current=await db.customer_portal_invites.find_one({'id':original['id']})
+        contact=await db.customer_contacts.find_one({'id':'original-contact'})
+        assert current['status']=='pending'
+        assert current['token_hash']==ci.email_action_token_digest(token)
+        assert contact['portal_user_id'] is None
+        assert await db.users.count_documents({})==0
+    run_invite_case(scenario)
