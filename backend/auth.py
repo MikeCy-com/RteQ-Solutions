@@ -550,6 +550,9 @@ async def _retry_account_email_job(job,error_type,lease_token):
     if not retries_exhausted(attempts):delivery_fields['next_attempt_at']=changes['next_attempt_at']
     await _set_notification_delivery(job,delivery_state,**delivery_fields)
     await _set_sales_quote_delivery(job,delivery_state,**delivery_fields)
+    if job.get('kind')=='customer_invite' and retries_exhausted(attempts):
+        from customer_invites import mark_invitation_delivery_failed
+        await mark_invitation_delivery_failed(job['invite_id'])
 
 @router.post('/verify-email', response_model=Result)
 async def verify_email(body:EmailVerification,request:Request):
