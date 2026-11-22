@@ -1,9 +1,9 @@
 import React,{act} from 'react';
 import {createRoot} from 'react-dom/client';
-import {BrowserRouter} from 'react-router-dom';
 import CustomerInvitationPage from './CustomerInvitationPage';
 import {publicApi} from '../api';
 
+jest.mock('react-router-dom',()=>({Link:({to,children})=><a href={to}>{children}</a>}));
 jest.mock('../api',()=>({publicApi:jest.fn()}));
 jest.mock('../context',()=>({useApp:()=>({language:'en',config:{brand:{name:'RTEQ'}}})}));
 jest.mock('../components/Layouts',()=>({LanguageSwitch:()=>null}));
@@ -19,7 +19,7 @@ async function render(link='/customer-invitation#token='+('x'.repeat(48))){
  window.history.replaceState(null,'',link);
  const el=document.createElement('div');document.body.append(el);
  const root=createRoot(el);
- await act(async()=>root.render(<BrowserRouter><CustomerInvitationPage/></BrowserRouter>));
+ await act(async()=>root.render(<CustomerInvitationPage/>));
  return{el,root};
 }
 function type(input,value){
