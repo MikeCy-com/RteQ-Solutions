@@ -68,7 +68,7 @@ async def upsert_contact(email, name, phone, business, marketing_opt_in, source)
     """Return an existing contact by verified identifier; do not fuse ambiguous phone-only matches."""
     key = str(email or '').lower().strip()
     phone_key = normalized_phone(phone)
-    if len(phone_key) < 5:
+    if not key and len(phone_key) < 5:
         fail(422, 'PHONE_INVALID', 'Enter a valid contact number.')
     lookup = {'email_key': key} if key else {'phone_key': phone_key, 'email_key': {'$exists': False}}
     row = await db.crm_contacts.find_one(lookup, {'_id': 0})
@@ -108,7 +108,7 @@ async def ingest_external_contact(*, source, source_id, name, email='', phone=''
     existing = await db.crm_activities.find_one({'source': source, 'source_id': source_id}, {'_id': 0})
     if existing:
         return existing['contact_id']
-    contact_id = await upsert_contact(email, name, phone or '00000', business_name, False, source)
+    contact_id = await upsert_contact(email, name, phone, business_name, False, source)
     activity = document(contact_id=contact_id, kind='source_contact', source=source,
                         source_id=source_id, summary=summary)
     try:
