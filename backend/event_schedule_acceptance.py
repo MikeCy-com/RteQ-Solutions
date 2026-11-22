@@ -129,6 +129,12 @@ async def respond_to_schedule_offer(body: OfferDecision, request: Request):
     await rate_limit('schedule-response:' + (request.client.host if request.client else 'unknown'), 15, 300)
     registration, session = await valid_offer(body.token)
     digest = email_action_token_digest(body.token)
+    if body.decision == 'accept':
+        capacity = int(session.get('capacity') or 0)
+        if capacity and await db.event_registrations.count_documents({
+            'event_id': registration['event_id'], 'session_id': registration['session_id'],
+            'status': {'$in': ['registered', 'attended', 'no_show']}}) > capacity:
+            fail(409, 'SESSION_FULL', 'The revised session requires a capacity review.')
     stamp = now()
     accepted = body.decision == 'accept'
     # The original snapshot is changed only through an explicit recipient action.
