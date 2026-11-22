@@ -13,3 +13,10 @@
 .pos-printer-setup{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:7px;align-items:center}.pos-printer-setup>button{white-space:nowrap}.pos-printer-field>small{line-height:1.35}
 .pos-printer-test{display:none}
 @media print{body.pos-print-test-mode *{visibility:hidden!important}body.pos-print-test-mode .pos-printer-test,body.pos-print-test-mode .pos-printer-test *{visibility:visible!important}body.pos-print-test-mode .pos-printer-test{display:grid!important;position:absolute;left:0;top:0;gap:3mm;width:var(--pos-paper-width);max-width:var(--pos-paper-width);box-sizing:border-box;padding:4mm;color:#111!important;background:#fff!important;font:10pt/1.3 Arial,sans-serif}.pos-printer-test strong,.pos-printer-test>b{font-size:12pt}.pos-printer-test span,.pos-printer-test b,.pos-printer-test small{overflow-wrap:anywhere}.pos-printer-test hr{width:100%;border:0;border-top:1px dashed #111;margin:1mm 0}}
+
+.pos-revolut-setup{border-top:3px solid #ffa51b}
+.pos-revolut-setup .pos-revolut-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));align-items:end;gap:14px;margin:16px 0}
+.pos-revolut-setup .pos-revolut-fields .field{min-width:0}
+.pos-revolut-setup .pos-revolut-actions{display:flex;flex-wrap:wrap;gap:9px;margin-top:14px}
+.pos-revolut-setup p{overflow-wrap:anywhere}
+@media(max-width:600px){.pos-revolut-setup .pos-revolut-fields{grid-template-columns:1fr}}
