@@ -186,11 +186,20 @@ def account_email_content(kind, name, link, language="en"):
             if language == "el" else
             "<p style='font-size:13px;color:#67717e'>Your response does not create an order, payment, or invoice.</p>"
         )
+    consent_notice = ""
+    if kind == "marketing_opt_in":
+        unsubscribe_link = link.replace("/marketing/consent", "/marketing/unsubscribe")
+        text += ("\\n\\nΑν δεν επιθυμείτε πλέον ενημερώσεις: " if language == "el" else "\\n\\nTo withdraw this choice at any time: ") + unsubscribe_link
+        consent_notice = (
+            "<p style='font-size:13px;color:#67717e'>"
+            + ("Διακοπή προωθητικών ενημερώσεων: " if language == "el" else "Unsubscribe: ")
+            + f'<a href="{escape(unsubscribe_link, quote=True)}">{escape(unsubscribe_link)}</a></p>'
+        )
     html = (
         "<main style='font:16px/1.6 Arial,sans-serif;color:#202833;max-width:560px;margin:32px auto'>"
         f"<h1 style='font-size:24px'>{title}</h1><p>{'Γεια σας' if language == 'el' else 'Hello'} {safe_name},</p>"
         f"<p>{description}</p><p><a href=\"{safe_link}\" style='display:inline-block;padding:12px 18px;background:#c65b18;color:#fff;text-decoration:none'>{action}</a></p>"
-        f"{expiry_html}{quote_notice}"
+        f"{expiry_html}{quote_notice}{consent_notice}"
         "<p style='font-size:12px;color:#87909a'>RTEQ Solutions</p></main>"
     )
     return subject, text, html
