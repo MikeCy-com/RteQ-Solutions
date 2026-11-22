@@ -33,6 +33,19 @@ const instant=(date:string,time:string)=>{
  return valid[0];
 };
 
+export function nicosiaLocalDateTime(value:string){
+ if(!value)return '';
+ const parsed=new Date(value);
+ if(!Number.isFinite(parsed.getTime()))return '';
+ const local=parts(parsed);
+ return `${local.day}T${local.time}`;
+}
+
+export function nicosiaLocalToUtc(value:string){
+ const [date,time]=value.split('T');
+ return instant(date||'',time||'');
+}
+
 const hourLength=(slot:EventSession)=>slot.ends_at&&Date.parse(slot.ends_at)-Date.parse(slot.starts_at)===3600000;
 const equalVenue=(a:LocationBlock['location'],b:LocationBlock['location'])=>a.en.trim()===b.en?.trim()&&a.el.trim()===b.el?.trim();
 
@@ -43,9 +56,15 @@ export function scheduleBlocksFromSessions(sessions:EventSession[],makeId:()=>st
   const start=parts(new Date(slot.starts_at));
   const end=slot.ends_at&&Number.isFinite(Date.parse(slot.ends_at))?parts(new Date(slot.ends_at)):parts(new Date(Date.parse(slot.starts_at)+3600000));
   const venue={en:slot.location?.en||'',el:slot.location?.el||''};
-  const previous=blocks[blocks.length-1];
-  const earlier=previous?.source_slots[previous.source_slots.length-1];
-  if(previous&&earlier&&hourLength(earlier)&&hourLength(slot)&&previous.date===start.day&&equalVenue(previous.location,venue)&&previous.capacity===(slot.capacity||0)&&Date.parse(earlier.ends_at!)===Date.parse(slot.starts_at)){
+  // Another venue may have a session between adjacent hours of this venue.
+  // Search compatible groups instead of assuming global chronological adjacency.
+  const previous=blocks.find(candidate=>{
+   const earlier=candidate.source_slots[candidate.source_slots.length-1];
+   return Boolean(earlier&&hourLength(earlier)&&hourLength(slot)&&candidate.date===start.day&&
+    equalVenue(candidate.location,venue)&&candidate.capacity===(slot.capacity||0)&&
+    Date.parse(earlier.ends_at!)===Date.parse(slot.starts_at));
+  });
+  if(previous){
    previous.to=end.time;
    previous.source_slots.push(slot);
   }else{
