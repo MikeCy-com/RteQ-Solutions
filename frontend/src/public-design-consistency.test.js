@@ -18,7 +18,7 @@ test('every public page shares the existing CMS typography theme',()=>{
 
 test('the new public design rules preserve existing responsive font size definitions',()=>{
  const design=css.slice(css.indexOf('/* Public design-system consolidation.'));
- expect(design).not.toContain('font:var(');
+ expect(design).not.toMatch(/(?:^|[;{}\\s])font\\s*:/);
  expect(design).not.toContain('!important');
  expect(design).toContain('@media(max-width:760px)');
 });
