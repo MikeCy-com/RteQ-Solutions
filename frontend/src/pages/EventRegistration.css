@@ -1,0 +1,21 @@
+.rteq-public .event-register-page,.event-register-page{color:#17242b;background:#f4f6f7;max-width:880px;margin:40px auto;padding:40px;border:1px solid #d9e1e6;border-radius:16px;line-height:1.65;color-scheme:light}
+.event-register-page .eyebrow{color:#8a4c00;font-size:12px;font-weight:800;letter-spacing:.13em;margin-bottom:16px}
+.event-register-page h1{font-size:clamp(26px,4vw,40px);font-weight:750;line-height:1.2;margin:0 0 20px;color:#17242b}
+.event-register-page>p{color:#495e69;margin-bottom:24px}
+.event-register-page .public-contact-form{display:grid;gap:20px;max-width:none}
+.event-register-page label{display:grid;gap:7px;color:#243943;font-size:15px;font-weight:600}
+.rteq-public .event-register-page input,.event-register-page input,.event-register-page select{width:100%;min-height:48px;padding:11px 13px;background:#fff;color:#17242b;border:1px solid #899ba6;border-radius:6px;font:inherit}
+.event-register-page input:focus-visible,.event-register-page select:focus-visible,.event-register-page a:focus-visible,.event-register-page button:focus-visible{outline:3px solid #ad6500;outline-offset:3px}
+.event-register-page input[type=checkbox]{width:19px;min-width:19px;height:19px;min-height:19px;margin-top:4px;accent-color:#9c5900}
+.event-register-page label:has(input[type=checkbox]){font-weight:400}
+.event-register-page a{color:#815000;text-decoration:underline;text-underline-offset:3px}
+.event-booking-choices{border:1px solid #c3cfd5;padding:20px;border-radius:10px;background:#fff;min-width:0}
+.event-booking-choices legend{font-size:20px;font-weight:700;padding:0 8px;color:#17242b}
+.event-booking-choices>p{font-size:14px;color:#495e69;margin:0 0 16px}
+.event-booking-grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+.event-booking-grid>label:first-child{grid-column:1/-1}
+.event-register-page .btn{background:#ffa510;color:#141b20;min-height:48px;font-weight:700;border:0;border-radius:6px}
+.event-register-page .btn:disabled{opacity:.55;cursor:not-allowed}
+.event-register-page [role=alert]{color:#a11c25;font-weight:600}
+.event-register-page .contact-success{background:#fff;color:#17242b;padding:28px}
+@media(max-width:600px){.rteq-public .event-register-page,.event-register-page{margin:16px 12px;padding:24px 18px}.event-booking-grid{grid-template-columns:1fr}.event-booking-choices{padding:16px 12px}}
