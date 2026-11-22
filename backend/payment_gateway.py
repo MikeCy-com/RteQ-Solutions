@@ -135,10 +135,14 @@ class RevolutGateway(Gateway):
         except (ValueError,TypeError):
             return None
 
-    def _request(self,method,path,payload=None):
+    def _request(self,method,path,payload=None,idempotency_key=None):
         # Fixed API hosts and validated order IDs prevent SSRF. Never log API credentials.
         headers={'Authorization':'Bearer '+self.key(),'Content-Type':'application/json',
                  'Revolut-Api-Version':self.API_VERSION}
+        if idempotency_key:
+            if not isinstance(idempotency_key,str) or len(idempotency_key)>120:
+                fail(422,'INVALID_IDEMPOTENCY_KEY','Invalid provider request identifier.')
+            headers['Idempotency-Key']=idempotency_key
         try:
             r=requests.request(method,self._url(path),headers=headers,json=payload,timeout=(5,15),allow_redirects=False)
             if r.status_code<200 or r.status_code>=300 or len(r.content)>1000000:
@@ -152,16 +156,24 @@ class RevolutGateway(Gateway):
         if tax_mode!='diy':
             fail(409,'TAX_MODE_UNSUPPORTED','Revolut requires verified externally calculated VAT.')
         if order.get('shipping_address_countries'):
-            fail(409,'SHIPPING_PROVIDER_UNVERIFIED','Physical product checkout needs a verified Revolut shipping flow.')
+            if live and os.environ.get('REVOLUT_PARITY_LIVE_APPROVED')!='1':
+                fail(503,'REVOLUT_PARITY_NOT_APPROVED','Revolut physical checkout awaits live merchant and shipping acceptance.')
+            address=order.get('shipping_address') or {}
+            required=('name','line1','city','postal_code','country_code')
+            if not isinstance(address,dict) or any(not address.get(k) for k in required) or address.get('country_code') not in order['shipping_address_countries']:
+                fail(409,'SHIPPING_ADDRESS_REQUIRED','Revolut physical checkout requires a prevalidated RTEQ delivery address.')
         amount=order.get('checkout_subtotal_minor',order['subtotal_minor'])
         if type(amount) is not int or amount<=0:
             fail(409,'AMOUNT_INVALID','Approved checkout amount is invalid.')
-        if order['currency'].upper()!='EUR':
-            fail(409,'CURRENCY_UNSUPPORTED','Revolut is currently supported for EUR checkout.')
+        currency=order['currency'].upper()
+        approved={x.strip().upper() for x in os.environ.get('REVOLUT_ALLOWED_CURRENCIES','EUR').split(',') if x.strip()}
+        if currency not in approved:
+            fail(409,'CURRENCY_UNSUPPORTED','The merchant has not approved this currency for Revolut checkout.')
         redirect=success_url.replace('{CHECKOUT_SESSION_ID}',order['id'])
-        payload={'amount':amount,'currency':'EUR','capture_mode':'automatic',
+        payload={'amount':amount,'currency':currency,'capture_mode':'automatic',
                  'description':('RTEQ order '+order['id'])[:100],
                  'redirect_url':redirect,
+                 'merchant_order_data':{'reference':order['id']},
                  'metadata':{'rteq_order_id':order['id'],'customer_id':order['customer_id']}}
         raw=await asyncio.to_thread(self._request,'POST','/orders',payload)
         url=self.safe_checkout_url(raw.get('checkout_url'))
@@ -170,6 +182,65 @@ class RevolutGateway(Gateway):
             raise PaymentProviderError('Revolut returned invalid order ID')
         if not url:raise PaymentProviderError('Revolut returned invalid hosted URL')
         return {'session_id':raw['id'],'checkout_url':url,'livemode':live}
+
+    async def checkout_payment_request(self,request,success_url,cancel_url):
+        """Collect the fixed balance on a legally issued invoice; never recalculate it."""
+        live=self.is_live()
+        if live and os.environ.get('REVOLUT_PARITY_LIVE_APPROVED')!='1':
+            fail(503,'REVOLUT_PARITY_NOT_APPROVED','Revolut live invoice collection awaits merchant acceptance.')
+        expiry=datetime.fromisoformat(request['expires_at'])
+        if expiry.tzinfo is None or expiry.utcoffset() is None:
+            fail(422,'INVALID_EXPIRY','Invoice payment link expiry needs a timezone.')
+        minutes=int((expiry.astimezone(timezone.utc)-datetime.now(timezone.utc)).total_seconds()//60)
+        if not 20<=minutes<=1440:
+            fail(409,'PAYMENT_LINK_EXPIRED','Invoice payment link expiry is out of range.')
+        amount=request['amount_minor']
+        currency=request['currency'].upper()
+        approved={x.strip().upper() for x in os.environ.get('REVOLUT_ALLOWED_CURRENCIES','EUR').split(',') if x.strip()}
+        if type(amount) is not int or amount<=0 or currency not in approved:
+            fail(422,'AMOUNT_UNSUPPORTED','Invoice amount or currency is not approved for Revolut.')
+        payload={'amount':amount,'currency':currency,'capture_mode':'automatic',
+                 'description':('Invoice '+request['invoice_no'])[:100],
+                 'expire_pending_after':'PT'+str(minutes)+'M',
+                 'redirect_url':success_url.replace('{CHECKOUT_SESSION_ID}',request['id']),
+                 'merchant_order_data':{'reference':request['id']},
+                 'metadata':{'rteq_payment_link_id':request['id'],
+                             'invoice_id':request['invoice_id'],'customer_id':request['customer_id']}}
+        raw=await asyncio.to_thread(self._request,'POST','/orders',payload)
+        try:uuid.UUID(str(raw['id']))
+        except (ValueError,TypeError,KeyError):
+            raise PaymentProviderError('Invalid Revolut payment link reference')
+        url=self.safe_checkout_url(raw.get('checkout_url'))
+        if not url:raise PaymentProviderError('Invalid Revolut hosted payment link')
+        return {'session_id':raw['id'],'checkout_url':url,'livemode':live,
+                'expires_at':request['expires_at']}
+
+    async def refund_order(self,session_id,amount_minor,currency,request_id):
+        """Refund creates a NEW asynchronous refund order, never an immediate credit."""
+        live=self.is_live()
+        if live and os.environ.get('REVOLUT_PARITY_LIVE_APPROVED')!='1':
+            fail(503,'REVOLUT_PARITY_NOT_APPROVED','Live provider refunds require approved reconciliation.')
+        try:uuid.UUID(session_id)
+        except (ValueError,TypeError):
+            fail(422,'PAYMENT_NOT_FOUND','Invalid provider order reference.')
+        if type(amount_minor) is not int or amount_minor<=0:
+            fail(422,'INVALID_REFUND_AMOUNT','Invalid refund amount.')
+        original=await asyncio.to_thread(self._request,'GET','/orders/'+session_id)
+        if original.get('type') not in ('payment',None) or original.get('state')!='completed':
+            fail(409,'PAYMENT_NOT_REFUNDABLE','Only completed payment orders can be refunded.')
+        if original.get('currency','').upper()!=currency.upper() or original.get('amount',0)<amount_minor:
+            fail(409,'REFUND_AMOUNT_MISMATCH','The refund exceeds the original payment or uses a different currency.')
+        payload={'amount':amount_minor,'currency':currency.upper(),
+                 'merchant_order_data':{'reference':request_id},
+                 'metadata':{'rteq_refund_id':request_id}}
+        raw=await asyncio.to_thread(self._request,'POST','/orders/'+session_id+'/refund',
+                                    payload,'rteq-refund:'+request_id)
+        try:uuid.UUID(str(raw['id']))
+        except (ValueError,KeyError,TypeError):
+            raise PaymentProviderError('Invalid Revolut refund order reference')
+        if raw.get('type') not in ('refund',None) or raw.get('related_order_id',session_id)!=session_id:
+            raise PaymentProviderError('Provider refund reference mismatch')
+        return {'provider_refund_id':raw['id'],'status':'processing'}
 
     async def retrieve(self,session_id):
         try:uuid.UUID(session_id)
@@ -183,14 +254,17 @@ class RevolutGateway(Gateway):
         if type(amount) is not int or amount<=0:raise PaymentProviderError('Invalid Revolut amount')
         metadata=raw.get('metadata') or {}
         if not isinstance(metadata,dict):metadata={}
-        return {'id':session_id,'client_reference_id':metadata.get('rteq_order_id'),
-                'metadata':metadata,'currency':str(raw.get('currency','')).lower(),
+        return {'id':session_id,'client_reference_id':metadata.get('rteq_payment_link_id') or metadata.get('rteq_order_id'),
+                'metadata':metadata,'mode':'payment','currency':str(raw.get('currency','')).lower(),
                 'amount_subtotal':amount,'amount_total':amount,
                 'livemode':os.environ.get('REVOLUT_MODE')=='live',
                 'payment_status':'paid' if state=='completed' else 'unpaid',
                 'status':'complete' if state=='completed' else 'expired' if state in {'failed','cancelled'} else 'open',
                 'payment_intent':session_id,'total_details':{'amount_tax':0},
-                'provider_state':state,'url':self.safe_checkout_url(raw.get('checkout_url'))}
+                'provider_state':state,'provider_type':raw.get('type','payment'),
+                'related_order_id':raw.get('related_order_id'),
+                'refunded_amount':raw.get('refunded_amount',0),
+                'url':self.safe_checkout_url(raw.get('checkout_url'))}
 
     async def expire(self,session_id):
         try:uuid.UUID(session_id)
@@ -210,12 +284,125 @@ class RevolutGateway(Gateway):
         except (ValueError,UnicodeDecodeError):fail(400,'INVALID_EVENT','Invalid webhook body.')
         event=body.get('event')
         order_id=body.get('order_id')
-        if event not in {'ORDER_COMPLETED','ORDER_CANCELLED','ORDER_FAILED','ORDER_AUTHORISED','ORDER_PAYMENT_DECLINED'}:
+        if event not in {'ORDER_COMPLETED','ORDER_CANCELLED','ORDER_FAILED','ORDER_AUTHORISED','ORDER_PAYMENT_DECLINED','ORDER_PAYMENT_FAILED'}:
             fail(400,'INVALID_EVENT','Unsupported Revolut event.')
         try:uuid.UUID(str(order_id))
         except (ValueError,TypeError):fail(400,'INVALID_EVENT','Missing Revolut order ID.')
         # The immutable raw body identifies a retried event; processing remains idempotent.
         return {'id':hashlib.sha256(payload).hexdigest(),'type':event,'order_id':order_id}
+
+
+    @staticmethod
+    def merchant_uuid(value,description='Merchant reference'):
+        try:
+            identifier=str(uuid.UUID(str(value)))
+            if identifier!=value.lower():
+                raise ValueError('Noncanonical merchant UUID')
+            return identifier
+        except (TypeError,ValueError,AttributeError):
+            fail(422,'MERCHANT_REFERENCE_INVALID',description+' is invalid.')
+
+    async def list_pos_terminals(self,location_id):
+        """Read-only pairing discovery; no payment or POS sale is created."""
+        location=self.merchant_uuid(location_id,'Location')
+        self.is_live()
+        # Query parameters are fixed and UUID-validated, not user-provided URLs.
+        response=await asyncio.to_thread(self._request,'GET',
+            '/terminals?operation_mode=pos&location_id='+location)
+        raw=response.get('terminals',[])
+        if not isinstance(raw,list):raise PaymentProviderError('Invalid Revolut terminal list')
+        terminals=[]
+        for item in raw[:100]:
+            try:
+                identifier=self.merchant_uuid(item.get('id'),'Terminal')
+            except Exception:
+                continue
+            terminals.append({'id':identifier,
+                'name':str(item.get('name') or 'Revolut Terminal')[:100],
+                'type':str(item.get('type') or '')[:70],
+                'online':item.get('online') is True,
+                'last_online_at':item.get('last_online_at'),
+                'battery_level':item.get('battery_level') if type(item.get('battery_level')) is int else None})
+        return terminals
+
+    @staticmethod
+    def verified_pos_payment(response,approved_amount,currency):
+        """A completed terminal intent is NOT proof of capture; verify payment."""
+        if not isinstance(response,dict):raise PaymentProviderError('Invalid terminal payment response')
+        state=response.get('state')
+        if state not in ('captured','completed'):
+            return {'verified':False,'state':state if state in {
+                'pending','processing','authorised','capture_started','declined','failed','cancelled'
+            } else 'unknown'}
+        if (type(response.get('amount')) is not int or response['amount']!=approved_amount
+                or str(response.get('currency','')).upper()!=currency.upper()):
+            raise PaymentProviderError('POS payment amount or currency mismatch')
+        pm=response.get('payment_method') or {}
+        if not isinstance(pm,dict):pm={}
+        last_four=str(pm.get('last_four') or '')
+        return {'verified':True,'state':state,
+            'provider':'revolut','payment_method':'card',
+            'card_brand':str(pm.get('card_brand') or '')[:25],
+            'last_four':last_four if len(last_four)==4 and last_four.isdigit() else None}
+
+    async def create_pos_merchant_order(self,sale,location_id):
+        """Only call after an immutable approved, tax-calculated POS sale exists."""
+        live=self.is_live()
+        if live and os.environ.get('REVOLUT_PARITY_LIVE_APPROVED')!='1':
+            fail(503,'REVOLUT_PARITY_NOT_APPROVED','Terminal checkout has not been certified.')
+        if not sale.get('tax_status')=='approved' or sale.get('status')!='pending_provider_payment':
+            fail(409,'POS_TAX_OR_SALE_NOT_APPROVED','Approve tax and lock the POS sale before collecting card payment.')
+        amount=sale.get('amount_total_minor')
+        if type(amount) is not int or amount<=0 or sale.get('currency')!='EUR':
+            fail(409,'POS_AMOUNT_INVALID','A fixed approved EUR sale total is required.')
+        location=self.merchant_uuid(location_id,'Location')
+        payload={'amount':amount,'currency':'EUR','channel':'pos',
+                 'location_id':location,'fulfilment_type':'take_away',
+                 'capture_mode':'manual',
+                 'metadata':{'pos_partner_name':'RTEQ OS','rteq_pos_sale_id':sale['id']}}
+        raw=await asyncio.to_thread(self._request,'POST','/orders',payload,
+             'rteq-pos:'+sale['id'])
+        ref=self.merchant_uuid(raw.get('id'),'Order')
+        return {'order_id':ref,'amount_minor':amount,'currency':'EUR','livemode':live}
+
+    async def push_pos_payment(self,merchant_order_id,terminal_id,amount_minor):
+        order=self.merchant_uuid(merchant_order_id,'Order')
+        terminal=self.merchant_uuid(terminal_id,'Terminal')
+        if type(amount_minor) is not int or amount_minor<=0:
+            fail(422,'POS_AMOUNT_INVALID','Invalid terminal amount.')
+        raw=await asyncio.to_thread(self._request,'POST',
+            '/orders/'+order+'/payment-intents',
+            {'amount':amount_minor,'terminal_id':terminal})
+        payment_intent=self.merchant_uuid(raw.get('id'),'Payment intent')
+        if raw.get('order_id')!=order or raw.get('amount')!=amount_minor:
+            raise PaymentProviderError('Terminal payment intent does not match the order')
+        return {'id':payment_intent,'order_id':order,'terminal_id':terminal,
+                'state':'pending','amount_minor':amount_minor}
+
+    async def pos_intent_status(self,payment_intent_id):
+        ref=self.merchant_uuid(payment_intent_id,'Payment intent')
+        raw=await asyncio.to_thread(self._request,'GET','/payment-intents/'+ref)
+        if raw.get('id')!=ref or raw.get('state') not in (
+            'pending','processing','completed','failed','cancelled'):
+            raise PaymentProviderError('Invalid terminal intent state')
+        response={'id':ref,'state':raw['state'],'order_id':raw.get('order_id')}
+        if raw['state']=='completed':
+            response['payment_id']=self.merchant_uuid(raw.get('payment_id'),'Payment')
+        return response
+
+    async def pos_payment_status(self,payment_id,approved_amount,currency):
+        ref=self.merchant_uuid(payment_id,'Payment')
+        raw=await asyncio.to_thread(self._request,'GET','/payments/'+ref)
+        if raw.get('id')!=ref:raise PaymentProviderError('Payment identity mismatch')
+        result=self.verified_pos_payment(raw,approved_amount,currency)
+        return {**result,'payment_id':ref}
+
+    async def cancel_pos_intent(self,payment_intent_id):
+        ref=self.merchant_uuid(payment_intent_id,'Payment intent')
+        raw=await asyncio.to_thread(self._request,'POST','/payment-intents/'+ref+'/cancel')
+        if raw.get('id')!=ref or raw.get('state')!='cancelled':
+            raise PaymentProviderError('Unable to confirm terminal intent cancellation')
+        return {'id':ref,'state':'cancelled'}
 
     async def tax_status(self):
         return {'ready':False,'status':'external_tax_verification_required'}
