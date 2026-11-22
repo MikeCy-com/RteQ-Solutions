@@ -15,7 +15,7 @@ describe('multi-location event appointment schedules',()=>{
   expect(result.errors).toEqual([]);
   expect(result.slots).toHaveLength(5);
   expect(result.slots.map(s=>s.location.en)).toEqual(['Crete','Crete','Crete','Nicosia','Nicosia']);
-  expect(result.slots.every(s=>Date.parse(s.ends_at!)-Date.parse(s.starts_at)===3600000)).toBe(true);
+  expect(result.slots.every(s=>Date.parse(s.ends_at)-Date.parse(s.starts_at)===3600000)).toBe(true);
   expect(result.slots[0].starts_at).toBe('2027-02-10T08:00:00.000Z');
  });
  test('handles Cyprus summer time and rejects non-existent DST hour',()=>{
