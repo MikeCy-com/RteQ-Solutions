@@ -451,6 +451,9 @@ async def account_email_worker():
                  '$unset':{'token_ciphertext':'','lease_expires_at':'','lease_token':''}},
                 sort=[('token_expires_at',1)],return_document=ReturnDocument.AFTER,projection={'_id':0})
             if expired:
+                if expired.get('kind')=='customer_invite':
+                    from customer_invites import mark_invitation_expired
+                    await mark_invitation_expired(expired['invite_id'])
                 await _set_notification_delivery(expired,'expired')
                 await _set_sales_quote_delivery(expired,'expired')
                 continue
