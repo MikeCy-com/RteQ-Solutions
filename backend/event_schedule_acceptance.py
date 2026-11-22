@@ -3,7 +3,7 @@ from datetime import datetime, timezone, timedelta
 from html import escape
 from fastapi import APIRouter, Depends, Request
 from pydantic import Field
-from core import db, Input, Result, now, fail, require, rate_limit, audit, document
+from core import db, Input, Result, now, uid, fail, require, rate_limit, audit, document
 from auth import current_user
 from event_registration import event_sessions
 from event_rescheduling import session_identity
@@ -158,6 +158,9 @@ async def respond_to_schedule_offer(body: OfferDecision, request: Request):
         # The worker durably creates new revision-specific confirmation/reminder
         # jobs. Keep this flag in the same atomic update as the acceptance.
         changes['schedule_notification_pending'] = True
+        # A fresh identifier must never be reused even if the event later
+        # cycles back to an earlier published schedule fingerprint.
+        changes['schedule_response_id'] = uid()
     result = await db.event_registrations.update_one({
         'id': registration['id'], 'status': 'registered',
         'schedule_acceptance_status': 'pending',
