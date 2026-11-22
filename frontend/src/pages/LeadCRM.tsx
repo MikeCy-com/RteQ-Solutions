@@ -22,6 +22,12 @@ export default function LeadCRM(){
   try{await api('/crm/leads/'+encodeURIComponent(id),'PATCH',{stage,notes});setNotes('');load();reload();}
   catch(e:any){setError(e.message)}finally{setBusy(false)}
  }
+ async function convert(){
+  if(!id)return;
+  setBusy(true);setError('');
+  try{await api('/crm/leads/'+encodeURIComponent(id)+'/convert','POST');load();reload();}
+  catch(e:any){setError(e.message)}finally{setBusy(false)}
+ }
  async function link(){
   if(!id||!customerId.trim())return;
   setBusy(true);setError('');
@@ -37,7 +43,7 @@ export default function LeadCRM(){
  <dl><dt>Email</dt><dd>{detail.email||'—'}</dd><dt>Phone</dt><dd>{detail.phone||'—'}</dd><dt>Business</dt><dd>{detail.business_name||'—'}</dd><dt>Sources</dt><dd>{(detail.sources||[]).join(', ')}</dd><dt>Marketing consent</dt><dd>{detail.marketing_consent?'Opted in':'Not opted in'}</dd></dl>
  {detail.customer_id?<Link to={'/workspace/customers/'+detail.customer_id}>Linked customer profile</Link>:<div style={{display:'grid',gap:8}}>
  <label>Customer ID (create or find an existing customer first)<input value={customerId} onChange={e=>setCustomerId(e.target.value)}/></label>
- <button disabled={busy||!customerId.trim()} onClick={link}>Link to verified customer</button></div>}
+ <button disabled={busy||!customerId.trim()} onClick={link}>Link to verified customer</button><button disabled={busy} onClick={convert}>Convert to new customer</button></div>}
  <label>Stage <select value={stage} onChange={e=>setStage(e.target.value)}>
  {['new','contacted','qualified','opportunity','lost'].map(value=><option key={value} value={value}>{value}</option>)}
  </select></label>
