@@ -63,7 +63,7 @@ async def approve_schedule_offer(registration_id: str, body: OfferApproval, user
         fail(404, 'REGISTRATION_NOT_FOUND', 'Registration not found.')
     if (registration.get('status') != 'registered'
             or registration.get('schedule_acceptance_status') != 'pending'
-            or not registration.get('contact_required')):
+            ):
         fail(409, 'OFFER_NOT_REQUIRED', 'This registration has no pending schedule change.')
     event = await db.events.find_one({'id': registration['event_id']}, {'_id': 0, 'publication': 1})
     session = current_offer_session(registration, (event or {}).get('publication'))
@@ -89,7 +89,7 @@ async def approve_schedule_offer(registration_id: str, body: OfferApproval, user
              'contact_signature': registration.get('contact_signature'),
              'approved_by': user['id'], 'approved_at': now(), 'delivery_status': 'sending'}
     updated = await db.event_registrations.update_one({
-        'id': registration_id, 'status': 'registered', 'contact_required': True,
+        'id': registration_id, 'status': 'registered',
         'schedule_acceptance_status': 'pending', 'contact_signature': registration.get('contact_signature'),
         'schedule_offer': {'$exists': False}
     }, {'$set': {'schedule_offer': offer, 'updated_at': now()}})
