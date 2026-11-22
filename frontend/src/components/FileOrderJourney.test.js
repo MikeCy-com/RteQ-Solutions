@@ -65,3 +65,18 @@ test('optional-original service does not tell customer to upload a nonexistent r
  expect(host.textContent).not.toMatch(/submission becomes available/i);
  await act(async()=>root.unmount());
 });
+
+
+test('a newer quarantined original blocks submission even if v1 was clean',()=>{
+ const original=[
+  {role:'input',category:'original',version_no:1,status:'clean'},
+  {role:'input',category:'original',version_no:3,status:'quarantined'},
+ ];
+ const draft=order('draft',original);
+ expect(originalFileState(draft)).toBe('scanning');
+ expect(customerCanSubmit(draft)).toBe(false);
+ original[1].status='clean';
+ expect(customerCanSubmit(draft)).toBe(true);
+ original[1].status='rejected';
+ expect(customerCanSubmit(draft)).toBe(false);
+});
