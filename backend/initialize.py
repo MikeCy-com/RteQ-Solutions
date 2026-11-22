@@ -52,6 +52,8 @@ async def initialize():
     await db.customer_portal_invites.create_index([('customer_id',1),('contact_id',1)],
         unique=True,partialFilterExpression={'status':'pending'},name='invite_single_pending_contact')
     await db.customer_portal_invites.create_index([('customer_id',1),('created_at',-1)])
+    await db.customer_portal_invites.create_index([('status',1),('expires_at',1)],
+        name='invite_pending_expiry')
     await db.users.create_index('email',unique=True)
     await db.users.create_index('email_verification.token_hash',unique=True,sparse=True)
     await db.users.create_index('password_reset.token_hash',unique=True,sparse=True)
