@@ -65,6 +65,7 @@ def test_wallet_customer_can_reconcile_refunds_without_private_notes(monkeypatch
     assert 'reason' not in statement['entries'][0]
     assert 'receipt_reference' not in statement['funding_requests'][0]
     assert refunds.queries==[{'customer_id':'account-a'}]
-    assert refunds.projections[0]['decision_reason'] if False else True
+    assert 'reviewed_by' not in statement['refund_requests'][0]
+    assert 'decision_reason' not in statement['refund_requests'][0]
     assert refunds.projections[0]=={'_id':0,'id':1,'order_id':1,'item_id':1,
         'amount_tokens':1,'status':1,'created_at':1,'reviewed_at':1}
