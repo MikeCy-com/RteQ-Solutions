@@ -12,6 +12,7 @@ import marketing_readiness as readiness
 def verified():
     return {'email':'person@example.com','email_key':'person@example.com',
         'marketing_consent':True,'marketing_consent_at':'2026-11-22T00:00:00+00:00',
+        'marketing_consent_source':'event:verified-test',
         'marketing_unsubscribe_token_hash':'hash',
         'marketing_unsubscribe_ciphertext':'encrypted',
         'marketing_unsubscribed_at':None,'marketing_opt_in_pending':False}
@@ -23,6 +24,7 @@ def test_only_current_verified_and_unsubscribable_contact_is_eligible():
         {'marketing_consent':False}, {'marketing_consent_at':None},
         {'marketing_unsubscribed_at':'2026-11-22T01:00:00+00:00'},
         {'marketing_opt_in_pending':True}, {'email_key':'changed@example.com'},
+        {'marketing_consent_source':None},
         {'marketing_unsubscribe_token_hash':None},
         {'marketing_unsubscribe_ciphertext':None}, {'email':'not-an-email'}):
         assert not readiness.email_marketing_eligible({**valid,**updates})
