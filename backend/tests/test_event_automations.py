@@ -63,3 +63,25 @@ def test_marketing_cannot_be_enabled_until_verified_consent_workflow_exists():
         check_steps([Step(**{**DEFAULT_STEPS[2],'enabled':True})])
     with pytest.raises(HTTPException):
         check_steps([Step(**{**DEFAULT_STEPS[0],'channel':'sms'})])
+
+def test_stale_send_cutoff_is_five_minutes_and_timezone_aware():
+    from datetime import timedelta
+    from event_automations import stale_send_cutoff
+    clock=datetime(2027,1,3,12,0,tzinfo=timezone.utc)
+    assert stale_send_cutoff(clock)==(clock-timedelta(minutes=5)).isoformat()
+
+@pytest.mark.asyncio
+async def test_interrupted_send_is_quarantined_not_retried(monkeypatch):
+    from unittest.mock import AsyncMock
+    import event_automations
+    class Result:
+        modified_count=2
+    mock=AsyncMock(return_value=Result())
+    monkeypatch.setattr(event_automations.db.event_automation_jobs,'update_many',mock)
+    assert await event_automations.quarantine_stale_sends()==2
+    args,kwargs=mock.call_args
+    assert args[0]['status']=='sending'
+    assert args[0]['updated_at']['$lte']
+    assert args[1]['$set']['status']=='needs_review'
+    assert args[1]['$set']['review_reason']=='worker_interrupted_delivery_unknown'
+    assert 'pending' not in str(args[1])
