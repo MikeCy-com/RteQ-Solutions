@@ -87,6 +87,10 @@ PERMISSIONS = {
  'sales_rep': {'customer.read','sales.view','sales.targets.view','sales.opportunities.view','sales.opportunities.create','sales.opportunities.edit','sales.opportunities.close','sales.activities.view','sales.activities.create','sales.tasks.view','sales.tasks.create','sales.tasks.update','sales.quotes.view','sales.quotes.create','sales.quotes.edit','sales.social.view','sales.social.create','pos.read','pos.sell'},
  'customer': {'self.read','self.write'}, 'dealer': {'self.read','self.write','dealer.read'}
 }
+for _role in ('super_admin','admin','marketing','sales_manager','sales_rep','customer_support'):
+    PERMISSIONS[_role].add('crm.read')
+for _role in ('super_admin','admin','marketing','sales_manager','sales_rep'):
+    PERMISSIONS[_role].add('crm.write')
 ACCOUNTANT_READ_ONLY_PERMISSIONS = frozenset({'finance.read', 'pos.read', 'pos.report.read'})
 ROLE_CAPABILITY_LOCKED = frozenset({'super_admin','admin','customer','dealer','accountant_read_only'})
 CUSTOM_ROLE_SCOPE_PROFILES = frozenset(set(PERMISSIONS) - ROLE_CAPABILITY_LOCKED)
