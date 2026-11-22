@@ -976,10 +976,15 @@ async def edit_article(article_id:str,body:Draft,user=Depends(current_user)):
 @router.get('/marketing',response_model=Result)
 async def marketing(user=Depends(current_user)):
     await require(user,'marketing.write')
-    eligible=await db.customers.count_documents({'marketing_consent':True,'status':'active','owner_org_id':'rteq'})
+    from marketing_readiness import email_marketing_eligible, MAX_PREVIEW_CONTACTS
+    sample=await db.crm_contacts.find({'marketing_consent':True,'marketing_unsubscribed_at':None},
+        {'_id':0,'email':1,'email_key':1,'marketing_consent':1,'marketing_consent_at':1,
+         'marketing_unsubscribe_token_hash':1,'marketing_unsubscribe_ciphertext':1,
+         'marketing_unsubscribed_at':1,'marketing_opt_in_pending':1}).limit(MAX_PREVIEW_CONTACTS+1).to_list(MAX_PREVIEW_CONTACTS+1)
+    eligible=sum(email_marketing_eligible(c) for c in sample[:MAX_PREVIEW_CONTACTS])
     twilio=await db.delivery_provider_settings.find_one({'id':'twilio'},{'_id':0,'validated':1})
     twilio_ready=bool(twilio and twilio.get('validated'))
-    return {'eligible':eligible,'excluded':await db.customers.count_documents({})-eligible,'campaigns':await db.campaigns.find({},{'_id':0}).to_list(200),
+    return {'eligible':eligible,'excluded':sum(not email_marketing_eligible(c) for c in sample[:MAX_PREVIEW_CONTACTS]),'audience_preview_only':True,'audience_sample_complete':len(sample)<=MAX_PREVIEW_CONTACTS,'campaigns':await db.campaigns.find({},{'_id':0}).to_list(200),
         'channels':{'email':{'configured':await _smtp_delivery_ready()},'phone':{'provider':'Twilio','configured':bool(twilio_ready),'send_enabled':False}},
         'automations':[{'id':'cart_reminder','enabled':False,'state':'not_configured'},
             {'id':'order_status','enabled':False,'state':'not_configured'},
