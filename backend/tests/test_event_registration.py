@@ -65,3 +65,40 @@ def test_registration_routes_do_not_expose_crm_without_authentication():
     assert '/public/events/{slug}/registration' in paths
     assert '/crm/leads/{contact_id}' in paths
     assert '/crm/leads/{contact_id}/convert' in paths
+
+
+
+def test_public_appointment_validation_and_pending_confirmation():
+    from event_registration import PublicAppointmentRequest
+    from datetime import datetime, timezone, timedelta
+    tomorrow = datetime.now(timezone.utc) + timedelta(days=1)
+    appointment = PublicAppointmentRequest(
+        full_name='Alex Visitor', email='alex@example.com',
+        phone='+357 99123456', requested_at=tomorrow,
+        location='Limassol', reason='Product consultation', privacy_accepted=True)
+    assert appointment.business_name == ''
+    assert appointment.requested_at.tzinfo is not None
+    with pytest.raises(ValidationError):
+        PublicAppointmentRequest(full_name='Alex Visitor', email='alex@example.com',
+            phone='+357 99123456', requested_at=tomorrow,
+            location='Limassol', reason='Hi', privacy_accepted=True)
+
+
+def test_sales_scope_requires_assigned_lead_for_representatives():
+    from event_registration import contact_scope, manager
+    representative = {'id':'sales-one','roles':['sales_rep']}
+    supervisor = {'id':'sales-manager','roles':['sales_manager']}
+    assert not manager(representative)
+    assert contact_scope(representative) == {'owner_user_id':'sales-one'}
+    assert manager(supervisor)
+    assert contact_scope(supervisor) == {}
+
+
+def test_crm_lead_and_appointment_contracts_are_registered():
+    from event_registration import router
+    paths = {route.path: route for route in router.routes}
+    assert '/public/appointment-requests' in paths
+    assert '/crm/appointment-requests/{request_id}' in paths
+    assert '/crm/leads/{contact_id}/create-customer' in paths
+    assert '/crm/leads/{contact_id}/opportunity' in paths
+    assert '/cms/events/{event_id}/registrations' in paths
