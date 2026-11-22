@@ -88,3 +88,44 @@ def test_both_compose_profiles_mount_private_non_public_volume():
         assert 'network_mode: "none"' in init
         frontend=src.split('  frontend:\n',1)[1].split('\nvolumes:',1)[0]
         assert '- private_file_data:/var/lib/rteq/private-files' not in frontend
+
+
+
+def test_scan_worker_reads_private_volume_and_marks_clean_after_scanner_clearance(tmp_path,monkeypatch):
+    import asyncio
+    import hashlib
+    from types import SimpleNamespace
+    import file_scan_worker as worker
+
+    monkeypatch.setenv('PRIVATE_FILE_STORAGE_ROOT',str(tmp_path))
+    original=b'FAKE-ECU-READ-NOT-A-REAL-CALIBRATION'
+    key=p.save_private_file(original,'.bin')
+    asset={'id':'asset-1','status':'quarantined','storage_path':key,
+           'size':len(original),'sha256':hashlib.sha256(original).hexdigest()}
+    class Assets:
+        async def find_one(self,query,projection):return dict(asset)
+        async def update_one(self,query,changes):
+            assert query['id']=='asset-1' and query['status']=='quarantined'
+            asset.update(changes['$set'])
+            return SimpleNamespace(modified_count=1)
+    class Updates:
+        def __init__(self):self.rows=[]
+        async def update_one(self,query,update,upsert=False):
+            self.rows.append((query,update))
+            return SimpleNamespace(modified_count=1)
+    jobs,events=Updates(),Updates()
+    class FakeDB:
+        file_assets=Assets()
+        file_scan_jobs=jobs
+        audit_events=events
+        def __getitem__(self,key):
+            assert key=='file_assets'
+            return self.file_assets
+    monkeypatch.setattr(worker,'db',FakeDB())
+    # Simulate a configured trusted scanner returning clean after examining bytes.
+    monkeypatch.setattr(worker,'scan',lambda raw:'clean' if raw==original else 'rejected')
+    asyncio.run(worker.process_claimed_scan_job({
+        'id':'scan-1','asset_id':'asset-1','asset_kind':'file_asset','attempts':1}))
+    assert asset['status']=='clean'
+    assert any(row[1].get('$set',{}).get('state')=='processed' for row in jobs.rows)
+    assert events.rows
