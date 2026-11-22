@@ -1,0 +1,65 @@
+"""Offline contract tests: no customer emails, SMS, network, or fake campaign dispatch."""
+import os
+os.environ.setdefault('MONGO_URL','mongodb://127.0.0.1:27017')
+os.environ.setdefault('DB_NAME','rteq_automation_contract')
+os.environ.setdefault('APP_ORIGIN','http://localhost')
+os.environ.setdefault('ENCRYPTION_KEY','AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')
+from datetime import datetime, timezone
+import pytest
+from fastapi import HTTPException
+from event_automations import (
+    DEFAULT_STEPS, Step, check_steps, render, registration_values,
+    schedule_time, delivery_allowed
+)
+
+def test_default_automation_has_operational_messages_and_no_active_sales_campaign():
+    assert {s['id'] for s in DEFAULT_STEPS} >= {'confirmation','reminder_24h','pre_event_tips'}
+    assert all(s['kind']=='operational' for s in DEFAULT_STEPS if s['enabled'])
+    assert not any(s['kind']=='marketing' and s['enabled'] for s in DEFAULT_STEPS)
+
+def test_templates_use_only_registration_variables():
+    assert render('Hello {{name}} - {{event}} at {{location}}', {
+        'name':'Registered Name','event':'Training Event','location':'Limassol'
+    })=='Hello Registered Name - Training Event at Limassol'
+    import event_automations
+    with pytest.raises(HTTPException):
+        event_automations.validate_template('Hello {{invented_offer}}')
+    with pytest.raises(HTTPException):
+        event_automations.validate_template('Hello {{name')
+
+def test_personalization_uses_actual_registration_name_and_cyprus_summer_time():
+    values=registration_values(
+        {'full_name':'Old CRM Name','business_name':'Workshop X'},
+        {'title':{'en':'RTEQ Workshop','el':'Εργαστήριο RTEQ'}},
+        {'starts_at':'2027-07-15T10:30:00+03:00',
+         'location':{'en':'Limassol','el':'Λεμεσός'}},'el',
+        {'full_name':'Actual Registrant'})
+    assert values['name']=='Actual Registrant'
+    assert values['event']=='Εργαστήριο RTEQ'
+    assert values['location']=='Λεμεσός'
+    assert values['date']=='15/07/2027'
+    assert values['time']=='10:30'
+
+def test_session_relative_reminder_dates_and_timezone():
+    result=schedule_time('2027-01-15T11:00:00+02:00',24)
+    assert result==datetime(2027,1,14,9,0,tzinfo=timezone.utc)
+    assert schedule_time('not-a-date',24) is None
+
+def test_cancellation_or_wrong_contact_blocks_delivery():
+    job={'event_id':'event-1','step_id':'confirmation'}
+    registration={'event_id':'event-1','status':'registered','contact_id':'lead-1',
+                  'privacy_accepted_at':'2026-11-22T10:00:00+00:00'}
+    contact={'id':'lead-1','email':'person@example.com'}
+    config={'steps':DEFAULT_STEPS}
+    assert delivery_allowed(job,registration,config,contact)
+    assert not delivery_allowed(job,{**registration,'status':'cancelled'},config,contact)
+    assert not delivery_allowed(job,{**registration,'event_id':'event-2'},config,contact)
+    assert not delivery_allowed(job,registration,config,{**contact,'id':'different-lead'})
+    assert not delivery_allowed(job,registration,config,{**contact,'email':''})
+    assert not delivery_allowed({**job,'step_id':'pre_event_tips'},registration,config,contact)
+
+def test_marketing_cannot_be_enabled_until_verified_consent_workflow_exists():
+    with pytest.raises(HTTPException):
+        check_steps([Step(**{**DEFAULT_STEPS[2],'enabled':True})])
+    with pytest.raises(HTTPException):
+        check_steps([Step(**{**DEFAULT_STEPS[0],'channel':'sms'})])
