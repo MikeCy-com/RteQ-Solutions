@@ -13,8 +13,8 @@ This fix does **not** migrate earlier external assets or change private file-ord
 ## Deploy and verify (staging first)
 
 1. Back up the MongoDB database and existing file storage; review named-volume provisioning with the VPS operator. Keep the old storage backend available for previous images.
-2. Deploy the updated `Dockerfile.backend` and `docker-compose.yml` together from the reviewed ref; Compose creates the named volume `rteq_media_data`. Do not remove volumes with `docker compose down -v`.
-3. Verify the API container runs under UID 10001, its media mount is writable, and that the mount exists after an API container **recreation** (not merely a restart). Example commands:
+2. Deploy the correct Compose variant from the reviewed ref: `docker-compose.yml` (built-image deployment) or `docker-compose.hostinger.yml` (Hostinger Docker Manager image-only deployment). The Hostinger variant runs a one-off nonnetworked `media-init` service to prepare the volume for API UID 10001 before starting the API. Both variants use the same persistent named volume `rteq_media_data`. Do not remove volumes with `docker compose down -v`.
+3. In Hostinger, check that the `media-init` service completed successfully; a failed init must prevent the API from starting. Verify the API container runs under UID 10001, its media mount is writable, and that the mount exists after an API container **recreation** (not merely a restart). Example commands:
    ```sh
    docker compose ps api
    docker compose exec api sh -c 'id && test -w /var/lib/rteq/media && echo media-writable'
@@ -29,3 +29,7 @@ This fix does **not** migrate earlier external assets or change private file-ord
 - A successful upload does not bypass normal CMS draft/publish workflow.
 - For a different container orchestrator, supply a **durable** read/write mount and set `MEDIA_STORAGE_ROOT` explicitly to its absolute path. Give API UID 10001 read/write permissions.
 - When object storage is eventually desired, migrate images with integrity verification and retain the existing `/api/v1/media/{id}` URLs; do not silently change storage keys.
+
+## Upload consistency
+
+CMS and Shop uploads share the same safe JPEG/PNG/WebP pipeline. The API rejects unsupported and animated formats, invalid/oversized files and images above 30 megapixels. EXIF rotation is applied and user-provided metadata is stripped. Transparent PNG/WebP logos retain alpha through WebP conversion (instead of acquiring a black background). Image transcoding runs off the async request loop to avoid blocking unrelated requests.
