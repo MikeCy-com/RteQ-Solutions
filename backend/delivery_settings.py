@@ -206,9 +206,10 @@ async def managed_smtp_settings():
     row=await db.delivery_provider_settings.find_one({'id':'smtp','validated':True},{'_id':0})
     if row:
         try:
+            await asyncio.wait_for(asyncio.to_thread(public_dns,row['host']),timeout=8)
             return SMTPSettings(row['host'],row['port'],row['security'],row['sender'],row.get('username',''),
              crypto.decrypt(row['password_ciphertext'].encode()).decode() if row.get('password_ciphertext') else '')
-        except (InvalidToken,ValueError,KeyError):return None
+        except (InvalidToken,ValueError,KeyError,OSError,asyncio.TimeoutError):return None
     return smtp_settings()
 
 async def smtp_delivery_ready():
