@@ -189,7 +189,7 @@ def account_email_content(kind, name, link, language="en"):
     consent_notice = ""
     if kind == "marketing_opt_in":
         unsubscribe_link = link.replace("/marketing/consent", "/marketing/unsubscribe")
-        text += ("\\n\\nΑν δεν επιθυμείτε πλέον ενημερώσεις: " if language == "el" else "\\n\\nTo withdraw this choice at any time: ") + unsubscribe_link
+        text += ("\n\nΑν δεν επιθυμείτε πλέον ενημερώσεις: " if language == "el" else "\n\nTo withdraw this choice at any time: ") + unsubscribe_link
         consent_notice = (
             "<p style='font-size:13px;color:#67717e'>"
             + ("Διακοπή προωθητικών ενημερώσεων: " if language == "el" else "Unsubscribe: ")
