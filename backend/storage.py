@@ -7,6 +7,7 @@ from auth import current_user
 from core import db,Result,document,fail,audit,require,staff,rate_limit
 from finance_files import order_detail,normalize_file_asset_category,retention_metadata_for_file_asset,is_return_file_asset,can_access_internal_file_assets
 from private_file_storage import save_private_file,read_private_file,PrivateFileStorageUnavailable,PREFIX as PRIVATE_PREFIX
+from tuning_order_access import can_work_on_file_order,admin_file_override
 
 router=APIRouter()
 STORAGE_BASE=(os.environ.get('INTEGRATION_PROXY_URL') or '').strip() or 'https://integrations.emergentagent.com'
@@ -101,7 +102,8 @@ async def upload(order_id:str,file:UploadFile=File(...),role:str=Form('input'),c
     if role=='output':
         await require(user,'tuning.files.work')
         if not item_id:fail(422,'ORDER_ITEM_REQUIRED','Select the service item for this output file.')
-        if order.get('assigned_user_id')!=user['id']:fail(403,'ASSIGNMENT_REQUIRED','Only the assigned technician can upload an output file.')
+        if not can_work_on_file_order(order,user):
+            fail(403,'ASSIGNMENT_REQUIRED','Only the assigned technician or an MFA-verified authorized administrator can upload a modified file.')
         if item.get('state') not in ('draft','working','revision_requested'):
             fail(409,'INVALID_STATE','Output files can only be added while the service item is in progress or revision.')
     if order['status'] not in ('draft','submitted','working','partially_fulfilled','revision_requested'):fail(409,'INVALID_STATE','Files cannot be uploaded to this order.')
@@ -139,7 +141,10 @@ async def upload(order_id:str,file:UploadFile=File(...),role:str=Form('input'),c
     await db.file_assets.insert_one(row.copy())
     from file_scan_worker import enqueue_asset_scan
     await enqueue_asset_scan(row['id'])
-    await audit(user,'file.uploaded','file_asset',row['id'],after={'status':'quarantined','size':len(data),'category':category})
+    await audit(user,'file.uploaded','file_asset',row['id'],after={
+        'status':'quarantined','size':len(data),'category':category,
+        'order_id':order_id,'item_id':item_id,
+        'admin_override':bool(role=='output' and order.get('assigned_user_id')!=user['id'] and admin_file_override(user))})
     private_fields={'storage_path','retention_policy','retention_review_status','retention_review_decision','retention_reviewed_at','retention_reviewed_by','retention_review_reason'}
     return {k:v for k,v in row.items() if k not in private_fields}
 
