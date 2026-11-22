@@ -599,23 +599,27 @@ async def upload_media(file:UploadFile=File(...),user=Depends(current_user)):
             if im.width*im.height>30000000:raise ValueError()
             im.thumbnail((2400,2400));out=io.BytesIO();im.convert('RGB').save(out,format='WEBP',quality=88);clean=out.getvalue();size=[im.width,im.height]
     except (UnidentifiedImageError,ValueError,OSError):fail(422,'INVALID_IMAGE','Upload a valid JPEG, PNG or WebP image.')
-    from storage import put_object
-    import os
+    from media_storage import put_media_object, MediaStorageUnavailable
     row=document(name=(file.filename or 'image')[:180],alt={'en':'','el':''},size=len(clean),width=size[0],height=size[1],archived=False,created_by=user['id'])
-    try:stored=await asyncio.to_thread(put_object,f"{os.environ['STORAGE_APP_NAME']}/cms/{row['id']}.webp",clean,'image/webp')
-    except Exception:fail(503,'STORAGE_UNAVAILABLE','Media storage is temporarily unavailable.')
-    row['storage_path']=stored['path'];row['url']='/api/v1/media/'+row['id']
+    try:
+        stored=await asyncio.to_thread(put_media_object,'cms',row['id'],clean)
+    except MediaStorageUnavailable:
+        fail(503,'STORAGE_UNAVAILABLE','Media storage is temporarily unavailable. Contact your administrator.')
+    row['storage_path']=stored['path'];row['sha256']=stored['sha256'];row['url']='/api/v1/media/'+row['id']
     await db.media_assets.insert_one(row.copy());await audit(user,'cms.media_uploaded','media',row['id'])
     return {k:v for k,v in row.items() if k!='storage_path'}
 
 @router.get('/media/{media_id}')
 async def media_get(media_id:str):
-    from storage import get_object
+    from media_storage import get_media_object
+    import hashlib
     row=await db.media_assets.find_one({'id':media_id,'archived':False},{'_id':0})
     if not row:fail(404,'NOT_FOUND','Image not found.')
-    try:data=await asyncio.to_thread(get_object,row['storage_path'])
+    try:data=await asyncio.to_thread(get_media_object,row['storage_path'])
     except Exception:fail(503,'STORAGE_UNAVAILABLE','Image unavailable.')
-    return Response(data,media_type='image/webp',headers={'Cache-Control':'public, max-age=3600'})
+    if row.get('sha256') and hashlib.sha256(data).hexdigest()!=row['sha256']:
+        fail(503,'INTEGRITY_FAILED','Image integrity check failed.')
+    return Response(data,media_type='image/webp',headers={'Cache-Control':'public, max-age=3600','X-Content-Type-Options':'nosniff'})
 
 class MediaEdit(Input):
     name:str=Field(min_length=1,max_length=180)
