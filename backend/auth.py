@@ -444,7 +444,8 @@ async def account_email_worker():
                 await _set_notification_delivery(expired,'expired')
                 await _set_sales_quote_delivery(expired,'expired')
                 continue
-            if not smtp_configured():
+            from delivery_settings import smtp_delivery_ready
+            if not await smtp_delivery_ready():
                 await asyncio.sleep(5)
                 continue
             lease_token=secrets.token_urlsafe(18)

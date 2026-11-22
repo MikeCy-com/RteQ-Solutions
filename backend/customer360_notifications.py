@@ -1,4 +1,5 @@
 """Idempotent customer notices with optional transactional SMTP outbox delivery."""
+from delivery_settings import smtp_delivery_ready as _smtp_delivery_ready
 import os,hmac
 from datetime import datetime,timezone
 from fastapi import APIRouter,Request,BackgroundTasks,Depends
@@ -27,7 +28,7 @@ def file_order_status_notice_document(order,previous_status,next_status,version,
         customer_message=(message or '')[:2000],channel=channel,status='available',dedupe_key=key,read_by=[])
 
 async def queue_customer_notice_email(notice,customer,session=None):
-    if not smtp_configured() or not customer.get('notification_email',True) or customer.get('portal_enabled') is False:return
+    if not await _smtp_delivery_ready() or not customer.get('notification_email',True) or customer.get('portal_enabled') is False:return
     contact_ids=await db.customer_contacts.distinct('portal_user_id',{'customer_id':customer['id'],'portal_enabled':True,
         'transactional_email':{'$ne':False}},session=session)
     query={'status':'active','email_verified':True,'$or':[{'customer_ids':customer['id']},{'id':{'$in':contact_ids}}]}

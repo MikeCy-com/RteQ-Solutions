@@ -100,7 +100,11 @@ def _send(settings, recipient, subject, text_body, html_body):
 
 
 async def send_account_email(recipient, subject, text_body, html_body, environ=None):
-    settings = smtp_settings(environ)
+    if environ is None:
+        from delivery_settings import managed_smtp_settings
+        settings = await managed_smtp_settings()
+    else:
+        settings = smtp_settings(environ)
     if settings is None or not public_app_url(environ):
         raise EmailDeliveryError("SMTP relay is not configured")
     await asyncio.to_thread(_send, settings, recipient, subject, text_body, html_body)

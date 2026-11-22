@@ -1,4 +1,5 @@
 import os,io,csv,asyncio,logging,re
+from delivery_settings import smtp_delivery_ready as _smtp_delivery_ready
 from datetime import date,datetime,timezone,timedelta
 from fastapi import APIRouter,Depends,HTTPException,Query,Response
 from pydantic import Field, field_validator
@@ -21,7 +22,7 @@ async def _operation_customer_ids(scope):
 async def capabilities(user=Depends(current_user)):
     hello=await client.admin.command('hello')
     return {'transactions':bool(hello.get('setName') or hello.get('msg')=='isdbgrid'),'remote':False,'card_payments':False,
-        'email':smtp_configured(),'ai':bool((await db.ai_settings.find_one({'id':'gateway'},{'_id':0,'enabled':1}) or {}).get('enabled')),'scanner':scanner_configured(),'private_storage':True,'release_approved':False}
+        'email':await _smtp_delivery_ready(),'ai':bool((await db.ai_settings.find_one({'id':'gateway'},{'_id':0,'enabled':1}) or {}).get('enabled')),'scanner':scanner_configured(),'private_storage':True,'release_approved':False}
 
 @router.get('/operations',response_model=Result)
 async def operations(user=Depends(current_user)):
@@ -976,9 +977,10 @@ async def edit_article(article_id:str,body:Draft,user=Depends(current_user)):
 async def marketing(user=Depends(current_user)):
     await require(user,'marketing.write')
     eligible=await db.customers.count_documents({'marketing_consent':True,'status':'active','owner_org_id':'rteq'})
-    twilio_ready=all(os.environ.get(key,'').strip() for key in ('TWILIO_ACCOUNT_SID','TWILIO_AUTH_TOKEN')) and bool(os.environ.get('TWILIO_FROM_NUMBER','').strip() or os.environ.get('TWILIO_MESSAGING_SERVICE_SID','').strip())
+    twilio=await db.delivery_provider_settings.find_one({'id':'twilio'},{'_id':0,'validated':1})
+    twilio_ready=bool(twilio and twilio.get('validated'))
     return {'eligible':eligible,'excluded':await db.customers.count_documents({})-eligible,'campaigns':await db.campaigns.find({},{'_id':0}).to_list(200),
-        'channels':{'email':{'configured':smtp_configured()},'phone':{'provider':'Twilio','configured':bool(twilio_ready),'send_enabled':False}},
+        'channels':{'email':{'configured':await _smtp_delivery_ready()},'phone':{'provider':'Twilio','configured':bool(twilio_ready),'send_enabled':False}},
         'automations':[{'id':'cart_reminder','enabled':False,'state':'not_configured'},
             {'id':'order_status','enabled':False,'state':'not_configured'},
             {'id':'new_order_staff_alert','enabled':False,'state':'not_configured'},
