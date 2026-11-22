@@ -2,6 +2,7 @@ import React,{useEffect,useState} from 'react';
 import {Link,useParams,useSearchParams} from 'react-router-dom';
 import {publicApi} from '../api';
 import {useApp} from '../context';
+import '../editorial-pages.css';
 
 type Session={id:string;starts_at:string;ends_at?:string;location:{en?:string;el?:string};capacity?:number};
 type EventDetails={event_id:string;title:{en?:string;el?:string};description:{en?:string;el?:string};status:string;sessions:Session[]};
