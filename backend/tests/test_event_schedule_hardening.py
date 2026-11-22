@@ -102,6 +102,27 @@ def test_accepting_customer_action_enqueues_new_operational_notice(monkeypatch):
     assert queued_record['contact_required'] is False
 
 
+def test_declined_schedule_never_creates_a_confirmation(monkeypatch):
+    session = future_session()
+    registration = {'id': 'registration', 'event_id': 'event', 'contact_id': 'contact',
+                    'session_id': 'slot', 'status': 'registered',
+                    'contact_signature': 'a' * 64, 'schedule_acceptance_status': 'pending'}
+    regs = SimpleNamespace(update_one=AsyncMock(return_value=SimpleNamespace(modified_count=1)))
+    monkeypatch.setattr(offers, 'db', SimpleNamespace(
+        event_registrations=regs, crm_activities=SimpleNamespace(insert_one=AsyncMock())))
+    monkeypatch.setattr(offers, 'rate_limit', AsyncMock())
+    monkeypatch.setattr(offers, 'valid_offer', AsyncMock(return_value=(registration, session)))
+    scheduled = AsyncMock()
+    monkeypatch.setattr(automations, 'schedule_registration', scheduled)
+    result = asyncio.run(offers.respond_to_schedule_offer(
+        offers.OfferDecision(token='a' * 43, decision='decline'),
+        SimpleNamespace(client=SimpleNamespace(host='127.0.0.1'))))
+    assert result['accepted'] is False
+    assert result['operational_jobs_queued'] is False
+    assert regs.update_one.await_args.args[1]['$set']['contact_required'] is True
+    scheduled.assert_not_awaited()
+
+
 def test_accepted_booking_is_flagged_for_staff_if_queue_fails(monkeypatch):
     session = future_session()
     registration = {'id': 'registration', 'event_id': 'event', 'contact_id': 'contact',
