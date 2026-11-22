@@ -1,5 +1,5 @@
 import React,{useEffect,useState} from 'react';
-import {Link,useParams} from 'react-router-dom';
+import {Link,useParams,useSearchParams} from 'react-router-dom';
 import {publicApi} from '../api';
 import {useApp} from '../context';
 
@@ -8,23 +8,29 @@ type EventDetails={event_id:string;title:{en?:string;el?:string};description:{en
 
 export default function EventRegistration(){
  const {slug}=useParams();
+ const [searchParams]=useSearchParams();
+ const requestedSession=searchParams.get('session')||'';
  const {language}=useApp();
  const [event,setEvent]=useState<EventDetails|null>(null);
  const [loading,setLoading]=useState(true);
  const [error,setError]=useState('');
  const [submitted,setSubmitted]=useState(false);
+ const [selectedLocation,setSelectedLocation]=useState('');
  const [busy,setBusy]=useState(false);
  const [form,setForm]=useState({full_name:'',email:'',phone:'',business_name:'',session_id:'',marketing_opt_in:false,privacy_accepted:false});
  const greek=language==='el';
  const local=(value:{en?:string;el?:string}|undefined)=>value?.[greek?'el':'en']||value?.en||value?.el||'';
+ const locationKey=(session:Session)=>session.location?.en||session.location?.el||session.id;
+ const locations=Array.from(new Set((event?.sessions||[]).map(locationKey)));
+ const availableSessions=(event?.sessions||[]).filter(s=>locationKey(s)===selectedLocation).sort((a,b)=>a.starts_at.localeCompare(b.starts_at));
  useEffect(()=>{
    let active=true;setLoading(true);setError('');
    publicApi<EventDetails>('/public/events/'+encodeURIComponent(slug||'')+'/registration')
-     .then(data=>{if(active){setEvent(data);setForm(previous=>({...previous,session_id:data.sessions.length===1?data.sessions[0].id:''}));}})
+     .then(data=>{if(active){setEvent(data);const requested=data.sessions.find(s=>s.id===requestedSession);const initial=requested||(data.sessions.length===1?data.sessions[0]:undefined);setSelectedLocation(initial?locationKey(initial):'');setForm(previous=>({...previous,session_id:initial?.id||''}));}})
      .catch(err=>{if(active)setError(err.message||'Unable to load event');})
      .finally(()=>{if(active)setLoading(false);});
    return()=>{active=false;};
- },[slug]);
+ },[slug,requestedSession]);
  const submit=async(e:React.FormEvent)=>{
    e.preventDefault();setBusy(true);setError('');
    try{
@@ -48,15 +54,23 @@ export default function EventRegistration(){
        <label>Email *<input required type="email" autoComplete="email" value={form.email} onChange={e=>setForm({...form,email:e.target.value})}/></label>
        <label>{greek?'Τηλέφωνο':'Phone'} *<input required type="tel" minLength={5} maxLength={40} autoComplete="tel" value={form.phone} onChange={e=>setForm({...form,phone:e.target.value})}/></label>
        <label>{greek?'Επωνυμία επιχείρησης (προαιρετικά)':'Business name (optional)'}<input maxLength={180} value={form.business_name} onChange={e=>setForm({...form,business_name:e.target.value})}/></label>
-       {event.sessions.length===1?<div>
+       {event.sessions.length===1?<div className="event-registration-single-session" data-testid="event-selected-session">
          <strong>{local(event.sessions[0].location)}</strong>
          <p>{date(event.sessions[0].starts_at)}</p>
-       </div>:<label>{greek?'Επιλέξτε τοποθεσία και ώρα':'Choose location and time'} *
-         <select required value={form.session_id} onChange={e=>setForm({...form,session_id:e.target.value})}>
-           <option value="">{greek?'Επιλογή':'Select a session'}</option>
-           {event.sessions.map(s=><option key={s.id} value={s.id}>{local(s.location)} · {date(s.starts_at)}</option>)}
-         </select>
-       </label>}
+       </div>:<div className="event-registration-schedule" data-testid="event-registration-schedule">
+         <label>{greek?'1. Επιλέξτε τοποθεσία':'1. Choose a location'} *
+           <select required data-testid="event-location-choice" value={selectedLocation} onChange={e=>{setSelectedLocation(e.target.value);setForm(previous=>({...previous,session_id:''}));}}>
+             <option value="">{greek?'Επιλέξτε τοποθεσία':'Select location'}</option>
+             {locations.map(key=><option key={key} value={key}>{local(event.sessions.find(s=>locationKey(s)===key)?.location)}</option>)}
+           </select>
+         </label>
+         <label>{greek?'2. Επιλέξτε ημερομηνία και ώρα':'2. Choose date and time'} *
+           <select required data-testid="event-time-choice" disabled={!selectedLocation} value={form.session_id} onChange={e=>setForm(previous=>({...previous,session_id:e.target.value}))}>
+             <option value="">{greek?'Επιλέξτε διαθέσιμη ώρα':'Select a time'}</option>
+             {availableSessions.map(session=><option key={session.id} value={session.id}>{date(session.starts_at)}{session.ends_at?' – '+new Intl.DateTimeFormat(greek?'el-CY':'en-CY',{timeStyle:'short',timeZone:'Europe/Nicosia'}).format(new Date(session.ends_at)):''}</option>)}
+           </select>
+         </label>
+       </div>}
        <label style={{display:'flex',gap:10,alignItems:'start'}}>
          <input type="checkbox" required checked={form.privacy_accepted} onChange={e=>setForm({...form,privacy_accepted:e.target.checked})}/>
          <span>{greek?'Αποδέχομαι την επεξεργασία των στοιχείων μου για τη διαχείριση της εγγραφής.':'I agree to the processing of my details to manage my registration.'} <Link to={greek?'/el/privacy-policy':'/privacy-policy'}>{greek?'Πολιτική απορρήτου':'Privacy policy'}</Link></span>
