@@ -8,6 +8,7 @@ from core import db,Result,document,fail,audit,require,staff,rate_limit
 from finance_files import order_detail,normalize_file_asset_category,retention_metadata_for_file_asset,is_return_file_asset,can_access_internal_file_assets
 from private_file_storage import save_private_file,read_private_file,PrivateFileStorageUnavailable,PREFIX as PRIVATE_PREFIX
 from tuning_order_access import can_work_on_file_order,admin_file_override
+from clamd_scan import clamd_endpoint,clamd_available,scan_with_clamd
 
 router=APIRouter()
 STORAGE_BASE=(os.environ.get('INTEGRATION_PROXY_URL') or '').strip() or 'https://integrations.emergentagent.com'
@@ -39,6 +40,10 @@ def scanner_executable():
     return shutil.which(configured) if configured else None
 
 def scanner_configured():
+    # A remote daemon is ready only after a real PING/PONG exchange.
+    # An unreachable daemon cannot mark quarantined files clean.
+    if clamd_endpoint() is not None:
+        return clamd_available()
     return scanner_executable() is not None
 
 def scan_status_for_return_code(return_code):
@@ -60,6 +65,8 @@ def validated_content_type(ext,data):
     return content_type
 
 def scan(data):
+    if clamd_endpoint() is not None:
+        return scan_with_clamd(data)
     scanner=scanner_executable()
     if not scanner:raise RuntimeError('Malware scanner is not configured.')
     with tempfile.NamedTemporaryFile() as f:
