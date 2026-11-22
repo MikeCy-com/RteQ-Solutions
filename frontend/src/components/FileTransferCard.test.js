@@ -29,20 +29,26 @@ test('uploads original to the existing order and reports real progress',async()=
  await act(async()=>root.unmount());
 });
 
-test('offline signal does not send file, and user can retry once reconnected',async()=>{
+test('offline hint permits an attempt; failed transfer can be retried by user',async()=>{
  Object.defineProperty(navigator,'onLine',{configurable:true,value:false});
- uploadFileWithProgress.mockResolvedValue({status:'quarantined'});
+ uploadFileWithProgress.mockRejectedValueOnce({code:'NETWORK',message:'Connection interrupted'})
+   .mockResolvedValueOnce({status:'quarantined'});
  const {host,root}=await render();
  const input=host.querySelector('input');
- // Browser file picker is disabled offline; a queued upload can also result
- // when connectivity drops after choosing a file but before the request.
- expect(input.disabled).toBe(true);
+ expect(input.disabled).toBe(false);
  expect(host.textContent).toMatch(/Connection lost/i);
+ const file=new File(['original'],'read.bin');
+ await act(async()=>{Object.defineProperty(input,'files',{configurable:true,value:[file]});input.dispatchEvent(new Event('change',{bubbles:true}));await Promise.resolve();});
+ const retry=host.querySelector('[data-testid="customer-file-transfer-retry"]');
+ expect(retry).not.toBeNull();
+ expect(retry.disabled).toBe(false);
  await act(async()=>{
   Object.defineProperty(navigator,'onLine',{configurable:true,value:true});
   window.dispatchEvent(new Event('online'));
+  retry.click();
+  await Promise.resolve();
  });
- expect(host.querySelector('input').disabled).toBe(false);
+ expect(uploadFileWithProgress).toHaveBeenCalledTimes(2);
  await act(async()=>root.unmount());
 });
 
