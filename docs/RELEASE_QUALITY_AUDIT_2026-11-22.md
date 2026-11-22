@@ -41,3 +41,18 @@ This review does **not** certify every repository function, every role or every 
 ### Pull requests
 - [PR #34 — Multi-location events, CRM navigation and persistent uploads](https://github.com/MikeCy-com/RteQ-Solutions/pull/34)
 - [PR #35 — Existing-customer invitation and profile linkage](https://github.com/MikeCy-com/RteQ-Solutions/pull/35)
+
+
+## Continued audit: additional integrity fixes
+
+The continued review added these checks after the initial report:
+
+- Existing customer invitation acceptance writes its audit event **inside the same MongoDB transaction** that links the user/contact and consumes the token. Failure of the audit write must roll back all three.
+- Resending or revoking a pending invitation atomically invalidates its token and cancels old, unsent email outbox jobs with sensitive token data removed. In-flight SMTP cannot be recalled, but such links cannot be redeemed.
+- Contact eligibility now requires the baseline `customer.read` portal permission; the invitation panel explains disabled customer portal, incomplete classification and insufficient contact access before allowing Send.
+- Hostinger image-only API dependencies are reinstalled when the contents of `backend/requirements.txt` differ from the last successfully applied file. The comparison uses `cmp` so Docker Compose does not interpolate unescaped shell variables.
+- Event publication and the follow-up reconciliation are now connected by an atomic revision-bound pending field. A dedicated bounded worker replays incomplete reconciliations after exceptions or API restart, and an internal operational alert exposes remaining work to staff.
+- Publishing an event with appointment capacity below the number of already accepted bookings is rejected rather than silently overbooking it.
+- Tests were added for these behaviors, including transaction rollback, portal revocation, event recovery, changed capacity, and Hostinger configuration.
+
+**Follow-up before release:** both draft branches share initialization, server startup and CI configuration. They need a merged-head integration check and authorized staging acceptance before any production deployment; separate passing CI runs are necessary but not sufficient.
