@@ -17,7 +17,8 @@ def email_marketing_eligible(contact):
     key = str(contact.get('email_key') or '').strip().lower()
     if not email or email != key or not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+', email):
         return False
-    return bool(contact.get('marketing_consent') is True
+    return bool(str(contact.get('marketing_consent_source') or '').startswith('event:')
+                and contact.get('marketing_consent') is True
                 and contact.get('marketing_consent_at')
                 and contact.get('marketing_unsubscribe_token_hash')
                 and contact.get('marketing_unsubscribe_ciphertext')
@@ -50,6 +51,7 @@ async def campaign_audience_preview(campaign_id: str, user=Depends(current_user)
     query = {'marketing_consent': True, 'marketing_unsubscribed_at': None}
     cursor = db.crm_contacts.find(query, {'_id': 0, 'email': 1, 'email_key': 1,
         'marketing_consent': 1, 'marketing_consent_at': 1,
+        'marketing_consent_source': 1,
         'marketing_unsubscribe_token_hash': 1, 'marketing_unsubscribe_ciphertext': 1,
         'marketing_unsubscribed_at': 1, 'marketing_opt_in_pending': 1,
         'marketing_suppressed_at': 1, 'marketing_bounced_at': 1,
