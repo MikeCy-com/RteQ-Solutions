@@ -347,9 +347,18 @@ def file_asset_category(asset):
 
 
 def has_clean_original_upload(assets):
-    return any(asset.get('role')=='input' and asset.get('status')=='clean'
-        and asset.get('is_deleted') is not True and file_asset_category(asset)=='original'
-        for asset in assets or [])
+    """The most recently uploaded original must pass scanning before submission.
+
+    A previous clean version cannot accidentally unlock an order after a
+    replacement original has been rejected or is still quarantined.
+    """
+    originals=[asset for asset in assets or []
+        if asset.get('role')=='input' and asset.get('is_deleted') is not True
+        and file_asset_category(asset)=='original']
+    if not originals:return False
+    latest=max(originals,key=lambda row:(
+        row.get('version_no') or 0,row.get('created_at') or '',row.get('id') or ''))
+    return latest.get('status')=='clean'
 
 
 def is_return_file_asset(asset):
