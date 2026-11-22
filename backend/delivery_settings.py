@@ -120,7 +120,7 @@ async def save_smtp(body:SMTPUpdate,user=Depends(current_user)):
     encrypted=(crypto.encrypt(body.password.encode()).decode() if body.password
       else None if body.clear_password or not same_endpoint else old.get('password_ciphertext'))
     changes={'host':body.host,'port':body.port,'security':body.security,'sender':body.sender,'username':body.username,
-      'password_ciphertext':encrypted,'validated':False,'validated_at':None,'updated_at':now()}
+      'password_ciphertext':encrypted,'validated':False,'validated_at':None,'test_sent_at':None,'test_recipient_user_id':None,'updated_at':now()}
     result=await db.delivery_provider_settings.update_one({'id':'smtp','revision':body.revision},
       {'$set':changes,'$inc':{'revision':1}})
     if not result.modified_count:fail(409,'VERSION_CONFLICT','Settings changed.')
@@ -218,13 +218,36 @@ async def event_email_enabled():
     override=os.environ.get('EVENT_AUTOMATION_EMAIL_ENABLED','managed')
     return bool(override!='0' and policy and policy.get('enabled') and await smtp_delivery_ready())
 
+@router.post('/smtp/test-email',response_model=Result)
+async def send_smtp_test(body:VerifyRequest,user=Depends(current_user)):
+    await authority(user)
+    await rate_limit('smtp-test-send:'+user['id'],3,3600)
+    await step_up(user,body)
+    smtp=await config('smtp')
+    if body.revision!=smtp['revision']:fail(409,'VERSION_CONFLICT','Settings changed.')
+    if not smtp.get('validated'):fail(409,'SMTP_VERIFICATION_REQUIRED','Verify SMTP connection first.')
+    if not user.get('email_verified') or not user.get('email'):
+        fail(409,'VERIFIED_ADMIN_EMAIL_REQUIRED','Verify your administrator email before testing.')
+    from email_delivery import send_account_email
+    try:
+        await send_account_email(user['email'],'RTEQ SMTP delivery test',
+          'This message confirms the configured RTEQ SMTP delivery account can send to your verified administrator address.',
+          '<p>This message confirms the configured RTEQ SMTP delivery account can send to your verified administrator address.</p>')
+    except Exception as exc:
+        await audit(user,'settings.smtp_test_failed','delivery_provider','smtp',after={'error_type':type(exc).__name__})
+        fail(502,'SMTP_TEST_FAILED','Test delivery failed. Check the SMTP provider settings.')
+    await db.delivery_provider_settings.update_one({'id':'smtp','revision':body.revision},
+        {'$set':{'test_sent_at':now(),'test_recipient_user_id':user['id']}})
+    await audit(user,'settings.smtp_test_delivered','delivery_provider','smtp')
+    return {'sent':True,'recipient':'verified_administrator_email'}
+
 @router.put('/events/email',response_model=Result)
 async def set_event_email(body:Activation,user=Depends(current_user)):
     await authority(user);await step_up(user,body)
     if body.enabled:
         smtp=await config('smtp')
-        if not smtp.get('validated'):
-            fail(409,'SMTP_VERIFICATION_REQUIRED','Verify the saved SMTP provider before enabling event messages.')
+        if not smtp.get('validated') or not smtp.get('test_sent_at'):
+            fail(409,'SMTP_TEST_REQUIRED','Verify SMTP and send a successful test to your verified administrator email first.')
         if os.environ.get('EVENT_AUTOMATION_EMAIL_ENABLED','managed')=='0':
             fail(409,'ENV_KILL_SWITCH','Environment setting explicitly disables event emails.')
     changed=await db.delivery_provider_settings.update_one({'id':'event_policy','revision':body.revision},
