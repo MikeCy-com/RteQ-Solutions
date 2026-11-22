@@ -2,8 +2,6 @@
 import re
 from datetime import datetime, timezone
 from typing import Literal
-from secrets import token_urlsafe
-from hashlib import sha256
 from fastapi import APIRouter, Depends, Request, Query
 from pydantic import EmailStr, Field
 from pymongo.errors import DuplicateKeyError
@@ -79,8 +77,9 @@ async def upsert_contact(email, name, phone, business, marketing_opt_in, source)
             full_name=name, email=key,
             phone=phone, phone_key=phone_key, business_name=business,
             status='lead', customer_id=None, first_source=source,
-            marketing_consent=bool(marketing_opt_in),
-            marketing_consent_at=now() if marketing_opt_in else None,
+            marketing_consent=False,
+            marketing_consent_at=None,
+            marketing_opt_in_pending=bool(marketing_opt_in),
             marketing_unsubscribed_at=None, owner_user_id=None,
         )
         if key:
@@ -99,7 +98,9 @@ async def upsert_contact(email, name, phone, business, marketing_opt_in, source)
         if value and not row.get(key_name):
             changes[key_name] = value
     if marketing_opt_in and not row.get('marketing_consent') and not row.get('marketing_unsubscribed_at'):
-        changes.update(marketing_consent=True, marketing_consent_at=now())
+        # Registrations do not verify ownership of an email address. Do not
+        # activate marketing until a separate verified opt-in is completed.
+        changes['marketing_opt_in_pending'] = True
     await db.crm_contacts.update_one({'id': row['id']}, {'$set': changes})
     return row['id']
 
