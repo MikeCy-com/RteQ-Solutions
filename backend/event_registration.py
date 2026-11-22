@@ -156,13 +156,13 @@ async def register(slug:str,body:Registration,request:Request):
 
 @router.get('/crm/leads',response_model=list[Result])
 async def leads(limit:int=Query(100,ge=1,le=200),user=Depends(current_user)):
-    await require(user,'customer.read')
+    await require(user,'crm.read')
     if not staff(user):fail(403,'FORBIDDEN','CRM is staff only.')
     return await db.crm_leads.find({},{'_id':0}).sort('last_activity_at',-1).limit(limit).to_list(limit)
 
 @router.get('/crm/leads/{lead_id}',response_model=Result)
 async def lead_detail(lead_id:str,user=Depends(current_user)):
-    await require(user,'customer.read')
+    await require(user,'crm.read')
     if not staff(user):fail(403,'FORBIDDEN','CRM is staff only.')
     lead=await db.crm_leads.find_one({'id':lead_id},{'_id':0})
     if not lead:fail(404,'NOT_FOUND','Lead not found.')
@@ -175,7 +175,7 @@ class LeadUpdate(Input):
 
 @router.patch('/crm/leads/{lead_id}',response_model=Result)
 async def update_lead(lead_id:str,body:LeadUpdate,user=Depends(current_user)):
-    await require(user,'customer.write')
+    await require(user,'crm.write')
     if not staff(user):fail(403,'FORBIDDEN','CRM is staff only.')
     result=await db.crm_leads.update_one({'id':lead_id},{'$set':{'stage':body.stage,'updated_at':now()}})
     if not result.matched_count:fail(404,'NOT_FOUND','Lead not found.')
