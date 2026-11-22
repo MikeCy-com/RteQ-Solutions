@@ -6,6 +6,7 @@ from pymongo.errors import DuplicateKeyError
 from auth import current_user
 from core import db,Result,document,fail,audit,require,staff,rate_limit
 from finance_files import order_detail,normalize_file_asset_category,retention_metadata_for_file_asset,is_return_file_asset,can_access_internal_file_assets
+from private_file_storage import save_private_file,read_private_file,PrivateFileStorageUnavailable,PREFIX as PRIVATE_PREFIX
 
 router=APIRouter()
 STORAGE_BASE=(os.environ.get('INTEGRATION_PROXY_URL') or '').strip() or 'https://integrations.emergentagent.com'
@@ -110,12 +111,23 @@ async def upload(order_id:str,file:UploadFile=File(...),role:str=Form('input'),c
     magic={'.pdf':b'%PDF-','.png':b'\x89PNG\r\n\x1a\n','.jpg':b'\xff\xd8','.jpeg':b'\xff\xd8'}
     if ext in magic and not data.startswith(magic[ext]):fail(422,'FILE_TYPE_REJECTED','File contents do not match the extension.')
     content_type=validated_content_type(ext,data)
-    path=f"{os.environ['STORAGE_APP_NAME']}/private/{order['customer_id']}/{secrets.token_hex(24)}{ext}"
-    try:stored=await asyncio.to_thread(put_object,path,data,'application/octet-stream')
-    except requests.RequestException:fail(503,'STORAGE_UNAVAILABLE','Private storage is temporarily unavailable.')
+    if (os.environ.get('PRIVATE_FILE_STORAGE_ROOT') or '').strip():
+        try:
+            storage_path=await asyncio.to_thread(save_private_file,data,ext)
+        except PrivateFileStorageUnavailable:
+            fail(503,'STORAGE_UNAVAILABLE','Private file storage is temporarily unavailable.')
+    else:
+        # Legacy deployments may retain their existing remote storage.
+        if not os.environ.get('STORAGE_APP_NAME') or not os.environ.get('EMERGENT_LLM_KEY'):
+            fail(503,'STORAGE_UNAVAILABLE','Private file storage has not been configured.')
+        path=f"{os.environ['STORAGE_APP_NAME']}/private/{order['customer_id']}/{secrets.token_hex(24)}{ext}"
+        try:stored=await asyncio.to_thread(put_object,path,data,'application/octet-stream')
+        except (requests.RequestException,KeyError):
+            fail(503,'STORAGE_UNAVAILABLE','Private storage is temporarily unavailable.')
+        storage_path=stored['path']
     retention=retention_metadata_for_file_asset(role,category)
     row=document(customer_id=order['customer_id'],order_id=order_id,item_id=item_id,role=role,category=category,**retention,
-        content_type=content_type,original_filename=filename,storage_path=stored['path'],
+        content_type=content_type,original_filename=filename,storage_path=storage_path,
         sha256=hashlib.sha256(data).hexdigest(),size=len(data),status='quarantined',
         version_no=await next_asset_version(order_id,role,item_id),created_by=user['id'],is_deleted=False)
     await db.file_assets.insert_one(row.copy())
@@ -134,8 +146,13 @@ async def download_file(file_id:str,user=Depends(current_user)):
     if meta['role']=='output':
         is_customer_delivery=is_return_file_asset(meta) and any(i.get('state')=='fulfilled' and i.get('delivery_asset_id')==file_id for i in order['items'])
         if not is_customer_delivery and not can_access_internal_file_assets(user):fail(404,'NOT_FOUND','File not found.')
-    try:data=await asyncio.to_thread(get_object,meta['storage_path'])
-    except requests.RequestException:fail(503,'STORAGE_UNAVAILABLE','File download is temporarily unavailable.')
+    try:
+        if meta['storage_path'].startswith(PRIVATE_PREFIX):
+            data=await asyncio.to_thread(read_private_file,meta['storage_path'])
+        else:
+            data=await asyncio.to_thread(get_object,meta['storage_path'])
+    except (requests.RequestException,PrivateFileStorageUnavailable,KeyError):
+        fail(503,'STORAGE_UNAVAILABLE','File download is temporarily unavailable.')
     if hashlib.sha256(data).hexdigest()!=meta['sha256']:fail(503,'INTEGRITY_FAILED','File integrity verification failed.')
     await audit(user,'file.download','file_asset',file_id)
     from urllib.parse import quote
