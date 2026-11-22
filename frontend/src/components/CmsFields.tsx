@@ -3,6 +3,7 @@ import {moveCmsItem} from '../cms-drag';
 import {Plus,Trash2,ChevronUp,ChevronDown,ImagePlus,GripVertical} from 'lucide-react';
 import {Field,Button} from './Elements';
 import {useApp} from '../context';
+import CmsImagePicker from './CmsImagePicker';
 
 export const LocaleField=({label,value,onChange,id,multiline=false}:{label:string;value:any;onChange:(v:any)=>void;id:string;multiline?:boolean})=>{
  return <div className="cms-localized-fields">{['en','el'].map(lang=><Field key={lang} label={`${label} · ${lang.toUpperCase()}`}>{multiline?<textarea data-testid={`${id}-${lang}`} rows={3} value={value?.[lang]||''} onChange={e=>onChange({...value,[lang]:e.target.value})}/>:<input data-testid={`${id}-${lang}`} value={value?.[lang]||''} onChange={e=>onChange({...value,[lang]:e.target.value})}/>}</Field>)}</div>;
@@ -14,6 +15,7 @@ export const StructuredFields=({value,onChange,path='field',label=''}:{value:any
  if(value===null||value===undefined)return null;
  if(typeof value==='boolean')return <label className="checkbox-label"><input type="checkbox" data-testid={id} checked={value} onChange={e=>onChange(e.target.checked)}/>{t(caption)}</label>;
  if(typeof value==='number')return <Field label={t(caption)}><input type="number" data-testid={id} value={value} onChange={e=>onChange(Number(e.target.value))}/></Field>;
+ if(typeof value==='string'&&/^(image|hero_image|logo|thumbnail|banner|background_image|cover_image|icon_image)$/i.test(caption))return <Field label={t(caption)}><CmsImagePicker id={id} value={value} onChange={onChange}/></Field>;
  if(typeof value==='string')return <Field label={t(caption)}>{value.length>100||/description|body|text|subtitle/i.test(caption)?<textarea data-testid={id} rows={3} value={value} onChange={e=>onChange(e.target.value)}/>:<input data-testid={id} value={value} onChange={e=>onChange(e.target.value)}/>}</Field>;
  if(!Array.isArray(value)&&Object.keys(value).every(k=>['en','el'].includes(k)))return <LocaleField label={t(caption)} id={id} value={value} onChange={onChange} multiline={/description|body|text|subtitle/i.test(caption)}/>;
  if(Array.isArray(value))return <div className="structured-array"><div className="structured-array-heading"><h3>{t(caption)}</h3><Button type="button" variant="secondary small" data-testid={`${id}-add`} onClick={()=>{const sample=value[0]||(caption==='socials'?{network:'instagram',url:''}:caption==='legal_links'?{label:{en:'',el:''},path:'/pages/'}:{title:{en:'',el:''},description:{en:'',el:''},link:'/contact',icon:'book'});onChange([...value,typeof sample==='string'?'':structuredClone(sample)]);}}><Plus size={14}/>{t('create')}</Button></div>{value.map((item:any,i:number)=><div className="structured-array-item" key={i}
