@@ -32,3 +32,13 @@ test('mobile-friendly toggle and bilingual category links remain usable by keybo
  expect(toggle.getAttribute('aria-expanded')).toBe('false');
  await act(async()=>root.unmount());
 });
+
+test('category landing links retain language and do not replace filter controls',async()=>{
+ const categories=[{id:'parent',slug:'diagnostics',title:{en:'Diagnostics',el:'Διαγνωστικά'},children:[{id:'leaf',slug:'adas',title:{en:'ADAS',el:'ADAS'},children:[]}]}];
+ const el=document.createElement('div'),root=createRoot(el);
+ await act(async()=>root.render(<ShopCategoryMenu categories={categories} selected="" local={title=>title.en} language="el" onSelect={()=>{}}/>));
+ await act(async()=>el.querySelector('[data-testid="shop-category-link-parent"]').click());
+ expect(el.querySelector('[data-testid="shop-category-page-parent"]').getAttribute('href')).toBe('/el/shop/category/diagnostics');
+ expect(el.querySelector('[data-testid="shop-category-page-leaf"]').getAttribute('href')).toBe('/el/shop/category/adas');
+ await act(async()=>root.unmount());
+});
