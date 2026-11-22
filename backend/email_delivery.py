@@ -149,6 +149,18 @@ def account_email_content(kind, name, link, language="en"):
         description = "RTEQ sent you a commercial proposal. Amounts are shown before VAT and tax treatment is still under review."
         action = "View quote"
         text = f"Hello {name},\n\n{description}\nYour response records your position on the proposal and does not create an order, payment, or invoice.\n\n{link}"
+    elif kind == "marketing_opt_in" and language == "el":
+        subject = "Επιβεβαιώστε αν θέλετε ενημερώσεις από την RTEQ"
+        title = "Επιβεβαίωση προαιρετικών ενημερώσεων"
+        description = "Επιλέξτε τον σύνδεσμο μόνο εάν ζητήσατε να λαμβάνετε εμπορικές ενημερώσεις από την RTEQ. Δεν θα λάβετε διαφημιστικά μηνύματα χωρίς τη δική σας επιβεβαίωση."
+        action = "Επιβεβαίωση επιλογής"
+        text = f"Γεια σας {name},\\n\\n{description}\\n\\n{link}\\n\\nΟ σύνδεσμος λήγει σε 48 ώρες. Αν δεν ζητήσατε αυτή την ενέργεια, αγνοήστε αυτό το μήνυμα."
+    elif kind == "marketing_opt_in":
+        subject = "Confirm whether you want RTEQ updates"
+        title = "Confirm your optional email updates"
+        description = "Use this link only if you asked to receive RTEQ promotional updates. We will not treat the event registration alone as verified marketing consent."
+        action = "Confirm my choice"
+        text = f"Hello {name},\\n\\n{description}\\n\\n{link}\\n\\nThis link expires in 48 hours. If you did not request this, ignore the message."
     elif kind == "verify":
         subject = "Verify your RTEQ OS email address"
         title = "Verify your email"
@@ -162,6 +174,8 @@ def account_email_content(kind, name, link, language="en"):
         action = "Choose a new password"
         text = f"Hello {name},\n\n{description}\n\n{link}\n\nThis link expires in 30 minutes. If you did not request a reset, ignore this message. Your password will not change."
     expiry_copy = ""
+    if kind == "marketing_opt_in":
+        expiry_copy = "Ο σύνδεσμος λήγει σε 48 ώρες." if language == "el" else "This link expires in 48 hours."
     if kind in {"verify", "reset"}:
         expiry_copy = "Ο σύνδεσμος λήγει σε 30 λεπτά." if language == "el" else "This link expires in 30 minutes."
     expiry_html = f"<p style='font-size:13px;color:#67717e'>{expiry_copy}</p>" if expiry_copy else ""
