@@ -14,3 +14,14 @@ The schedules are an editor abstraction over the existing published `event_sessi
 - A published event with previously accepted bookings must be reviewed for schedule changes; do not bypass staff approval and recipient acceptance.
 
 Verification: run frontend tests and build, backend registration tests, and staging create/edit/publish/register in EN/EL with multiple dates and locations, and check no booking oversubscription. Production deployment is not implied by merging.
+
+
+## Durable registration follow-up after publication changes
+
+Whenever a previously published event is **published again, withdrawn or archived**, the same database update that commits the publication also stores a `reconciliation_pending` marker containing the new revision, former event status and action. The server attempts to mark affected accepted registrations for staff follow-up immediately. If the database or reconciliation step fails, the marker persists.
+
+A bounded backend worker retries pending event revisions every 60 seconds, including after API container restarts. On success the marker is cleared **only for its own revision**, preventing a stale worker from clearing a newer change. The operations alert `event_publication_reconciliation_pending` directs staff to the Website workspace if any jobs remain pending. Reconciliation is idempotent and quarantines pending automation reminders when an agreed appointment changes.
+
+**No automatic customer notification is sent by reconciliation.** A staff member must review changed appointments and use the existing approved schedule-acceptance workflow. This recovery does not guarantee SMTP delivery or recipient acceptance. Manual staging acceptance should exercise publish → registered booking → reschedule/withdraw → contact-required flag → staff review, plus a simulated reconciliation failure and successful retry.
+
+The same change also makes the Hostinger image-only API dependency install sensitive to the SHA-256 of `backend/requirements.txt`. An existing container no longer trusts a stale one-time installation marker after source updates.
