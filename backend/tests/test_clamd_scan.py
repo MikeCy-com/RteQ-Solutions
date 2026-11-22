@@ -110,6 +110,7 @@ def test_remote_config_rejects_invalid_port_and_oversized_data(monkeypatch):
     monkeypatch.setenv('CLAMD_PORT','0')
     with pytest.raises(RuntimeError,match='port'):
         clamd_scan.clamd_endpoint()
+    assert storage.scanner_configured() is False
     monkeypatch.setenv('CLAMD_PORT','3310')
     with pytest.raises(RuntimeError,match='payload'):
         clamd_scan.scan_with_clamd(b'')
