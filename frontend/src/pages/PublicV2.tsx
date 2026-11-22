@@ -6,6 +6,7 @@ import {useApp} from '../context';
 import {api} from '../api';
 import {useResourceEffect} from '../hooks';
 import {PublicLink as A,localizedPath} from '../public-links';
+import {shopCategoryFilterDestination} from '../shop-category-tree';
 import {useCart} from '../shop-context';
 import {useShopFavorites} from '../shop-favorites';
 import ShopCategoryMenu from '../components/shop/ShopCategoryMenu';
@@ -51,7 +52,7 @@ export const CatalogV2=({shop=false,categoryIdOverride='',hideIntro=false}:{shop
  useResourceEffect(()=>{api('/public/content/products?q='+encodeURIComponent(q)+'&brand='+encodeURIComponent(brand)+'&category_id='+encodeURIComponent(categoryId)).then(setProducts).catch(error);api('/public/content/brands').then(setBrands).catch(error);},[q,brand,categoryId]);
  useResourceEffect(()=>{api('/shop/public-categories').then(setCategories).catch(error);},[]);
  useResourceEffect(()=>{if(shop)api('/public/shop-presentation').then(setPresentation).catch(error);},[shop]);
- const chooseCategory=(id:string)=>{if(categoryIdOverride){const next=new URLSearchParams(params);next.delete('category_id');if(id)next.set('category_id',id);const query=next.toString();navigate(localizedPath('/shop',language)+(query?'?'+query:''));return;}setParams(previous=>{const next=new URLSearchParams(previous);if(id)next.set('category_id',id);else next.delete('category_id');return next;});};
+ const chooseCategory=(id:string)=>{if(categoryIdOverride){navigate(shopCategoryFilterDestination(language,params,id));return;}setParams(previous=>{const next=new URLSearchParams(previous);if(id)next.set('category_id',id);else next.delete('category_id');return next;});};
  const base=shop?[...products].sort((a,b)=>{const ids=presentation.featured_product_ids||[];const rank=(id:string)=>ids.includes(id)?ids.indexOf(id):999;return rank(a.id)-rank(b.id);}):products;
  const ordered=base.filter(p=>!type||p.product_type===type).sort((a,b)=>sort==='name'?local(a.title).localeCompare(local(b.title)):sort==='price-low'?(a.price_minor||0)-(b.price_minor||0):sort==='price-high'?(b.price_minor||0)-(a.price_minor||0):0);
  const flipCompare=(id:string)=>{const next=compare.includes(id)?compare.filter(x=>x!==id):compare.length>=2?(toast.error(language==='el'?'Μπορείτε να συγκρίνετε έως 2 προϊόντα.':'Choose up to 2 products to compare.'),compare):[...compare,id];setCompare(next);localStorage.setItem('rteq-shop-compare',JSON.stringify(next));};
