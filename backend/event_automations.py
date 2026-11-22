@@ -26,16 +26,16 @@ TOKEN = re.compile(r'{{([a-z_]+)}}')
 DEFAULT_STEPS = [
     {'id':'confirmation','kind':'operational','channel':'email','enabled':True,'offset_hours':0,
      'subject':{'en':'Registration received: {{event}}','el':'Λάβαμε την εγγραφή σας: {{event}}'},
-     'body':{'en':'Hello {{name}},\\n\\nWe received your registration for {{event}}.\\nLocation: {{location}}\\nDate: {{date}} at {{time}}.\\n\\nWe look forward to meeting you.\\nRTEQ Team',
-             'el':'Γεια σας {{name}},\\n\\nΛάβαμε την εγγραφή σας για {{event}}.\\nΤοποθεσία: {{location}}\\nΗμερομηνία: {{date}}, ώρα {{time}}.\\n\\nΘα χαρούμε να σας δούμε.\\nΟμάδα RTEQ'}},
+     'body':{'en':'Hello {{name}},\n\nWe received your registration for {{event}}.\nLocation: {{location}}\nDate: {{date}} at {{time}}.\n\nWe look forward to meeting you.\nRTEQ Team',
+             'el':'Γεια σας {{name}},\n\nΛάβαμε την εγγραφή σας για {{event}}.\nΤοποθεσία: {{location}}\nΗμερομηνία: {{date}}, ώρα {{time}}.\n\nΘα χαρούμε να σας δούμε.\nΟμάδα RTEQ'}},
     {'id':'reminder_24h','kind':'operational','channel':'email','enabled':True,'offset_hours':24,
      'subject':{'en':'Reminder: {{event}} is coming up','el':'Υπενθύμιση: {{event}}'},
-     'body':{'en':'Hello {{name}},\\n\\nYour event is approaching.\\n{{event}}\\n{{location}} — {{date}} at {{time}}.\\n\\nSee you there!\\nRTEQ Team',
-             'el':'Γεια σας {{name}},\\n\\nΗ εκδήλωση πλησιάζει.\\n{{event}}\\n{{location}} — {{date}}, ώρα {{time}}.\\n\\nΤα λέμε εκεί!\\nΟμάδα RTEQ'}},
+     'body':{'en':'Hello {{name}},\n\nYour event is approaching.\n{{event}}\n{{location}} — {{date}} at {{time}}.\n\nSee you there!\nRTEQ Team',
+             'el':'Γεια σας {{name}},\n\nΗ εκδήλωση πλησιάζει.\n{{event}}\n{{location}} — {{date}}, ώρα {{time}}.\n\nΤα λέμε εκεί!\nΟμάδα RTEQ'}},
     {'id':'pre_event_tips','kind':'marketing','channel':'email','enabled':False,'offset_hours':48,
      'subject':{'en':'Get ready for {{event}}','el':'Ετοιμαστείτε για {{event}}'},
-     'body':{'en':'Hello {{name}},\\n\\nExplore the RTEQ solutions you would like to discuss at {{event}}.',
-             'el':'Γεια σας {{name}},\\n\\nΑνακαλύψτε λύσεις RTEQ που θα θέλατε να συζητήσουμε στην εκδήλωση {{event}}.'}},
+     'body':{'en':'Hello {{name}},\n\nExplore the RTEQ solutions you would like to discuss at {{event}}.',
+             'el':'Γεια σας {{name}},\n\nΑνακαλύψτε λύσεις RTEQ που θα θέλατε να συζητήσουμε στην εκδήλωση {{event}}.'}},
 ]
 def defaults(event_id):
     return {'event_id':event_id,'revision':1,'steps':DEFAULT_STEPS,'created_at':now(),'updated_at':now()}
