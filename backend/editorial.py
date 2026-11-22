@@ -14,7 +14,7 @@ from site_theme import validate_theme
 router=APIRouter()
 COLLECTIONS={'pages':'cms_pages','products':'products','articles':'articles','training':'training','events':'events','brands':'brands','categories':'content_categories','blog_posts':'blog_posts','blog_categories':'blog_categories'}
 PREFIX={'pages':'/pages/','products':'/products/','articles':'/knowledge/','training':'/training/','events':'/events/','brands':'/brands/','categories':'/knowledge/category/','blog_posts':'/blog/','blog_categories':'/blog/category/'}
-EDITABLE=('title','slug','description','body','sections','image','alt','seo_title','seo_description','noindex','category','category_id','source_url','price_minor','sku','brand','purchase_mode','order','tags','event_starts_at','event_ends_at','venue','event_organizer','registration_url','event_status')
+EDITABLE=('title','slug','description','body','sections','image','alt','seo_title','seo_description','noindex','category','category_id','source_url','price_minor','sku','brand','purchase_mode','order','tags','event_starts_at','event_ends_at','venue','event_organizer','registration_url','event_status','event_sessions')
 PAGE_SECTION_KINDS={'text','image','feature_grid','call_to_action','faq'}
 PAGE_SECTION_KEYS={'id','kind','title','body','image','alt','button','link','features','items','design'}
 PAGE_SECTION_FIELDS={
@@ -51,6 +51,7 @@ class Entry(Input):
     event_organizer:dict=Field(default_factory=dict)
     registration_url:str=Field(default='',max_length=1000)
     event_status:Literal['scheduled','postponed','cancelled','completed']='scheduled'
+    event_sessions:list[dict]=Field(default_factory=list,max_length=30)
     revision:int=Field(default=1,ge=1)
 
 def collection(kind):
@@ -75,6 +76,30 @@ def validate_entry(data,publishing=False):
         if any(not (data.get('description',{}).get(l) or data.get('body',{}).get(l)) for l in ('en','el')):fail(422,'TRANSLATIONS_REQUIRED','English and Greek content is required.')
         if data.get('image') and any(not data.get('alt',{}).get(l) for l in ('en','el')):fail(422,'ALT_REQUIRED','English and Greek image descriptions are required.')
         if data.get('kind')=='products' and data.get('purchase_mode')=='purchase' and data.get('price_minor',0)<=0:fail(422,'PRICE_REQUIRED','A positive approved price is required for purchasing.')
+    if data.get('kind')=='events':
+        seen=set()
+        for session in data.get('event_sessions',[]):
+            if not isinstance(session,dict) or set(session)-{'id','starts_at','ends_at','location','capacity'}:
+                fail(422,'EVENT_SESSION_INVALID','Use supported event session fields.')
+            sid=session.get('id')
+            if not isinstance(sid,str) or not re.fullmatch(r'[a-zA-Z0-9_-]{1,100}',sid) or sid in seen:
+                fail(422,'EVENT_SESSION_INVALID','Session identifiers must be unique.')
+            seen.add(sid)
+            if not isinstance(session.get('capacity',0),int) or not 0<=session.get('capacity',0)<=100000:
+                fail(422,'EVENT_SESSION_INVALID','Capacity must be zero (unlimited) or a positive number.')
+            for field in ('starts_at','ends_at'):
+                val=session.get(field,'')
+                try:
+                    moment=datetime.fromisoformat(val.replace('Z','+00:00')) if val else None
+                    if field=='starts_at' and not moment:raise ValueError()
+                    if moment and (moment.tzinfo is None or moment.utcoffset() is None):raise ValueError()
+                except (TypeError,AttributeError,ValueError):
+                    fail(422,'EVENT_SESSION_INVALID','Session times must contain a timezone.')
+            location=session.get('location')
+            if not isinstance(location,dict):fail(422,'EVENT_SESSION_INVALID','Session location must be bilingual.')
+            validate_localized({'venue':location},('venue',),publishing)
+            if publishing and any(not location.get(lang,'').strip() for lang in ('en','el')):
+                fail(422,'EVENT_SESSION_INVALID','Provide both location translations.')
     validate_page_sections(data.get('sections',[]),publishing)
     if data.get('kind')=='events' and publishing:
         start=data.get('event_starts_at','')
@@ -201,7 +226,9 @@ def public_entry(row):
     if row['publication'].get('kind')=='products':
         from shop_policy import product_projection
         return product_projection(row,public=True)
-    return {'id':row['id'],**{k:v for k,v in row['publication'].items() if k in (*EDITABLE,'kind','published_at')},'path':PREFIX[row['publication']['kind']]+row['publication']['slug']}
+    item={'id':row['id'],**{k:v for k,v in row['publication'].items() if k in (*EDITABLE,'kind','published_at')},'path':PREFIX[row['publication']['kind']]+row['publication']['slug']}
+    if row['publication']['kind']=='events':item['registration_url']='/events/'+row['publication']['slug']+'/register'
+    return item
 
 async def public_product_entries(rows):
     from shop_inventory import stock_key, _stock_status
@@ -288,6 +315,7 @@ async def create(kind:str,body:Entry,user=Depends(current_user)):
     if kind in ('products','brands'):fail(410,'SHOP_AUTHORITY_REQUIRED','Create catalogue records in the Shop module.')
     if kind=='articles':fail(410,'UNIFIED_KNOWLEDGE_REQUIRED','Use the Knowledge Base editor and approval workflow.')
     await require(user,'cms.write');data=body.model_dump(exclude={'revision'});data['kind']=kind;validate_entry(data)
+    if kind=='events':data['registration_url']='/events/'+data['slug']+'/register'
     if kind=='blog_posts':data['category']='';await validate_blog_category(data)
     row=document(**data,workflow='draft',publication=None,revision=1,created_by=user['id'])
     # Sparse SKU index in old products cannot accept multiple empty values.
@@ -299,6 +327,7 @@ async def save(kind:str,entry_id:str,body:Entry,user=Depends(current_user)):
     if kind in ('products','brands'):fail(410,'SHOP_AUTHORITY_REQUIRED','Edit catalogue records in the Shop module.')
     if kind=='articles':fail(410,'UNIFIED_KNOWLEDGE_REQUIRED','Use the Knowledge Base editor and approval workflow.')
     await require(user,'cms.write');data=body.model_dump(exclude={'revision'});data['kind']=kind;validate_entry(data)
+    if kind=='events':data['registration_url']='/events/'+data['slug']+'/register'
     if kind=='blog_posts':data['category']='';await validate_blog_category(data)
     old=await collection(kind).find_one({'id':entry_id},{'_id':0})
     if not old:fail(404,'NOT_FOUND','Content not found.')

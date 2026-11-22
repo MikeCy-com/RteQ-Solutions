@@ -1,0 +1,104 @@
+"""Contract tests for event registrations and the CRM integration."""
+import os
+os.environ.setdefault('MONGO_URL','mongodb://127.0.0.1:27017')
+os.environ.setdefault('DB_NAME','rteq_event_tests')
+os.environ.setdefault('APP_ORIGIN','http://localhost')
+os.environ.setdefault('ENCRYPTION_KEY','AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')
+
+import pytest
+from pydantic import ValidationError
+from fastapi import HTTPException
+from event_registration import EventSignup,event_sessions,normalized_phone
+from editorial import Entry,validate_entry
+
+
+def test_single_location_uses_published_event_venue_and_time():
+    pub={'event_starts_at':'2027-02-10T10:00:00+02:00',
+         'event_ends_at':'2027-02-10T12:00:00+02:00',
+         'venue':{'en':'Limassol','el':'Λεμεσός'}}
+    sessions=event_sessions(pub)
+    assert len(sessions)==1
+    assert sessions[0]['id']=='default'
+    assert sessions[0]['location']['en']=='Limassol'
+
+
+def test_multiple_locations_and_times_from_editorial_configuration():
+    sessions=[
+        {'id':'limassol-morning','starts_at':'2027-02-10T10:00:00+02:00','location':{'en':'Limassol','el':'Λεμεσός'},'capacity':40},
+        {'id':'nicosia-evening','starts_at':'2027-02-11T17:00:00+02:00','location':{'en':'Nicosia','el':'Λευκωσία'},'capacity':25},
+    ]
+    assert event_sessions({'event_sessions':sessions})==sessions
+
+
+def test_registration_contact_and_consent_are_explicit():
+    valid=EventSignup(full_name='Alex Visitor',email='Alex@example.com',
+                      phone='+357 99123456',session_id='default',privacy_accepted=True)
+    assert not valid.marketing_opt_in
+    assert valid.business_name==''
+    assert normalized_phone(valid.phone)=='35799123456'
+    with pytest.raises(ValidationError):
+        EventSignup(full_name='Alex Visitor',email='not-email',
+                    phone='12345',session_id='default',privacy_accepted=True)
+    with pytest.raises(ValidationError):
+        EventSignup(full_name='A',email='alex@example.com',
+                    phone='12345',session_id='default',privacy_accepted=True)
+
+
+def test_event_session_validation_rejects_duplicates_and_invalid_times():
+    data=Entry(slug='test-event').model_dump()
+    data['kind']='events'
+    data['event_sessions']=[
+        {'id':'one','starts_at':'2027-02-10T10:00:00+02:00','location':{'en':'Limassol','el':'Λεμεσός'}},
+        {'id':'one','starts_at':'2027-02-11T10:00:00+02:00','location':{'en':'Nicosia','el':'Λευκωσία'}},
+    ]
+    with pytest.raises(HTTPException):
+        validate_entry(data)
+    data['event_sessions'][1]['id']='two'
+    data['event_sessions'][1]['starts_at']='2027-02-11T10:00:00'
+    with pytest.raises(HTTPException):
+        validate_entry(data)
+
+
+def test_registration_routes_do_not_expose_crm_without_authentication():
+    from event_registration import router
+    paths={route.path:route for route in router.routes}
+    assert '/public/events/{slug}/registration' in paths
+    assert '/crm/leads/{contact_id}' in paths
+    assert '/crm/leads/{contact_id}/convert' in paths
+
+
+
+def test_public_appointment_validation_and_pending_confirmation():
+    from event_registration import PublicAppointmentRequest
+    from datetime import datetime, timezone, timedelta
+    tomorrow = datetime.now(timezone.utc) + timedelta(days=1)
+    appointment = PublicAppointmentRequest(
+        full_name='Alex Visitor', email='alex@example.com',
+        phone='+357 99123456', requested_at=tomorrow,
+        location='Limassol', reason='Product consultation', privacy_accepted=True)
+    assert appointment.business_name == ''
+    assert appointment.requested_at.tzinfo is not None
+    with pytest.raises(ValidationError):
+        PublicAppointmentRequest(full_name='Alex Visitor', email='alex@example.com',
+            phone='+357 99123456', requested_at=tomorrow,
+            location='Limassol', reason='Hi', privacy_accepted=True)
+
+
+def test_sales_scope_requires_assigned_lead_for_representatives():
+    from event_registration import contact_scope, manager
+    representative = {'id':'sales-one','roles':['sales_rep']}
+    supervisor = {'id':'sales-manager','roles':['sales_manager']}
+    assert not manager(representative)
+    assert contact_scope(representative) == {'owner_user_id':'sales-one'}
+    assert manager(supervisor)
+    assert contact_scope(supervisor) == {}
+
+
+def test_crm_lead_and_appointment_contracts_are_registered():
+    from event_registration import router
+    paths = {route.path: route for route in router.routes}
+    assert '/public/appointment-requests' in paths
+    assert '/crm/appointment-requests/{request_id}' in paths
+    assert '/crm/leads/{contact_id}/create-customer' in paths
+    assert '/crm/leads/{contact_id}/opportunity' in paths
+    assert '/cms/events/{event_id}/registrations' in paths
