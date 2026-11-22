@@ -40,3 +40,28 @@ test('customer progress explains scan hold and gives manual refresh action',asyn
  expect(refresh).toHaveBeenCalledTimes(1);
  await act(async()=>root.unmount());
 });
+
+
+test('partially fulfilled does not falsely promise all files have been delivered',async()=>{
+ const host=document.createElement('div'),root=createRoot(host);
+ await act(async()=>root.render(<FileOrderJourney order={order('partially_fulfilled',[{role:'input',category:'original',status:'clean'}])} language="en" onRefresh={()=>{}}/>));
+ expect(host.textContent).toMatch(/some items delivered; others still in progress/i);
+ expect(host.textContent).not.toMatch(/all service items delivered/i);
+ await act(async()=>root.unmount());
+});
+
+test('cancelled order is not represented as an active technician order',async()=>{
+ const host=document.createElement('div'),root=createRoot(host);
+ await act(async()=>root.render(<FileOrderJourney order={order('cancelled',[])} language="en" onRefresh={()=>{}}/>));
+ expect(host.textContent).toMatch(/order was cancelled/i);
+ expect(host.textContent).toMatch(/no active delivery/i);
+ await act(async()=>root.unmount());
+});
+
+test('optional-original service does not tell customer to upload a nonexistent requirement',async()=>{
+ const host=document.createElement('div'),root=createRoot(host);
+ await act(async()=>root.render(<FileOrderJourney order={order('draft',[],false)} language="en" onRefresh={()=>{}}/>));
+ expect(host.textContent).toMatch(/no original file required/i);
+ expect(host.textContent).not.toMatch(/submission becomes available/i);
+ await act(async()=>root.unmount());
+});
