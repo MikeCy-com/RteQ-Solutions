@@ -252,7 +252,7 @@ test('event detail page shows its event facts and scheduled registration link', 
   expect(container.textContent).toContain('A workshop technology showcase.');
   expect(container.textContent).toContain('Join our team in Peyia.');
   expect(container.textContent).toContain('See the tools in action.');
-  expect(container.querySelector('a[href="https://events.example/register"]')?.textContent).toContain('Register for this event');
+  expect(container.querySelector('a[href="/events/motor-show/register"]')?.textContent).toContain('Register for this event');
 
   await act(async () => root.unmount());
   container.remove();
