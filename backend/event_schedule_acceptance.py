@@ -175,11 +175,17 @@ async def respond_to_schedule_offer(body: OfferDecision, request: Request):
                 **registration, 'session_snapshot': session,
                 'schedule_acceptance_status': 'accepted', 'contact_required': False}))
         except Exception:
+            queued = False
+        if not queued:
             # A consumed token cannot be reused to recover a queue failure.
-            # Surface this to staff rather than silently losing the follow-up.
+            # Keep any partially enqueued jobs blocked and put the booking back
+            # in the existing staff contact-required queue for manual follow-up.
             await db.event_registrations.update_one(
                 {'id': registration['id'], 'schedule_acceptance_status': 'accepted'},
-                {'$set': {'schedule_jobs_need_review': True, 'updated_at': now()}})
+                {'$set': {'schedule_jobs_need_review': True,
+                          'contact_required': True,
+                          'contact_reason': 'accepted_schedule_notification_needs_review',
+                          'updated_at': now()}})
     await db.crm_activities.insert_one(document(
         contact_id=registration['contact_id'], kind='event_schedule_response',
         source='public', source_id=registration['id'],
