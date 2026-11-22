@@ -15,3 +15,6 @@
 .customer-invite-entry span,.customer-invite-entry small{font-size:12px;color:var(--muted-text,var(--text-muted,#64748b))}
 .customer-invite-entry button{cursor:pointer;padding:6px 10px;border:1px solid var(--border-color,#ddd);background:transparent;border-radius:6px}
 @media(max-width:580px){.customer-invite-panel{padding:14px}.customer-invite-actions button{width:100%}}
+
+.customer-invite-refresh{display:inline-flex;align-items:center;justify-content:center;min-width:36px;min-height:36px;border:1px solid var(--border-color,#ddd);border-radius:8px;background:transparent;cursor:pointer}
+.customer-invite-refresh:disabled{opacity:.5;cursor:default}
