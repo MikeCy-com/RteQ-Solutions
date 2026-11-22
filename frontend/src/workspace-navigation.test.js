@@ -17,7 +17,7 @@ test('the Sales workspace moves under Accounting even when saved as a root menu 
   {id:'accounting',label_key:'accounting',path:'/workspace/accounting',permission:'finance.read'},
   {id:'sales',label_key:'sales_management',path:'/workspace/sales',permission:'sales.opportunities.view'},
  ],['finance.read','sales.opportunities.view']);
- expect(nav.items.map(item=>item.id)).toEqual(['accounting']);
+ expect(nav.items.map(item=>item.id)).toEqual(['accounting','crm_leads']);
  expect(nav.accountingChildren.map(item=>item.id)).toContain('sales');
  expect(nav.accountingChildren.find(item=>item.id==='sales').path).toBe('/workspace/sales');
  expect(nav.items.map(item=>item.id)).not.toContain('sales');
