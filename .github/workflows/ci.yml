@@ -140,6 +140,7 @@ jobs:
           tests/test_website_chat.py
           tests/test_event_registration.py
           tests/test_customer_invites.py
+          tests/test_registration_existing_customer.py
           tests/test_event_automations.py
           tests/test_event_rescheduling.py
           tests/test_event_schedule_acceptance.py
