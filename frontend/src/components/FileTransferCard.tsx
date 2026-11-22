@@ -54,7 +54,6 @@ export default function FileTransferCard({orderId,role,category,itemId,disabled=
     file,role,{category,...(itemId?{item_id:itemId}:{})},
     percent=>setProgress(percent),controller.signal);
    setPending(null);setPhase('scanning');
-   await onUploaded();
   }catch(err:any){
    if(controller.signal.aborted)return;
    const lost=err?.code==='NETWORK';
@@ -63,6 +62,15 @@ export default function FileTransferCard({orderId,role,category,itemId,disabled=
    onError(err);
   }finally{
    if(aborter.current===controller)aborter.current=null;
+  }
+  // The server has already accepted the upload here. Failure to reload
+  // the order must never be reported as an upload failure or trigger a
+  // second version to be uploaded by mistake.
+  try{
+   await onUploaded();
+  }catch(err:any){
+   setHint(el?'Το αρχείο παραλήφθηκε, αλλά η ενημέρωση της κατάστασης απέτυχε. Πατήστε Ανανέωση κατάστασης.':'File received, but its status could not be refreshed. Use Refresh status to check the order.');
+   onError(err);
   }
  },[category,disabled,el,itemId,onError,onUploaded,orderId,role]);
  const pick=(file?:File)=>{if(file)void handle(file);};
