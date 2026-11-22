@@ -212,3 +212,26 @@ async def link_customer(lead_id:str,body:ConvertLead,user=Depends(current_user))
         source_key='conversion:'+lead_id,kind='linked_customer',customer_id=body.customer_id,created_by=user['id']))
     await audit(user,'crm.lead_linked_customer','crm_lead',lead_id,after={'customer_id':body.customer_id})
     return await lead_detail(lead_id,user)
+
+@router.post('/crm/leads/{lead_id}/convert',response_model=Result)
+async def convert_lead(lead_id:str,user=Depends(current_user)):
+    """Create a customer through the existing audited onboarding workflow."""
+    await require(user,'customer.write')
+    if not staff(user):fail(403,'FORBIDDEN','CRM is staff only.')
+    lead=await db.crm_leads.find_one({'id':lead_id},{'_id':0})
+    if not lead:fail(404,'NOT_FOUND','Lead not found.')
+    if lead.get('customer_id'):
+        return await lead_detail(lead_id,user)
+    email=lead.get('email_normalized') or ''
+    query={'onboarding_state':'ready','$or':[]}
+    if email:query['$or'].append({'email':email})
+    if lead.get('phone_normalized'):query['$or'].append({'phone_normalized':lead['phone_normalized']})
+    existing=await db.customers.find_one(query,{'_id':0,'id':1}) if query['$or'] else None
+    if existing:fail(409,'CUSTOMER_EXISTS','A matching customer exists. Link this lead to the customer instead.')
+    from crm import Customer,create_customer
+    name=lead.get('name') or 'Contact'
+    business=lead.get('business_name') or name
+    customer=await create_customer(Customer(name=name,business_name=business,
+        email=email,phone=lead.get('phone') or '',customer_type='business' if lead.get('business_name') else 'individual'),
+        user=user,idempotency_key='crm-lead-'+lead_id)
+    return await link_customer(lead_id,ConvertLead(customer_id=customer['id']),user)
