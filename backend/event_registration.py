@@ -97,10 +97,20 @@ async def registration_details(slug:str):
         'starts_at':publication.get('event_starts_at',''),'capacity':None}]
     return {'event_id':event['id'],'title':publication.get('title',{}),'slug':slug,'slots':slots,'registration_url':'/events/'+slug+'/register'}
 
+@router.get('/crm/event-settings/{event_id}',response_model=Result)
+async def get_registration_settings(event_id:str,user=Depends(current_user)):
+    await require(user,'cms.write')
+    event=await db.events.find_one({'id':event_id},{'_id':0,'id':1,'slug':1,'publication.slug':1})
+    if not event:fail(404,'NOT_FOUND','Event not found.')
+    row=await db.event_registration_settings.find_one({'event_id':event_id},{'_id':0})
+    slug=(event.get('publication') or {}).get('slug') or event.get('slug','')
+    return {'event_id':event_id,'enabled':(row or {}).get('enabled',True),'slots':(row or {}).get('slots',[]),
+        'registration_url':'/events/'+slug+'/register'}
+
 @router.put('/crm/event-settings/{event_id}',response_model=Result)
 async def set_registration_settings(event_id:str,body:EventRegistrationSettings,user=Depends(current_user)):
     await require(user,'cms.write')
-    event=await db.events.find_one({'id':event_id},{'_id':0,'id':1})
+    event=await db.events.find_one({'id':event_id},{'_id':0,'id':1,'slug':1,'publication.slug':1})
     if not event:fail(404,'NOT_FOUND','Event not found.')
     old=await db.event_registration_settings.find_one({'event_id':event_id},{'_id':0})
     if old:
@@ -114,7 +124,7 @@ async def set_registration_settings(event_id:str,body:EventRegistrationSettings,
             await db.event_slot_counts.update_one({'event_id':event_id,'slot_id':slot.id},
                 {'$setOnInsert':{'event_id':event_id,'slot_id':slot.id,'count':0}},upsert=True)
     await audit(user,'crm.event_settings_updated','event',event_id)
-    return {'event_id':event_id,'registration_url':'/events/'+event.get('slug','')+'/register',**body.model_dump()}
+    return {'event_id':event_id,'registration_url':'/events/'+((event.get('publication') or {}).get('slug') or event.get('slug',''))+'/register',**body.model_dump()}
 
 @router.post('/public/events/{slug}/registration',response_model=Result)
 async def register(slug:str,body:Registration,request:Request):
