@@ -14,7 +14,7 @@ from site_theme import validate_theme
 router=APIRouter()
 COLLECTIONS={'pages':'cms_pages','products':'products','articles':'articles','training':'training','events':'events','brands':'brands','categories':'content_categories','blog_posts':'blog_posts','blog_categories':'blog_categories'}
 PREFIX={'pages':'/pages/','products':'/products/','articles':'/knowledge/','training':'/training/','events':'/events/','brands':'/brands/','categories':'/knowledge/category/','blog_posts':'/blog/','blog_categories':'/blog/category/'}
-EDITABLE=('title','slug','description','body','sections','image','alt','seo_title','seo_description','noindex','category','category_id','source_url','price_minor','sku','brand','purchase_mode','order','tags','event_starts_at','event_ends_at','venue','event_organizer','registration_url','event_status','event_sessions')
+EDITABLE=('title','slug','description','body','sections','image','alt','seo_title','seo_description','noindex','category','category_id','source_url','price_minor','sku','brand','purchase_mode','order','tags','event_starts_at','event_ends_at','venue','event_organizer','registration_url','event_status','event_sessions','event_gallery')
 PAGE_SECTION_KINDS={'text','image','feature_grid','call_to_action','faq'}
 PAGE_SECTION_KEYS={'id','kind','title','body','image','alt','button','link','features','items','design'}
 PAGE_SECTION_FIELDS={
@@ -52,6 +52,7 @@ class Entry(Input):
     registration_url:str=Field(default='',max_length=1000)
     event_status:Literal['scheduled','postponed','cancelled','completed']='scheduled'
     event_sessions:list[dict]=Field(default_factory=list,max_length=30)
+    event_gallery:list[str]=Field(default_factory=list,max_length=12)
     revision:int=Field(default=1,ge=1)
 
 def collection(kind):
@@ -77,6 +78,10 @@ def validate_entry(data,publishing=False):
         if data.get('image') and any(not data.get('alt',{}).get(l) for l in ('en','el')):fail(422,'ALT_REQUIRED','English and Greek image descriptions are required.')
         if data.get('kind')=='products' and data.get('purchase_mode')=='purchase' and data.get('price_minor',0)<=0:fail(422,'PRICE_REQUIRED','A positive approved price is required for purchasing.')
     if data.get('kind')=='events':
+        gallery=data.get('event_gallery') or []
+        if len(gallery)!=len(set(gallery)):
+            fail(422,'EVENT_GALLERY_INVALID','Do not duplicate event gallery images.')
+        for image in gallery:safe_url(image)
         seen=set()
         for session in data.get('event_sessions',[]):
             if not isinstance(session,dict) or set(session)-{'id','starts_at','ends_at','location','capacity'}:

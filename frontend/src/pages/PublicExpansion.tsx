@@ -85,6 +85,15 @@ export const EventDetailPage=()=>{
    <div><MapPin size={19}/><span><small>{language==='el'?'ΤΟΠΟΘΕΣΙΑ':'LOCATION'}</small><strong>{local(event.venue)||'—'}</strong></span></div>
    {local(event.event_organizer)&&<div><Building2 size={19}/><span><small>{language==='el'?'ΔΙΟΡΓΑΝΩΣΗ':'ORGANIZER'}</small><strong>{local(event.event_organizer)}</strong></span></div>}
   </section>
+  {(event.event_sessions||[]).length>0&&<section className="event-editorial-sessions" data-testid="event-location-sessions">
+   <div className="event-editorial-section-label"><span>02</span>{language==='el'?'ΤΟΠΟΘΕΣΙΕΣ ΚΑΙ ΩΡΕΣ':'LOCATIONS AND TIMES'}</div>
+   <div className="event-editorial-session-grid">{[...event.event_sessions].sort((a:any,b:any)=>String(a.starts_at).localeCompare(String(b.starts_at))).map((session:any)=><article key={session.id} className="event-editorial-session">
+    <div><MapPin size={19}/><h3>{local(session.location)||local(event.venue)}</h3></div>
+    <p><CalendarDays size={16}/>{when(session.starts_at,language)}</p>
+    {session.ends_at&&<p><Clock3 size={16}/>{when(session.ends_at,language)}</p>}
+    {event.event_status==='scheduled'&&event.registration_url&&<a href={localizedPath(event.registration_url,language)+'?session='+encodeURIComponent(session.id)}>{language==='el'?'Επιλέξτε αυτή την ώρα':'Select this time'}<ArrowUpRight size={15}/></a>}
+   </article>)}</div>
+  </section>}
   <div className="event-editorial-content">
    <div className="event-editorial-story">
     <div className="event-editorial-section-label"><span>01</span>{language==='el'?'ΣΧΕΤΙΚΑ ΜΕ ΤΗΝ ΕΚΔΗΛΩΣΗ':'ABOUT THE EVENT'}</div>
@@ -97,6 +106,10 @@ export const EventDetailPage=()=>{
     {event.registration_url&&event.event_status==='scheduled'?<a className="event-editorial-cta" data-testid="event-register-cta" href={localizedPath(event.registration_url,language)} {...(event.registration_url.startsWith('https://')?{target:'_blank',rel:'noopener noreferrer'}:{})}>{language==='el'?'Εγγραφή στην εκδήλωση':'Register for this event'}<ArrowUpRight size={18}/></a>:<A className="event-editorial-cta" to="/events">{language==='el'?'Όλες οι εκδηλώσεις':'Explore all events'}<ArrowRight size={18}/></A>}
    </aside>
   </div>
+  {(event.event_gallery||[]).filter((photo:string)=>Boolean(photo)).length>0&&<section className="event-editorial-gallery" data-testid="event-photo-gallery">
+   <div className="event-editorial-section-label"><span>03</span>{language==='el'?'ΦΩΤΟΓΡΑΦΙΕΣ':'PHOTO GALLERY'}</div>
+   <div className="event-editorial-gallery-grid">{(event.event_gallery||[]).filter((photo:string)=>Boolean(photo)).map((photo:string,i:number)=><a key={photo} href={photo} target="_blank" rel="noopener noreferrer" aria-label={language==='el'?`Προβολή φωτογραφίας ${i+1}`:`View photo ${i+1}`}><img src={photo} alt={`${local(event.title)} — ${i+1}`} loading="lazy" decoding="async"/></a>)}</div>
+  </section>}
   {event.sections?.length>0&&<div className="event-editorial-sections"><PageSectionsView sections={event.sections} local={local}/></div>}
   <A className="event-editorial-bottom-back" to="/events"><ArrowLeft size={17} aria-hidden="true"/>{language==='el'?'Πίσω στις εκδηλώσεις':'Back to all events'}</A>
  </article>;

@@ -102,3 +102,34 @@ def test_crm_lead_and_appointment_contracts_are_registered():
     assert '/crm/leads/{contact_id}/create-customer' in paths
     assert '/crm/leads/{contact_id}/opportunity' in paths
     assert '/cms/events/{event_id}/registrations' in paths
+
+
+def test_multiple_appointment_times_at_one_location_and_another_venue():
+    slots=[
+        {'id':'limassol-10','starts_at':'2027-02-10T10:00:00+02:00',
+         'location':{'en':'Limassol','el':'Λεμεσός'},'capacity':20},
+        {'id':'limassol-14','starts_at':'2027-02-10T14:00:00+02:00',
+         'location':{'en':'Limassol','el':'Λεμεσός'},'capacity':20},
+        {'id':'nicosia-11','starts_at':'2027-02-11T11:00:00+02:00',
+         'location':{'en':'Nicosia','el':'Λευκωσία'},'capacity':20},
+    ]
+    data=Entry(slug='tour', event_sessions=slots).model_dump()
+    data['kind']='events'
+    validate_entry(data)
+    assert event_sessions(data)==slots
+    assert len({s['id'] for s in slots})==3
+
+
+def test_event_photo_gallery_accepts_managed_media_and_rejects_untrusted_urls_and_duplicates():
+    data=Entry(slug='gallery',event_gallery=[
+        '/api/v1/media/first-image','/api/v1/media/second-image']).model_dump()
+    data['kind']='events'
+    validate_entry(data)
+    data['event_gallery']=['javascript:alert(1)']
+    with pytest.raises(HTTPException):
+        validate_entry(data)
+    data['event_gallery']=['/api/v1/media/first-image']*2
+    with pytest.raises(HTTPException):
+        validate_entry(data)
+    with pytest.raises(ValidationError):
+        Entry(slug='gallery',event_gallery=['/a']*13)
