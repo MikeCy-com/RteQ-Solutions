@@ -65,7 +65,7 @@ def test_crm_list_and_detail_never_return_action_token_fields(monkeypatch):
         event_registrations=SimpleNamespace(find=lambda *args, **kwargs: Cursor([registration()])),
         crm_appointment_requests=SimpleNamespace(find=lambda *args, **kwargs: Cursor([]))))
     user = {'id': 'admin', 'roles': ['admin']}
-    listing = asyncio.run(crm.list_leads(user=user))
+    listing = asyncio.run(crm.list_leads(search='', limit=50, user=user))
     detail = asyncio.run(crm.lead_detail('lead', user=user))
     assert listing[0]['email'] == 'example@example.test'
     assert detail['registrations'][0]['schedule_offer']['delivery_status'] == 'needs_review'
