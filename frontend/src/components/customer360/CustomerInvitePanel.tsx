@@ -1,5 +1,5 @@
 import React,{useState} from 'react';
-import {Mail,ShieldCheck,LockKeyhole} from 'lucide-react';
+import {Mail,ShieldCheck,LockKeyhole,RefreshCw} from 'lucide-react';
 import {api} from '../../api';
 import {useApp} from '../../context';
 import {useResourceEffect} from '../../hooks';
@@ -29,6 +29,7 @@ export default function CustomerInvitePanel({cid}:{cid:string}){
  },[cid,revision]);
  const eligible=contacts.filter(c=>c.email&&!c.portal_user_id);
  const current=eligible.find(c=>c.id===selected);
+ const resend=Boolean(current&&invitations.some(inv=>inv.contact_id===current.id&&inv.status==='pending'&&inv.expires_at>new Date().toISOString()));
  const send=async()=>{
   if(!current||busy)return;
   setBusy(true);setError(null);setMessage('');
@@ -48,7 +49,7 @@ export default function CustomerInvitePanel({cid}:{cid:string}){
   }catch(e){setError(e);}finally{setBusy(false);}
  };
  return <section className="customer-invite-panel" data-testid="customer-invitations">
-  <div className="customer-invite-title"><div><h3><ShieldCheck size={18}/>{el?'Πρόσβαση στην πύλη πελατών':'Customer portal invitations'}</h3><p>{el?'Προσκαλέστε μια υπάρχουσα επαφή να ενεργοποιήσει τον λογαριασμό της. Ο λογαριασμός συνδέεται με τον ίδιο πελάτη, χωρίς δεύτερη εγγραφή.':'Invite an existing contact to set up portal access. Their login links to this customer record without creating a duplicate.'}</p></div><LockKeyhole size={22}/></div>
+  <div className="customer-invite-title"><div><h3><ShieldCheck size={18}/>{el?'Πρόσβαση στην πύλη πελατών':'Customer portal invitations'}</h3><p>{el?'Προσκαλέστε μια υπάρχουσα επαφή να ενεργοποιήσει τον λογαριασμό της. Ο λογαριασμός συνδέεται με τον ίδιο πελάτη, χωρίς δεύτερη εγγραφή.':'Invite an existing contact to set up portal access. Their login links to this customer record without creating a duplicate.'}</p></div><button type="button" className="customer-invite-refresh" data-testid="customer-invite-refresh" disabled={busy} title={el?'Ανανέωση κατάστασης':'Refresh invitation statuses'} aria-label={el?'Ανανέωση κατάστασης':'Refresh invitation statuses'} onClick={()=>{setMessage('');setRevision(v=>v+1);}}><RefreshCw size={18}/></button></div>
   <InlineError error={error} id="customer-invite-error"/>
   {message&&<p role="status" className="customer-invite-status">{message}</p>}
   {!deliveryAvailable&&<p className="customer-invite-warning">{el?'Οι προσκλήσεις απαιτούν δοκιμασμένο SMTP στις Ρυθμίσεις επικοινωνίας. Η δημιουργία προσκλήσεων είναι απενεργοποιημένη.':'Invitations require verified managed SMTP in communication settings. Sending is disabled until email delivery is ready.'}</p>}
@@ -59,7 +60,7 @@ export default function CustomerInvitePanel({cid}:{cid:string}){
      {eligible.map(c=><option key={c.id} value={c.id}>{c.name} · {c.email}</option>)}
     </select>
    </label>
-   <Button data-testid="customer-invite-send" disabled={!deliveryAvailable||!current||busy} onClick={send}><Mail size={16}/>{busy?(el?'Αποστολή…':'Sending…'):(el?'Αποστολή πρόσκλησης':'Send invitation')}</Button>
+   <Button data-testid="customer-invite-send" disabled={!deliveryAvailable||!current||busy} onClick={send}><Mail size={16}/>{busy?(el?'Αποστολή…':'Sending…'):(resend?(el?'Επαναποστολή':'Resend invitation'):(el?'Αποστολή πρόσκλησης':'Send invitation'))}</Button>
   </div>
   {!contacts.length&&<p>{el?'Προσθέστε πρώτα μια επαφή στα Στοιχεία επιχείρησης.':'Add a contact to this customer first, under Business details.'}</p>}
   <p className="customer-invite-footnote">{el?'Οι σύνδεσμοι λήγουν σε 48 ώρες, χρησιμοποιούνται μόνο μία φορά και αποστέλλονται στο email της επαφής. Ελέγξτε τα δικαιώματα πρόσβασης της επαφής πριν από την πρόσκληση.':'Links expire after 48 hours and are single-use. They go to the contact email, not staff. Review the contact’s portal permissions before inviting.'}</p>
