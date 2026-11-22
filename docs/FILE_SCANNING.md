@@ -29,3 +29,8 @@ For a tested Docker Compose installation:
 The existing `MALWARE_SCANNER=clamscan` executable path remains supported when `CLAMD_HOST` is unset. If `CLAMD_HOST` is set but the daemon is offline, **there is no insecure CLI fallback**. Every file remains quarantined. Configuration availability alone is never accepted as a clean scan verdict.
 
 References: [official Docker deployment / resource guidance](https://docs.clamav.net/manual/Installing/Docker.html) and [official clamd wire protocol](https://docs.clamav.net/manual/Usage/ClamdProtocol.html).
+
+
+## Operator incident alert
+
+The operations monitor checks scanner reachability when there are pending file-scan jobs. If ClamAV is offline, malformed or not installed **and queued customer files exist**, it raises a deduplicated staff-only `file_scanner_unavailable` operational alert. The alert links to the scan-integration settings and reports only the outstanding job count; it contains no filenames, customer details or private file contents. The alert resolves when the queue clears or scanning readiness returns. A missing scanner without any queued work is not treated as an active incident.
