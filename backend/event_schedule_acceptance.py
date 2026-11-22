@@ -165,10 +165,16 @@ async def respond_to_schedule_offer(body: OfferDecision, request: Request):
     }, {'$set': changes, '$unset': {'schedule_offer': ''}})
     if not result.modified_count:
         fail(409, 'OFFER_ALREADY_PROCESSED', 'This offer was already answered.')
-    await db.crm_activities.insert_one(document(
-        contact_id=registration['contact_id'], kind='event_schedule_response',
-        source='public', source_id=registration['id'],
-        summary='Registrant ' + ('accepted' if accepted else 'declined') + ' revised event schedule',
-        details={'event_id': registration['event_id'], 'session_id': registration['session_id']}))
+    try:
+        await db.crm_activities.insert_one(document(
+            contact_id=registration['contact_id'], kind='event_schedule_response',
+            source='public', source_id=registration['id'],
+            summary='Registrant ' + ('accepted' if accepted else 'declined') + ' revised event schedule',
+            details={'event_id': registration['event_id'], 'session_id': registration['session_id']}))
+    except Exception:
+        # The booking acceptance is already committed and single-use. Never
+        # turn a successful response into a misleading error or invite a replay.
+        import logging
+        logging.warning('event_schedule_response_activity_write_failed')
     return {'decision': body.decision, 'accepted': accepted,
             'confirmation_sent': False}
