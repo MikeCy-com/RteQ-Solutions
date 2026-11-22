@@ -8,7 +8,7 @@ import {InlineError} from '../InlineError';
 import './CustomerInvitePanel.css';
 
 type Customer={status?:string;customer_type?:string;portal_enabled?:boolean;onboarding_state?:string};
-type Contact={id:string;name:string;email:string;portal_user_id?:string|null};
+type Contact={id:string;name:string;email:string;portal_user_id?:string|null;portal_permissions?:string[]};
 type Invite={id:string;contact_id:string;email:string;status:string;delivery_status:string;expires_at:string;sent_at?:string};
 
 export default function CustomerInvitePanel({cid,customer,onAddContact}:{cid:string;customer:Customer;onAddContact?:()=>void}){
@@ -41,9 +41,10 @@ export default function CustomerInvitePanel({cid,customer,onAddContact}:{cid:str
    :'';
  const eligible=contacts.filter(c=>c.email&&!c.portal_user_id);
  const current=eligible.find(c=>c.id===selected);
+ const contactReady=Boolean(current?.portal_permissions?.includes('customer.read'));
  const resend=Boolean(current&&invitations.some(inv=>inv.contact_id===current.id&&inv.status==='pending'&&inv.expires_at>new Date().toISOString()));
  const send=async()=>{
-  if(!current||busy||!customerReady||!deliveryAvailable)return;
+  if(!current||busy||!customerReady||!contactReady||!deliveryAvailable)return;
   setBusy(true);setError(null);setMessage('');
   try{
    await api(`/customers/${cid}/360/invitations`,'POST',{contact_id:current.id});
@@ -65,6 +66,7 @@ export default function CustomerInvitePanel({cid,customer,onAddContact}:{cid:str
   <InlineError error={error} id="customer-invite-error"/>
   {message&&<p role="status" className="customer-invite-status">{message}</p>}
   {!customerReady&&<p className="customer-invite-warning" role="note" data-testid="customer-invite-customer-ineligible">{customerBlock}</p>}
+  {current&&!contactReady&&<p role="note" className="customer-invite-warning" data-testid="customer-invite-contact-permission">{el?'Η επαφή χρειάζεται δικαίωμα «Ανάγνωση πελάτη» πριν σταλεί πρόσκληση. Επεξεργαστείτε τα δικαιώματά της.':'This contact needs Customer read permission before you can invite them. Edit the contact’s portal permissions first.'}</p>}
   {!deliveryAvailable&&<p className="customer-invite-warning">{el?'Οι προσκλήσεις απαιτούν δοκιμασμένο SMTP στις Ρυθμίσεις επικοινωνίας. Η δημιουργία προσκλήσεων είναι απενεργοποιημένη.':'Invitations require verified managed SMTP in communication settings. Sending is disabled until email delivery is ready.'}</p>}
   <div className="customer-invite-actions">
    <label>{el?'Υπάρχουσα επαφή':'Existing customer contact'}
@@ -73,7 +75,7 @@ export default function CustomerInvitePanel({cid,customer,onAddContact}:{cid:str
      {eligible.map(c=><option key={c.id} value={c.id}>{c.name} · {c.email}</option>)}
     </select>
    </label>
-   <Button data-testid="customer-invite-send" disabled={!deliveryAvailable||!customerReady||!current||busy} onClick={send}><Mail size={16}/>{busy?(el?'Αποστολή…':'Sending…'):(resend?(el?'Επαναποστολή':'Resend invitation'):(el?'Αποστολή πρόσκλησης':'Send invitation'))}</Button>
+   <Button data-testid="customer-invite-send" disabled={!deliveryAvailable||!customerReady||!contactReady||!current||busy} onClick={send}><Mail size={16}/>{busy?(el?'Αποστολή…':'Sending…'):(resend?(el?'Επαναποστολή':'Resend invitation'):(el?'Αποστολή πρόσκλησης':'Send invitation'))}</Button>
   </div>
   {!contacts.length&&<div className="customer-invite-empty"><p>{el?'Προσθέστε πρώτα μια επαφή στα Στοιχεία επιχείρησης.':'Add a contact to this customer first, under Business details.'}</p>{onAddContact&&<Button variant="secondary small" data-testid="customer-invite-add-contact" onClick={onAddContact}>{el?'Προσθήκη επαφής':'Add contact'}</Button>}</div>}
   <p className="customer-invite-footnote">{el?'Οι σύνδεσμοι λήγουν σε 48 ώρες, χρησιμοποιούνται μόνο μία φορά και αποστέλλονται στο email της επαφής. Ελέγξτε τα δικαιώματα πρόσβασης της επαφής πριν από την πρόσκληση.':'Links expire after 48 hours and are single-use. They go to the contact email, not staff. Review the contact’s portal permissions before inviting.'}</p>
