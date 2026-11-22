@@ -29,6 +29,8 @@ describe('multi-location event appointment schedules',()=>{
   expect(scheduleSlots([block('a','2027-02-10','10:00','11:30','Crete','Κρήτη')]).errors).not.toHaveLength(0);
   expect(scheduleSlots([block('a','2027-02-10','11:00','10:00','Crete','Κρήτη')]).errors).not.toHaveLength(0);
   expect(scheduleSlots([block('a','2027-02-10','10:00','12:00','Crete','Κρήτη'),block('b','2027-02-10','11:00','13:00','Crete','Κρήτη')]).errors).not.toHaveLength(0);
+  expect(scheduleSlots([block('a','2027-02-10','10:00','12:00','Crete','Κρήτη'),block('b','2027-02-10','10:30','12:30','Crete','Κρήτη')]).errors).not.toHaveLength(0);
+  expect(scheduleSlots([block('a','2027-02-10','10:00','12:00','Crete','Κρήτη'),block('b','2027-02-10','10:30','12:30','Nicosia','Λευκωσία')]).errors).toHaveLength(0);
   expect(MAX_EVENT_SLOTS).toBe(200);
  });
  test('preserves prior slot ids and collapses adjacent hourly slots for later editing',()=>{
