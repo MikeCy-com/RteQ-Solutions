@@ -204,6 +204,13 @@ async def register_event(slug: str, body: EventSignup, request: Request):
         contact_id=contact_id, kind='event_registration', source='event',
         source_id=record['id'], event_id=row['id'], summary='Registered for event',
         details={'event_slug': slug, 'session_id': body.session_id}))
+    # Queue only for an accepted registration, never from sample/marketing lists.
+    try:
+        from event_automations import schedule_registration
+        await schedule_registration(record)
+    except Exception as exc:
+        import logging
+        logging.warning('event_automation_enqueue_failed type=%s',type(exc).__name__)
     return {'id': record['id'], 'status': 'registered', 'already_registered': False}
 
 
