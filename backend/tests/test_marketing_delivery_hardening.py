@@ -16,6 +16,7 @@ import marketing_readiness as readiness
 def consented(email='person@example.com'):
     return {'email': email, 'email_key': email, 'marketing_consent': True,
             'marketing_consent_at': '2026-11-22T00:00:00+00:00',
+            'marketing_consent_source': 'event:verified-test',
             'marketing_unsubscribe_token_hash': 'digest',
             'marketing_unsubscribe_ciphertext': 'ciphertext',
             'marketing_unsubscribed_at': None, 'marketing_opt_in_pending': False}
