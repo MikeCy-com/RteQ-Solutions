@@ -140,6 +140,8 @@ jobs:
           tests/test_website_chat.py
           tests/test_event_registration.py
           tests/test_media_storage.py
+          tests/test_media_image.py
+          tests/test_media_deployment_contract.py
           tests/test_event_automations.py
           tests/test_event_rescheduling.py
           tests/test_event_schedule_acceptance.py
