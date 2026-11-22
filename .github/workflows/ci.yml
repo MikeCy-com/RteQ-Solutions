@@ -144,6 +144,7 @@ jobs:
           tests/test_event_schedule_acceptance.py
           tests/test_event_schedule_hardening.py
           tests/test_event_staging_smoke.py
+          tests/test_crm_lead_privacy.py
           tests/test_marketing_consent.py
           tests/test_marketing_readiness.py
           tests/test_marketing_delivery_hardening.py
