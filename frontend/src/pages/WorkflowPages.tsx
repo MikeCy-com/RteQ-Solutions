@@ -25,8 +25,9 @@ const newInvoiceDraft=()=>({customer_id:'',currency:'EUR',due_date:'',notes:'',l
 const newCreditNoteDraft=()=>({customer_id:'',invoice_id:'',amount:'0.00',currency:'EUR',reason:'',reference:'',notes:''});
 
 export const RemoteRequests=()=>{
- const{t,error,user,language}=useApp();const portal=useLocation().pathname.startsWith('/portal');
- const[rows,setRows]=useState<any[]>([]),[tickets,setTickets]=useState<any[]>([]),[devices,setDevices]=useState<any[]>([]),[open,setOpen]=useState(false),[consenting,setConsenting]=useState<any>(null),[agree,setAgree]=useState(false),[busy,setBusy]=useState(false),[f,setF]=useState({ticket_id:'',device_id:'',mode:'attended',purpose:''});
+ const{t,error,user,language}=useApp();const location=useLocation(),portal=location.pathname.startsWith('/portal');
+ const initialTicket=new URLSearchParams(location.search).get('ticket_id')||'';
+ const[rows,setRows]=useState<any[]>([]),[tickets,setTickets]=useState<any[]>([]),[devices,setDevices]=useState<any[]>([]),[open,setOpen]=useState(!!initialTicket),[consenting,setConsenting]=useState<any>(null),[agree,setAgree]=useState(false),[busy,setBusy]=useState(false),[f,setF]=useState({ticket_id:initialTicket,device_id:'',mode:'attended',purpose:''});
  const load=()=>api('/remote/requests').then(setRows).catch(error);
  useResourceEffect(()=>{load();api('/support/tickets').then(setTickets).catch(error);},[portal]);
  useResourceEffect(()=>{const ticket=tickets.find(x=>x.id===f.ticket_id);setDevices([]);if(ticket)api(`/customers/${encodeURIComponent(ticket.customer_id)}/360/endpoints`).then(setDevices).catch(error);},[f.ticket_id,tickets]);
