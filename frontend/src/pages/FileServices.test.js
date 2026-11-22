@@ -43,10 +43,10 @@ jest.mock('../components/FileOrderTechnicalIntake',()=>({
 
 globalThis.IS_REACT_ACT_ENVIRONMENT=true;
 
-async function renderAt(path){
+async function renderAt(path,orders=[]){
  globalThis.__fileServicesPath=path;
  api.mockImplementation(request=>request==='/file-services'?Promise.resolve([]):
-  request.startsWith('/file-orders/page')?Promise.resolve({items:[],next_cursor:null}):Promise.resolve([]));
+  request.startsWith('/file-orders/page')?Promise.resolve({items:orders,next_cursor:null}):Promise.resolve([]));
  const container=document.createElement('div'),root=createRoot(container);
  await act(async()=>{
   root.render(<FileServices/>);
@@ -68,5 +68,20 @@ test('portal customers can request a file service from their account',async()=>{
  expect(request).not.toBeNull();
  await act(async()=>request.click());
  expect(container.querySelector('[data-testid="file-service-request-modal"]')).not.toBeNull();
+ await act(async()=>root.unmount());
+});
+
+
+test('portal file orders use customer-friendly cards and open the original order',async()=>{
+ const orders=[{id:'order-42',order_no:'FS-2026-0042',status:'draft',
+  customer_name:'Garage',vehicle:'BMW 320d',token_total:12,
+  items:[{name:{en:'Original calibration review',el:'Έλεγχος αρχείου'}}]}];
+ const{container,root}=await renderAt('/portal/files',orders);
+ expect(container.querySelector('[data-testid="customer-file-order-cards"]')).not.toBeNull();
+ expect(container.textContent).toMatch(/your original file. in the right hands/i);
+ expect(container.textContent).toMatch(/BMW 320d/);
+ expect(container.textContent).toMatch(/continue request/i);
+ expect(container.querySelector('[data-testid="open-file-order-order-42"]').getAttribute('href'))
+  .toBe('/portal/files/order-42');
  await act(async()=>root.unmount());
 });
