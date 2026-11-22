@@ -3,6 +3,7 @@ import {ImagePlus,Images,Link2,X} from 'lucide-react';
 import {toast} from 'sonner';
 import {api,uploadFile} from '../api';
 import {useApp} from '../context';
+import '../cms-managed-images.css';
 
 type MediaAsset={id:string;url:string;name:string;archived?:boolean};
 type Props={value:string;onChange:(value:string)=>void;id?:string;label?:string};
