@@ -26,18 +26,25 @@ def test_email_verification_is_nonpromotional_and_contains_unsubscribe_link():
         assert not any(x in subject.lower() for x in ('discount','sale','offer'))
 
 def test_confirmation_requires_matching_one_time_token_and_records_source(monkeypatch):
-    row={'id':'contact-1','marketing_optin':{'event_id':'event-1'}}
+    row={'id':'contact-1','email_key':'person@example.com',
+         'marketing_optin':{'event_id':'event-1','email_key':'person@example.com'}}
     update=AsyncMock(return_value=SimpleNamespace(modified_count=1))
     insert=AsyncMock()
+    registration=AsyncMock(return_value={'id':'registered-1'})
     monkeypatch.setattr(marketing_consent,'rate_limit',AsyncMock())
     monkeypatch.setattr(marketing_consent,'db',SimpleNamespace(
         crm_contacts=SimpleNamespace(find_one=AsyncMock(return_value=row),update_one=update),
+        event_registrations=SimpleNamespace(find_one=registration),
         crm_activities=SimpleNamespace(insert_one=insert)))
     answer=asyncio.run(marketing_consent.confirm_marketing_optin(marketing_consent.ConsentToken(token=TOKEN),request()))
     assert answer=={'confirmed':True,'marketing_delivery_enabled':False}
     q,data=update.await_args.args
     assert q['marketing_optin.token_hash']==email_action_token_digest(TOKEN)
+    assert q['email_key']=='person@example.com'
+    assert q['marketing_optin.email_key']=='person@example.com'
     assert q['marketing_unsubscribed_at'] is None
+    assert registration.await_args.args[0]['event_id']=='event-1'
+    assert registration.await_args.args[0]['marketing_opt_in'] is True
     assert data['$set']['marketing_consent'] is True
     assert data['$set']['marketing_consent_source']=='event:event-1'
     assert data['$set']['marketing_unsubscribe_token_hash']==email_action_token_digest(TOKEN)
@@ -102,3 +109,29 @@ def test_unrelated_crm_contact_cannot_receive_optin_verification(monkeypatch):
     q=registration.await_args.args[0]
     assert q['event_id']=='different-event'
     assert q['marketing_opt_in'] is True and q['status']=='registered'
+
+def test_optin_confirmation_rejects_changed_email_or_cancelled_registration(monkeypatch):
+    from fastapi import HTTPException
+    import pytest
+    monkeypatch.setattr(marketing_consent,'rate_limit',AsyncMock())
+    update=AsyncMock()
+    contact=SimpleNamespace(find_one=AsyncMock(return_value={
+        'id':'contact-1','email_key':'changed@example.com',
+        'marketing_optin':{'event_id':'event-1','email_key':'old@example.com'}}),update_one=update)
+    registrations=SimpleNamespace(find_one=AsyncMock(return_value=None))
+    monkeypatch.setattr(marketing_consent,'db',SimpleNamespace(
+        crm_contacts=contact,event_registrations=registrations,
+        crm_activities=SimpleNamespace(insert_one=AsyncMock())))
+    with pytest.raises(HTTPException):
+        asyncio.run(marketing_consent.confirm_marketing_optin(
+            marketing_consent.ConsentToken(token=TOKEN),request()))
+    registrations.find_one.assert_not_awaited()
+    update.assert_not_awaited()
+    contact.find_one=AsyncMock(return_value={
+        'id':'contact-1','email_key':'old@example.com',
+        'marketing_optin':{'event_id':'event-1','email_key':'old@example.com'}})
+    with pytest.raises(HTTPException):
+        asyncio.run(marketing_consent.confirm_marketing_optin(
+            marketing_consent.ConsentToken(token=TOKEN),request()))
+    assert registrations.find_one.await_count==1
+    update.assert_not_awaited()
