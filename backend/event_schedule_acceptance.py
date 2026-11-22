@@ -153,6 +153,9 @@ async def respond_to_schedule_offer(body: OfferDecision, request: Request):
                'updated_at': stamp}
     if accepted:
         changes['session_snapshot'] = session
+        # The worker durably creates new revision-specific confirmation/reminder
+        # jobs. Keep this flag in the same atomic update as the acceptance.
+        changes['schedule_notification_pending'] = True
     result = await db.event_registrations.update_one({
         'id': registration['id'], 'status': 'registered',
         'schedule_acceptance_status': 'pending',
