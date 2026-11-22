@@ -68,7 +68,10 @@ def check_steps(steps):
         if step.kind=='marketing' and step.enabled:
             fail(409,'MARKETING_APPROVAL_REQUIRED','Marketing sends require verified opt-in, unsubscribe and approved campaign delivery.')
         for key in ('en','el'):
-            validate_template(step.subject.get(key,''))
+            subject=step.subject.get(key,'')
+            validate_template(subject)
+            if '\r' in subject or '\n' in subject or len(subject)>200:
+                fail(422,'SUBJECT_INVALID','Subjects must be one line (max 200 characters).')
             validate_template(step.body.get(key,''))
     return [s.model_dump() for s in steps]
 
@@ -141,6 +144,7 @@ def delivery_allowed(job,registration,config,contact):
     if registration.get('status')!='registered':return False
     if registration.get('event_id')!=job['event_id']:return False
     if registration.get('contact_id')!=contact.get('id'):return False
+    if str(registration.get('email_key') or '').strip().lower()!=str(contact.get('email') or '').strip().lower():return False
     step=next((s for s in config['steps'] if s['id']==job['step_id']),None)
     return bool(step and step['enabled'] and step['kind']=='operational' and step['channel']=='email' and contact.get('email') and registration.get('privacy_accepted_at'))
 
@@ -155,11 +159,16 @@ async def deliver(job):
     if not event or event['publication'].get('event_status')!='scheduled':return 'cancelled'
     step=next(s for s in config['steps'] if s['id']==job['step_id'])
     session=registration['session_snapshot']
-    if schedule_time(session.get('starts_at',''),0) is None:return 'cancelled'
-    if schedule_time(session['starts_at'],0)<=datetime.now(timezone.utc) and step['offset_hours']:return 'cancelled'
+    from event_registration import event_sessions
+    current_session=next((item for item in event_sessions(event['publication']) if item['id']==registration['session_id']),None)
+    if not current_session or current_session.get('starts_at')!=session.get('starts_at') or current_session.get('location')!=session.get('location'):
+        # Changed venue/time must be reviewed and registrant notified manually first.
+        return 'needs_review'
+    starts=schedule_time(session.get('starts_at',''),0)
+    if starts is None or starts<=datetime.now(timezone.utc):return 'cancelled'
     lang='el' if registration.get('language')=='el' else 'en'
     values=registration_values(contact,event['publication'],session,lang,registration)
-    subject=render(step['subject'][lang],values)
+    subject=render(step['subject'][lang],values).replace('\r',' ').replace('\n',' ')[:200]
     body=render(step['body'][lang],values)
     await send_account_email(contact['email'],subject,body,'<div style="white-space:pre-line">'+html.escape(body)+'</div>')
     return 'sent'
