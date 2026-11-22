@@ -226,7 +226,9 @@ def public_entry(row):
     if row['publication'].get('kind')=='products':
         from shop_policy import product_projection
         return product_projection(row,public=True)
-    return {'id':row['id'],**{k:v for k,v in row['publication'].items() if k in (*EDITABLE,'kind','published_at')},'path':PREFIX[row['publication']['kind']]+row['publication']['slug']}
+    item={'id':row['id'],**{k:v for k,v in row['publication'].items() if k in (*EDITABLE,'kind','published_at')},'path':PREFIX[row['publication']['kind']]+row['publication']['slug']}
+    if row['publication']['kind']=='events':item['registration_url']='/events/'+row['publication']['slug']+'/register'
+    return item
 
 async def public_product_entries(rows):
     from shop_inventory import stock_key, _stock_status
