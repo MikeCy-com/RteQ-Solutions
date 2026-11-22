@@ -13,7 +13,6 @@ export type LocationBlock={
  source_slots:EventSession[];
 };
 
-const pad=(value:number)=>String(value).padStart(2,'0');
 const parts=(date:Date)=>{
  const fields=new Intl.DateTimeFormat('en-GB',{timeZone:EVENT_TIME_ZONE,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(date);
  const get=(type:string)=>fields.find(part=>part.type===type)?.value||'';
@@ -64,6 +63,7 @@ export function scheduleSlots(blocks:LocationBlock[]):{slots:EventSession[];erro
  const slots:EventSession[]=[];
  const errors:string[]=[];
  const occupied=new Set<string>();
+ const windows=new Map<string,Array<{from:number;to:number}>>();
  if(blocks.length>MAX_LOCATION_BLOCKS)errors.push(`Maximum ${MAX_LOCATION_BLOCKS} location schedules per event.`);
  blocks.forEach((block,index)=>{
   const label=`Location ${index+1}`;
@@ -81,9 +81,14 @@ export function scheduleSlots(blocks:LocationBlock[]):{slots:EventSession[];erro
     const finishes=new Date(begins.getTime()+3600000);
     // Never create an appointment spilling past this location's selected date/window.
     if(finishes.getTime()>end.getTime())throw new Error('An appointment exceeds the location time range.');
-    const locationKey=[block.location.en.trim().toLocaleLowerCase(),block.location.el.trim().toLocaleLowerCase(),begins.toISOString()].join('|');
-    if(occupied.has(locationKey))throw new Error('The same location has duplicate or overlapping appointment times.');
+    const venueKey=[block.location.en.trim().toLocaleLowerCase(),block.location.el.trim().toLocaleLowerCase()].join('|');
+    const locationKey=venueKey+'|'+begins.toISOString();
+    const previousWindows=windows.get(venueKey)||[];
+    if(occupied.has(locationKey)||previousWindows.some(w=>begins.getTime()<w.to&&finishes.getTime()>w.from))
+     throw new Error('The same location has duplicate or overlapping appointment times.');
     occupied.add(locationKey);
+    previousWindows.push({from:begins.getTime(),to:finishes.getTime()});
+    windows.set(venueKey,previousWindows);
     const previous=block.source_slots.find(s=>Date.parse(s.starts_at)===begins.getTime());
     slots.push({id:previous?.id||`slot-${block.id}-${i}`,starts_at:begins.toISOString(),ends_at:finishes.toISOString(),location:{...block.location},capacity:block.capacity});
    }
