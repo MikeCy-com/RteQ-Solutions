@@ -78,3 +78,15 @@ def test_withdrawn_or_archived_event_requires_contact_without_fake_session():
         assert pub['event_sessions']==[]
         assert appointment_change(session,None,'scheduled',pub['event_status'])=='event_cancelled'
     assert publication_for_followup('publish',{'event_sessions':[session]})=={'event_sessions':[session]}
+
+
+def test_reconciliation_retry_backlog_has_privacy_safe_operator_alert():
+    alerts=operational_alerts.active_alerts({
+        'event_reconciliation_pending':2,'queues':{},
+    },datetime(2026,11,22,12,0,tzinfo=timezone.utc))
+    matching=[a for a in alerts if a['alert_key']=='event_publication_reconciliation_pending']
+    assert len(matching)==1
+    alert=matching[0]
+    assert alert['observed_value']==2
+    assert alert['action_path']=='/workspace/website'
+    assert all(private not in alert['summary'].lower() for private in ('email','token','password'))
