@@ -170,7 +170,7 @@ async def run_file_scan_worker():
     next_recovery = 0.0
     while True:
         try:
-            if not scanner_configured():
+            if not await asyncio.to_thread(scanner_configured):
                 await asyncio.sleep(POLL_SECONDS * 5)
                 continue
             loop_time = asyncio.get_running_loop().time()
