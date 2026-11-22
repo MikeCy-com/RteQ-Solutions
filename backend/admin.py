@@ -979,7 +979,7 @@ async def marketing(user=Depends(current_user)):
     from marketing_readiness import email_marketing_eligible, MAX_PREVIEW_CONTACTS
     sample=await db.crm_contacts.find({'marketing_consent':True,'marketing_unsubscribed_at':None},
         {'_id':0,'email':1,'email_key':1,'marketing_consent':1,'marketing_consent_at':1,
-         'marketing_unsubscribe_token_hash':1,'marketing_unsubscribe_ciphertext':1,
+         'marketing_unsubscribe_token_hash':1,'marketing_unsubscribe_ciphertext':1,'marketing_consent_source':1,
          'marketing_unsubscribed_at':1,'marketing_opt_in_pending':1,
          'marketing_suppressed_at':1,'marketing_bounced_at':1,
          'marketing_complained_at':1}).limit(MAX_PREVIEW_CONTACTS+1).to_list(MAX_PREVIEW_CONTACTS+1)
