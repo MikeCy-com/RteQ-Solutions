@@ -154,13 +154,13 @@ def account_email_content(kind, name, link, language="en"):
         title = "Επιβεβαίωση προαιρετικών ενημερώσεων"
         description = "Επιλέξτε τον σύνδεσμο μόνο εάν ζητήσατε να λαμβάνετε εμπορικές ενημερώσεις από την RTEQ. Δεν θα λάβετε διαφημιστικά μηνύματα χωρίς τη δική σας επιβεβαίωση."
         action = "Επιβεβαίωση επιλογής"
-        text = f"Γεια σας {name},\\n\\n{description}\\n\\n{link}\\n\\nΟ σύνδεσμος λήγει σε 48 ώρες. Αν δεν ζητήσατε αυτή την ενέργεια, αγνοήστε αυτό το μήνυμα."
+        text = f"Γεια σας {name},\n\n{description}\n\n{link}\n\nΟ σύνδεσμος λήγει σε 48 ώρες. Αν δεν ζητήσατε αυτή την ενέργεια, αγνοήστε αυτό το μήνυμα."
     elif kind == "marketing_opt_in":
         subject = "Confirm whether you want RTEQ updates"
         title = "Confirm your optional email updates"
         description = "Use this link only if you asked to receive RTEQ promotional updates. We will not treat the event registration alone as verified marketing consent."
         action = "Confirm my choice"
-        text = f"Hello {name},\\n\\n{description}\\n\\n{link}\\n\\nThis link expires in 48 hours. If you did not request this, ignore the message."
+        text = f"Hello {name},\n\n{description}\n\n{link}\n\nThis link expires in 48 hours. If you did not request this, ignore the message."
     elif kind == "verify":
         subject = "Verify your RTEQ OS email address"
         title = "Verify your email"
