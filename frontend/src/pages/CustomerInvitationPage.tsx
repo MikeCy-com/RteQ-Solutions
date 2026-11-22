@@ -2,7 +2,7 @@ import React,{useEffect,useState} from 'react';
 import {Link} from 'react-router-dom';
 import {ArrowRight,ShieldCheck,LockKeyhole} from 'lucide-react';
 import {useApp} from '../context';
-import {api} from '../api';
+import {publicApi} from '../api';
 import {Button,Field} from '../components/Elements';
 import {InlineError} from '../components/InlineError';
 import {LanguageSwitch} from '../components/Layouts';
@@ -31,7 +31,7 @@ export default function CustomerInvitationPage(){
   event.preventDefault();if(!token||busy||!transportAvailable)return;
   setError(null);setBusy(true);
   try{
-   await api('/auth/customer-invitations/accept','POST',{
+   await publicApi('/auth/customer-invitations/accept','POST',{
     token,email,name:name||email.split('@')[0],password,confirm_password:existing?'':confirm,
     existing_account:existing,language
    });
