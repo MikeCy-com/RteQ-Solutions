@@ -138,7 +138,7 @@ def registration_values(contact,event,session,language,registration=None):
     return {'name':(registration or {}).get('full_name') or contact.get('full_name') or '',
       'event':localized(event['title']),'location':localized(session['location']),
       'date':dt.strftime('%d/%m/%Y'),'time':dt.strftime('%H:%M'),
-      'business':contact.get('business_name') or ''}
+      'business':(registration or {}).get('business_name') or contact.get('business_name') or ''}
 
 def delivery_allowed(job,registration,config,contact):
     if registration.get('status')!='registered':return False
