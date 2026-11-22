@@ -121,8 +121,11 @@ def test_compose_scanner_profiles_are_opt_in_internal_and_do_not_publish_ports()
         assert 'image: clamav/clamav:stable' in service
         assert 'profiles: ["file-scanning"]' in service
         assert 'clamav_signatures:/var/lib/clamav' in service
-        assert '    networks:\n      - database' in service
+        assert '    networks:\n      - scanner\n      - scanner_updates' in service
+        assert 'internal: true' in text.split('  scanner:\n',1)[1]
+        assert 'scanner_updates:' in text
         assert 'ports:' not in service
         api=text.split('  api:\n',1)[1].split('\n  frontend:\n',1)[0]
         assert 'CLAMD_HOST: ${CLAMD_HOST:-}' in api
         assert 'CLAMD_PORT: ${CLAMD_PORT:-3310}' in api
+        assert '      - scanner' in api
