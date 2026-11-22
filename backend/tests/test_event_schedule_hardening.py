@@ -161,6 +161,32 @@ def test_abandoned_smtp_offer_is_quarantined_without_retry(monkeypatch):
     assert 'sent' not in str(changes)
 
 
+def test_changed_recipient_cannot_use_previous_schedule_offer(monkeypatch):
+    session = future_session()
+    token = 'a' * 43
+    from email_tokens import email_action_token_digest
+    registration = {
+        'id': 'booking', 'event_id': 'event', 'contact_id': 'contact',
+        'session_id': 'slot', 'email_key': 'original@example.com',
+        'status': 'registered', 'schedule_acceptance_status': 'pending',
+        'contact_signature': 'signature',
+        'schedule_offer': {'token_hash': email_action_token_digest(token),
+                           'expires_at': (datetime.now(timezone.utc) +
+                                          timedelta(days=1)).isoformat(),
+                           'session': session, 'contact_signature': 'signature'}}
+    db = SimpleNamespace(
+        event_registrations=SimpleNamespace(find_one=AsyncMock(return_value=registration)),
+        events=SimpleNamespace(find_one=AsyncMock(return_value={
+            'publication': {'event_status': 'scheduled', 'event_sessions': [session]}})),
+        crm_contacts=SimpleNamespace(find_one=AsyncMock(return_value={
+            'email': 'changed@example.com'})))
+    monkeypatch.setattr(offers, 'db', db)
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(offers.valid_offer(token))
+    assert exc.value.status_code == 409
+    assert db.crm_contacts.find_one.await_count == 1
+
+
 def test_non_admin_cannot_approve_schedule_offer(monkeypatch):
     monkeypatch.setattr(offers, 'require', AsyncMock())
     with pytest.raises(HTTPException) as error:
