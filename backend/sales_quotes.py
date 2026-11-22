@@ -607,7 +607,8 @@ async def send_quote(quote_id: str, user=Depends(current_user)):
     if not is_manager(user):
         fail(403, 'SALES_MANAGER_REQUIRED', 'Only a Sales Manager can approve and send a customer quote.')
     await rate_limit('sales-quote-send:' + user['id'], 6, 3600)
-    if not smtp_configured():
+    from delivery_settings import smtp_delivery_ready
+    if not await smtp_delivery_ready():
         fail(409, 'EMAIL_NOT_CONFIGURED', 'Configure the SMTP relay and public application URL before sending customer quotes.')
     old = await scoped_quote(user, quote_id)
     if old.get('status') not in {'draft', 'approved'}:
