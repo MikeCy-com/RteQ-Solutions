@@ -45,9 +45,6 @@ export default function FileTransferCard({orderId,role,category,itemId,disabled=
    return;
   }
   if(disabled)return;
-  if(typeof navigator!=='undefined'&&navigator.onLine===false){
-   setPending(file);setPhase('offline');setHint('');return;
-  }
   aborter.current?.abort();
   const controller=new AbortController();aborter.current=controller;
   setPending(file);setPhase('uploading');setProgress(0);setHint('');
@@ -69,7 +66,7 @@ export default function FileTransferCard({orderId,role,category,itemId,disabled=
   }
  },[category,disabled,el,itemId,onError,onUploaded,orderId,role]);
  const pick=(file?:File)=>{if(file)void handle(file);};
- const disconnected=!online||phase==='offline';
+ const disconnected=phase==='offline'||(!online&&phase!=='uploading'&&phase!=='scanning');
  const title=role==='input'
   ?(el?'Μεταφόρτωση αρχικού αρχείου ECU / TCU':'Upload your original ECU / TCU read')
   :(el?'Μεταφόρτωση επεξεργασμένου αρχείου':'Upload modified file version');
@@ -88,12 +85,12 @@ export default function FileTransferCard({orderId,role,category,itemId,disabled=
   </div>
   {phase==='uploading'&&<div className="file-transfer-progress" aria-live="polite"><div className="file-transfer-progress-label"><span>{el?'Μεταφόρτωση':'Uploading'}: {fileName}</span><strong>{progress}%</strong></div><progress value={progress} max={100} aria-label={el?'Πρόοδος μεταφόρτωσης':'File upload progress'}/></div>}
   {hint&&<p className="file-transfer-warning" role="alert">{hint}</p>}
-  {pending&&(phase==='offline'||phase==='error')&&<button type="button" className="file-transfer-retry" disabled={disabled||!online} data-testid={testId+'-retry'} onClick={()=>void handle(pending)}><RefreshCw size={16}/>{el?'Επανάληψη μεταφόρτωσης':'Retry upload'} — {pending.name}</button>}
+  {pending&&(phase==='offline'||phase==='error')&&<button type="button" className="file-transfer-retry" disabled={disabled||phase==='uploading'} data-testid={testId+'-retry'} onClick={()=>void handle(pending)}><RefreshCw size={16}/>{el?'Επανάληψη μεταφόρτωσης':'Retry upload'} — {pending.name}</button>}
   {phase==='scanning'&&<p className="file-transfer-scan" role="status"><CheckCircle2 size={17}/>{el?'Επιτυχής μεταφόρτωση. Περιμένετε τον έλεγχο αρχείου.':'Upload complete. Await file scan clearance.'}</p>}
   <label className={`file-transfer-drop${disabled?' is-disabled':''}`} onDragOver={e=>{e.preventDefault();if(!disabled)setDragging(true);}} onDragLeave={e=>{e.preventDefault();setDragging(false);}} onDrop={e=>{e.preventDefault();setDragging(false);if(!disabled)pick(e.dataTransfer.files?.[0]);}}>
    <span>{el?'Επιλέξτε αρχείο ή σύρετέ το εδώ':'Choose a file or drag it here'}</span>
    <small>{el?'Έως 20 MB • BIN, ORI, MOD, TXT, CSV, LOG, PDF, PNG, JPG':'Up to 20 MB • BIN, ORI, MOD, TXT, CSV, LOG, PDF, PNG, JPG'}</small>
-   <input ref={input} type="file" data-testid={inputTestId||testId+'-input'} accept=".bin,.ori,.mod,.txt,.csv,.log,.pdf,.png,.jpg,.jpeg" disabled={disabled||phase==='uploading'||!online} onChange={e=>{pick(e.target.files?.[0]);e.target.value='';}}/>
+   <input ref={input} type="file" data-testid={inputTestId||testId+'-input'} accept=".bin,.ori,.mod,.txt,.csv,.log,.pdf,.png,.jpg,.jpeg" disabled={disabled||phase==='uploading'} onChange={e=>{pick(e.target.files?.[0]);e.target.value='';}}/>
   </label>
  </section>;
 }
