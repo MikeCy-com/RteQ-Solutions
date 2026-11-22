@@ -25,3 +25,13 @@ def test_hostinger_unprivileged_api_volume_has_nonnetworked_owner_initialization
     api=text[end:text.index('\n  frontend:\n',end)]
     assert 'user: "10001:10001"' in api
     assert 'media-init:\n        condition: service_completed_successfully' in api
+
+
+def test_hostinger_api_dependencies_are_versioned_by_requirements_content():
+    config=(ROOT/'docker-compose.hostinger.yml').read_text(encoding='utf-8')
+    api=config.split('  api:\n',1)[1].split('\n  frontend:\n',1)[0]
+    assert 'requirements_hash=$$(sha256sum /src/backend/requirements.txt' in api
+    assert 'installed_hash=$$(cat /tmp/rteq-python-libs/.requirements-sha' in api
+    assert 'if [ "$$requirements_hash" != "$$installed_hash" ]; then' in api
+    assert 'printf ' in api and '/tmp/rteq-python-libs/.requirements-sha' in api
+    assert '.requirements-installed' not in api
