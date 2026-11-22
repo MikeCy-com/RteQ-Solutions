@@ -40,7 +40,7 @@ const STATIC_PAGES=[
 ];
 const entryBase=(kind:string)=>kind==='blog_posts'?'blog':kind==='blog_categories'?'blog/category':kind==='articles'?'knowledge':kind==='categories'?'knowledge/category':kind;
 const makeEntry=()=>({title:{en:'',el:''},slug:'',description:{en:'',el:''},body:{en:'',el:''},sections:[],image:'',event_gallery:[],alt:{en:'',el:''},seo_title:{en:'',el:''},seo_description:{en:'',el:''},noindex:false,category:'',category_id:null,source_url:'',price_minor:0,sku:'',brand:'',purchase_mode:'enquiry',order:0,tags:[],event_starts_at:'',event_ends_at:'',venue:{en:'',el:''},event_organizer:{en:'',el:''},registration_url:'',event_status:'scheduled',event_sessions:[],revision:1});
-const localDateTime=(value:string)=>value?new Date(value).toISOString().slice(0,16):'';
+const localDateTime=(value:string)=>{if(!value)return '';const d=new Date(value);if(Number.isNaN(d.getTime()))return '';const pad=(n:number)=>String(n).padStart(2,'0');return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;};
 const payload=(row:any)=>Object.fromEntries(Object.keys(makeEntry()).map(k=>[k,row[k]??(makeEntry() as any)[k]]));
 
 export default function CmsV2(){
