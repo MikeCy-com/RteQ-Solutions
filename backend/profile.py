@@ -1,5 +1,4 @@
 """Self-only profile and step-up account management for every authenticated role."""
-from delivery_settings import smtp_delivery_ready as _smtp_delivery_ready
 import secrets,hmac,hashlib,io,asyncio,os
 from datetime import datetime,timezone,timedelta
 from zoneinfo import ZoneInfo,ZoneInfoNotFoundError,available_timezones
@@ -16,6 +15,10 @@ from notification_policy import notification_preferences
 from mobile_push import disable_user_push_devices, enable_push_preference, push_configured
 from mfa_recovery import generate_recovery_codes as new_mfa_recovery_codes, recovery_code_hash
 from vies import COUNTRIES
+
+async def _smtp_delivery_ready():
+    from delivery_settings import smtp_delivery_ready
+    return await smtp_delivery_ready()
 
 router=APIRouter(prefix='/auth/profile')
 
