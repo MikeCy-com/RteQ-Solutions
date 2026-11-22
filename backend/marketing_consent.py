@@ -1,5 +1,6 @@
 """One-time, recipient-verified marketing opt-in; promotional sending remains disabled."""
 import logging
+import hashlib
 from datetime import datetime,timezone,timedelta
 from fastapi import APIRouter,Depends,Request
 from pydantic import Field
@@ -21,6 +22,12 @@ async def queue_marketing_confirmation(contact_id,event_id,email):
          'marketing_consent':{'$ne':True},'marketing_unsubscribed_at':None},
         {'_id':0,'id':1,'email_key':1})
     if not contact:return False
+    # Never issue a consent email for a synthetic CRM lead or an unrelated event.
+    registration=await db.event_registrations.find_one(
+        {'event_id':event_id,'contact_id':contact_id,'email_key':normalized,
+         'marketing_opt_in':True,'status':'registered'},{'_id':0,'id':1})
+    if not registration:return False
+    await rate_limit('marketing-optin-email:'+hashlib.sha256(normalized.encode()).hexdigest(),2,86400)
     # Do not reissue an already live token for the same contact.
     existing=await db.crm_contacts.find_one(
         {'id':contact_id,'marketing_optin.expires_at':{'$gt':now()}},
