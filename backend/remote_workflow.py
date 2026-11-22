@@ -86,6 +86,41 @@ async def remote_claim(id:str,user=Depends(current_user)):
     await audit(user,'remote.assigned','remote_request',id)
     return await get_remote(user,id)
 
+class RemoteAssignment(Input):
+    technician_user_id:str=Field(min_length=1,max_length=100)
+    reason:str=Field(min_length=5,max_length=1000)
+
+
+@router.post('/remote/requests/{id}/assign',response_model=Result)
+async def remote_assign(id:str,body:RemoteAssignment,user=Depends(current_user)):
+    await require(user,'remote.manage')
+    if not set(user.get('roles',[]))&{'super_admin','admin'}:
+        fail(403,'MANAGER_REQUIRED','Only administrators can reassign remote-support work.')
+    if not user.get('_session',{}).get('mfa_verified'):
+        fail(403,'MFA_REQUIRED','Administrator MFA is required for remote assignment.')
+    rows=await scoped_rows(user,'remote_authorizations','remote.read',{'id':id},1)
+    if not rows:fail(404,'NOT_FOUND','Remote request not found.')
+    r=rows[0]
+    if r['state'] not in ('ready','assigned') or not r.get('consented_at') or r.get('revoked_at'):
+        fail(409,'CONSENT_REQUIRED','Only consented, unstarted requests can be assigned.')
+    target=await db.users.find_one(
+        {'id':body.technician_user_id,'status':'active','roles':'technician'},
+        {'_id':0,'id':1,'name':1,'roles':1,'grants':1,'denials':1})
+    if not target or 'remote.start' not in permissions(target):
+        fail(422,'TECHNICIAN_NOT_ELIGIBLE','Select an active technician authorized for remote support.')
+    update=await db.remote_authorizations.update_one(
+        {'id':id,'state':r['state'],'technician_id':r.get('technician_id'),
+         'revoked_at':r.get('revoked_at')},
+        {'$set':{'state':'assigned','technician_id':target['id'],
+                 'technician_name':target['name'],'updated_at':now()}})
+    if not update.matched_count:
+        fail(409,'VERSION_CONFLICT','This request was assigned or revoked elsewhere. Refresh before retrying.')
+    await audit(user,'remote.assigned_by_manager','remote_request',id,after={
+        'from_technician_id':r.get('technician_id'),'to_technician_id':target['id'],
+        'reason':body.reason})
+    return await get_remote(user,id)
+
+
 @router.post('/remote/requests/{id}/authorize',response_model=Result)
 async def remote_authorize(id:str,user=Depends(current_user)):
     await require(user,'remote.start');r=await get_remote(user,id)
