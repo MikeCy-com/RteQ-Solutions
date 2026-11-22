@@ -171,8 +171,8 @@ async def schedule_accepted_revision(record):
     current_time = datetime.now(timezone.utc)
     if starts is None or starts <= current_time:
         return False
-    signature = record.get('contact_signature')
-    if not signature:
+    revision_id = record.get('schedule_response_id')
+    if not revision_id:
         return False
     # Preserve the actual acceptance time so downtime cannot send an arbitrarily
     # late 'immediate' confirmation when the worker returns days later.
@@ -192,10 +192,10 @@ async def schedule_accepted_revision(record):
             current['starts_at'], step['offset_hours'])
         if due is None or (step['offset_hours'] > 0 and due <= current_time):
             continue
-        key = f"event:{record['id']}:accepted:{signature}:{step['id']}"
+        key = f"event:{record['id']}:accepted:{revision_id}:{step['id']}"
         job = document(delivery_key=key, event_id=record['event_id'],
             registration_id=record['id'], step_id=step['id'],
-            schedule_signature=signature, status='pending', due_at=due.isoformat(),
+            schedule_response_id=revision_id, status='pending', due_at=due.isoformat(),
             attempts=0, created_at=now())
         await db.event_automation_jobs.update_one(
             {'delivery_key': key}, {'$setOnInsert': job}, upsert=True)
@@ -212,6 +212,7 @@ async def reconcile_accepted_schedule_notifications():
             await db.event_registrations.update_one(
                 {'id': record['id'], 'status': 'registered',
                  'contact_signature': record['contact_signature'],
+                 'schedule_response_id': record['schedule_response_id'],
                  'schedule_acceptance_status': 'accepted',
                  'schedule_notification_pending': True},
                 {'$set': {'schedule_notification_pending': False,
@@ -253,7 +254,7 @@ def delivery_allowed(job,registration,config,contact):
     if registration.get('contact_required'):return False
     # A staff contact acknowledgement is not customer agreement to a revised session.
     if registration.get('schedule_acceptance_status') in ('pending', 'declined'):return False
-    if job.get('schedule_signature') and job['schedule_signature'] != registration.get('contact_signature'):return False
+    if job.get('schedule_response_id') and job['schedule_response_id'] != registration.get('schedule_response_id'):return False
     if registration.get('event_id')!=job['event_id']:return False
     if registration.get('contact_id')!=contact.get('id'):return False
     if str(registration.get('email_key') or '').strip().lower()!=str(contact.get('email') or '').strip().lower():return False
@@ -275,7 +276,7 @@ async def deliver(job):
     except (ValueError,AttributeError,KeyError):return 'needs_review'
     grace=timedelta(hours=6 if step['offset_hours']==0 else 1)
     if datetime.now(timezone.utc)>due+grace:
-        return 'needs_review' if job.get('schedule_signature') else 'expired'
+        return 'needs_review' if job.get('schedule_response_id') else 'expired'
     session=registration['session_snapshot']
     from event_registration import event_sessions
     current_session=next((item for item in event_sessions(event['publication']) if item['id']==registration['session_id']),None)
@@ -286,7 +287,7 @@ async def deliver(job):
     if starts is None or starts<=datetime.now(timezone.utc):return 'cancelled'
     lang='el' if registration.get('language')=='el' else 'en'
     values=registration_values(contact,event['publication'],session,lang,registration)
-    if job.get('schedule_signature') and job['step_id'] == 'confirmation' and step['offset_hours'] == 0:
+    if job.get('schedule_response_id') and job['step_id'] == 'confirmation' and step['offset_hours'] == 0:
         subject, body = accepted_schedule_confirmation(values, lang)
     else:
         subject = render(step['subject'][lang], values)
