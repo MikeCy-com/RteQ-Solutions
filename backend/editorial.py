@@ -389,6 +389,9 @@ async def review(kind:str,entry_id:str,body:Review,user=Depends(current_user)):
         if body.action=='publish':
             if old['workflow']!='in_review':fail(409,'REVIEW_REQUIRED','Submit the draft for review before publishing.')
             validate_entry(old,True)
+            if kind=='events' and old.get('event_status','scheduled')=='scheduled':
+                from event_rescheduling import ensure_published_capacity
+                await ensure_published_capacity(entry_id,old.get('event_sessions',[]))
             if kind=='blog_posts':await validate_blog_category(old,True)
             snapshot={k:old.get(k) for k in EDITABLE};snapshot.update(kind=kind,published_at=now())
             update.update(publication=snapshot,workflow='published',reviewed_by=user['id'],published_at=now())
