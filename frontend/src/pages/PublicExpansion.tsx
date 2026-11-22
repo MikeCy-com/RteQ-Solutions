@@ -10,6 +10,7 @@ import PartnerGoogleMap from '../components/PartnerGoogleMap';
 import {Field,Button} from '../components/Elements';
 import {serviceCategoryContent} from '../service-categories';
 import '../public-expansion.css';
+import '../editorial-pages.css';
 
 type Local={en:string;el:string};
 const tr=(en:string,el:string):Local=>({en,el});
