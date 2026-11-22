@@ -85,11 +85,23 @@ async def confirm_marketing_optin(body:ConsentToken,request:Request):
     row=await db.crm_contacts.find_one({
         'marketing_optin.token_hash':digest,'marketing_optin.expires_at':{'$gt':now()},
         'marketing_opt_in_pending':True,'marketing_consent':{'$ne':True},
-        'marketing_unsubscribed_at':None},{'_id':0,'id':1,'marketing_optin':1})
+        'marketing_unsubscribed_at':None},{'_id':0,'id':1,'email_key':1,'marketing_optin':1})
     if not row:fail(400,'OPTIN_LINK_INVALID','This opt-in confirmation link is invalid or expired.')
+    # Consent must remain bound to the exact address and a real opted-in
+    # event registration, even if CRM contact details were edited later.
+    token_email=(row.get('marketing_optin') or {}).get('email_key')
+    event_id=(row.get('marketing_optin') or {}).get('event_id')
+    if not token_email or row.get('email_key')!=token_email or not event_id:
+        fail(400,'OPTIN_LINK_INVALID','This opt-in confirmation link is invalid or expired.')
+    registration=await db.event_registrations.find_one({
+        'event_id':event_id,'contact_id':row['id'],'email_key':token_email,
+        'marketing_opt_in':True,'status':{'$in':['registered','attended']}},
+        {'_id':0,'id':1})
+    if not registration:fail(400,'OPTIN_LINK_INVALID','This opt-in confirmation link is invalid or expired.')
     stamp=now()
     result=await db.crm_contacts.update_one(
-        {'id':row['id'],'marketing_optin.token_hash':digest,
+        {'id':row['id'],'email_key':token_email,'marketing_optin.email_key':token_email,
+         'marketing_optin.token_hash':digest,'marketing_optin.event_id':event_id,
          'marketing_optin.expires_at':{'$gt':stamp},
          'marketing_opt_in_pending':True,'marketing_unsubscribed_at':None},
         {'$set':{'marketing_consent':True,'marketing_consent_at':stamp,
