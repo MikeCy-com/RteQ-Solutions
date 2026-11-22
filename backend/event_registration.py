@@ -1,5 +1,6 @@
 """Event registration and pre-customer CRM. Public forms never expose contact data."""
 import re
+from datetime import datetime, timezone
 from typing import Literal
 from fastapi import APIRouter, Depends, Request, Query
 from pydantic import EmailStr, Field
@@ -110,7 +111,11 @@ async def register_event(slug: str, body: EventSignup, request: Request):
     session = sessions.get(body.session_id)
     if not session:
         fail(422, 'SESSION_INVALID', 'Select an available event location and time.')
-    if session.get('starts_at', '') <= now():
+    try:
+        starts = datetime.fromisoformat(session['starts_at'].replace('Z', '+00:00'))
+    except (ValueError, KeyError, AttributeError):
+        fail(409, 'SESSION_INVALID', 'Event session configuration is invalid.')
+    if starts.tzinfo is None or starts.astimezone(timezone.utc) <= datetime.now(timezone.utc):
         fail(409, 'SESSION_PASSED', 'This event session is no longer open.')
     email_key = str(body.email).strip().lower()
     existing = await db.event_registrations.find_one(
