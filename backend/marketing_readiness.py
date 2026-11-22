@@ -1,0 +1,59 @@
+"""Fail-closed marketing eligibility and campaign preview; never sends messages."""
+import re
+from fastapi import APIRouter, Depends
+from core import db, Result, fail, require
+from auth import current_user
+
+router = APIRouter()
+DEFAULT_HOURLY_CAP = 50
+DEFAULT_DAILY_CAP = 200
+MAX_PREVIEW_CONTACTS = 500
+
+def email_marketing_eligible(contact):
+    """Verified, current email preference and valid one-click withdrawal token required."""
+    if not isinstance(contact, dict):
+        return False
+    email = str(contact.get('email') or '').strip().lower()
+    key = str(contact.get('email_key') or '').strip().lower()
+    if not email or email != key or not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+', email):
+        return False
+    return bool(contact.get('marketing_consent') is True
+                and contact.get('marketing_consent_at')
+                and contact.get('marketing_unsubscribe_token_hash')
+                and contact.get('marketing_unsubscribe_ciphertext')
+                and contact.get('marketing_unsubscribed_at') is None
+                and not contact.get('marketing_opt_in_pending'))
+
+def delivery_caps(channel):
+    """Conservative defaults for a future approved sender, not an activation switch."""
+    return {'per_hour': DEFAULT_HOURLY_CAP if channel == 'email' else 0,
+            'per_day': DEFAULT_DAILY_CAP if channel == 'email' else 0,
+            'send_enabled': False}
+
+@router.get('/marketing/campaigns/{campaign_id}/audience-preview', response_model=Result)
+async def campaign_audience_preview(campaign_id: str, user=Depends(current_user)):
+    await require(user, 'marketing.write')
+    campaign = await db.campaigns.find_one(
+        {'id': campaign_id, 'sender_org_id': 'rteq'}, {'_id': 0, 'id': 1, 'status': 1, 'channel': 1})
+    if not campaign:
+        fail(404, 'CAMPAIGN_NOT_FOUND', 'Campaign not found.')
+    channel = campaign.get('channel', 'email')
+    caps = delivery_caps(channel)
+    if channel != 'email':
+        return {'campaign_id': campaign_id, 'channel': channel, 'eligible': 0,
+                'reviewed': 0, 'sample_limit': MAX_PREVIEW_CONTACTS,
+                'complete': False, 'explanation': 'Verified SMS consent and sending are unavailable.',
+                'limits': caps}
+    query = {'marketing_consent': True, 'marketing_unsubscribed_at': None}
+    cursor = db.crm_contacts.find(query, {'_id': 0, 'email': 1, 'email_key': 1,
+        'marketing_consent': 1, 'marketing_consent_at': 1,
+        'marketing_unsubscribe_token_hash': 1, 'marketing_unsubscribe_ciphertext': 1,
+        'marketing_unsubscribed_at': 1, 'marketing_opt_in_pending': 1}).limit(MAX_PREVIEW_CONTACTS + 1)
+    rows = await cursor.to_list(MAX_PREVIEW_CONTACTS + 1)
+    reviewed = rows[:MAX_PREVIEW_CONTACTS]
+    count = sum(email_marketing_eligible(row) for row in reviewed)
+    return {'campaign_id': campaign_id, 'channel': 'email',
+            'eligible': count, 'reviewed': len(reviewed),
+            'sample_limit': MAX_PREVIEW_CONTACTS, 'complete': len(rows) <= MAX_PREVIEW_CONTACTS,
+            'explanation': 'Verified CRM contacts only. Sample preview; not permission to send.',
+            'limits': caps}
