@@ -482,15 +482,20 @@ async def decide_appointment_request(request_id: str, body: AppointmentRequestDe
 async def event_registration_roster(event_id: str,
                                     user=Depends(current_user)):
     await require(user, 'cms.write')
-    if not await db.events.find_one({'id': event_id}, {'id': 1}):
+    event=await db.events.find_one({'id': event_id}, {'_id':0,'id':1,'publication':1})
+    if not event:
         fail(404, 'EVENT_NOT_FOUND', 'Event not found.')
+    current_sessions={slot['id']:slot for slot in event_sessions(event.get('publication') or {})}
     rows = await db.event_registrations.find({'event_id': event_id}, {'_id': 0}).sort('created_at', -1).limit(500).to_list(500)
     ids = list({row['contact_id'] for row in rows})
     contacts = await db.crm_contacts.find({'id': {'$in': ids}},
         {'_id': 0, 'id': 1, 'full_name': 1, 'email': 1, 'phone': 1, 'business_name': 1}).to_list(len(ids)) if ids else []
     contact_by_id = {contact['id']: contact for contact in contacts}
-    return {'event_id': event_id, 'total': len(rows), 'items': [
-        {**row, 'contact': contact_by_id.get(row['contact_id'])} for row in rows]}
+    return {'event_id': event_id, 'total': len(rows),
+            'contact_required_count':sum(1 for row in rows if row.get('status')=='registered' and row.get('contact_required')),
+            'items': [
+        {**row, 'contact': contact_by_id.get(row['contact_id']),
+         'current_session':current_sessions.get(row.get('session_id'))} for row in rows]}
 
 
 class EventContactAcknowledgement(Input):
