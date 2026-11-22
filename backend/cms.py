@@ -129,6 +129,8 @@ async def contact(body:Contact,request:Request):
     await rate_limit('contact:'+request.client.host,5,300)
     row=document(**body.model_dump(),status='new',channel='website',customer_id=None)
     await db.contact_enquiries.insert_one(row.copy())
+    from event_registration import ingest_external_contact
+    await ingest_external_contact(source='website_enquiry',source_id=row['id'],name=body.name,email=body.email,summary='Website enquiry: '+body.subject)
     await audit(None,'website.enquiry_received','enquiry',row['id'])
     return {'ok':True,'id':row['id']}
 
