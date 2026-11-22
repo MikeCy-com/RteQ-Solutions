@@ -92,3 +92,17 @@ test('successful server receipt is not retried when the order status refresh fai
  expect(host.textContent).toMatch(/safety check in progress/i);
  await act(async()=>root.unmount());
 });
+
+
+test('encrypted slave ZIP is refused with clear advice rather than misleading rename instructions',async()=>{
+ const {host,root}=await render();
+ const input=host.querySelector('input');
+ await act(async()=>{
+  Object.defineProperty(input,'files',{configurable:true,value:[new File(['data'],'slave.zip')]});
+  input.dispatchEvent(new Event('change',{bubbles:true}));
+ });
+ expect(host.querySelector('[role="alert"]').textContent).toMatch(/not supported yet/i);
+ expect(host.querySelector('[role="alert"]').textContent).toMatch(/do not rename/i);
+ expect(uploadFileWithProgress).not.toHaveBeenCalled();
+ await act(async()=>root.unmount());
+});
