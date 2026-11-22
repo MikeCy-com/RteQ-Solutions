@@ -11,6 +11,28 @@ permissions:
   contents: read
 
 jobs:
+  deployment-contract:
+    runs-on: ubuntu-latest
+    env:
+      MONGO_ROOT_USERNAME: ci
+      MONGO_ROOT_PASSWORD: ci-not-real
+      MONGO_REPLICA_KEY: ci-not-real
+      MONGO_APP_USERNAME: ci
+      MONGO_APP_PASSWORD: ci-not-real
+      PUBLIC_APP_URL: https://staging.example.test
+      APP_HOST: staging.example.test
+      ENCRYPTION_KEY: ci-not-real
+      BOOTSTRAP_TOKEN: ci-not-real
+      OWNER_EMAIL: ci@example.test
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate standard and Hostinger Compose, including optional file scanner
+        run: |
+          docker compose -f docker-compose.yml config --quiet
+          docker compose --profile file-scanning -f docker-compose.yml config --quiet
+          docker compose -f docker-compose.hostinger.yml config --quiet
+          docker compose --profile file-scanning -f docker-compose.hostinger.yml config --quiet
+
   mobile-auth:
     runs-on: ubuntu-latest
     steps:
