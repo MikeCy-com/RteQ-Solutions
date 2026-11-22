@@ -153,18 +153,32 @@ async def register_event(slug: str, body: EventSignup, request: Request):
     capacity = int(session.get('capacity') or 0)
     seat_key = row['id'] + ':' + session['id']
     if capacity:
+        # When a formerly unlimited session becomes capacity-limited, count
+        # registrations already accepted before initializing its seat ledger.
+        already_registered = await db.event_registrations.count_documents({
+            'event_id': row['id'], 'session_id': session['id'],
+            'status': {'$in': ['registered', 'attended', 'no_show']}})
+        if already_registered:
+            await db.event_seats.update_one({'id': seat_key},
+                {'$max': {'reserved': already_registered}})
         reserved = await db.event_seats.find_one_and_update(
             {'id': seat_key, 'reserved': {'$lt': capacity}},
             {'$inc': {'reserved': 1}, '$set': {'updated_at': now()}},
             return_document=True)
         if not reserved:
-            # First request initializes the counter, subsequent requests use the atomic update.
+            # First concurrent writer creates the counter; other writers use
+            # the unique index and bounded atomic increment above.
+            if already_registered >= capacity:
+                fail(409, 'SESSION_FULL', 'This session is fully booked.')
             try:
-                await db.event_seats.insert_one({'id': seat_key, 'reserved': 1, 'created_at': now()})
+                await db.event_seats.insert_one({
+                    'id': seat_key, 'reserved': already_registered + 1,
+                    'created_at': now(), 'updated_at': now()})
             except DuplicateKeyError:
                 reserved = await db.event_seats.find_one_and_update(
                     {'id': seat_key, 'reserved': {'$lt': capacity}},
-                    {'$inc': {'reserved': 1}}, return_document=True)
+                    {'$inc': {'reserved': 1}, '$set': {'updated_at': now()}},
+                    return_document=True)
                 if not reserved:
                     fail(409, 'SESSION_FULL', 'This session is fully booked.')
     try:
@@ -452,3 +466,54 @@ async def decide_appointment_request(request_id: str, body: AppointmentRequestDe
     await audit(user, 'crm.appointment_request_updated', 'crm_appointment_request',
                 request_id, before={'status': row['status']}, after={'status': body.status})
     return {'id': request_id, 'status': body.status, 'confirmed': body.status == 'confirmed'}
+
+
+
+@router.get('/cms/events/{event_id}/registrations', response_model=Result)
+async def event_registration_roster(event_id: str,
+                                    user=Depends(current_user)):
+    await require(user, 'cms.write')
+    if not await db.events.find_one({'id': event_id}, {'id': 1}):
+        fail(404, 'EVENT_NOT_FOUND', 'Event not found.')
+    rows = await db.event_registrations.find({'event_id': event_id}, {'_id': 0}).sort('created_at', -1).limit(500).to_list(500)
+    ids = list({row['contact_id'] for row in rows})
+    contacts = await db.crm_contacts.find({'id': {'$in': ids}},
+        {'_id': 0, 'id': 1, 'full_name': 1, 'email': 1, 'phone': 1, 'business_name': 1}).to_list(len(ids)) if ids else []
+    contact_by_id = {contact['id']: contact for contact in contacts}
+    return {'event_id': event_id, 'total': len(rows), 'items': [
+        {**row, 'contact': contact_by_id.get(row['contact_id'])} for row in rows]}
+
+
+class RegistrationDecision(Input):
+    status: Literal['cancelled', 'attended', 'no_show']
+
+
+@router.patch('/cms/event-registrations/{registration_id}', response_model=Result)
+async def update_event_registration(registration_id: str, body: RegistrationDecision,
+                                     user=Depends(current_user)):
+    await require(user, 'cms.write')
+    row = await db.event_registrations.find_one({'id': registration_id}, {'_id': 0})
+    if not row:
+        fail(404, 'REGISTRATION_NOT_FOUND', 'Registration not found.')
+    if row['status'] == body.status:
+        return {'id': row['id'], 'status': row['status']}
+    if row['status'] != 'registered':
+        fail(409, 'REGISTRATION_CLOSED', 'Only active registrations can be updated.')
+    result = await db.event_registrations.update_one(
+        {'id': registration_id, 'status': 'registered'},
+        {'$set': {'status': body.status, 'updated_at': now(),
+                  'reviewed_by': user['id']}})
+    if not result.modified_count:
+        fail(409, 'REGISTRATION_CHANGED', 'Registration changed. Refresh and retry.')
+    if body.status == 'cancelled':
+        key = row['event_id'] + ':' + row['session_id']
+        await db.event_seats.update_one({'id': key, 'reserved': {'$gt': 0}},
+                                        {'$inc': {'reserved': -1}})
+    await db.crm_activities.insert_one(document(contact_id=row['contact_id'],
+        kind='event_registration_updated', source='staff',
+        summary='Event registration ' + body.status,
+        actor_user_id=user['id'], details={'registration_id': registration_id}))
+    await audit(user, 'crm.event_registration_updated', 'event_registration',
+                registration_id, before={'status': row['status']},
+                after={'status': body.status})
+    return {'id': registration_id, 'status': body.status}
