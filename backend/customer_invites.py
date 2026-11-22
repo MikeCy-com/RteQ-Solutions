@@ -154,10 +154,19 @@ async def issue_customer_invitation(cid:str,body:IssueCustomerInvite,
              'onboarding_state':{'$ne':'pending'}},{'_id':0,'id':1},session=session)
         if not current_contact or not active_customer:
             fail(409,'INVITATION_CHANGED','Customer or contact details changed. Refresh and try again.')
+        old_pending=await db.customer_portal_invites.find(
+            {'customer_id':cid,'contact_id':contact['id'],'status':'pending'},
+            {'_id':0,'id':1},session=session).to_list(10)
         await db.customer_portal_invites.update_many(
             {'customer_id':cid,'contact_id':contact['id'],'status':'pending'},
             {'$set':{'status':'revoked','revoked_at':now()},
              '$unset':{'token_hash':''}},session=session)
+        if old_pending:
+            await db.account_email_outbox.update_many(
+                {'kind':'customer_invite','invite_id':{'$in':[row['id'] for row in old_pending]},
+                 'state':{'$in':['pending','retry','waiting']}},
+                {'$set':{'state':'cancelled','updated_at':now()},
+                 '$unset':{'token_ciphertext':''}},session=session)
         await db.customer_portal_invites.insert_one(invite.copy(),session=session)
         await db.account_email_outbox.insert_one(outbox.copy(),session=session)
         await audit(user,'customer.portal_invitation_issued','customer',cid,
@@ -172,12 +181,22 @@ async def issue_customer_invitation(cid:str,body:IssueCustomerInvite,
 @router.post('/customers/{cid}/360/invitations/{invite_id}/revoke',response_model=Result)
 async def revoke_customer_invitation(cid:str,invite_id:str,user=Depends(current_user)):
     await authorize(user,cid,'customer.settings.write')
-    changed=await db.customer_portal_invites.update_one(
-        {'id':invite_id,'customer_id':cid,'status':'pending'},
-        {'$set':{'status':'revoked','revoked_at':now()},'$unset':{'token_hash':''}})
-    if not changed.modified_count:fail(409,'INVITATION_NOT_PENDING','This invitation is no longer pending.')
-    await audit(user,'customer.portal_invitation_revoked','customer',cid,
-                after={'invite_id':invite_id})
+    async def commit(session):
+        changed=await db.customer_portal_invites.update_one(
+            {'id':invite_id,'customer_id':cid,'status':'pending'},
+            {'$set':{'status':'revoked','revoked_at':now()},'$unset':{'token_hash':''}},
+            session=session)
+        if not changed.modified_count:
+            fail(409,'INVITATION_NOT_PENDING','This invitation is no longer pending.')
+        await db.account_email_outbox.update_many(
+            {'kind':'customer_invite','invite_id':invite_id,
+             'state':{'$in':['pending','retry','waiting']}},
+            {'$set':{'state':'cancelled','updated_at':now()},
+             '$unset':{'token_ciphertext':''}},session=session)
+        await audit(user,'customer.portal_invitation_revoked','customer',cid,
+                    after={'invite_id':invite_id},session=session)
+    async with await client.start_session() as session:
+        await session.with_transaction(commit)
     return {'ok':True}
 
 
