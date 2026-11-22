@@ -1,5 +1,7 @@
 """Published event changes create staff follow-up work; never invent or send messages."""
+import asyncio
 import hashlib
+import logging
 from core import db, now
 from event_registration import event_sessions
 
@@ -61,3 +63,51 @@ async def reconcile_published_event(event_id,old_publication,new_publication):
                      'updated_at':stamp}})
         changed+=int(response.modified_count)
     return changed
+
+
+async def reconcile_pending_event(event_id):
+    """Replay a stored event-publication change without delivering any emails.
+
+    The pending marker is recorded atomically with the publication revision.
+    Only clear that exact revision: a newer publication may have replaced it
+    while this reconciliation was in progress.
+    """
+    row=await db.events.find_one(
+        {'id':event_id,'reconciliation_pending':{'$exists':True}},
+        {'_id':0,'publication':1,'reconciliation_pending':1})
+    if not row:return 0
+    pending=row['reconciliation_pending']
+    new_publication=publication_for_followup(pending['action'],row.get('publication'))
+    changed=await reconcile_published_event(
+        event_id,{'event_status':pending['old_status']},new_publication)
+    await db.events.update_one(
+        {'id':event_id,'reconciliation_pending.revision':pending['revision']},
+        {'$unset':{'reconciliation_pending':''}})
+    return changed
+
+
+async def run_event_reconciliation_worker():
+    """Recover failed follow-ups after restarts; bounded per pass.
+
+    No notification is sent automatically; affected registrations are flagged
+    for staff review by reconcile_published_event.
+    """
+    while True:
+        try:
+            pending=await db.events.find(
+                {'reconciliation_pending.revision':{'$exists':True}},
+                {'_id':0,'id':1}).sort('updated_at',1).limit(100).to_list(100)
+            for row in pending:
+                try:
+                    await reconcile_pending_event(row['id'])
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    logging.warning('event_reconciliation_retry_failed error_type=%s',
+                                    type(exc).__name__)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logging.warning('event_reconciliation_scan_failed error_type=%s',
+                            type(exc).__name__)
+        await asyncio.sleep(60)
