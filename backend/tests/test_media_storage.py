@@ -62,3 +62,19 @@ def test_existing_ids_are_never_silently_overwritten(monkeypatch,tmp_path):
     with pytest.raises(MediaStorageUnavailable):
         put_media_object('cms','existing',b'new content')
     assert get_media_object('media-local-v1/cms/existing.webp')==b'old content'
+
+
+def test_parallel_uploads_cannot_replace_an_existing_asset(monkeypatch,tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    monkeypatch.setenv('MEDIA_STORAGE_ROOT',str(tmp_path))
+    def submit(n):
+        try:
+            put_media_object('shop','parallel',f'image-{n}'.encode())
+            return n
+        except MediaStorageUnavailable:
+            return None
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results=list(pool.map(submit,range(8)))
+    successful=[n for n in results if n is not None]
+    assert len(successful)==1
+    assert get_media_object('media-local-v1/shop/parallel.webp')==f'image-{successful[0]}'.encode()
