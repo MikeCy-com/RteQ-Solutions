@@ -6,7 +6,7 @@ import {newLocationBlock} from '../event-location-schedule';
 globalThis.IS_REACT_ACT_ENVIRONMENT=true;
 let index=0;
 beforeAll(()=>{
- Object.defineProperty(globalThis.crypto,'randomUUID',{configurable:true,value:()=>`test-id-${++index}`});
+ Object.defineProperty(globalThis,'crypto',{configurable:true,value:{randomUUID:()=>`test-id-${++index}`}});
 });
 afterEach(()=>{document.body.innerHTML='';});
 
