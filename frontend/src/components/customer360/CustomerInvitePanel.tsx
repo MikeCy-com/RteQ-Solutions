@@ -66,7 +66,7 @@ export default function CustomerInvitePanel({cid}:{cid:string}){
   {!!invitations.length&&<div className="customer-invite-list">
    <h4>{el?'Ιστορικό προσκλήσεων':'Invitation history'}</h4>
    {invitations.map(invite=><div key={invite.id} className="customer-invite-entry" data-testid="customer-invite-history">
-    <div><strong>{invite.email}</strong><span>{invite.status==='pending'&&invite.delivery_status==='queued'?(el?'Σε αναμονή αποστολής':'Awaiting email'):invite.status==='pending'?(el?'Αναμονή ενεργοποίησης':'Awaiting activation'):invite.status==='accepted'?(el?'Ενεργοποιήθηκε':'Activated'):invite.status==='revoked'?(el?'Ακυρώθηκε':'Revoked'):(el?'Έληξε':'Expired')}</span><small>{el?'Λήξη':'Expires'}: {new Date(invite.expires_at).toLocaleString(el?'el-CY':'en-GB')}</small></div>
+    <div><strong>{invite.email}</strong><span>{invite.status==='pending'&&invite.delivery_status==='failed'?(el?'Αποτυχία αποστολής':'Email delivery failed'):invite.status==='pending'&&invite.delivery_status==='queued'?(el?'Σε αναμονή αποστολής':'Awaiting email'):invite.status==='pending'?(el?'Αναμονή ενεργοποίησης':'Awaiting activation'):invite.status==='accepted'?(el?'Ενεργοποιήθηκε':'Activated'):invite.status==='revoked'?(el?'Ακυρώθηκε':'Revoked'):(el?'Έληξε':'Expired')}</span><small>{el?'Λήξη':'Expires'}: {new Date(invite.expires_at).toLocaleString(el?'el-CY':'en-GB')}</small></div>
     {invite.status==='pending'&&<button type="button" disabled={busy} onClick={()=>revoke(invite.id)}>{el?'Ακύρωση':'Revoke'}</button>}
    </div>)}
   </div>}
