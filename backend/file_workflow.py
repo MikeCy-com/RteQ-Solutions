@@ -1179,7 +1179,10 @@ async def decide_refund(id:str,body:RefundDecision,user=Depends(current_user)):
         item=next((i for i in order['items'] if i['id']==r['item_id']),None)
         if not item or r['amount_tokens']>item.get('captured_tokens',0)-item.get('refunded_tokens',0):fail(409,'REFUND_EXCEEDED','The item has insufficient refundable tokens.')
         amount=r['amount_tokens'];cid=r['customer_id']
-        await db.wallets.update_one({'customer_id':cid},{'$inc':{'available':amount,'record_version':1}},session=session)
+        wallet_updated=await db.wallets.update_one(
+            {'customer_id':cid},{'$inc':{'available':amount,'record_version':1}},session=session)
+        if not wallet_updated.matched_count:
+            fail(409,'WALLET_MISSING','Cannot approve a token refund without a customer wallet.')
         await db.wallet_entries.insert_one(document(customer_id=cid,type='refund',amount_tokens=amount,reference_id=r['order_id'],item_id=r['item_id'],idempotency_key='refund:'+id,created_by=user['id'],reason=body.reason),session=session)
         items=[{**i,'refunded_tokens':i.get('refunded_tokens',0)+amount} if i['id']==r['item_id'] else i for i in order['items']]
         order_updated=await db.file_orders.update_one({'id':order['id'],'record_version':order.get('record_version',1)},
