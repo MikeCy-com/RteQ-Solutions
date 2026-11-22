@@ -204,3 +204,20 @@
  .rteq-public{--rteq-gutter:22px}
  .rteq-public .v2-content-page{padding-inline:var(--rteq-gutter)}
 }
+
+
+/* Shared horizontal rhythm: keep the homepage's existing full-bleed art. */
+.rteq-public .ref-hero{padding-inline:var(--rteq-gutter)}
+.rteq-public .ref-hero-tabs{left:var(--rteq-gutter);right:var(--rteq-gutter)}
+.rteq-public :is(.ref-featured,.ref-solutions,.ref-insights,.ref-partners,.ref-text-section,.v2-footer){
+ padding-inline:var(--rteq-gutter);
+}
+.rteq-public .ref-ecosystem-copy{padding-inline:var(--rteq-gutter)}
+.rteq-public .ref-training{padding-left:var(--rteq-gutter)}
+.rteq-public :is(.ref-featured,.ref-training,.ref-insights,.v2-content-page,.rteq-event-editorial){
+ background-color:var(--rteq-surface);
+}
+.rteq-public .rteq-event-editorial{padding-inline:var(--rteq-gutter)}
+.rteq-public .blog-editorial-hero{
+ margin-inline:calc(-1 * var(--rteq-gutter));
+}
