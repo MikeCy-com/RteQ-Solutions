@@ -34,7 +34,7 @@ import partner_locations
 import operational_alerts
 import inbound_support
 import mobile_push
-import website_chat,notification_center
+import website_chat,notification_center,event_registration
 
 @asynccontextmanager
 async def lifespan(app):
@@ -114,6 +114,7 @@ api.include_router(pos.router)
 api.include_router(partner_locations.router)
 api.include_router(website_chat.router)
 api.include_router(notification_center.router)
+api.include_router(event_registration.router)
 app.include_router(api)
 app.include_router(payments.webhook_router)
 app.include_router(inbound_support.webhook_router)
