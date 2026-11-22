@@ -92,6 +92,17 @@ services:
       - private_file_data:/var/lib/rteq/private-files
     network_mode: "none"
 
+  # Optional: enable with COMPOSE_PROFILES=file-scanning after checking
+  # VPS RAM. No ClamAV port is exposed to the host or the public proxy.
+  clamav:
+    image: clamav/clamav:stable
+    profiles: ["file-scanning"]
+    restart: unless-stopped
+    volumes:
+      - clamav_signatures:/var/lib/clamav
+    networks:
+      - database
+
   api:
     image: python:3.11-slim
     user: "10001:10001"
@@ -144,6 +155,8 @@ services:
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       REACT_APP_GOOGLE_MAPS_API_KEY: ${REACT_APP_GOOGLE_MAPS_API_KEY:-}
       PRIVATE_FILE_STORAGE_ROOT: /var/lib/rteq/private-files
+      CLAMD_HOST: ${CLAMD_HOST:-}
+      CLAMD_PORT: ${CLAMD_PORT:-3310}
     volumes:
       - source_data:/src:ro
       - private_file_data:/var/lib/rteq/private-files
@@ -225,6 +238,8 @@ services:
       - "traefik.http.services.rteq-web.loadbalancer.server.port=3000"
 
 volumes:
+  clamav_signatures:
+    name: rteq_clamav_signatures
   private_file_data:
     name: rteq_private_file_data
   mongo_data:
