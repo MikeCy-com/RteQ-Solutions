@@ -22,7 +22,8 @@ def fixture_invite():
 
 def fixture_contact():
     return {'id':'contact-1','customer_id':'existing-customer',
-            'email':'customer@example.com','portal_user_id':None,'name':'Existing Customer'}
+            'email':'customer@example.com','portal_user_id':None,'name':'Existing Customer',
+            'portal_permissions':['customer.read']}
 
 
 def fixture_customer():
@@ -37,6 +38,7 @@ def test_invite_is_valid_only_for_original_active_customer_and_contact():
     assert not invite_valid({**invite,'expires_at':'2001-01-01T00:00:00+00:00'},contact,customer)
     assert not invite_valid(invite,{**contact,'email':'changed@example.com'},customer)
     assert not invite_valid(invite,{**contact,'portal_user_id':'someone-else'},customer)
+    assert not invite_valid(invite,{**contact,'portal_permissions':[]},customer)
     assert not invite_valid(invite,{**contact,'customer_id':'another-company'},customer)
     assert not invite_valid(invite,contact,{**customer,'portal_enabled':False})
     assert not invite_valid(invite,contact,{**customer,'status':'suspended'})
