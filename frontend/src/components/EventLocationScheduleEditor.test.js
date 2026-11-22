@@ -26,13 +26,13 @@ test('adds multiple independent location blocks during event creation',async()=>
  const add=host.querySelector('[data-testid="entry-add-location"]');
  expect(add).not.toBeNull();
  await act(async()=>add.click());
- expect(host.querySelectorAll('[data-testid^="event-location-"]')).toHaveLength(1);
+ expect(host.querySelectorAll('.event-location-block')).toHaveLength(1);
  expect(host.querySelector('[data-testid="entry-location-en-0"]').value).toBe('Crete');
  await act(async()=>add.click());
- expect(host.querySelectorAll('[data-testid^="event-location-"]')).toHaveLength(2);
+ expect(host.querySelectorAll('.event-location-block')).toHaveLength(2);
  expect(host.querySelector('[data-testid="entry-location-en-1"]').value).toBe('');
  await act(async()=>host.querySelector('[data-testid="entry-remove-location-0"]').click());
- expect(host.querySelectorAll('[data-testid^="event-location-"]')).toHaveLength(1);
+ expect(host.querySelectorAll('.event-location-block')).toHaveLength(1);
  await act(async()=>root.unmount());
 });
 
