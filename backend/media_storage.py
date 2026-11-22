@@ -51,16 +51,16 @@ def put_media_object(purpose,media_id,data):
     tempfile_name=None
     try:
         path.parent.mkdir(mode=0o750,exist_ok=True)
-        if path.is_symlink() or path.exists():
-            raise FileExistsError('Media identifier already exists')
-        # Use a same-filesystem temp file so os.replace is atomic.
+        # Write to a same-filesystem temporary file, then atomically link the
+        # completed inode without ever overwriting an existing media ID.
         with tempfile.NamedTemporaryFile(prefix='.upload-',suffix='.tmp',dir=path.parent,delete=False) as temp:
             tempfile_name=temp.name
             temp.write(data)
             temp.flush()
             os.fsync(temp.fileno())
             os.fchmod(temp.fileno(),0o640)
-        os.replace(tempfile_name,path)
+        os.link(tempfile_name,path)
+        os.unlink(tempfile_name)
         tempfile_name=None
         directory_fd=os.open(path.parent,os.O_RDONLY)
         try:
