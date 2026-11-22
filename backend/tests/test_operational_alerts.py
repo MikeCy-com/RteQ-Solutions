@@ -133,3 +133,22 @@ def test_event_schedule_delivery_alerts_are_staff_only_and_privacy_safe():
         'event_schedule_notification_pending': 0,
         'queues': {},
     }, moment) == []
+
+
+def test_scanner_outage_with_pending_private_files_notifies_admins_without_file_data():
+    moment=datetime(2026,11,22,18,0,tzinfo=timezone.utc)
+    metrics={'file_scanner_ready':False,'queues':{
+        'file_scans':{'count':2,'oldest_at':'2026-11-22T17:58:00+00:00'},
+    }}
+    alerts=operational_alerts.active_alerts(metrics,moment)
+    blocked=[alert for alert in alerts if alert['alert_key']=='file_scanner_unavailable']
+    assert len(blocked)==1
+    assert blocked[0]['observed_value']==2
+    assert blocked[0]['action_path'].startswith('/workspace/settings')
+    assert all(secret not in blocked[0]['summary'].lower()
+               for secret in ('email','filename','password','token','customer'))
+    recovered=operational_alerts.active_alerts({**metrics,'file_scanner_ready':True},moment)
+    assert not any(alert['alert_key']=='file_scanner_unavailable' for alert in recovered)
+    empty=operational_alerts.active_alerts({'file_scanner_ready':False,
+        'queues':{'file_scans':{'count':0,'oldest_at':None}}},moment)
+    assert empty==[]
