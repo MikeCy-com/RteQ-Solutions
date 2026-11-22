@@ -200,6 +200,7 @@ function EntryEditor({kind,initial,onClose,onSaved}:{kind:string;initial:any;onC
 
 function EventRegistrationRoster({eventId,language}:{eventId:string;language:string}){
  const [rows,setRows]=useState<any[]>([]),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
+ const [contactId,setContactId]=useState(''),[contactMethod,setContactMethod]=useState('phone'),[contactNote,setContactNote]=useState('');
  const load=()=>api('/cms/events/'+encodeURIComponent(eventId)+'/registrations').then((r:any)=>setRows(r.items||[])).catch((e:any)=>setMessage(e.message));
  useResourceEffect(()=>{load();},[eventId]);
  const change=async(id:string,status:string)=>{
@@ -208,12 +209,32 @@ function EventRegistrationRoster({eventId,language}:{eventId:string;language:str
    catch(e:any){setMessage(e.message);}
    finally{setBusy(false);}
  };
+ const acknowledge=async(id:string)=>{
+   if(contactNote.trim().length<3){setMessage(language==='el'?'Γράψτε μια σύντομη σημείωση επαφής.':'Add a short contact note.');return;}
+   setBusy(true);setMessage('');
+   try{
+     await api('/cms/event-registrations/'+encodeURIComponent(id)+'/contact-acknowledgement','POST',{method:contactMethod,note:contactNote.trim()});
+     setContactId('');setContactNote('');await load();
+   }catch(e:any){setMessage(e.message);}
+   finally{setBusy(false);}
+ };
  return <section data-testid="cms-event-registrations"><h3>{language==='el'?'Εγγραφές εκδήλωσης':'Event registrations'}</h3>
-   <p>{rows.length} {language==='el'?'εγγραφές':'registrations'}</p>{message&&<p role="alert">{message}</p>}
+   <p>{rows.length} {language==='el'?'εγγραφές':'registrations'} · {rows.filter(r=>r.contact_required&&r.status==='registered').length} {language==='el'?'χρειάζονται επικοινωνία':'need contact'}</p>{message&&<p role="alert">{message}</p>}
    <div className="content-entry-list">{rows.map((row:any)=><article key={row.id} style={{padding:12,marginBottom:8,border:'1px solid #888',borderRadius:8}}>
      <strong>{row.contact?.full_name||row.email_key}</strong><p>{row.contact?.email||''} · {row.contact?.phone||''}</p>
      {row.contact?.business_name&&<p>{row.contact.business_name}</p>}
      <p>{row.session_snapshot?.location?.[language]||row.session_snapshot?.location?.en||''} · {new Date(row.session_snapshot?.starts_at).toLocaleString(language==='el'?'el-CY':'en-CY')}</p>
+     {row.contact_required&&row.status==='registered'&&<div className="event-followup-needed" data-testid="event-contact-required">
+       <strong>{language==='el'?'Απαιτείται προσωπική ενημέρωση':'Personal follow-up required'}</strong>
+       <p>{language==='el'?'Η αρχική κράτηση μπορεί να μην ισχύει πλέον. Μην υποθέτετε ότι ο πελάτης έχει συμφωνήσει στη νέα ώρα.':'The original booking may no longer be valid. Do not assume the registrant agreed to the new schedule.'} ({row.contact_reason})</p>
+       {row.current_session&&<p>{language==='el'?'Νέα δημοσιευμένη ώρα':'Current published time'}: {row.current_session.location?.[language]||row.current_session.location?.en||''} · {new Date(row.current_session.starts_at).toLocaleString(language==='el'?'el-CY':'en-CY')}</p>}
+       {contactId===row.id?<div className="event-contact-acknowledge">
+         <label>{language==='el'?'Τρόπος επικοινωνίας':'Contact method'} <select value={contactMethod} onChange={e=>setContactMethod(e.target.value)}><option value="phone">{language==='el'?'Τηλέφωνο':'Phone'}</option><option value="email">Email</option><option value="in_person">{language==='el'?'Προσωπικά':'In person'}</option><option value="other">{language==='el'?'Άλλο':'Other'}</option></select></label>
+         <label>{language==='el'?'Σημείωση επικοινωνίας':'Contact note'} <textarea minLength={3} maxLength={1000} value={contactNote} onChange={e=>setContactNote(e.target.value)} placeholder={language==='el'?'Τι ενημερώσατε τον συμμετέχοντα;':'What did you tell the registrant?'}/></label>
+         <button type="button" disabled={busy||contactNote.trim().length<3} onClick={()=>acknowledge(row.id)}>{language==='el'?'Καταχώριση επικοινωνίας':'Record completed contact'}</button>
+         <button type="button" disabled={busy} onClick={()=>{setContactId('');setContactNote('');}}>{language==='el'?'Άκυρο':'Cancel'}</button>
+       </div>:<button type="button" disabled={busy} onClick={()=>{setContactId(row.id);setContactNote('');}}>{language==='el'?'Καταχώριση ενημέρωσης':'Log contact with registrant'}</button>}
+     </div>}
      <label>{language==='el'?'Κατάσταση':'Status'} <select disabled={busy||row.status!=='registered'} value={row.status} onChange={e=>change(row.id,e.target.value)}>
        {['registered','attended','no_show','cancelled'].map(status=><option key={status} value={status}>{status}</option>)}
      </select></label>
