@@ -101,7 +101,8 @@ services:
     volumes:
       - clamav_signatures:/var/lib/clamav
     networks:
-      - database
+      - scanner
+      - scanner_updates
 
   api:
     image: python:3.11-slim
@@ -163,6 +164,7 @@ services:
     networks:
       - proxy
       - database
+      - scanner
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=5)"]
       interval: 15s
@@ -257,3 +259,10 @@ networks:
     name: rteq_database
     driver: bridge
     internal: true
+  scanner:
+    name: rteq_scanner
+    driver: bridge
+    internal: true
+  scanner_updates:
+    name: rteq_scanner_updates
+    driver: bridge
