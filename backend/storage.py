@@ -40,10 +40,13 @@ def scanner_executable():
     return shutil.which(configured) if configured else None
 
 def scanner_configured():
-    # A remote daemon is ready only after a real PING/PONG exchange.
-    # An unreachable daemon cannot mark quarantined files clean.
-    if clamd_endpoint() is not None:
-        return clamd_available()
+    # Readiness never raises on a malformed environment variable; the
+    # deployment is simply unhealthy and uploaded files stay quarantined.
+    try:
+        if clamd_endpoint() is not None:
+            return clamd_available()
+    except RuntimeError:
+        return False
     return scanner_executable() is not None
 
 def scan_status_for_return_code(return_code):
