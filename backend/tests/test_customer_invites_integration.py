@@ -172,6 +172,10 @@ def test_revocation_blocks_unredeemed_email_link(run_invite_case):
         invitation,token=await issue_delivered(db,request())
         await ci.revoke_customer_invitation('original-customer',invitation['id'],
             user={'id':'staff-1','name':'Staff','roles':['admin']})
+        revoked=await db.customer_portal_invites.find_one({'id':invitation['id']})
+        obsolete_mail=await db.account_email_outbox.find_one({'invite_id':invitation['id']})
+        assert revoked['status']=='revoked' and 'token_hash' not in revoked
+        assert obsolete_mail['state']=='cancelled' and 'token_ciphertext' not in obsolete_mail
         with pytest.raises(HTTPException):
             await ci.accept_customer_invitation(ci.AcceptCustomerInvite(
                 token=token,email='member@example.com',name='Member One',
@@ -211,6 +215,8 @@ def test_resending_invite_invalidates_old_token_and_preserves_audit_trace(run_in
         assert len(records)==2
         assert sorted(row['status'] for row in records)==['pending','revoked']
         assert 'token_hash' not in next(row for row in records if row['id']==first['id'])
+        old_mail=await db.account_email_outbox.find_one({'invite_id':first['id']})
+        assert old_mail['state']=='cancelled' and 'token_ciphertext' not in old_mail
         assert len([row for row in records if row['status']=='pending'])==1
         with pytest.raises(HTTPException):
             await ci.accept_customer_invitation(ci.AcceptCustomerInvite(
