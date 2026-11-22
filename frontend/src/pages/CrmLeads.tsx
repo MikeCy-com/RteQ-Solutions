@@ -1,4 +1,4 @@
-import React,{useEffect,useState} from 'react';
+import React,{useEffect,useState,useCallback} from 'react';
 import {api} from '../api';
 type Contact={id:string;full_name:string;email:string;phone:string;business_name?:string;status:string;customer_id?:string;first_source?:string};
 type Activity={id:string;kind:string;summary:string;created_at:string;details?:Record<string,unknown>};
@@ -7,8 +7,8 @@ export default function CrmLeads(){
  const [search,setSearch]=useState(''),[items,setItems]=useState<Contact[]>([]);
  const [selected,setSelected]=useState<Detail|null>(null),[note,setNote]=useState('');
  const [customerId,setCustomerId]=useState(''),[error,setError]=useState(''),[loading,setLoading]=useState(true);
- const refresh=()=>{setLoading(true);api<Contact[]>('/crm/leads?search='+encodeURIComponent(search)).then(setItems).catch(e=>setError(e.message)).finally(()=>setLoading(false));};
- useEffect(()=>{refresh();},[search]);
+ const refresh=useCallback(()=>{setLoading(true);api<Contact[]>('/crm/leads?search='+encodeURIComponent(search)).then(setItems).catch(e=>setError(e.message)).finally(()=>setLoading(false));},[search]);
+ useEffect(()=>{refresh();},[refresh]);
  const open=async(id:string)=>{setError('');try{setSelected(await api<Detail>('/crm/leads/'+encodeURIComponent(id)));}catch(e:any){setError(e.message);}};
  const addNote=async(e:React.FormEvent)=>{e.preventDefault();if(!selected)return;try{await api('/crm/leads/'+selected.id+'/notes','POST',{note});setNote('');await open(selected.id);}catch(e:any){setError(e.message);}};
  const convert=async(e:React.FormEvent)=>{e.preventDefault();if(!selected)return;try{await api('/crm/leads/'+selected.id+'/convert','POST',{customer_id:customerId});setCustomerId('');await open(selected.id);refresh();}catch(e:any){setError(e.message);}};
