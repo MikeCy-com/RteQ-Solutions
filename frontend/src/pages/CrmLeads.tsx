@@ -1,5 +1,6 @@
 import React,{useEffect,useState,useCallback} from 'react';
 import {api} from '../api';
+import {Link} from 'react-router-dom';
 import {useApp} from '../context';
 type Contact={id:string;full_name:string;email:string;phone:string;business_name?:string;status:string;customer_id?:string;first_source?:string;owner_user_id?:string;marketing_consent?:boolean;marketing_opt_in_pending?:boolean};
 type Activity={id:string;kind:string;summary:string;created_at:string;details?:Record<string,unknown>};
@@ -8,6 +9,7 @@ export default function CrmLeads(){
  const {user}=useApp();
  const canManage=['super_admin','admin','sales_manager'].some(role=>user?.roles?.includes(role));
  const canConvert=Boolean(user?.permissions?.includes('customer.write'));
+ const canCreateOpportunity=Boolean(user?.permissions?.includes('sales.opportunities.create'));
  const [search,setSearch]=useState(''),[items,setItems]=useState<Contact[]>([]);
  const [selected,setSelected]=useState<Detail|null>(null),[note,setNote]=useState('');
  const [customerId,setCustomerId]=useState(''),[error,setError]=useState(''),[loading,setLoading]=useState(true);
@@ -21,6 +23,7 @@ export default function CrmLeads(){
  const createCustomer=async()=>{if(!selected||!window.confirm('Create a customer account from this lead?'))return;setError('');try{await api('/crm/leads/'+selected.id+'/create-customer','POST',{country_code:'CY'});await open(selected.id);refresh();}catch(e:any){setError(e.message);}};
  const addFollowUp=async(e:React.FormEvent)=>{e.preventDefault();if(!selected)return;try{await api('/crm/leads/'+selected.id+'/follow-ups','POST',{title:followUp.title,due_at:new Date(followUp.due_at).toISOString(),note:followUp.note});setFollowUp({title:'',due_at:'',note:''});await open(selected.id);}catch(e:any){setError(e.message);}};
  const updateLead=async(patch:Record<string,unknown>)=>{if(!selected)return;try{await api('/crm/leads/'+selected.id,'PATCH',patch);await open(selected.id);refresh();}catch(e:any){setError(e.message);}};
+ const createOpportunity=async()=>{if(!selected)return;try{const result=await api<{id:string}>('/crm/leads/'+selected.id+'/opportunity','POST',{title:'Follow up: '+selected.full_name,priority:'normal',next_action:'Contact lead and prepare offer'});await open(selected.id);setError('Sales opportunity created: '+result.id);}catch(e:any){setError(e.message);}};
  const updateAppointment=async(id:string,status:string)=>{if(!selected)return;try{await api('/crm/appointment-requests/'+id,'PATCH',{status,note:''});await open(selected.id);}catch(e:any){setError(e.message);}};
  const suppressMarketing=async()=>{if(!selected||!window.confirm('Withdraw this contact from marketing messages?'))return;try{await api('/crm/leads/'+selected.id+'/marketing-consent','POST',{consent:false,reason:'Contact requested removal from marketing'});await open(selected.id);}catch(e:any){setError(e.message);}};
  return <main style={{padding:24}}><h1>CRM · Leads & Contacts</h1><p>Event registrations and pre-customer contact history.</p>
@@ -43,6 +46,7 @@ export default function CrmLeads(){
          <button type="button" onClick={()=>updateLead({owner_user_id:assignTo||null})}>Save assignment</button>
        </div>}
        {selected.customer_id?<p>Customer account: <strong>{selected.customer_id}</strong></p>:canConvert?<><form onSubmit={convert}><label>Existing customer ID <input value={customerId} onChange={e=>setCustomerId(e.target.value)} required/></label><button type="submit">Link to customer</button><p>Links an existing account without removing CRM history.</p></form><button type="button" onClick={createCustomer}>Create new customer from lead</button></>:null}
+       {canCreateOpportunity&&<p><button type="button" onClick={createOpportunity}>Create Sales opportunity</button> <Link to="/workspace/sales">View Sales pipeline</Link></p>}
        <h3>Activity history</h3><ol>{selected.activities.map(a=><li key={a.id}><strong>{a.kind}</strong> · {a.summary}<br/><small>{new Date(a.created_at).toLocaleString()}</small></li>)}</ol>
        <form onSubmit={addNote}><label>Internal note<textarea value={note} onChange={e=>setNote(e.target.value)} maxLength={3000} required/></label><button type="submit">Add note</button></form>
        <h3>Create follow-up</h3>
