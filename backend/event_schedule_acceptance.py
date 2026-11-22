@@ -13,6 +13,20 @@ from delivery_settings import event_email_enabled
 
 router = APIRouter()
 OFFER_LIFETIME_HOURS = 48
+INTERRUPTED_OFFER_MINUTES = 10
+
+async def quarantine_interrupted_schedule_offers():
+    """Ambiguous SMTP deliveries require staff review, never automatic resend."""
+    cutoff = (datetime.now(timezone.utc) - timedelta(minutes=INTERRUPTED_OFFER_MINUTES)).isoformat()
+    result = await db.event_registrations.update_many(
+        {'schedule_acceptance_status': 'pending',
+         'schedule_offer.delivery_status': 'sending',
+         'schedule_offer.approved_at': {'$lte': cutoff}},
+        {'$set': {'schedule_offer.delivery_status': 'needs_review',
+                  'schedule_offer.review_reason': 'smtp_outcome_unknown',
+                  'updated_at': now()}})
+    return result.modified_count
+
 
 class OfferApproval(Input):
     note: str = Field(min_length=3, max_length=1000)
@@ -153,10 +167,23 @@ async def respond_to_schedule_offer(body: OfferDecision, request: Request):
     }, {'$set': changes, '$unset': {'schedule_offer': ''}})
     if not result.modified_count:
         fail(409, 'OFFER_ALREADY_PROCESSED', 'This offer was already answered.')
+    queued = False
+    if accepted:
+        try:
+            from event_automations import schedule_registration
+            queued = bool(await schedule_registration({
+                **registration, 'session_snapshot': session,
+                'schedule_acceptance_status': 'accepted', 'contact_required': False}))
+        except Exception:
+            # A consumed token cannot be reused to recover a queue failure.
+            # Surface this to staff rather than silently losing the follow-up.
+            await db.event_registrations.update_one(
+                {'id': registration['id'], 'schedule_acceptance_status': 'accepted'},
+                {'$set': {'schedule_jobs_need_review': True, 'updated_at': now()}})
     await db.crm_activities.insert_one(document(
         contact_id=registration['contact_id'], kind='event_schedule_response',
         source='public', source_id=registration['id'],
         summary='Registrant ' + ('accepted' if accepted else 'declined') + ' revised event schedule',
         details={'event_id': registration['event_id'], 'session_id': registration['session_id']}))
     return {'decision': body.decision, 'accepted': accepted,
-            'confirmation_sent': False}
+            'confirmation_sent': False, 'operational_jobs_queued': queued}
