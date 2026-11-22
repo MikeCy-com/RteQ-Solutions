@@ -148,6 +148,7 @@ async def schedule_registration(record):
     session=record['session_snapshot']
     start=session.get('starts_at','')
     utcnow=datetime.now(timezone.utc)
+    planned=False
     for step in config['steps']:
         if not step['enabled'] or step['kind']!='operational' or step['channel']!='email':continue
         due=utcnow if step['offset_hours']==0 else schedule_time(start,step['offset_hours'])
@@ -157,7 +158,8 @@ async def schedule_registration(record):
           step_id=step['id'],status='pending',due_at=due.isoformat(),
           attempts=0,created_at=now())
         await db.event_automation_jobs.update_one({'delivery_key':key},{'$setOnInsert':job},upsert=True)
-    return True
+        planned=True
+    return planned
 
 def registration_values(contact,event,session,language,registration=None):
     locale='el' if language=='el' else 'en'
