@@ -1,6 +1,6 @@
 import React,{useState} from 'react';
 import {Link,useLocation,useParams} from 'react-router-dom';
-import {ArrowLeft,Clock3,Download,FileText,Headphones,LockKeyhole,Monitor,Paperclip,Send} from 'lucide-react';
+import {ArrowLeft,Clock3,Download,FileText,Headphones,LockKeyhole,Monitor,Paperclip,Send,ShieldCheck} from 'lucide-react';
 import {toast} from 'sonner';
 import {api,download,uploadFile} from '../api';
 import {useApp} from '../context';
