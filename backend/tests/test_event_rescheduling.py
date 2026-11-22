@@ -46,6 +46,7 @@ def test_changed_publication_flags_real_registrations_and_quarantines_queued_ema
     assert changes['$set']['contact_required'] is True
     assert changes['$set']['contact_reason']=='session_changed'
     assert changes['$set']['schedule_acceptance_status']=='pending'
+    assert 'schedule_offer' in changes['$unset']
     assert changes['$set'].get('session_snapshot') is None
     jobs.update_many.assert_awaited_once()
     assert jobs.update_many.await_args.args[0]['registration_id']=='registered-1'
