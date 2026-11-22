@@ -1,7 +1,7 @@
 import React,{useState} from 'react';
 import {useParams,Link} from 'react-router-dom';
 import {useApp} from '../context';
-import {api} from '../api';
+import {publicApi} from '../api';
 import {useResourceEffect} from '../hooks';
 import '../public-expansion.css';
 
@@ -15,7 +15,7 @@ export default function EventRegister(){
  const [busy,setBusy]=useState(false);
  const [form,setForm]=useState({name:'',email:'',phone:'',business_name:'',slot_id:'',privacy_accepted:false,marketing_consent:false});
  useResourceEffect(()=>{
-  api('/public/events/'+encodeURIComponent(slug)+'/registration').then((data:any)=>{
+  publicApi('/public/events/'+encodeURIComponent(slug)+'/registration').then((data:any)=>{
    setDetails(data);setForm(v=>({...v,slot_id:data.slots?.[0]?.id||''}));
   }).catch((e:any)=>setError(e?.message||'Registration unavailable'));
  },[slug]);
@@ -23,7 +23,7 @@ export default function EventRegister(){
  async function submit(e:React.FormEvent){
   e.preventDefault();setError('');setBusy(true);
   try{
-   await api('/public/events/'+encodeURIComponent(slug)+'/registration',{method:'POST',body:form});
+   await publicApi('/public/events/'+encodeURIComponent(slug)+'/registration','POST',form);
    setSuccess(true);
   }catch(e:any){setError(e?.message||(el?'Η εγγραφή απέτυχε.':'Registration failed.'))}
   finally{setBusy(false)}
