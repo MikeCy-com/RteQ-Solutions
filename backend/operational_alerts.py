@@ -79,7 +79,15 @@ async def gather_metrics(moment=None):
         'report_exports': await _queue_metric('report_exports', {'status': {'$in': ['queued', 'processing']}}),
         'payment_webhooks': await _queue_metric('payment_events', {'status': {'$in': ['queued', 'processing']}}),
     }
+    scanner_ready=True
+    if queues['file_scans']['count']:
+        from storage import scanner_configured
+        try:
+            scanner_ready=await asyncio.to_thread(scanner_configured)
+        except Exception:
+            scanner_ready=False
     return {
+        'file_scanner_ready': scanner_ready,
         'api_errors': sum(int(row.get('count') or 0) for row in buckets),
         'auth_failures': auth_failures,
         'failed_payments': await db.payment_events.count_documents({'status': 'failed'}),
@@ -148,6 +156,16 @@ def active_alerts(metrics, moment=None):
             'summary': f"{metrics['event_schedule_notification_pending']} accepted event update(s) have notification work outstanding.",
             'observed_value': metrics['event_schedule_notification_pending'], 'threshold': 0,
             'window_minutes': None, 'action_path': '/workspace/marketing',
+        })
+    outstanding_scans=int(((metrics.get('queues') or {}).get('file_scans') or {}).get('count') or 0)
+    if outstanding_scans and metrics.get('file_scanner_ready') is False:
+        results.append({
+            'alert_key':'file_scanner_unavailable',
+            'title':'Tuning file security scanner is unavailable',
+            'summary':f"{outstanding_scans} private file scan job(s) cannot proceed because the malware scanner is not responding. Files remain quarantined.",
+            'observed_value':outstanding_scans,'threshold':0,
+            'window_minutes':None,
+            'action_path':'/workspace/settings?tab=integrations&integration=file_scans',
         })
     queue_destinations = {
         'email': ('Email delivery queue is backing up', '/workspace/settings?tab=integrations&integration=email_outbox'),
