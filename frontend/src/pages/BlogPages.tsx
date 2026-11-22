@@ -8,6 +8,7 @@ import {PublicLink as A} from '../public-links';
 import {Empty} from '../components/Elements';
 import {PageSectionsView} from '../components/CmsPageContent';
 import {ArticleCard,NotFound,PublicSEO} from './PublicV2';
+import '../editorial-pages.css';
 
 function BlogContent({categorySlug=''}:{categorySlug?:string}){
  const{local,language,t,error}=useApp();
