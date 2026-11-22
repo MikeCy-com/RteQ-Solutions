@@ -325,7 +325,11 @@ async def create(kind:str,body:Entry,user=Depends(current_user)):
     row=document(**data,workflow='draft',publication=None,revision=1,created_by=user['id'])
     # Sparse SKU index in old products cannot accept multiple empty values.
     if kind=='products' and not row['sku']:row['sku']='RTEQ-'+row['id'][:8].upper()
-    await collection(kind).insert_one(row.copy());await audit(user,'cms.draft_created',kind,row['id']);return row
+    await collection(kind).insert_one(row.copy())
+    if kind=='events':
+        from event_automations import get_config
+        await get_config(row['id'])
+    await audit(user,'cms.draft_created',kind,row['id']);return row
 
 @router.put('/cms/entries/{kind}/{entry_id}',response_model=Result)
 async def save(kind:str,entry_id:str,body:Entry,user=Depends(current_user)):
