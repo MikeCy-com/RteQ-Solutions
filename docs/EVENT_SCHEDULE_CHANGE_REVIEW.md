@@ -2,7 +2,7 @@
 
 When an already published event's session location, start/end time, or availability changes, the CMS publication workflow compares each **real active registration** with its originally selected session snapshot. Any affected booking is marked `contact_required` (with a reason, timestamp and deterministic schedule fingerprint). A second publication of the same configuration does not duplicate the task.
 
-- No customer details or appointment times are fabricated, and no automated rescheduling email is sent.
+- No customer details or appointment times are fabricated. Only an explicitly administrator-approved, individually addressed schedule offer may be emailed when the verified operational delivery policy is enabled; there is no bulk rescheduling send.
 - Pending event email jobs are moved to `needs_review`; the delivery worker independently blocks notices with `contact_required` or a mismatched published session.
 - In **Website CMS → Events → Registrations**, staff can see the original selected time and the latest published time. Staff must contact the person and **Record completed contact**, specifying phone/email/in-person/other and a written note; the action creates an auditable CRM activity.
 - Schedule changes explicitly set `schedule_acceptance_status=pending` for the affected registration. Marking contact complete clears the staff-contact task, but **does not** imply customer acceptance; the email sender independently suppresses operational mail while acceptance is pending. The system does not requeue or resend an old confirmation.
