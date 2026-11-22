@@ -24,4 +24,4 @@ A bounded backend worker retries pending event revisions every 60 seconds, inclu
 
 **No automatic customer notification is sent by reconciliation.** A staff member must review changed appointments and use the existing approved schedule-acceptance workflow. This recovery does not guarantee SMTP delivery or recipient acceptance. Manual staging acceptance should exercise publish → registered booking → reschedule/withdraw → contact-required flag → staff review, plus a simulated reconciliation failure and successful retry.
 
-The same change also makes the Hostinger image-only API dependency install sensitive to the SHA-256 of `backend/requirements.txt`. An existing container no longer trusts a stale one-time installation marker after source updates.
+The same change also makes the Hostinger image-only API dependency install sensitive to byte-for-byte changes in `backend/requirements.txt`. An existing container compares its last successfully installed requirements file before deciding whether to reinstall, rather than trusting a stale one-time marker.
