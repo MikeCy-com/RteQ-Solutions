@@ -9,6 +9,7 @@ from starlette.middleware.cors import CORSMiddleware
 from pymongo.errors import DuplicateKeyError
 from core import db,client,ORIGIN,ALLOWED_ORIGINS,Result
 from initialize import initialize
+import customer_invites
 import auth,cms,crm,support,support_attachments,finance_files,accounting,storage,admin,editorial,seo,payments,remote_workflow,file_workflow,vies,profile,ai_data,ai_settings,ai_knowledge,ai_gateway
 import customer360,customer360_records,customer360_finance,customer360_documents
 import customer360_notifications
@@ -99,6 +100,7 @@ async def unexpected_error(request,exc):
 api=APIRouter(prefix='/api/v1')
 for module in (auth,cms,crm,support,inbound_support,support_attachments,finance_files,accounting,storage,admin,editorial,seo,payments,remote_workflow,file_workflow,vies,profile,ai_data,ai_settings,ai_knowledge,ai_gateway,tuning_catalog,email_outbox_ops,ai_outbox_admin,file_scan_admin,file_retention_admin,loyalty,operational_alerts):api.include_router(module.router)
 api.include_router(event_registration.router)
+api.include_router(customer_invites.router)
 api.include_router(event_schedule_acceptance.router)
 api.include_router(event_automations.router)
 api.include_router(delivery_settings.router)
