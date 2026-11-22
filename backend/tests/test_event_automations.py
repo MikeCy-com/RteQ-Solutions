@@ -57,6 +57,8 @@ def test_cancellation_or_wrong_contact_blocks_delivery():
     assert not delivery_allowed(job,{**registration,'contact_required':False,
                                     'schedule_acceptance_status':'pending'},config,contact)
     assert not delivery_allowed(job,{**registration,'schedule_acceptance_status':'declined'},config,contact)
+    assert not delivery_allowed({**job,'schedule_signature':'older'},
+        {**registration,'contact_signature':'newer','schedule_acceptance_status':'accepted'},config,contact)
     assert not delivery_allowed(job,{**registration,'status':'cancelled'},config,contact)
     assert not delivery_allowed(job,{**registration,'event_id':'event-2'},config,contact)
     assert not delivery_allowed(job,registration,config,{**contact,'id':'different-lead'})
@@ -91,3 +93,38 @@ def test_interrupted_send_is_quarantined_not_retried(monkeypatch):
     assert args[1]['$set']['status']=='needs_review'
     assert args[1]['$set']['review_reason']=='worker_interrupted_delivery_unknown'
     assert 'pending' not in str(args[1])
+
+
+def test_accepted_schedule_creates_revision_specific_jobs_without_reopening_old_mail(monkeypatch):
+    import asyncio
+    from datetime import timedelta
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    import event_automations as module
+
+    starts=(datetime.now(timezone.utc)+timedelta(days=5)).isoformat()
+    session={'id':'slot','starts_at':starts,
+             'ends_at':(datetime.now(timezone.utc)+timedelta(days=5,hours=1)).isoformat(),
+             'location':{'en':'Limassol','el':'Λεμεσός'}}
+    record={'id':'reg','event_id':'event','session_id':'slot','contact_signature':'rev-123',
+            'session_snapshot':session,'status':'registered',
+            'schedule_acceptance_status':'accepted','contact_required':False}
+    jobs=SimpleNamespace(update_one=AsyncMock())
+    events=SimpleNamespace(find_one=AsyncMock(return_value={
+        'publication':{'event_status':'scheduled','event_sessions':[session]}}))
+    monkeypatch.setattr(module,'db',SimpleNamespace(events=events,event_automation_jobs=jobs))
+    monkeypatch.setattr(module,'get_config',AsyncMock(return_value={'steps':module.DEFAULT_STEPS}))
+    assert asyncio.run(module.schedule_accepted_revision(record))
+    keys=[call.args[0]['delivery_key'] for call in jobs.update_one.await_args_list]
+    assert set(keys)=={'event:reg:accepted:rev-123:confirmation',
+                      'event:reg:accepted:rev-123:reminder_24h'}
+    assert all(call.kwargs['upsert'] is True and
+               call.args[1]['$setOnInsert']['schedule_signature']=='rev-123'
+               for call in jobs.update_one.await_args_list)
+
+    jobs.update_one.reset_mock()
+    assert not asyncio.run(module.schedule_accepted_revision({
+        **record,'schedule_acceptance_status':'pending'}))
+    assert not asyncio.run(module.schedule_accepted_revision({
+        **record,'session_snapshot':{**session,'starts_at':'2020-01-01T00:00:00+00:00'}}))
+    jobs.update_one.assert_not_awaited()
