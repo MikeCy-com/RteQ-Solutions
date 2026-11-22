@@ -64,7 +64,8 @@ async def pending_confirmation_context(job,token):
     # Do not insert any fake customer or event data.
     registration=await db.event_registrations.find_one({
         'event_id':job.get('event_id'),'contact_id':contact['id'],
-        'email_key':job.get('recipient_email_key'),'marketing_opt_in':True},
+        'email_key':job.get('recipient_email_key'),'marketing_opt_in':True,
+        'status':{'$in':['registered','attended']}},
         {'_id':0,'id':1,'language':1})
     if not registration:return None
     return {'email':contact['email'],'name':contact.get('full_name') or '',
@@ -110,6 +111,14 @@ async def unsubscribe_marketing(body:ConsentToken,request:Request):
          '$unset':{'marketing_optin':'','marketing_unsubscribe_ciphertext':'',
                    'marketing_unsubscribe_token_hash':''}},
         projection={'_id':0,'id':1},return_document=False)
+    if not changed:
+        # A recipient can withdraw a pending request without confirming first.
+        changed=await db.crm_contacts.find_one_and_update(
+            {'marketing_optin.token_hash':digest},
+            {'$set':{'marketing_consent':False,'marketing_opt_in_pending':False,
+                     'marketing_unsubscribed_at':stamp,'updated_at':stamp},
+             '$unset':{'marketing_optin':''}},
+            projection={'_id':0,'id':1},return_document=False)
     if changed:
         await db.crm_activities.insert_one(document(
             contact_id=changed['id'],kind='marketing_unsubscribed',source='public',
