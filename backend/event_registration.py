@@ -213,7 +213,16 @@ async def register_event(slug: str, body: EventSignup, request: Request):
     except Exception as exc:
         import logging
         logging.warning('event_automation_enqueue_failed type=%s',type(exc).__name__)
-    return {'id': record['id'], 'status': 'registered', 'already_registered': False}
+    confirmation_queued=False
+    if body.marketing_opt_in:
+        try:
+            from marketing_consent import queue_marketing_confirmation
+            confirmation_queued=await queue_marketing_confirmation(contact_id,row['id'],email_key)
+        except Exception as exc:
+            import logging
+            logging.warning('marketing_confirmation_enqueue_failed error_type=%s',type(exc).__name__)
+    return {'id': record['id'], 'status': 'registered', 'already_registered': False,
+            'marketing_confirmation_queued':confirmation_queued}
 
 
 async def staff_crm_access(user):
