@@ -36,9 +36,10 @@ test('offline hint permits an attempt; failed transfer can be retried by user',a
  const {host,root}=await render();
  const input=host.querySelector('input');
  expect(input.disabled).toBe(false);
- expect(host.textContent).toMatch(/Connection lost/i);
+ expect(host.textContent).toMatch(/Connection may be unavailable/i);
  const file=new File(['original'],'read.bin');
  await act(async()=>{Object.defineProperty(input,'files',{configurable:true,value:[file]});input.dispatchEvent(new Event('change',{bubbles:true}));await Promise.resolve();});
+ expect(host.textContent).toMatch(/Connection interrupted/i);
  const retry=host.querySelector('[data-testid="customer-file-transfer-retry"]');
  expect(retry).not.toBeNull();
  expect(retry.disabled).toBe(false);
