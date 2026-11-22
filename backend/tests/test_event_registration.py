@@ -133,3 +133,42 @@ def test_event_photo_gallery_accepts_managed_media_and_rejects_untrusted_urls_an
         validate_entry(data)
     with pytest.raises(ValidationError):
         Entry(slug='gallery',event_gallery=['/a']*13)
+
+def test_event_editor_accepts_many_hourly_sessions_for_multiple_venues():
+    from datetime import datetime,timedelta,timezone
+    start=datetime(2027,2,10,8,tzinfo=timezone.utc)
+    sessions=[]
+    for venue,offset in (('Crete',0),('Nicosia',100)):
+        for hour in range(20):
+            begins=start+timedelta(hours=hour+offset)
+            sessions.append({
+                'id': f'{venue}-{hour}', 'starts_at': begins.isoformat(),
+                'ends_at': (begins+timedelta(hours=1)).isoformat(),
+                'location': {'en':venue,'el':'Κρήτη' if venue=='Crete' else 'Λευκωσία'},
+                'capacity': 1
+            })
+    data=Entry(slug='tour',event_sessions=sessions).model_dump()
+    data['kind']='events'
+    validate_entry(data)
+    assert len(event_sessions(data))==40
+
+
+def test_server_rejects_duplicate_location_appointment_and_negative_duration():
+    from copy import deepcopy
+    base={
+        'id':'a','starts_at':'2027-02-10T10:00:00+02:00',
+        'ends_at':'2027-02-10T11:00:00+02:00',
+        'location':{'en':'Limassol','el':'Λεμεσός'},'capacity':1
+    }
+    data=Entry(slug='tour',event_sessions=[base]).model_dump()
+    data['kind']='events'
+    second=deepcopy(base)
+    second['id']='b'
+    second['starts_at']='2027-02-10T08:00:00+00:00'
+    second['ends_at']='2027-02-10T09:00:00+00:00'
+    data['event_sessions'].append(second)
+    with pytest.raises(HTTPException):
+        validate_entry(data)
+    data['event_sessions']=[{**base,'ends_at':'2027-02-10T09:00:00+02:00'}]
+    with pytest.raises(HTTPException):
+        validate_entry(data)
