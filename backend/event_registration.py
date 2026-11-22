@@ -493,6 +493,35 @@ async def event_registration_roster(event_id: str,
         {**row, 'contact': contact_by_id.get(row['contact_id'])} for row in rows]}
 
 
+class EventContactAcknowledgement(Input):
+    method:Literal['phone','email','in_person','other']
+    note:str=Field(min_length=3,max_length=1000)
+
+@router.post('/cms/event-registrations/{registration_id}/contact-acknowledgement',response_model=Result)
+async def acknowledge_registration_contact(registration_id:str,body:EventContactAcknowledgement,
+                                            user=Depends(current_user)):
+    await require(user,'cms.write')
+    row=await db.event_registrations.find_one({'id':registration_id},{'_id':0})
+    if not row:fail(404,'REGISTRATION_NOT_FOUND','Registration not found.')
+    if row.get('status')!='registered' or not row.get('contact_required'):
+        fail(409,'CONTACT_NOT_REQUIRED','This registration has no outstanding schedule contact.')
+    stamp=now()
+    changed=await db.event_registrations.update_one(
+        {'id':registration_id,'status':'registered','contact_required':True,
+         'contact_signature':row.get('contact_signature')},
+        {'$set':{'contact_required':False,'contacted_at':stamp,'contacted_by':user['id'],
+                 'contact_method':body.method,'updated_at':stamp}})
+    if not changed.modified_count:
+        fail(409,'CONTACT_CHANGED','Registration follow-up changed; reload.')
+    await db.crm_activities.insert_one(document(
+        contact_id=row['contact_id'],kind='event_schedule_contacted',source='staff',
+        source_id=registration_id,summary='Staff confirmed event schedule contact',
+        actor_user_id=user['id'],details={'event_id':row['event_id'],'method':body.method,
+                                          'note':body.note,'contact_signature':row.get('contact_signature')}))
+    await audit(user,'cms.event_schedule_contact_acknowledged','event_registration',registration_id,
+                after={'contact_method':body.method,'event_id':row['event_id']})
+    return {'id':registration_id,'contact_required':False,'contacted_at':stamp}
+
 class RegistrationDecision(Input):
     status: Literal['cancelled', 'attended', 'no_show']
 
