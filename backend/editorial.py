@@ -84,6 +84,7 @@ def validate_entry(data,publishing=False):
         for image in gallery:safe_url(image)
         seen=set()
         occupied=set()
+        venue_windows={}
         for session in data.get('event_sessions',[]):
             if not isinstance(session,dict) or set(session)-{'id','starts_at','ends_at','location','capacity'}:
                 fail(422,'EVENT_SESSION_INVALID','Use supported event session fields.')
@@ -117,6 +118,13 @@ def validate_entry(data,publishing=False):
             if appointment_key in occupied:
                 fail(422,'EVENT_SESSION_INVALID','A location cannot offer duplicate appointment start times.')
             occupied.add(appointment_key)
+            if end_value:
+                start_utc=start.astimezone(timezone.utc)
+                end_utc=end.astimezone(timezone.utc)
+                windows=venue_windows.setdefault(location_identity,[])
+                if any(start_utc<previous_end and end_utc>previous_start for previous_start,previous_end in windows):
+                    fail(422,'EVENT_SESSION_INVALID','Appointments at one venue cannot overlap.')
+                windows.append((start_utc,end_utc))
     validate_page_sections(data.get('sections',[]),publishing)
     if data.get('kind')=='events' and publishing:
         start=data.get('event_starts_at','')
