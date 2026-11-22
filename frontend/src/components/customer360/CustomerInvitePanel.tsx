@@ -10,7 +10,7 @@ import './CustomerInvitePanel.css';
 type Contact={id:string;name:string;email:string;portal_user_id?:string|null};
 type Invite={id:string;contact_id:string;email:string;status:string;delivery_status:string;expires_at:string;sent_at?:string};
 
-export default function CustomerInvitePanel({cid}:{cid:string}){
+export default function CustomerInvitePanel({cid,onAddContact}:{cid:string;onAddContact?:()=>void}){
  const{language}=useApp();const el=language==='el';
  const[contacts,setContacts]=useState<Contact[]>([]);
  const[invitations,setInvitations]=useState<Invite[]>([]);
@@ -62,7 +62,7 @@ export default function CustomerInvitePanel({cid}:{cid:string}){
    </label>
    <Button data-testid="customer-invite-send" disabled={!deliveryAvailable||!current||busy} onClick={send}><Mail size={16}/>{busy?(el?'Αποστολή…':'Sending…'):(resend?(el?'Επαναποστολή':'Resend invitation'):(el?'Αποστολή πρόσκλησης':'Send invitation'))}</Button>
   </div>
-  {!contacts.length&&<p>{el?'Προσθέστε πρώτα μια επαφή στα Στοιχεία επιχείρησης.':'Add a contact to this customer first, under Business details.'}</p>}
+  {!contacts.length&&<div className="customer-invite-empty"><p>{el?'Προσθέστε πρώτα μια επαφή στα Στοιχεία επιχείρησης.':'Add a contact to this customer first, under Business details.'}</p>{onAddContact&&<Button variant="secondary small" data-testid="customer-invite-add-contact" onClick={onAddContact}>{el?'Προσθήκη επαφής':'Add contact'}</Button>}</div>}
   <p className="customer-invite-footnote">{el?'Οι σύνδεσμοι λήγουν σε 48 ώρες, χρησιμοποιούνται μόνο μία φορά και αποστέλλονται στο email της επαφής. Ελέγξτε τα δικαιώματα πρόσβασης της επαφής πριν από την πρόσκληση.':'Links expire after 48 hours and are single-use. They go to the contact email, not staff. Review the contact’s portal permissions before inviting.'}</p>
   {!!invitations.length&&<div className="customer-invite-list">
    <h4>{el?'Ιστορικό προσκλήσεων':'Invitation history'}</h4>
