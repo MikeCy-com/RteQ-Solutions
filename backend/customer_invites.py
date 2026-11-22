@@ -31,7 +31,7 @@ class IssueCustomerInvite(Input):
 class AcceptCustomerInvite(Input):
     token:str=Field(min_length=32,max_length=256)
     email:EmailStr
-    name:str=Field(min_length=2,max_length=120)
+    name:str=Field(default='',max_length=120)
     password:str=Field(min_length=1,max_length=256)
     confirm_password:str=''
     existing_account:bool=False
@@ -39,7 +39,8 @@ class AcceptCustomerInvite(Input):
 
 
 def invite_public(row):
-    return {key:row.get(key) for key in
+    public={**row,'status':'expired'} if row.get('status')=='pending' and row.get('expires_at','')<=now() else row
+    return {key:public.get(key) for key in
             ('id','customer_id','contact_id','email','status','delivery_status','created_at','expires_at','sent_at','accepted_at','revoked_at')}
 
 
@@ -155,6 +156,8 @@ async def accept_customer_invitation(body:AcceptCustomerInvite,request:Request):
     if not body.existing_account:
         if body.password!=body.confirm_password:fail(422,'PASSWORD_MISMATCH','The passwords do not match.')
         password_policy(body.password)
+    if not body.existing_account and len(body.name.strip())<2:
+        fail(422,'NAME_REQUIRED','Enter your name to activate the account.')
     # Password hashing and database capability checks precede the transaction.
     new_hash=hasher.hash(body.password) if not body.existing_account else None
     hello=await client.admin.command('hello')
@@ -217,7 +220,10 @@ async def accept_customer_invitation(body:AcceptCustomerInvite,request:Request):
             result=await session.with_transaction(commit)
     except DuplicateKeyError:
         fail(409,'ACCOUNT_CONFLICT','This account was updated during invitation acceptance. Sign in or contact RTEQ support.')
-    await audit({'id':result['id'],'name':'Customer portal member'},
-                'customer.portal_invitation_accepted','customer',result['customer_id'],
-                after={'invite_id':result['invite_id']})
+    try:
+        await audit({'id':result['id'],'name':'Customer portal member'},
+                    'customer.portal_invitation_accepted','customer',result['customer_id'],
+                    after={'invite_id':result['invite_id']})
+    except Exception as exc:
+        logging.error('customer_invite_audit_failed type=%s',type(exc).__name__)
     return {'ok':True,'next':'/login'}
