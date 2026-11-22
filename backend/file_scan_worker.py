@@ -8,7 +8,7 @@ from pymongo import ReturnDocument
 
 from core import db, document, now
 from id_index_migration import ensure_unique_sparse_id_index
-from storage import get_object, scan, scanner_configured
+from storage import get_object, get_tuning_file_object, scan, scanner_configured
 
 MAX_ATTEMPTS = 8
 LEASE_SECONDS = 180
@@ -136,7 +136,8 @@ async def process_claimed_scan_job(job):
                 {'$set': {'state': 'skipped', 'processed_at': now()}, '$unset': {'lease_until': '', 'retry_at': ''}},
             )
             return
-        data = await asyncio.to_thread(get_object, asset['storage_path'])
+        loader = get_tuning_file_object if asset_kind == 'file_asset' else get_object
+        data = await asyncio.to_thread(loader, asset['storage_path'])
         if len(data) != asset.get('size') or hashlib.sha256(data).hexdigest() != asset.get('sha256'):
             raise RuntimeError('Stored file integrity check failed.')
         status = await asyncio.to_thread(scan, data)
