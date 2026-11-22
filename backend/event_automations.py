@@ -158,7 +158,7 @@ def delivery_allowed(job,registration,config,contact):
     if registration.get('status')!='registered':return False
     if registration.get('contact_required'):return False
     # A staff contact acknowledgement is not customer agreement to a revised session.
-    if registration.get('schedule_acceptance_status')=='pending':return False
+    if registration.get('schedule_acceptance_status') in ('pending', 'declined'):return False
     if registration.get('event_id')!=job['event_id']:return False
     if registration.get('contact_id')!=contact.get('id'):return False
     if str(registration.get('email_key') or '').strip().lower()!=str(contact.get('email') or '').strip().lower():return False
