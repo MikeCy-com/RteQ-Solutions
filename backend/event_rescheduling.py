@@ -48,7 +48,7 @@ async def reconcile_published_event(event_id,old_publication,new_publication):
             {'id':registration['id'],'status':'registered',
              'contact_signature':{'$ne':signature}},
             {'$set':{'contact_required':True,'contact_signature':signature,'contact_reason':reason,
-                     'contact_requested_at':stamp,'updated_at':stamp},
+                     'contact_requested_at':stamp,'schedule_acceptance_status':'pending','updated_at':stamp},
              '$unset':{'contacted_at':'','contacted_by':''}})
         # Stop pending reminders even for records already flagged in earlier
         # publications. In-flight SMTP remains covered by sender revalidation.
