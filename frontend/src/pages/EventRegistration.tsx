@@ -3,11 +3,10 @@ import {Link,useParams,useSearchParams} from 'react-router-dom';
 import {publicApi} from '../api';
 import {useApp} from '../context';
 import '../editorial-pages.css';
+import {EventSlot,eventLocations,slotsAtLocation,initialSlot,locationKey} from '../event-registration-choices';
 
-type Session={id:string;starts_at:string;ends_at?:string;location:{en?:string;el?:string};capacity?:number};
+type Session=EventSlot;
 type EventDetails={event_id:string;title:{en?:string;el?:string};description:{en?:string;el?:string};status:string;sessions:Session[]};
-
-const locationKey=(session:Session)=>session.location?.en||session.location?.el||session.id;
 
 export default function EventRegistration(){
  const {slug}=useParams();
@@ -23,12 +22,12 @@ export default function EventRegistration(){
  const [form,setForm]=useState({full_name:'',email:'',phone:'',business_name:'',session_id:'',marketing_opt_in:false,privacy_accepted:false});
  const greek=language==='el';
  const local=(value:{en?:string;el?:string}|undefined)=>value?.[greek?'el':'en']||value?.en||value?.el||'';
- const locations=Array.from(new Set((event?.sessions||[]).map(locationKey)));
- const availableSessions=(event?.sessions||[]).filter(s=>locationKey(s)===selectedLocation).sort((a,b)=>a.starts_at.localeCompare(b.starts_at));
+ const locations=eventLocations(event?.sessions||[]);
+ const availableSessions=slotsAtLocation(event?.sessions||[],selectedLocation);
  useEffect(()=>{
    let active=true;setLoading(true);setError('');
    publicApi<EventDetails>('/public/events/'+encodeURIComponent(slug||'')+'/registration')
-     .then(data=>{if(active){setEvent(data);const requested=data.sessions.find(s=>s.id===requestedSession);const initial=requested||(data.sessions.length===1?data.sessions[0]:undefined);setSelectedLocation(initial?locationKey(initial):'');setForm(previous=>({...previous,session_id:initial?.id||''}));}})
+     .then(data=>{if(active){setEvent(data);const initial=initialSlot(data.sessions,requestedSession);setSelectedLocation(initial?locationKey(initial):'');setForm(previous=>({...previous,session_id:initial?.id||''}));}})
      .catch(err=>{if(active)setError(err.message||'Unable to load event');})
      .finally(()=>{if(active)setLoading(false);});
    return()=>{active=false;};
