@@ -77,7 +77,8 @@ async def test_interrupted_send_is_quarantined_not_retried(monkeypatch):
     class Result:
         modified_count=2
     mock=AsyncMock(return_value=Result())
-    monkeypatch.setattr(event_automations.db.event_automation_jobs,'update_many',mock)
+    from types import SimpleNamespace
+    monkeypatch.setattr(event_automations,'db',SimpleNamespace(event_automation_jobs=SimpleNamespace(update_many=mock)))
     assert await event_automations.quarantine_stale_sends()==2
     args,kwargs=mock.call_args
     assert args[0]['status']=='sending'
