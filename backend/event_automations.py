@@ -227,6 +227,27 @@ def registration_values(contact,event,session,language,registration=None):
       'date':dt.strftime('%d/%m/%Y'),'time':dt.strftime('%H:%M'),
       'business':(registration or {}).get('business_name') or contact.get('business_name') or ''}
 
+def accepted_schedule_confirmation(values, language):
+    """Non-promotional receipt for a customer-approved revised event session."""
+    if language == 'el':
+        return (
+            'Επιβεβαίωση νέου προγράμματος: ' + values['event'],
+            f"Γεια σας {values['name']},\n\n"
+            f"Επιβεβαιώσατε το νέο πρόγραμμα για την εκδήλωση {values['event']}.\n"
+            f"Τοποθεσία: {values['location']}\n"
+            f"Ημερομηνία: {values['date']}, ώρα {values['time']}.\n\n"
+            "Ομάδα RTEQ",
+        )
+    return (
+        'Updated event schedule confirmed: ' + values['event'],
+        f"Hello {values['name']},\n\n"
+        f"You accepted the updated schedule for {values['event']}.\n"
+        f"Location: {values['location']}\n"
+        f"Date: {values['date']} at {values['time']}.\n\n"
+        "RTEQ Team",
+    )
+
+
 def delivery_allowed(job,registration,config,contact):
     if registration.get('status')!='registered':return False
     if registration.get('contact_required'):return False
@@ -265,8 +286,12 @@ async def deliver(job):
     if starts is None or starts<=datetime.now(timezone.utc):return 'cancelled'
     lang='el' if registration.get('language')=='el' else 'en'
     values=registration_values(contact,event['publication'],session,lang,registration)
-    subject=render(step['subject'][lang],values).replace('\r',' ').replace('\n',' ')[:200]
-    body=render(step['body'][lang],values)
+    if job.get('schedule_signature') and job['step_id'] == 'confirmation' and step['offset_hours'] == 0:
+        subject, body = accepted_schedule_confirmation(values, lang)
+    else:
+        subject = render(step['subject'][lang], values)
+        body = render(step['body'][lang], values)
+    subject = subject.replace('\r', ' ').replace('\n', ' ')[:200]
     await send_account_email(contact['email'],subject,body,'<div style="white-space:pre-line">'+html.escape(body)+'</div>')
     return 'sent'
 
