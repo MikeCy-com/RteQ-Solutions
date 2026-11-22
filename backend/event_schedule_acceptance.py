@@ -139,7 +139,7 @@ async def respond_to_schedule_offer(body: OfferDecision, request: Request):
     accepted = body.decision == 'accept'
     # The original snapshot is changed only through an explicit recipient action.
     changes = {'schedule_acceptance_status': 'accepted' if accepted else 'declined',
-               'schedule_responded_at': stamp, 'contact_required': False,
+               'schedule_responded_at': stamp, 'contact_required': not accepted,
                'updated_at': stamp}
     if accepted:
         changes['session_snapshot'] = session
