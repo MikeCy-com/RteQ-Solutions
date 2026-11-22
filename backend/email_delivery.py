@@ -130,13 +130,13 @@ def account_email_content(kind, name, link, language="en"):
         title = "Ενεργοποίηση πρόσβασης πελάτη"
         description = "Η RTEQ σάς προσκάλεσε να ενεργοποιήσετε την πρόσβαση στο ήδη υπάρχον προφίλ πελάτη σας. Μην δημιουργήσετε νέο προφίλ πελάτη."
         action = "Ενεργοποίηση λογαριασμού"
-        text = f"Γεια σας {name},\\n\\n{description}\\n\\n{link}\\n\\nΟ σύνδεσμος χρησιμοποιείται μία φορά και λήγει σε 48 ώρες. Αν δεν αναγνωρίζετε την πρόσκληση, αγνοήστε την."
+        text = f"Γεια σας {name},\n\n{description}\n\n{link}\n\nΟ σύνδεσμος χρησιμοποιείται μία φορά και λήγει σε 48 ώρες. Αν δεν αναγνωρίζετε την πρόσκληση, αγνοήστε την."
     elif kind == "customer_invite":
         subject = "Activate access to your existing RTEQ customer profile"
         title = "Your customer portal invitation"
         description = "RTEQ invited you to activate access to your existing customer profile. You do not need to create a second customer account."
         action = "Activate portal access"
-        text = f"Hello {name},\\n\\n{description}\\n\\n{link}\\n\\nThis one-time link expires in 48 hours. If you do not recognize this invitation, ignore it."
+        text = f"Hello {name},\n\n{description}\n\n{link}\n\nThis one-time link expires in 48 hours. If you do not recognize this invitation, ignore it."
     elif kind == "notification" and language == "el":
         subject = "Νέα ειδοποίηση στο RTEQ OS"
         title = "Νέα ειδοποίηση"
