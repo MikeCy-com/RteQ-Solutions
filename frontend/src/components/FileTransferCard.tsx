@@ -13,13 +13,14 @@ type Props={
  onUploaded:()=>void|Promise<void>;
  onError:(error:unknown)=>void;
  testId:string;
+ inputTestId?:string;
 };
 const TYPES=['bin','ori','mod','txt','csv','log','pdf','png','jpg','jpeg'];
 const LIMIT=20*1024*1024;
 const validFile=(file:File)=>file.size>0&&file.size<=LIMIT&&TYPES.includes(file.name.split('.').pop()?.toLowerCase()||'');
 
 /** Keep the binary in browser memory only when a user explicitly chooses Retry. */
-export default function FileTransferCard({orderId,role,category,itemId,disabled=false,language,onUploaded,onError,testId}:Props){
+export default function FileTransferCard({orderId,role,category,itemId,disabled=false,language,onUploaded,onError,testId,inputTestId}:Props){
  const el=language==='el';
  const[online,setOnline]=useState(()=>typeof navigator==='undefined'||navigator.onLine!==false);
  const[dragging,setDragging]=useState(false);
@@ -31,7 +32,7 @@ export default function FileTransferCard({orderId,role,category,itemId,disabled=
  const aborter=useRef<AbortController|null>(null);
  const input=useRef<HTMLInputElement|null>(null);
  useEffect(()=>{
-  const connected=()=>{setOnline(true);};
+  const connected=()=>{setOnline(true);setPhase(current=>current==='offline'?'error':current);};
   const disconnected=()=>{setOnline(false);setPhase(current=>current==='idle'?'offline':current);};
   window.addEventListener('online',connected);window.addEventListener('offline',disconnected);
   return()=>{window.removeEventListener('online',connected);window.removeEventListener('offline',disconnected);aborter.current?.abort();};
@@ -92,7 +93,7 @@ export default function FileTransferCard({orderId,role,category,itemId,disabled=
   <label className={`file-transfer-drop${disabled?' is-disabled':''}`} onDragOver={e=>{e.preventDefault();if(!disabled)setDragging(true);}} onDragLeave={e=>{e.preventDefault();setDragging(false);}} onDrop={e=>{e.preventDefault();setDragging(false);if(!disabled)pick(e.dataTransfer.files?.[0]);}}>
    <span>{el?'Επιλέξτε αρχείο ή σύρετέ το εδώ':'Choose a file or drag it here'}</span>
    <small>{el?'Έως 20 MB • BIN, ORI, MOD, TXT, CSV, LOG, PDF, PNG, JPG':'Up to 20 MB • BIN, ORI, MOD, TXT, CSV, LOG, PDF, PNG, JPG'}</small>
-   <input ref={input} type="file" data-testid={testId+'-input'} accept=".bin,.ori,.mod,.txt,.csv,.log,.pdf,.png,.jpg,.jpeg" disabled={disabled||phase==='uploading'||!online} onChange={e=>{pick(e.target.files?.[0]);e.target.value='';}}/>
+   <input ref={input} type="file" data-testid={inputTestId||testId+'-input'} accept=".bin,.ori,.mod,.txt,.csv,.log,.pdf,.png,.jpg,.jpeg" disabled={disabled||phase==='uploading'||!online} onChange={e=>{pick(e.target.files?.[0]);e.target.value='';}}/>
   </label>
  </section>;
 }
