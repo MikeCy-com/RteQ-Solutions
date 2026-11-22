@@ -121,6 +121,7 @@ def test_publication_commits_retry_marker_even_if_immediate_reconciliation_fails
         raise RuntimeError('temporary reconciliation failure')
     monkeypatch.setattr(editorial,'db',SimpleNamespace(
         events=events,cms_revisions=Revisions()))
+    monkeypatch.setattr(editorial,'collection',lambda kind:events)
     monkeypatch.setattr(editorial,'require',no_op)
     monkeypatch.setattr(editorial,'audit',no_op)
     monkeypatch.setattr(editorial,'validate_entry',lambda *args,**kwargs:None)
