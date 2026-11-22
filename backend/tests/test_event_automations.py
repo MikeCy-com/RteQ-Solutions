@@ -107,6 +107,7 @@ def test_accepted_schedule_creates_revision_specific_jobs_without_reopening_old_
              'ends_at':(datetime.now(timezone.utc)+timedelta(days=5,hours=1)).isoformat(),
              'location':{'en':'Limassol','el':'Λεμεσός'}}
     record={'id':'reg','event_id':'event','session_id':'slot','contact_signature':'rev-123',
+            'schedule_responded_at':datetime.now(timezone.utc).isoformat(),
             'session_snapshot':session,'status':'registered',
             'schedule_acceptance_status':'accepted','contact_required':False}
     jobs=SimpleNamespace(update_one=AsyncMock())
@@ -125,6 +126,8 @@ def test_accepted_schedule_creates_revision_specific_jobs_without_reopening_old_
     jobs.update_one.reset_mock()
     assert not asyncio.run(module.schedule_accepted_revision({
         **record,'schedule_acceptance_status':'pending'}))
+    assert not asyncio.run(module.schedule_accepted_revision({
+        **record,'schedule_responded_at':'invalid-date'}))
     assert not asyncio.run(module.schedule_accepted_revision({
         **record,'session_snapshot':{**session,'starts_at':'2020-01-01T00:00:00+00:00'}}))
     jobs.update_one.assert_not_awaited()
