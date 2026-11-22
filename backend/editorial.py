@@ -1,6 +1,6 @@
 """Drafts are never public. Publication is an explicit, audited, revision-checked action."""
 import re, copy, io, asyncio
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Literal
 from urllib.parse import urlsplit
 from fastapi import APIRouter, Depends, Query, UploadFile, File, Response
@@ -51,7 +51,7 @@ class Entry(Input):
     event_organizer:dict=Field(default_factory=dict)
     registration_url:str=Field(default='',max_length=1000)
     event_status:Literal['scheduled','postponed','cancelled','completed']='scheduled'
-    event_sessions:list[dict]=Field(default_factory=list,max_length=30)
+    event_sessions:list[dict]=Field(default_factory=list,max_length=200)
     event_gallery:list[str]=Field(default_factory=list,max_length=12)
     revision:int=Field(default=1,ge=1)
 
@@ -83,6 +83,7 @@ def validate_entry(data,publishing=False):
             fail(422,'EVENT_GALLERY_INVALID','Do not duplicate event gallery images.')
         for image in gallery:safe_url(image)
         seen=set()
+        occupied=set()
         for session in data.get('event_sessions',[]):
             if not isinstance(session,dict) or set(session)-{'id','starts_at','ends_at','location','capacity'}:
                 fail(422,'EVENT_SESSION_INVALID','Use supported event session fields.')
@@ -100,11 +101,22 @@ def validate_entry(data,publishing=False):
                     if moment and (moment.tzinfo is None or moment.utcoffset() is None):raise ValueError()
                 except (TypeError,AttributeError,ValueError):
                     fail(422,'EVENT_SESSION_INVALID','Session times must contain a timezone.')
+            start=datetime.fromisoformat(session['starts_at'].replace('Z','+00:00'))
+            end_value=session.get('ends_at')
+            if end_value:
+                end=datetime.fromisoformat(end_value.replace('Z','+00:00'))
+                if end<=start:
+                    fail(422,'EVENT_SESSION_INVALID','An appointment must end after its start.')
             location=session.get('location')
             if not isinstance(location,dict):fail(422,'EVENT_SESSION_INVALID','Session location must be bilingual.')
             validate_localized({'venue':location},('venue',),publishing)
             if publishing and any(not location.get(lang,'').strip() for lang in ('en','el')):
                 fail(422,'EVENT_SESSION_INVALID','Provide both location translations.')
+            location_identity=(location.get('en','') or location.get('el','')).strip().casefold()
+            appointment_key=(location_identity,start.astimezone(timezone.utc))
+            if appointment_key in occupied:
+                fail(422,'EVENT_SESSION_INVALID','A location cannot offer duplicate appointment start times.')
+            occupied.add(appointment_key)
     validate_page_sections(data.get('sections',[]),publishing)
     if data.get('kind')=='events' and publishing:
         start=data.get('event_starts_at','')
