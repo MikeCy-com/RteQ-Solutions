@@ -46,4 +46,5 @@ def test_unhealthy_or_unsafe_staging_never_claims_pass():
         return 200, 'text/html', b'<html></html>'
     result = smoke.audit('https://staging.example.test', reader=reader)
     assert result['status'] == 'FAIL'
-    assert len(result['issues']) == 2
+    assert {issue['path'] for issue in result['issues']} == {
+        '/api/health', '/events', '/el/events'}
