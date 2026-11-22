@@ -141,6 +141,7 @@ jobs:
           tests/test_event_registration.py
           tests/test_event_automations.py
           tests/test_event_rescheduling.py
+          tests/test_marketing_consent.py
           tests/test_delivery_settings.py
           tests/test_managed_email_recovery.py
         working-directory: backend
