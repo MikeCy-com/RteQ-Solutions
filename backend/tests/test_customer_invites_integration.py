@@ -155,3 +155,43 @@ def test_revocation_blocks_unredeemed_email_link(run_invite_case):
                 password='some very secure long password',confirm_password='some very secure long password'),request())
         assert await db.users.count_documents({})==0
     run_invite_case(scenario)
+
+
+
+def test_expired_sent_invite_is_purged_from_pending_records(run_invite_case):
+    async def scenario(db):
+        await prepare(db)()
+        invite,token=await issue_delivered(db,request())
+        await db.customer_portal_invites.update_one({'id':invite['id']},
+            {'$set':{'expires_at':'2001-01-01T00:00:00+00:00'}})
+        await ci.expire_old_invitations()
+        expired=await db.customer_portal_invites.find_one({'id':invite['id']})
+        assert expired['status']=='expired'
+        assert 'token_hash' not in expired
+        with pytest.raises(HTTPException):
+            await ci.accept_customer_invitation(ci.AcceptCustomerInvite(
+                token=token,email='member@example.com',name='Member One',
+                password='a strong secret passphrase 2027',
+                confirm_password='a strong secret passphrase 2027'),request())
+    run_invite_case(scenario)
+
+
+def test_resending_invite_invalidates_old_token_and_preserves_audit_trace(run_invite_case):
+    async def scenario(db):
+        await prepare(db)()
+        first,token=await issue_delivered(db,request())
+        await ci.issue_customer_invitation('original-customer',
+            ci.IssueCustomerInvite(contact_id='original-contact'),request(),
+            {'id':'staff-1','name':'Staff','roles':['admin']})
+        records=await db.customer_portal_invites.find(
+            {'customer_id':'original-customer'},{'_id':0}).to_list(10)
+        assert len(records)==2
+        assert sorted(row['status'] for row in records)==['pending','revoked']
+        assert 'token_hash' not in next(row for row in records if row['id']==first['id'])
+        assert len([row for row in records if row['status']=='pending'])==1
+        with pytest.raises(HTTPException):
+            await ci.accept_customer_invitation(ci.AcceptCustomerInvite(
+                token=token,email='member@example.com',name='Member One',
+                password='a strong secret passphrase 2027',
+                confirm_password='a strong secret passphrase 2027'),request())
+    run_invite_case(scenario)
