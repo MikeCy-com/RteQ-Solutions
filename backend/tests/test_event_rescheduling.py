@@ -1,4 +1,9 @@
 """No live messages; verify scheduling review and audit lifecycle."""
+import os
+os.environ.setdefault('MONGO_URL','mongodb://127.0.0.1:27017')
+os.environ.setdefault('DB_NAME','rteq_event_schedule_tests')
+os.environ.setdefault('APP_ORIGIN','http://localhost')
+os.environ.setdefault('ENCRYPTION_KEY','AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')
 import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
