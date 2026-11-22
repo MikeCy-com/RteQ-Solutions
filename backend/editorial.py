@@ -394,6 +394,12 @@ async def review(kind:str,entry_id:str,body:Review,user=Depends(current_user)):
             update.update(publication=snapshot,workflow='published',reviewed_by=user['id'],published_at=now())
         elif body.action=='request_changes':update['workflow']='changes_requested'
         else:update.update(workflow='archived' if body.action=='archive' else 'draft',publication=None)
+    if kind=='events' and old.get('publication') and body.action in ('publish','withdraw','archive'):
+        # Persist retry state *in the same write* as the publication change.
+        # Staff follow-up is never silently lost if reconciliation later fails.
+        update['reconciliation_pending']={
+            'revision':body.revision+1,'old_status':old['publication'].get('event_status','scheduled'),
+            'action':body.action,'created_at':now()}
     result=await collection(kind).update_one({'id':entry_id,'revision':body.revision},{'$set':update,'$inc':{'revision':1}})
     if not result.modified_count:fail(409,'VERSION_CONFLICT','The draft has changed.')
     # Slug redirects refer only to actual formerly published URLs, not draft slugs.
@@ -405,15 +411,14 @@ async def review(kind:str,entry_id:str,body:Review,user=Depends(current_user)):
     await db.cms_revisions.insert_one(document(entity_kind=kind,entity_id=entry_id,snapshot=old,actor_id=user['id']))
     await audit(user,'cms.'+body.action,kind,entry_id,after={'revision':body.revision,'reason':body.reason})
     if kind=='events' and oldpub and body.action in ('publish','withdraw','archive'):
-        from event_rescheduling import reconcile_published_event,publication_for_followup
-        # Publishing, withdrawing and archiving can all invalidate an agreed
-        # appointment; do not silently discard the contact follow-up.
-        published=publication_for_followup(body.action,update.get('publication'))
+        from event_rescheduling import reconcile_pending_event
+        # Try immediately; on failure the revision-bound pending marker is
+        # retained for the recovery worker rather than logging and losing work.
         try:
-            await reconcile_published_event(entry_id,oldpub,published)
+            await reconcile_pending_event(entry_id)
         except Exception as exc:
             import logging
-            logging.error('event_schedule_reconciliation_failed event_id=%s error_type=%s',entry_id,type(exc).__name__)
+            logging.error('event_schedule_reconciliation_deferred event_id=%s error_type=%s',entry_id,type(exc).__name__)
     return await collection(kind).find_one({'id':entry_id},{'_id':0})
 
 @router.get('/cms/entries/{kind}/{entry_id}/history',response_model=list[Result])
