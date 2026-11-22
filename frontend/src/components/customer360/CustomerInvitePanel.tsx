@@ -62,7 +62,7 @@ export default function CustomerInvitePanel({cid}:{cid:string}){
    <Button data-testid="customer-invite-send" disabled={!deliveryAvailable||!current||busy} onClick={send}><Mail size={16}/>{busy?(el?'Αποστολή…':'Sending…'):(el?'Αποστολή πρόσκλησης':'Send invitation')}</Button>
   </div>
   {!contacts.length&&<p>{el?'Προσθέστε πρώτα μια επαφή στα Στοιχεία επιχείρησης.':'Add a contact to this customer first, under Business details.'}</p>}
-  <p className="customer-invite-footnote">{el?'Οι σύνδεσμοι λήγουν μετά από 48 ώρες και χρησιμοποιούνται μόνο μία φορά. Δεν εμφανίζονται σε υπαλλήλους.':'Links expire after 48 hours, are single-use, and are delivered to the contact email rather than shown to staff.'}</p>
+  <p className="customer-invite-footnote">{el?'Οι σύνδεσμοι λήγουν σε 48 ώρες, χρησιμοποιούνται μόνο μία φορά και αποστέλλονται στο email της επαφής. Ελέγξτε τα δικαιώματα πρόσβασης της επαφής πριν από την πρόσκληση.':'Links expire after 48 hours and are single-use. They go to the contact email, not staff. Review the contact’s portal permissions before inviting.'}</p>
   {!!invitations.length&&<div className="customer-invite-list">
    <h4>{el?'Ιστορικό προσκλήσεων':'Invitation history'}</h4>
    {invitations.map(invite=><div key={invite.id} className="customer-invite-entry" data-testid="customer-invite-history">
