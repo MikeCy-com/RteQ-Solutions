@@ -114,7 +114,10 @@ async def approve(funding_id:str,body:Approval,user=Depends(current_user)):
         if current['status']=='approved':return {'ok':True,'id':funding_id,'status':'approved'}
         if current['status']!='pending':fail(409,'INVALID_STATE','This request is not pending.')
         amount=current['amount_tokens'];cid=current['customer_id']
-        await db.wallets.update_one({'customer_id':cid},{'$inc':{'available':amount,'record_version':1}},session=session)
+        wallet_updated=await db.wallets.update_one(
+            {'customer_id':cid},{'$inc':{'available':amount,'record_version':1}},session=session)
+        if not wallet_updated.matched_count:
+            fail(409,'WALLET_MISSING','Customer wallet must exist before credit is approved.')
         await db.wallet_entries.insert_one(document(customer_id=cid,type='credit',amount_tokens=amount,reference_id=funding_id,
             idempotency_key='funding:'+funding_id,created_by=user['id'],reason=body.reference),session=session)
         await db.funding_requests.update_one({'id':funding_id,'status':'pending'},{'$set':{'status':'approved','verified_by':user['id'],'receipt_reference':body.reference}},session=session)
