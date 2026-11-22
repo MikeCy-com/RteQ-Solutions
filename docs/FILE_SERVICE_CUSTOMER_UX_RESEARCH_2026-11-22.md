@@ -54,3 +54,12 @@ The system **already** has customer-created `file_orders`, service catalogues, d
 **Staging acceptance matrix:** create customer draft; pick eligible service and fitment; upload an exact original; detect offline/failed upload and retry; quarantine then scan clean; submit with tokens; assigned technician downloads and uploads a second `.mod` file to the correct item; scanner clears; technician submits to QA; another MFA-verified user approves; customer can download only the approved result; unauthorized/unassigned/dealer identity denied; tampered checksum blocked; original remains unchanged; scanner unavailable remains quarantined; uploaded assets survive API container recreation; backup/restore, virus rejection and error recovery verified.
 
 Longer-term opportunities: eligible tool-aware archive support with dedicated format/partner validation, drag-and-drop with streaming uploads >20MB, antivirus status notifications, multi-file flash/EEPROM grouping, staged intake with automatic draft save, customer-side audit receipt/checksum, and repair/return-to-stock workflow. These require design/security reviews and should not be advertised as already present.
+
+
+## Scanner integration: opt-in ClamAV daemon
+
+The new non-public file volume stores both original and modified versions safely, but scan clearance remains mandatory. PR #36 now also supports the official ClamAV `clamd` TCP INSTREAM protocol through an **optional** Compose scanner profile, tested with clean, detected-threat, malformed-response and unavailable-daemon mocks. The scanner runs on a dedicated private RteQ network; signature updater outbound access uses a second dedicated network. Neither scanner port nor private file storage is published to the internet. `MALWARE_SCANNER=clamscan` remains a legacy option.
+
+Official ClamAV resource requirements are at least 3 GiB RAM and preferably 4 GiB for the scanner alone. Check VPS headroom before enabling. Scanner readiness must be a successful PING/PONG, not merely environment-variable presence. Assets remain quarantined if the scanner is missing, unavailable, timed out or returns malformed data. Actual antivirus verdict quality, signature freshness, positive EICAR detection and end-to-end staging remain **unverified** until the deployment is configured and exercised.
+
+Configuration, EICAR acceptance checks and network/resource caveats: [FILE_SCANNING.md](FILE_SCANNING.md).
