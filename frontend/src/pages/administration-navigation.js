@@ -2,6 +2,7 @@ const LEGACY_INTEGRATION_TABS={
  ai:'ai',
  ai_settings:'ai',
  email_outbox:'email_outbox',
+ delivery_providers:'delivery_providers',
  ai_outbox:'ai_outbox',
  file_scans:'file_scans',
  file_retention:'file_retention',
@@ -15,7 +16,7 @@ export function administrationPageTabs(user){
 
 export function integrationSettingsTabs(user){
  const canUsePos=['pos.read','pos.manage','pos.sell'].some(permission=>user.permissions.includes(permission));
- return ['overview',...(user.permissions.includes('settings.write')&&user.permissions.includes('ai.manage')?['ai']:[]),...(user.permissions.includes('settings.write')?['email_outbox','ai_outbox','file_scans','file_retention']:[]),...(canUsePos?['pos']:[]),...(user.roles.includes('super_admin')?['role_capabilities']:[]),...(user.permissions.includes('tuning.promotions.manage')?['loyalty']:[])];
+ return ['overview',...(user.permissions.includes('settings.write')&&user.permissions.includes('ai.manage')?['ai']:[]),...(user.permissions.includes('settings.write')?['email_outbox','delivery_providers','ai_outbox','file_scans','file_retention']:[]),...(canUsePos?['pos']:[]),...(user.roles.includes('super_admin')?['role_capabilities']:[]),...(user.permissions.includes('tuning.promotions.manage')?['loyalty']:[])];
 }
 
 export function resolveAdministrationTab(requestedTab){
