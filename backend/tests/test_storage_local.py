@@ -19,7 +19,7 @@ def test_private_local_media_is_persisted_and_read_back(tmp_path,monkeypatch):
     assert get_object(result['path'])==b'valid-webp-bytes'
     assert (tmp_path/'rteq/cms/image.webp').is_file()
 
-@pytest.mark.parametrize('object_name',['../secret','rteq/../secret','/etc/passwd','rteq\\bad',''])
+@pytest.mark.parametrize('object_name', ['../secret', 'rteq/../secret', '/etc/passwd', r'rteq\bad', ''])
 def test_local_storage_never_reads_outside_private_volume(tmp_path,monkeypatch,object_name):
     monkeypatch.setenv('STORAGE_BACKEND','local')
     monkeypatch.setenv('STORAGE_LOCAL_ROOT',str(tmp_path))
