@@ -124,7 +124,7 @@ def scan_status_for_return_code(return_code):
 
 def image_file_signature_matches(ext,data):
     """Validate image headers without trusting a filename or multipart MIME."""
-    magic={'.png':b'\\x89PNG\\r\\n\\x1a\\n','.jpg':b'\\xff\\xd8','.jpeg':b'\\xff\\xd8'}
+    magic={'.png':b'\x89PNG\r\n\x1a\n','.jpg':b'\xff\xd8','.jpeg':b'\xff\xd8'}
     if ext=='.webp':
         return len(data)>=12 and data[:4]==b'RIFF' and data[8:12]==b'WEBP'
     return ext not in magic or data.startswith(magic[ext])
