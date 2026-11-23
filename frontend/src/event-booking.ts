@@ -42,7 +42,7 @@ export function prepareHourlyEventSessions(
   const target=normalized(v);
   return key.some((name,i)=>Boolean(name)&&name===target[i]);
  };
- if(key.some(Boolean)&&!list.some(s=>matches(s.location)||s.id.startsWith('session-primary'))){
+ if(key.some(Boolean)&&Boolean(startsAt)&&!list.some(s=>matches(s.location)||s.id.startsWith('session-primary'))){
   list=[{id:'session-primary',starts_at:startsAt,ends_at:endsAt,location:primary,capacity:0},...list];
  }
  list=list.map(s=>s.id.startsWith('session-primary')?{...s,location:primary}:s);
