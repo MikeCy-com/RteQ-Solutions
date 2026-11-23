@@ -32,3 +32,12 @@ def test_missing_media_does_not_silently_create_an_empty_image(tmp_path,monkeypa
     monkeypatch.delenv('STORAGE_FALLBACK_TO_REMOTE',raising=False)
     with pytest.raises(requests.RequestException):
         get_object('rteq/cms/missing.webp')
+
+def test_webp_signature_for_private_uploads():
+    from storage import image_file_signature_matches, validated_content_type
+    valid=b'RIFF'+(12).to_bytes(4,'little')+b'WEBPVP8 '+b'content'
+    assert image_file_signature_matches('.webp',valid)
+    assert validated_content_type('.webp',valid)=='image/webp'
+    assert not image_file_signature_matches('.webp',b'RIFF1234WAVE')
+    assert not image_file_signature_matches('.webp',b'<html>broken upload</html>')
+    assert image_file_signature_matches('.png',b'\x89PNG\r\n\x1a\n')
