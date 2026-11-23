@@ -58,6 +58,48 @@ For production, set `APP_HOST=rteqsolutions.com`, `PUBLIC_APP_URL=https://rteqso
 
 The admin-session repair was validated locally with 68 frontend suites (194 tests), a successful production frontend build, and four sensitive-logging regressions using Uvicorn's actual access formatter. The log redactor retains the formatter's five access arguments while redacting query secrets; this prevents the repeated access-log formatting tracebacks observed on the VPS. Live HTTPS/cookie/navigation verification is a separate deployment check, not implied by these local tests.
 
+## Persistent image and file storage (Hostinger)
+
+The API no longer needs the Emergent object-store proxy for **new uploads** when
+the Docker profile uses `STORAGE_BACKEND=local` (the Hostinger and built Compose
+profiles default to this). Both profiles now mount `rteq_media_data` at
+`/var/lib/rteq/assets`; the one-shot `storage-init` step sets ownership for
+API UID 10001. Never mount this directory in the public web container or expose
+it from Traefik. Public CMS/shop images are served **only** by the existing
+`/api/v1/media/{id}` endpoint; sensitive files remain behind existing authenticated
+download routes. This is a private data volume, **not** a public uploads folder.
+
+In Docker Manager **reimport the new Compose YAML**, preserve the MongoDB
+and source volumes, and create the new media volume. Recreate the API service
+after settings have been reviewed. Verify the container has write access
+to the mounted directory. The `storage-init` step must complete before API startup.
+
+Critical migration warning: existing objects stored with the old Emergent
+backend are **not copied** merely by switching storage providers. Keep the
+old store intact; optionally set `STORAGE_FALLBACK_TO_REMOTE=1` and provide
+`EMERGENT_LLM_KEY` privately while a controlled, verified migration copies
+the original object paths and checksums into the new volume. If the legacy
+store is unavailable, old image references may continue returning 503 until
+restored from backups. Never delete an original object during migration
+without verifying the copied bytes, metadata, permissions and restore path.
+Do not print keys or image data in diagnostic logs.
+
+Verification after reimport: upload a small JPEG using CMS → Media, verify
+its `/api/v1/media/<id>` GET returns image/webp, restart the API container
+and verify the same URL still returns the same content. Also verify an event
+cover image, a gallery image, and a Shop product image. Test failure cases
+(unsupported files, oversized images, and insufficient storage) and verify a
+non-staff account cannot upload. Back up `rteq_media_data` daily **alongside**
+MongoDB, encrypt backups, and perform periodic restore tests.
+
+Event changes: saving an event with venue and a short start/end window now
+prepares hourly registration slots; the original Venue remains location one.
+Publishing/reviewing the changed event is still required for public bookings.
+New event registrations appear under Workspace → Appointments → Event
+appointments and send a staff in-app notification. Operational customer
+emails still require working SMTP and approved automation configuration;
+the code change does not imply successful outbound email delivery.
+
 ## Configure secrets on the VPS
 
 Clone the complete repository and configure secrets outside Git:
