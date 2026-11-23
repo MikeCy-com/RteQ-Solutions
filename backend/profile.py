@@ -305,11 +305,11 @@ async def upload_avatar(file:UploadFile=File(...),user=Depends(current_user)):
     await rate_limit('profile-avatar:'+user['id'],8,300)
     raw=await file.read(5*1024*1024+1)
     if len(raw)>5*1024*1024:fail(422,'AVATAR_TOO_LARGE','Profile images must be under 5 MB.')
+    from image_processing import normalize_image, ImageUploadError
     try:
-        with Image.open(io.BytesIO(raw)) as im:
-            if im.width*im.height>12000000:raise ValueError()
-            im.thumbnail((600,600));buf=io.BytesIO();im.convert('RGB').save(buf,format='WEBP',quality=86);clean=buf.getvalue()
-    except (UnidentifiedImageError,ValueError,OSError,Image.DecompressionBombError):fail(422,'INVALID_IMAGE','Choose a JPEG, PNG or WebP photograph.')
+        clean,_,_=await asyncio.to_thread(normalize_image,raw,
+            max_bytes=5*1024*1024,max_pixels=12_000_000,max_dimension=600,quality=86)
+    except ImageUploadError:fail(422,'INVALID_IMAGE','Choose a JPEG, PNG or WebP photograph.')
     from storage import put_object
     version=secrets.token_hex(12)
     try:stored=await asyncio.to_thread(put_object,f"{os.environ['STORAGE_APP_NAME']}/profiles/{user['id']}/{version}.webp",clean,'image/webp')
