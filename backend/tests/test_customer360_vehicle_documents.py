@@ -88,3 +88,8 @@ def test_vehicle_document_cannot_link_to_another_customers_vehicle(monkeypatch):
     assert exc.value.status_code == 404
     assert exc.value.detail['code'] == 'VEHICLE_NOT_FOUND'
     assert queries == [{'id': 'vehicle-b', 'customer_id': 'customer-a'}]
+
+def test_vehicle_photos_allow_webp_without_accepting_other_binary_formats():
+    validate_document_link('vehicle_photo','customer','vehicle-1','.webp')
+    with pytest.raises(HTTPException):
+        validate_document_link('vehicle_photo','customer','vehicle-1','.gif')
