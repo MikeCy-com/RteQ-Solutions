@@ -580,16 +580,15 @@ async def media_list(user=Depends(current_user)):
 @router.post('/cms/media',response_model=Result)
 async def upload_media(file:UploadFile=File(...),user=Depends(current_user)):
     await require(user,'cms.write');await rate_limit('cms-upload:'+user['id'],15,300)
+    from image_processing import normalize_image, ImageUploadError
     raw=await file.read(10*1024*1024+1)
-    if len(raw)>10*1024*1024:fail(422,'FILE_SIZE_REJECTED','Images must be under 10 MB.')
+    if not raw or len(raw)>10*1024*1024:fail(422,'FILE_SIZE_REJECTED','Images must be between 1 byte and 10 MB.')
     try:
-        with Image.open(io.BytesIO(raw)) as im:
-            if im.width*im.height>30000000:raise ValueError()
-            im.thumbnail((2400,2400));out=io.BytesIO();im.convert('RGB').save(out,format='WEBP',quality=88);clean=out.getvalue();size=[im.width,im.height]
-    except (UnidentifiedImageError,ValueError,OSError):fail(422,'INVALID_IMAGE','Upload a valid JPEG, PNG or WebP image.')
+        clean,width,height=await asyncio.to_thread(normalize_image,raw)
+    except ImageUploadError:fail(422,'INVALID_IMAGE','Upload a valid JPEG, PNG or WebP image up to 30 megapixels.')
     from storage import put_object
     import os
-    row=document(name=(file.filename or 'image')[:180],alt={'en':'','el':''},size=len(clean),width=size[0],height=size[1],archived=False,created_by=user['id'])
+    row=document(name=(file.filename or 'image')[:180],alt={'en':'','el':''},size=len(clean),width=width,height=height,archived=False,created_by=user['id'])
     try:stored=await asyncio.to_thread(put_object,f"{os.environ['STORAGE_APP_NAME']}/cms/{row['id']}.webp",clean,'image/webp')
     except Exception:fail(503,'STORAGE_UNAVAILABLE','Media storage is temporarily unavailable.')
     row['storage_path']=stored['path'];row['url']='/api/v1/media/'+row['id']
