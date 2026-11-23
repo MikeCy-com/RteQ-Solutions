@@ -84,7 +84,8 @@ def get_object(path):
 
 def storage_readiness():
     """Authenticated staff diagnostic: verify actual local upload volume I/O."""
-    backend=storage_backend()
+    try:backend=storage_backend()
+    except requests.RequestException:return {'backend':'unknown','status':'unavailable'}
     if backend=='emergent':
         # A legacy key check alone cannot prove an upload; don't misreport READY.
         try:
