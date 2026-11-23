@@ -573,6 +573,12 @@ async def review_site(body:Review,user=Depends(current_user)):
     await audit(user,'cms.site_'+body.action,'site','site',after={'reason':body.reason})
     return await site_draft(user)
 
+@router.get('/cms/media/storage-status',response_model=Result)
+async def media_storage_status(user=Depends(current_user)):
+    await require(user,'cms.write')
+    from storage import storage_readiness
+    return await asyncio.to_thread(storage_readiness)
+
 @router.get('/cms/media',response_model=list[Result])
 async def media_list(user=Depends(current_user)):
     await require(user,'cms.write');return await db.media_assets.find({'archived':False},{'_id':0,'storage_path':0}).sort('created_at',-1).to_list(300)
