@@ -5,7 +5,7 @@ from fastapi import APIRouter,Depends,UploadFile,File,Form,Response
 from auth import current_user
 from core import db,Result,document,fail,audit,staff,permissions,rate_limit
 from customer360_policy import authorize
-from storage import put_object,get_object
+from storage import put_object,get_object,image_file_signature_matches
 
 router=APIRouter(prefix='/customers/{cid}/360/documents')
 FINANCIAL_CATEGORIES=('invoice','credit_note','agreement','payment')
@@ -18,8 +18,8 @@ def validate_document_link(category,visibility,vehicle_id,extension):
     if category in VEHICLE_CATEGORIES:
         if not vehicle_id:fail(422,'VEHICLE_REQUIRED','Select a vehicle for this photo or diagnostic report.')
         if visibility!='customer':fail(422,'CUSTOMER_VISIBILITY_REQUIRED','Vehicle photos and diagnostic reports must be available to the customer.')
-        if category=='vehicle_photo' and extension not in ('.png','.jpg','.jpeg'):
-            fail(422,'FILE_TYPE_REJECTED','Vehicle photos must be PNG or JPG images.')
+        if category=='vehicle_photo' and extension not in ('.png','.jpg','.jpeg','.webp'):
+            fail(422,'FILE_TYPE_REJECTED','Vehicle photos must be PNG, JPG or WebP images.')
     elif vehicle_id:
         fail(422,'VEHICLE_CATEGORY_REQUIRED','Choose a vehicle photo or diagnostic report category to link a file to a vehicle.')
 
@@ -47,10 +47,10 @@ async def upload_document(cid:str,file:UploadFile=File(...),category:str=Form('o
         vehicle=await db.vehicles.find_one({'id':vehicle_id,'customer_id':cid},{'_id':0,'id':1})
         if not vehicle:fail(404,'VEHICLE_NOT_FOUND','Vehicle not found for this customer.')
     magic={'.pdf':b'%PDF-','.png':b'\x89PNG\r\n\x1a\n','.jpg':b'\xff\xd8','.jpeg':b'\xff\xd8'}
-    if ext not in (*magic,'.txt','.csv'):fail(422,'FILE_TYPE_REJECTED','Only PDF, PNG, JPG, TXT and CSV documents are allowed.')
+    if ext not in (*magic,'.webp','.txt','.csv'):fail(422,'FILE_TYPE_REJECTED','Only PDF, PNG, JPG, WebP, TXT and CSV documents are allowed.')
     data=await file.read(20*1024*1024+1)
     if not data or len(data)>20*1024*1024:fail(422,'FILE_SIZE_REJECTED','Documents must be between 1 byte and 20 MB.')
-    if data.startswith((b'MZ',b'\x7fELF')) or (ext in magic and not data.startswith(magic[ext])):fail(422,'FILE_TYPE_REJECTED','Document contents do not match the allowed format.')
+    if data.startswith((b'MZ',b'\x7fELF')) or not image_file_signature_matches(ext,data) or (ext in magic and not data.startswith(magic[ext])):fail(422,'FILE_TYPE_REJECTED','Document contents do not match the allowed format.')
     path=f"{os.environ['STORAGE_APP_NAME']}/private/{cid}/documents/{secrets.token_hex(24)}{ext}"
     try:stored=await asyncio.to_thread(put_object,path,data,'application/octet-stream')
     except requests.RequestException:fail(503,'STORAGE_UNAVAILABLE','Private document storage is temporarily unavailable.')
