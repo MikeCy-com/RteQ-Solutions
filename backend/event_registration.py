@@ -17,17 +17,33 @@ def normalized_phone(value):
 
 
 def event_sessions(publication):
-    """Derive registration choices exclusively from published event configuration."""
+    """The original venue is location 1, even after a second venue is added.
+
+    Existing explicit session IDs are preserved for reservations and capacity
+    counters. The fallback default is added only when no configured session
+    already covers the primary venue.
+    """
     configured = publication.get('event_sessions') or []
-    if configured:
-        return configured
-    return [{
+    primary = publication.get('venue') or {}
+    default = {
         'id': 'default',
         'starts_at': publication.get('event_starts_at', ''),
         'ends_at': publication.get('event_ends_at', ''),
-        'location': publication.get('venue', {}),
+        'location': primary,
         'capacity': 0,
-    }]
+    }
+    if not configured:
+        return [default]
+    if not any(str(primary.get(lang) or '').strip() for lang in ('en','el')):
+        return configured
+    def same_venue(candidate):
+        loc = candidate.get('location') or {}
+        return any(str(primary.get(lang) or '').strip().casefold() ==
+                   str(loc.get(lang) or '').strip().casefold()
+                   for lang in ('en','el') if str(primary.get(lang) or '').strip())
+    if any(same_venue(session) for session in configured):
+        return configured
+    return [default, *configured]
 
 
 async def published_event(slug):
@@ -206,6 +222,18 @@ async def register_event(slug: str, body: EventSignup, request: Request):
         contact_id=contact_id, kind='event_registration', source='event',
         source_id=record['id'], event_id=row['id'], summary='Registered for event',
         details={'event_slug': slug, 'session_id': body.session_id}))
+    # Notify staff in-app immediately; email confirmations use the separate
+    # consent-aware operational automation worker. Notification failure must
+    # never roll back an accepted registration.
+    try:
+        from notification_center import notify
+        await notify('crm.event_registration',entity_id=record['id'],
+            summary='New event appointment registration',
+            recipient_roles=('super_admin','admin','marketing','customer_support','sales_manager','sales_rep'),
+            source_event_id='event-registration:'+record['id'])
+    except Exception as exc:
+        import logging
+        logging.warning('event_staff_notification_failed type=%s',type(exc).__name__)
     # Queue only for an accepted registration, never from sample/marketing lists.
     try:
         from event_automations import schedule_registration
@@ -476,6 +504,15 @@ async def request_appointment(body: PublicAppointmentRequest, request: Request):
         kind='appointment_request', source='appointment_request', source_id=row['id'],
         summary='Requested an appointment', details={
             'requested_at': row['requested_at'], 'location': body.location}))
+    try:
+        from notification_center import notify
+        await notify('crm.appointment_request',entity_id=row['id'],
+            summary='New customer appointment request',
+            recipient_roles=('super_admin','admin','customer_support','sales_manager','sales_rep'),
+            source_event_id='appointment-request:'+row['id'])
+    except Exception as exc:
+        import logging
+        logging.warning('appointment_staff_notification_failed type=%s',type(exc).__name__)
     return {'id': row['id'], 'status': 'requested', 'confirmed': False}
 
 
@@ -507,6 +544,54 @@ async def decide_appointment_request(request_id: str, body: AppointmentRequestDe
                 request_id, before={'status': row['status']}, after={'status': body.status})
     return {'id': request_id, 'status': body.status, 'confirmed': body.status == 'confirmed'}
 
+
+
+# Event appointment inbox uses the existing CRM permissions and records.
+EVENT_REGISTRATION_STAFF_ROLES = {'super_admin','admin','marketing','customer_support','sales_manager','sales_rep'}
+
+
+def event_registration_staff(user):
+    if not EVENT_REGISTRATION_STAFF_ROLES.intersection(user.get('roles') or []):
+        fail(403,'EVENT_REGISTRATION_FORBIDDEN','You cannot view event appointments.')
+
+
+@router.get('/crm/event-registrations', response_model=list[Result])
+async def list_event_appointments(user=Depends(current_user)):
+    event_registration_staff(user)
+    registrations = await db.event_registrations.find({}, {'_id':0,'schedule_offer':0}
+        ).sort('created_at',-1).limit(300).to_list(300)
+    if not registrations:return []
+    event_ids=list({item['event_id'] for item in registrations})
+    contact_ids=list({item['contact_id'] for item in registrations})
+    events=await db.events.find({'id':{'$in':event_ids}},
+        {'_id':0,'id':1,'title':1,'publication.title':1}).to_list(len(event_ids))
+    contacts=await db.crm_contacts.find({'id':{'$in':contact_ids}},
+        {'_id':0,'id':1,'full_name':1,'email':1,'phone':1,'business_name':1}).to_list(len(contact_ids))
+    event_by_id={item['id']:item for item in events}
+    contact_by_id={item['id']:item for item in contacts}
+    output=[]
+    for reg in registrations:
+        event=event_by_id.get(reg['event_id']) or {}
+        output.append({
+            'id':reg['id'],'event_id':reg['event_id'],'event_slug':reg.get('event_slug'),
+            'event_title':(event.get('publication') or {}).get('title') or event.get('title') or {},
+            'contact':contact_by_id.get(reg['contact_id']) or {},
+            'status':reg.get('status'),'created_at':reg.get('created_at'),
+            'session_snapshot':reg.get('session_snapshot') or {},
+            'contact_required':bool(reg.get('contact_required')),
+            'unread':user['id'] not in (reg.get('viewed_by') or [])
+        })
+    return output
+
+
+@router.post('/crm/event-registrations/{registration_id}/view', response_model=Result)
+async def view_event_appointment(registration_id:str,user=Depends(current_user)):
+    event_registration_staff(user)
+    result=await db.event_registrations.update_one({'id':registration_id},
+        {'$addToSet':{'viewed_by':user['id']}})
+    if not result.matched_count:
+        fail(404,'REGISTRATION_NOT_FOUND','Registration not found.')
+    return {'id':registration_id,'unread':False}
 
 
 @router.get('/cms/events/{event_id}/registrations', response_model=Result)
