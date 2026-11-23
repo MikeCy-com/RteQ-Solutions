@@ -133,3 +133,31 @@ def test_event_photo_gallery_accepts_managed_media_and_rejects_untrusted_urls_an
         validate_entry(data)
     with pytest.raises(ValidationError):
         Entry(slug='gallery',event_gallery=['/a']*13)
+
+
+def test_default_venue_remains_location_one_when_extra_location_added():
+    publication={
+        'event_starts_at':'2027-02-10T10:00:00+02:00',
+        'event_ends_at':'2027-02-10T14:00:00+02:00',
+        'venue':{'en':'Limassol','el':'Λεμεσός'},
+        'event_sessions':[{
+            'id':'nicosia','starts_at':'2027-02-10T10:00:00+02:00',
+            'ends_at':'2027-02-10T11:00:00+02:00',
+            'location':{'en':'Nicosia','el':'Λευκωσία'},'capacity':1}]
+    }
+    choices=event_sessions(publication)
+    assert [choice['id'] for choice in choices]==['default','nicosia']
+    assert choices[0]['location']['en']=='Limassol'
+    # Reusing an explicit primary location does not duplicate the default venue.
+    primary={**publication['event_sessions'][0],
+             'id':'limassol','location':publication['venue']}
+    publication['event_sessions'].insert(0,primary)
+    assert [choice['id'] for choice in event_sessions(publication)]==['limassol','nicosia']
+
+
+def test_event_inbox_requires_authorized_staff_role():
+    from event_registration import event_registration_staff
+    event_registration_staff({'roles':['customer_support']})
+    with pytest.raises(HTTPException) as exc:
+        event_registration_staff({'roles':['customer']})
+    assert exc.value.status_code==403
