@@ -81,6 +81,34 @@ def get_object(path):
             raise requests.RequestException('Persistent media storage is unavailable.') from exc
     return _remote_get(path)
 
+
+def storage_readiness():
+    """Authenticated staff diagnostic: verify actual local upload volume I/O."""
+    backend=storage_backend()
+    if backend=='emergent':
+        # A legacy key check alone cannot prove an upload; don't misreport READY.
+        try:
+            init_storage()
+        except (requests.RequestException,KeyError,ValueError):
+            return {'backend':'emergent','status':'unavailable'}
+        return {'backend':'emergent','status':'credentials_available'}
+    import tempfile
+    try:
+        root=Path(os.environ.get('STORAGE_LOCAL_ROOT') or '/var/lib/rteq/assets').resolve()
+        root.mkdir(parents=True,exist_ok=True)
+        # This fails if the mounted volume is read-only or incorrectly owned.
+        with tempfile.NamedTemporaryFile(dir=root,prefix='.rteq-storage-check-',delete=True) as probe:
+            probe.write(b'rteq-storage-ready')
+            probe.flush()
+            os.fsync(probe.fileno())
+            probe.seek(0)
+            if probe.read()!=b'rteq-storage-ready':
+                raise OSError('Media readback mismatch.')
+        return {'backend':'local','status':'ready'}
+    except (OSError,requests.RequestException):
+        return {'backend':'local','status':'unavailable'}
+
+
 def scanner_executable():
     configured=(os.environ.get('MALWARE_SCANNER') or '').strip()
     return shutil.which(configured) if configured else None
