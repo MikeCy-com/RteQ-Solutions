@@ -8,23 +8,78 @@ from core import db,Result,document,fail,audit,require,staff,rate_limit
 from finance_files import order_detail,normalize_file_asset_category,retention_metadata_for_file_asset,is_return_file_asset,can_access_internal_file_assets
 
 router=APIRouter()
+# The Hostinger VPS uses its own persistent, private media volume. The legacy
+# Emergent integration remains available for deployments explicitly selecting it.
 STORAGE_BASE=(os.environ.get('INTEGRATION_PROXY_URL') or '').strip() or 'https://integrations.emergentagent.com'
 STORAGE_URL=STORAGE_BASE.rstrip('/')+'/objstore/api/v1/storage'
 storage_key=None
 
+def storage_backend():
+    backend=(os.environ.get('STORAGE_BACKEND') or 'emergent').strip().lower()
+    if backend not in ('local','emergent'):
+        raise requests.RequestException('Unsupported storage backend.')
+    return backend
+
+def local_object_path(path):
+    # No absolute paths, traversal, symlinks from an untrusted object name.
+    from pathlib import PurePosixPath
+    if not isinstance(path,str) or not path or '\\' in path:
+        raise requests.RequestException('Invalid storage object path.')
+    relative=PurePosixPath(path)
+    if relative.is_absolute() or any(part in ('.','..','') for part in path.split('/')):
+        raise requests.RequestException('Invalid storage object path.')
+    root=Path(os.environ.get('STORAGE_LOCAL_ROOT') or '/var/lib/rteq/assets').resolve()
+    target=(root / Path(*relative.parts)).resolve()
+    if root not in target.parents:
+        raise requests.RequestException('Invalid storage object path.')
+    return target
+
 def init_storage(force=False):
     global storage_key
     if storage_key and not force:return storage_key
-    r=requests.post(STORAGE_URL+'/init',json={'emergent_key':os.environ['EMERGENT_LLM_KEY']},timeout=30)
+    key=(os.environ.get('EMERGENT_LLM_KEY') or '').strip()
+    if not key:raise requests.RequestException('Legacy object-storage credentials are unavailable.')
+    r=requests.post(STORAGE_URL+'/init',json={'emergent_key':key},timeout=30)
     r.raise_for_status();storage_key=r.json()['storage_key'];return storage_key
 
+def _remote_get(path):
+    r=requests.get(STORAGE_URL+'/objects/'+path,headers={'X-Storage-Key':init_storage()},timeout=60)
+    r.raise_for_status();return r.content
+
 def put_object(path,data,content_type):
+    if storage_backend()=='local':
+        import tempfile
+        try:
+            target=local_object_path(path)
+            target.parent.mkdir(parents=True,exist_ok=True)
+            # Write atomically so interrupted uploads are never served as images.
+            with tempfile.NamedTemporaryFile(dir=target.parent,prefix='.upload-',delete=False) as tmp:
+                pending=Path(tmp.name)
+                tmp.write(data)
+                tmp.flush()
+                os.fsync(tmp.fileno())
+            try:
+                os.chmod(pending,0o600)
+                os.replace(pending,target)
+            finally:
+                pending.unlink(missing_ok=True)
+            return {'path':path}
+        except OSError as exc:
+            raise requests.RequestException('Persistent media storage is unavailable.') from exc
     r=requests.put(STORAGE_URL+'/objects/'+path,headers={'X-Storage-Key':init_storage(),'Content-Type':content_type},data=data,timeout=120)
     r.raise_for_status();return r.json()
 
 def get_object(path):
-    r=requests.get(STORAGE_URL+'/objects/'+path,headers={'X-Storage-Key':init_storage()},timeout=60)
-    r.raise_for_status();return r.content
+    if storage_backend()=='local':
+        try:return local_object_path(path).read_bytes()
+        except FileNotFoundError as exc:
+            # Optional migration bridge for assets stored before Hostinger.
+            if os.environ.get('STORAGE_FALLBACK_TO_REMOTE')=='1':
+                return _remote_get(path)
+            raise requests.RequestException('Stored media object does not exist in the local volume.') from exc
+        except OSError as exc:
+            raise requests.RequestException('Persistent media storage is unavailable.') from exc
+    return _remote_get(path)
 
 def scanner_executable():
     configured=(os.environ.get('MALWARE_SCANNER') or '').strip()
