@@ -5,7 +5,7 @@ from fastapi import APIRouter,Depends,UploadFile,File,Form,Response
 from auth import current_user
 from core import db,Result,document,fail,audit,staff,permissions,rate_limit
 from customer360_policy import authorize
-from storage import put_object,get_object,scan
+from storage import put_object,get_object
 
 router=APIRouter(prefix='/customers/{cid}/360/documents')
 FINANCIAL_CATEGORIES=('invoice','credit_note','agreement','payment')
@@ -54,9 +54,14 @@ async def upload_document(cid:str,file:UploadFile=File(...),category:str=Form('o
     path=f"{os.environ['STORAGE_APP_NAME']}/private/{cid}/documents/{secrets.token_hex(24)}{ext}"
     try:stored=await asyncio.to_thread(put_object,path,data,'application/octet-stream')
     except requests.RequestException:fail(503,'STORAGE_UNAVAILABLE','Private document storage is temporarily unavailable.')
-    status=await asyncio.to_thread(scan,data)
-    row=document(customer_id=cid,category=category,visibility=visibility,vehicle_id=vehicle_id,original_filename=filename,storage_path=stored['path'],sha256=hashlib.sha256(data).hexdigest(),size=len(data),status=status,created_by=user['id'],is_deleted=False)
-    await db.customer_documents.insert_one(row.copy());await audit(user,'document.uploaded','document',row['id'],after={'customer_id':cid,'category':category,'vehicle_id':vehicle_id,'status':status})
+    # Uploads must not depend on a scanner process being available in the
+    # request container. The durable worker scans asynchronously; downloads
+    # remain blocked until status has changed from quarantined to clean.
+    row=document(customer_id=cid,category=category,visibility=visibility,vehicle_id=vehicle_id,original_filename=filename,storage_path=stored['path'],sha256=hashlib.sha256(data).hexdigest(),size=len(data),status='quarantined',created_by=user['id'],is_deleted=False)
+    await db.customer_documents.insert_one(row.copy())
+    from file_scan_worker import enqueue_asset_scan
+    await enqueue_asset_scan(row['id'],asset_kind='customer_document')
+    await audit(user,'document.uploaded','document',row['id'],after={'customer_id':cid,'category':category,'vehicle_id':vehicle_id,'status':'quarantined'})
     return {k:v for k,v in row.items() if k not in ('storage_path','sha256')}
 
 @router.get('/{id}/download')
