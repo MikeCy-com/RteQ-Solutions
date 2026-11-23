@@ -27,15 +27,10 @@ async def upload_image(file:UploadFile=File(...),user=Depends(current_user)):
     raw=await file.read(10*1024*1024+1)
     if not raw or len(raw)>10*1024*1024:
         fail(422,'IMAGE_SIZE','Upload an image smaller than 10 MB.')
+    from image_processing import normalize_image, ImageUploadError
     try:
-        with Image.open(io.BytesIO(raw)) as im:
-            if im.format not in ('JPEG','PNG','WEBP') or im.width*im.height>30_000_000:
-                raise ValueError('Unsupported format or dimensions')
-            im=ImageOps.exif_transpose(im)
-            im.thumbnail((2400,2400))
-            out=io.BytesIO();im.convert('RGB').save(out,format='WEBP',quality=88)
-            clean=out.getvalue();width,height=im.size
-    except (ValueError,UnidentifiedImageError,OSError,Image.DecompressionBombError):
+        clean,width,height=await asyncio.to_thread(normalize_image,raw)
+    except ImageUploadError:
         fail(422,'INVALID_IMAGE','Upload a JPEG, PNG or WebP image under 30 megapixels.')
     from storage import put_object
     row=document(name=(file.filename or 'product-image')[:180],purpose='shop',
