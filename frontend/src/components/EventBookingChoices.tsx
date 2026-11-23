@@ -12,7 +12,7 @@ export default function EventBookingChoices({sessions,value,onChange,greek}:{ses
  const currentDay=days.includes(day)?day:days.length===1?days[0]:'';
  const times=atLocation.filter(s=>sessionDay(s.starts_at)===currentDay);
  const format=(date:string,options:Intl.DateTimeFormatOptions)=>new Intl.DateTimeFormat(greek?'el-CY':'en-GB',{...options,timeZone:EVENT_TIME_ZONE}).format(new Date(date));
- return <fieldset className="event-booking-choices"><legend>{greek?'Επιλέξτε το ραντεβού σας':'Choose your appointment'}</legend>
+ return <fieldset className="event-booking-choices"><legend><span>02</span>{greek?'Το ραντεβού σας':'Your appointment'}</legend>
  <p>{greek?'Οι ώρες εμφανίζονται σε ώρα Ελλάδας / Κύπρου.':'All times are shown in Greece / Cyprus time.'}</p>
  {!available.length?<p role="status">{greek?'Δεν υπάρχουν διαθέσιμες ώρες για αυτή την εκδήλωση.':'No upcoming appointment times are available for this event.'}</p>:<div className="event-booking-grid">
  <label>{greek?'Τοποθεσία':'Location'} *<select required aria-label={greek?'Τοποθεσία':'Location'} value={location} onChange={e=>{setLocation(e.target.value);setDay('');onChange('');}}><option value="">{greek?'Επιλέξτε τοποθεσία':'Select location'}</option>{locations.map(([key,loc])=><option key={key} value={key}>{loc[greek?'el':'en']||loc.en||loc.el}</option>)}</select></label>

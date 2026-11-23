@@ -81,6 +81,26 @@ beforeEach(() => {
 
 afterEach(() => api.mockReset());
 
+test('hourly appointment windows are saved as separate bookable sessions',async()=>{
+ let id=0;Object.defineProperty(global,'crypto',{configurable:true,value:{randomUUID:()=>`test-${++id}`}});
+ const original=api.getMockImplementation();
+ api.mockImplementation((path,method,data)=>method==='POST'&&path==='/cms/entries/events'?Promise.resolve({...data,id:'saved-event'}):original(path,method,data));
+ const {container,root}=await render(<CmsV2/>);
+ await act(async()=>container.querySelector('[data-testid="cms-tab-events"]').click());
+ await act(async()=>container.querySelector('[data-testid="cms-add-events"]').click());
+ for(const [field,value] of [['entry-event-start','2027-06-10T18:00'],['entry-event-end','2027-06-10T22:00'],['entry-event-venue','Venue A']]){
+  await act(async()=>{const input=container.querySelector(`[data-testid="${field}"]`);Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set.call(input,value);input.dispatchEvent(new Event('input',{bubbles:true}));});
+ }
+ await act(async()=>container.querySelector('[data-testid="entry-generate-hours"]').click());
+ await act(async()=>container.querySelector('[data-testid="entry-save-draft"]').click());
+ const saved=api.mock.calls.find(([path,method])=>path==='/cms/entries/events'&&method==='POST')[2];
+ expect(saved.event_sessions).toHaveLength(4);
+ expect(saved.event_sessions.map(s=>new Date(s.starts_at).getHours())).toEqual([18,19,20,21]);
+ expect(saved.event_sessions.every(s=>s.location.en==='Venue A')).toBe(true);
+ expect(new Set(saved.event_sessions.map(s=>s.id)).size).toBe(4);
+ await act(async()=>root.unmount());container.remove();
+});
+
 test('standalone landing editors stay in their module tabs and save through the site workflow', async () => {
   const {container, root} = await render(<CmsV2/>);
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
