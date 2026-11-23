@@ -81,6 +81,14 @@ services:
     networks:
       - database
 
+  storage-init:
+    image: busybox:1.36
+    user: "0:0"
+    command: ["/bin/sh", "-ec", "mkdir -p /media && chown 10001:10001 /media && chmod 0700 /media"]
+    restart: "no"
+    volumes:
+      - media_data:/media
+
   api:
     image: python:3.11-slim
     user: "10001:10001"
@@ -101,9 +109,17 @@ services:
         condition: service_completed_successfully
       mongo-init:
         condition: service_completed_successfully
+      storage-init:
+        condition: service_completed_successfully
     environment:
       MONGO_URL: mongodb://${MONGO_APP_USERNAME:?Set MONGO_APP_USERNAME}:${MONGO_APP_PASSWORD:?Set MONGO_APP_PASSWORD}@mongo:27017/${DB_NAME:-rteq}?authSource=${DB_NAME:-rteq}&replicaSet=rs0
       DB_NAME: ${DB_NAME:-rteq}
+      STORAGE_BACKEND: ${STORAGE_BACKEND:-local}
+      STORAGE_APP_NAME: ${STORAGE_APP_NAME:-rteq}
+      STORAGE_LOCAL_ROOT: /var/lib/rteq/assets
+      STORAGE_FALLBACK_TO_REMOTE: ${STORAGE_FALLBACK_TO_REMOTE:-0}
+      EMERGENT_LLM_KEY: ${EMERGENT_LLM_KEY:-}
+      INTEGRATION_PROXY_URL: ${INTEGRATION_PROXY_URL:-}
       REVOLUT_MODE: ${REVOLUT_MODE:-sandbox}
       REVOLUT_ALLOWED_CURRENCIES: ${REVOLUT_ALLOWED_CURRENCIES:-EUR}
       REVOLUT_PARITY_LIVE_APPROVED: ${REVOLUT_PARITY_LIVE_APPROVED:-0}
@@ -132,6 +148,7 @@ services:
       REACT_APP_GOOGLE_MAPS_API_KEY: ${REACT_APP_GOOGLE_MAPS_API_KEY:-}
     volumes:
       - source_data:/src:ro
+      - media_data:/var/lib/rteq/assets
     networks:
       - proxy
       - database
@@ -210,6 +227,8 @@ services:
       - "traefik.http.services.rteq-web.loadbalancer.server.port=3000"
 
 volumes:
+  media_data:
+    name: rteq_media_data
   mongo_data:
     name: rteq_mongo_data
   source_data:
