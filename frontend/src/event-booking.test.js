@@ -25,6 +25,7 @@ test('session dates use venue time across UTC midnight',()=>{
 });
 
 test('event venue is always first and each location is offered by hour',()=>{
+ Object.defineProperty(global,'crypto',{configurable:true,value:{randomUUID:jest.fn().mockReturnValueOnce('second-1').mockReturnValueOnce('second-2')}});
  const start=new Date(2027,5,10,18).toISOString(),end=new Date(2027,5,10,21).toISOString();
  const second={id:'second',starts_at:start,ends_at:end,location:{en:'Nicosia',el:'Λευκωσία'},capacity:1};
  const slots=prepareHourlyEventSessions([second],{en:'Limassol',el:'Λεμεσός'},start,end);
