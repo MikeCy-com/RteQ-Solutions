@@ -54,8 +54,12 @@ export async function download(path:string, filename:string) {
 export async function uploadFile(path:string,file:File,role?:string,metadata:Record<string,string>={}) {
  const form=new FormData();form.append('file',file);if(role!==undefined||path.includes('file-orders'))form.append('role',role||'input');
  Object.entries(metadata).forEach(([key,value])=>form.append(key,value));
- const r=await fetch(`${API}${path}`,{method:'POST',credentials:'include',headers:{'X-CSRF-Token':csrf},body:form});
- const data=await readJson(r,path);if(!r.ok)throw responseError(data,r.status);return data;
+ let r:Response;
+ try{r=await fetch(`${API}${path}`,{method:'POST',credentials:'include',headers:{'X-CSRF-Token':csrf},body:form});}
+ catch{throw new ApiError('Upload could not reach the server. Check your connection and retry.','UPLOAD_NETWORK',0);}
+ const data=await readJson(r,path);
+ if(!r.ok)throw responseError(data,r.status);
+ return data;
 }
 export async function streamApi(path:string,body:unknown,onEvent:(type:string,data:any)=>void,signal?:AbortSignal){
  const r=await fetch(API+path,{method:'POST',credentials:'include',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify(body),signal});
