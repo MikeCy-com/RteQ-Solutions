@@ -84,6 +84,21 @@ restored from backups. Never delete an original object during migration
 without verifying the copied bytes, metadata, permissions and restore path.
 Do not print keys or image data in diagnostic logs.
 
+The CMS media library now includes a staff-only storage readiness indicator.
+It tests an actual temporary read/write on the API's mounted volume, not just
+the presence of an environment variable. A ready result is **not** proof that
+existing remotely stored images have been migrated: test their URLs separately.
+
+Vehicle-photo and customer-document uploads now quarantine immediately and
+queue a durable malware scan, like support and tuning files. The existing
+download gate is intentionally retained: the scanner must be installed,
+configured and running to release these files. `MALWARE_SCANNER` must resolve
+to the configured scanner executable in the API container, with up-to-date
+signature data; the standard slim-Python Hostinger image does not provide
+it automatically. **Do not claim these files are fully usable until the
+scanner runs successfully and their status changes to clean.** Deploy scanner
+capacity only after checking available VPS memory/disk and backup coverage.
+
 Verification after reimport: upload a small JPEG using CMS → Media, verify
 its `/api/v1/media/<id>` GET returns image/webp, restart the API container
 and verify the same URL still returns the same content. Also verify an event
