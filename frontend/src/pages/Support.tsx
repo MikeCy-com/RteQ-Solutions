@@ -13,7 +13,7 @@ import InboundSupportInbox from '../components/support/InboundSupportInbox';
 import {PageHeading,Button,Modal,Field,FormActions,Badge,Empty,SearchInput,DateText,Notice} from '../components/Elements';
 
 const newForm=()=>({vehicle_id:'',tool_id:'',subject:'',description:'',category:'technical',priority:'normal'});
-const acceptedAttachments='.pdf,.png,.jpg,.jpeg,.txt,.log,.csv';
+const acceptedAttachments='.pdf,.png,.jpg,.jpeg,.webp,.txt,.log,.csv';
 
 export default function Support(){
  const{t,user,error,language}=useApp();
