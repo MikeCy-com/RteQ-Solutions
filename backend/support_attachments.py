@@ -32,7 +32,8 @@ def attachment_view(row):
 
 
 def scan_collection_for_kind(asset_kind):
-    collections = {'file_asset': 'file_assets', 'ticket_attachment': 'ticket_attachments'}
+    collections = {'file_asset': 'file_assets', 'ticket_attachment': 'ticket_attachments',
+                   'customer_document': 'customer_documents'}
     if asset_kind not in collections:
         raise ValueError('Unsupported file scan asset kind.')
     return collections[asset_kind]
