@@ -136,6 +136,11 @@ jobs:
           tests/test_sales_tasks.py
           tests/test_email_security.py
           tests/test_editorial_page_sections.py
+          tests/test_image_processing.py
+          tests/test_storage_local.py
+          tests/test_media_upload_routes.py
+          tests/test_customer360_vehicle_documents.py
+          tests/test_support_attachments.py
           tests/test_service_category_cms.py
           tests/test_website_chat.py
           tests/test_event_registration.py
