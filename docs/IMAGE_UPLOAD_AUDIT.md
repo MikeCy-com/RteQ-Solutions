@@ -56,6 +56,12 @@ If ClamAV cannot run safely within the available VPS resources, use a separate
 trusted private scanner service or retain quarantined files; do **not** disable
 security checks or mark uploads as clean without scanning.
 
+The scanner connects to `rteq_database` for private API communication
+and to `rteq_clamav_signature_updates` for outbound signature downloads.
+The latter is a dedicated Docker bridge and does **not** publish port 3310.
+Make sure the Hostinger VPS can reach ClamAV's update servers and monitor
+signature freshness as well as scanner health.
+
 The official image and RAM guidance are documented at:
 https://docs.clamav.net/manual/Installing/Docker.html
 
