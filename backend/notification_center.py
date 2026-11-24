@@ -20,12 +20,13 @@ EVENT_ROLES={
  'checkout':('shop_manager','sales_manager'),
  'order':('shop_manager','sales_manager'),
  'catalogue':('catalogue_manager','catalog_manager','shop_manager'),
+ 'pos':('sales_manager','sales_rep','finance_manager','accountant_read_only'),
  'sales':('sales_manager','sales_rep'),
- 'finance':('finance_manager','finance'),
- 'invoice':('finance_manager','finance'),
- 'payment':('finance_manager','finance'),
- 'payments':('finance_manager','finance'),
- 'refund':('finance_manager','finance'),
+ 'finance':('finance_manager','finance','accountant_read_only'),
+ 'invoice':('finance_manager','finance','accountant_read_only'),
+ 'payment':('finance_manager','finance','accountant_read_only'),
+ 'payments':('finance_manager','finance','accountant_read_only'),
+ 'refund':('finance_manager','finance','accountant_read_only'),
  'inventory':('shop_manager',),
  'customer':('customer_support',),
  'customer360':('customer_support',),
@@ -43,7 +44,13 @@ EVENT_ROLES={
  'cms':('marketing','admin'),
  'events':('marketing','customer_support'),
  'event':('marketing','customer_support'),
- 'audit':('super_admin',),
+ 'audit':('auditor','super_admin'),
+ 'report':('auditor','finance_manager','super_admin'),
+ 'wallet':('finance_manager','finance','super_admin'),
+ 'consent':('customer_support','marketing'),
+ 'tools':('customer_support',),
+ 'vehicles':('customer_support',),
+ 'appointment':('customer_support','technician'),
 }
 def roles_for_event(kind):
     prefix=kind.split('.',1)[0].replace('-','_')
@@ -51,7 +58,7 @@ def roles_for_event(kind):
 
 async def notify(kind,entity_id=None,assigned_user_id=None,customer_id=None,summary=None,recipient_roles=None,source_event_id=None):
     """Persist one confidential notification per event with server-selected recipients."""
-    role_names=set(recipient_roles or roles_for_event(kind))|{'super_admin'}
+    role_names=set(recipient_roles or roles_for_event(kind))|{'super_admin','admin'}
     prefix=kind.split('.',1)[0]
     if prefix in ('support','file','file_order','file_service','tuning','remote','remote_session'):
         if not assigned_user_id and entity_id:
