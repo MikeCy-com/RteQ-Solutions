@@ -15,6 +15,7 @@ export default function FileOrderTechnicalIntake({value,language,onChange,readMe
  const greek=language==='el';
  const current={vehicle:{...emptyVehicle(),...(value?.vehicle||{})},control_units:value?.control_units||[]};
  const vehicle=current.vehicle;
+ const otherToolSelected=readMethods.some(method=>method.status==='active'&&method.id===vehicle.read_method_id&&method.code==='other-tool');
  const labels:Record<string,string>=greek?{
   vehicle_type:'Τύπος οχήματος',make:'Μάρκα',model:'Μοντέλο',generation:'Γενιά / έκδοση',model_year:'Έτος μοντέλου',
   production_year:'Έτος κατασκευής',market:'Αγορά',body_style:'Αμάξωμα',drivetrain:'Κίνηση',fuel_type:'Καύσιμο',
@@ -24,7 +25,7 @@ export default function FileOrderTechnicalIntake({value,language,onChange,readMe
   model_unit:'Μοντέλο μονάδας',hardware_ids:'Αναγνωριστικά υλικού',software_ids:'Αναγνωριστικά λογισμικού',
   calibration_ids:'Αναγνωριστικά βαθμονόμησης',unit_type:'Τύπος μονάδας',
    hardware_number:'Αριθμός υλικού (HW)',software_number:'Αριθμός λογισμικού (SW)',ecu_type:'Τύπος ECU',
-   license_plate:'Αριθμός εγγραφής',read_method_id:'Μέθοδος ανάγνωσης',
+   license_plate:'Αριθμός εγγραφής',read_method_id:'Μέθοδος ανάγνωσης',other_read_tool_name:'Όνομα άλλου εργαλείου',
  }:{
   vehicle_type:'Vehicle type',make:'Make',model:'Model',generation:'Generation / variant',model_year:'Model year',
   production_year:'Production year',market:'Market',body_style:'Body style',drivetrain:'Drivetrain',fuel_type:'Fuel type',
@@ -34,7 +35,7 @@ export default function FileOrderTechnicalIntake({value,language,onChange,readMe
   model_unit:'Unit model',hardware_ids:'Hardware identifiers',software_ids:'Software identifiers',
   calibration_ids:'Calibration identifiers',unit_type:'Unit type',
    hardware_number:'Hardware number (HW)',software_number:'Software number (SW)',ecu_type:'ECU type',
-   license_plate:'Registration plate',read_method_id:'Read method',
+   license_plate:'Registration plate',read_method_id:'Read method',other_read_tool_name:'Other tool name',
  };
  const updateVehicle=(key:string,next:any)=>onChange({...current,vehicle:{...vehicle,[key]:next}});
  const updateUnit=(index:number,key:string,next:any)=>onChange({...current,control_units:current.control_units.map((unit:any,i:number)=>i===index?{...unit,[key]:next}:unit)});
@@ -47,10 +48,12 @@ export default function FileOrderTechnicalIntake({value,language,onChange,readMe
   <div className="file-intake-essential form-grid" data-testid="file-intake-ecu-details">
    {(['hardware_number','software_number','ecu_type','license_plate'] as const).map(key=>
     <Field key={key} label={labels[key]}><input data-testid={`file-intake-${key}`} maxLength={key==='license_plate'?32:160} value={vehicle[key]||''} onChange={event=>updateVehicle(key,event.target.value)}/></Field>)}
-   <Field label={labels.read_method_id}><select data-testid="file-intake-read-method" value={vehicle.read_method_id||''} onChange={event=>updateVehicle('read_method_id',event.target.value)}>
+   <Field label={labels.read_method_id}><select data-testid="file-intake-read-method" value={vehicle.read_method_id||''} onChange={event=>onChange({...current,vehicle:{...vehicle,read_method_id:event.target.value,other_read_tool_name:''}})}>
     <option value="">{greek?'Επιλέξτε μέθοδο ανάγνωσης':'Select read method'}</option>
     {readMethods.filter(method=>method.status==='active').map(method=><option key={method.id} value={method.id}>{method.name?.[greek?'el':'en']||method.name?.en||method.code}</option>)}
    </select><small>{greek?'Οι μέθοδοι ορίζονται από το RTEQ. Αν δεν γνωρίζετε, αφήστε το κενό.':'Managed by RTEQ. If unknown, leave this blank for technician review.'}</small></Field>
+   {otherToolSelected&&<Field label={labels.other_read_tool_name}><input data-testid="file-intake-other-read-tool" required maxLength={120} placeholder={greek?'Π.χ. συγκεκριμένη συσκευή':'e.g. specific diagnostic device'} value={vehicle.other_read_tool_name||''} onChange={event=>updateVehicle('other_read_tool_name',event.target.value)}/></Field>}
+
   </div>
   <details className="file-intake-advanced"><summary>{greek?'Περισσότερες προδιαγραφές οχήματος':'More vehicle specifications'}</summary>
   <div className="form-grid">
