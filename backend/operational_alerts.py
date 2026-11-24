@@ -120,6 +120,14 @@ def active_alerts(metrics, moment=None):
             'observed_value': metrics['failed_payments'], 'threshold': 0,
             'window_minutes': None, 'action_path': '/workspace/payments',
         })
+    if metrics.get('failed_file_scans', 0):
+        results.append({
+            'alert_key': 'file_scan_manual_review', 'title': 'Failed attachment security scans',
+            'summary': f"{metrics['failed_file_scans']} attachment scan job(s) need administrator review. Files remain quarantined.",
+            'observed_value': metrics['failed_file_scans'], 'threshold': 0,
+            'window_minutes': None,
+            'action_path': '/workspace/settings?tab=integrations&integration=file_scans',
+        })
     if metrics.get('event_contact_required',0):
         results.append({
             'alert_key':'event_schedule_contacts','title':'Event registrants need schedule follow-up',
