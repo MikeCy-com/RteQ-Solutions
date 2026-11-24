@@ -102,6 +102,8 @@ def test_queue_requires_clean_original_and_is_idempotent(monkeypatch):
     async def allowed(*args,**kwargs):return None
     monkeypatch.setattr(wb,'require',allowed)
     monkeypatch.setattr(wb,'audit',allowed)
+    async def scoped(*args,**kwargs):return [valid_order()]
+    monkeypatch.setattr(wb,'scoped_rows',scoped)
     class Cursor:
         def sort(self,*args,**kwargs):return self
         def limit(self,*args,**kwargs):return self
@@ -155,3 +157,42 @@ def test_agent_result_is_only_a_review_queue_not_file_delivery(monkeypatch):
     assert done=={'ok':True,'status':'review_required','automatic_delivery':False}
     assert jobs.changed['$set']['candidates'][0]['approved'] is False
     assert jobs.changed['$set']['status']=='review_required'
+
+
+def test_retry_rechecks_order_scope_asset_and_resets_failed_job(monkeypatch):
+    monkeypatch.setattr(wb,'agent_is_configured',lambda:True)
+    async def allowed(*args,**kwargs):return None
+    async def scoped(*args,**kwargs):return [valid_order()]
+    monkeypatch.setattr(wb,'require',allowed)
+    monkeypatch.setattr(wb,'audit',allowed)
+    monkeypatch.setattr(wb,'scoped_rows',scoped)
+    class Jobs:
+        changes=None
+        async def find_one(self,query,projection):
+            return {'id':'job-1','order_id':'order-1','item_id':'item-1',
+                'original_asset_id':'asset-1','original_sha256':'a'*64,'status':'failed'}
+        async def update_one(self,query,changes):
+            self.changes=changes
+            return SimpleNamespace(modified_count=1)
+    class Assets:
+        async def find_one(self,query,projection):return valid_asset()
+    jobs=Jobs()
+    monkeypatch.setattr(wb,'db',SimpleNamespace(winols_search_jobs=jobs,file_assets=Assets()))
+    result=asyncio.run(wb.retry_winols_search('job-1',{'id':'manager'}))
+    assert result=={'ok':True,'status':'queued'}
+    assert jobs.changes['$set']['attempts']==0
+    assert jobs.changes['$set']['candidates']==[]
+
+
+def test_status_is_offline_until_recent_agent_heartbeat(monkeypatch):
+    monkeypatch.setattr(wb,'agent_is_configured',lambda:True)
+    async def allowed(*args,**kwargs):return None
+    monkeypatch.setattr(wb,'require',allowed)
+    class Status:
+        async def find_one(self,query,projection):
+            return {'last_seen':'2001-01-01T00:00:00+00:00'}
+    monkeypatch.setattr(wb,'db',SimpleNamespace(winols_agent_status=Status()))
+    state=asyncio.run(wb.winols_status({'id':'staff'}))
+    assert state['enabled'] is True
+    assert state['agent_polling'] is False
+    assert state['automatic_delivery_enabled'] is False
