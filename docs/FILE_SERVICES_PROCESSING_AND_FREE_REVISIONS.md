@@ -55,3 +55,18 @@ animation is allowed.
 
 The client continues to use its authenticated order scope; status refresh
 never calls internal WinOLS endpoints or exposes technical matching details.
+
+## Historical approved output versions
+
+When a reopened item is delivered again, the customer retains access to
+previously approved output versions recorded in the order's revision request
+history, as long as the objects still exist and pass their download-time
+scanner/sha checks. The same `customer_approved_delivery_ids` allowlist
+is used for both the customer order response and protected download endpoint.
+Intermediate uploaded files, technician drafts and pending QA outputs are not
+included. This is independent of whether the order is open or closed.
+
+The staff technician page also labels a completed `fulfilled` order
+`Closed · Delivered` without changing legacy persisted status values.
+Historical fulfilled orders created before `closed_at` was introduced
+remain closed based on their persisted `status`.
