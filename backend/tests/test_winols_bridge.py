@@ -210,6 +210,8 @@ def test_retry_rechecks_order_scope_asset_and_resets_failed_job(monkeypatch):
     assert result=={'ok':True,'status':'queued'}
     assert jobs.changes['$set']['attempts']==0
     assert jobs.changes['$set']['candidates']==[]
+    assert jobs.changes['$inc']['alert_generation']==1
+    assert jobs.changes['$set']['staff_alert_emitted'] is False
 
 
 def test_status_is_offline_until_recent_agent_heartbeat(monkeypatch):
@@ -265,6 +267,9 @@ def test_global_job_queue_empty_scope_returns_no_results(monkeypatch):
 
 
 def test_no_match_result_creates_actionable_internal_alert_without_customer_notice(monkeypatch):
+    published=[]
+    async def publish(job,order):published.append((job['id'],order['id']))
+    monkeypatch.setattr(wb,'publish_winols_staff_alert',publish)
     async def lease(job_id,token):
         return {'id':job_id,'order_id':'order-1','item_id':'item-1',
                 'original_asset_id':'asset-1','original_sha256':'a'*64}
@@ -290,6 +295,7 @@ def test_no_match_result_creates_actionable_internal_alert_without_customer_noti
     assert jobs.update['$set']['action_required'] is True
     assert jobs.update['$set']['action_status']=='open'
     assert 'customer_message' not in jobs.update['$set']
+    assert published==[('job-1','order-1')]
 
 
 def test_staff_alert_permissions_and_immutable_customer_isolation(monkeypatch):
@@ -372,6 +378,9 @@ def test_verified_match_requires_every_independent_check_and_never_delivers(monk
 
 
 def test_no_match_action_queue_finds_old_unresolved_orders_but_enforces_scope(monkeypatch):
+    delivered=[]
+    async def publish(job,order):delivered.append((job['id'],order['id']))
+    monkeypatch.setattr(wb,'publish_winols_staff_alert',publish)
     async def allowed(*args,**kwargs):return None
     async def scoped(user,collection,permission,extra=None,limit=0):
         assert collection=='file_orders'
@@ -401,3 +410,58 @@ def test_no_match_action_queue_finds_old_unresolved_orders_but_enforces_scope(mo
     assert len(result)==1
     assert result[0]['order_id']=='old-allowed'
     assert result[0]['action_title']=='No matching project found'
+    assert delivered==[('a','old-allowed')]
+
+
+def test_bell_publisher_uses_idempotent_retry_generation_and_assigned_recipient(monkeypatch):
+    import notification_center
+    outbound=[]
+    async def notify(**kwargs):outbound.append(kwargs)
+    monkeypatch.setattr(notification_center,'notify',notify)
+    class Jobs:
+        saved=[]
+        async def update_one(self,query,updates):self.saved.append((query,updates))
+    jobs=Jobs()
+    monkeypatch.setattr(wb,'db',SimpleNamespace(winols_search_jobs=jobs))
+    order=valid_order()
+    order['assigned_user_id']='technician-1'
+    first={'id':'job-1','alert_generation':0}
+    second={'id':'job-1','alert_generation':1}
+    asyncio.run(wb.publish_winols_staff_alert(first,order))
+    asyncio.run(wb.publish_winols_staff_alert(second,order))
+    assert [entry['source_event_id'] for entry in outbound]==[
+        'winols-search-alert:job-1:0','winols-search-alert:job-1:1']
+    assert all(entry['assigned_user_id']=='technician-1' for entry in outbound)
+    assert all(entry['entity_id']=='order-1' for entry in outbound)
+    assert all(entry['recipient_roles']==('tuning_manager','admin') for entry in outbound)
+    assert all('WinOLS' not in entry['summary'] for entry in outbound)
+    assert jobs.saved[0][1]['$set']['staff_alert_emitted'] is True
+
+
+def test_alert_notification_failure_does_not_revert_actionable_no_match(monkeypatch):
+    async def publish(*args):
+        raise RuntimeError('notification service unavailable')
+    monkeypatch.setattr(wb,'publish_winols_staff_alert',publish)
+    async def lease(job_id,token):
+        return {'id':job_id,'order_id':'order-1','item_id':'item-1',
+                'original_asset_id':'asset-1','original_sha256':'a'*64}
+    async def audit(*args,**kwargs):return None
+    monkeypatch.setattr(wb,'leased_job',lease)
+    monkeypatch.setattr(wb,'audit',audit)
+    class Orders:
+        async def find_one(self,*args):return valid_order()
+    class Assets:
+        async def find_one(self,*args):return valid_asset()
+    class Jobs:
+        saved=None
+        async def update_one(self,query,changes):
+            self.saved=changes
+            return SimpleNamespace(modified_count=1)
+    jobs=Jobs()
+    monkeypatch.setattr(wb,'db',SimpleNamespace(
+        file_orders=Orders(),file_assets=Assets(),winols_search_jobs=jobs))
+    result=asyncio.run(wb.submit_winols_result('job-1',
+       wb.WinolsMatchResult(status='no_match'), 'lease', True))
+    assert result['status']=='no_match'
+    assert jobs.saved['$set']['action_required'] is True
+    assert jobs.saved['$set']['staff_alert_emitted'] is False
