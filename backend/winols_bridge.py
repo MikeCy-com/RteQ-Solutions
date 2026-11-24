@@ -171,8 +171,14 @@ async def winols_status(user=Depends(current_user)):
 @router.get('/winols/jobs', response_model=list[Result])
 async def recent_winols_jobs(user=Depends(current_user)):
     await require(user, 'tuning.orders.manage')
+    # A tuning manager may be limited to specific customers. Never return
+    # another customer account's WinOLS candidates from a global listing.
+    scoped_orders = await scoped_rows(user, 'file_orders', 'file.read', limit=200)
+    permitted_ids = [order['id'] for order in scoped_orders if order.get('id')]
+    if not permitted_ids:
+        return []
     rows = await db.winols_search_jobs.find(
-        {}, {'_id': 0}
+        {'order_id': {'$in': permitted_ids}}, {'_id': 0}
     ).sort([('created_at', -1), ('id', -1)]).limit(100).to_list(100)
     return [public_job(row) for row in rows]
 
