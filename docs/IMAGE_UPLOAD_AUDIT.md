@@ -21,6 +21,66 @@ as WebP before a public URL is recorded. For private attachments, the original
 file is stored and kept quarantined until verified by the worker. The storage
 object paths are never exposed by list endpoints.
 
+## Optional ClamAV service for private attachment processing
+
+All vehicle-photo, customer-document, support-ticket and tuning-file uploads
+stay quarantined until scanned. To process them without installing a binary
+inside the Python API image, the API now supports ClamAV's `INSTREAM` TCP
+protocol. It sends file bytes to clamd over a **private Docker network**, never
+shares the customer file volume with the scanner, and releases files only when
+the scanner returns a clean verdict. Offline/invalid replies remain quarantined.
+
+**Do not enable the optional sidecar until the Hostinger VPS has enough spare
+resources.** The ClamAV project recommends approximately **4 GiB RAM for the
+scanner container**, and a persistent signature database volume. Check actual
+free RAM, disk, and other workloads on the VPS before proceeding. Its default
+port 3310 has no authentication or encryption: **never publish it to the
+Internet**.
+
+For a Docker CLI-managed RTEQ stack, a separate file is provided:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.scanner.yml config
+# After confirming a 4 GiB+ scanner memory budget and backup:
+docker compose -f docker-compose.yml -f docker-compose.scanner.yml up -d
+```
+
+For Hostinger Docker Manager, merge the optional `clamav` service,
+`clamav_signatures` volume and API `CLAMAV_HOST=clamav` /
+`CLAMAV_PORT=3310` values into the active image-only stack. Do not deploy
+`docker-compose.scanner.yml` alone. Wait for the signature download and
+scanner readiness. The CMS media diagnostics show scanner availability.
+The scan worker checks daemon readiness before taking queued work.
+
+If ClamAV cannot run safely within the available VPS resources, use a separate
+trusted private scanner service or retain quarantined files; do **not** disable
+security checks or mark uploads as clean without scanning.
+
+The official image and RAM guidance are documented at:
+https://docs.clamav.net/manual/Installing/Docker.html
+
+## Public image delivery
+
+Published CMS/event/Shop images now record a SHA-256 digest. Public
+`GET /api/v1/media/{id}` checks stored image integrity and returns an
+`ETag`, permitting `304 Not Modified` when the browser already has the
+image. The security middleware permits up to one hour of caching **only** for
+the public image route, while all private uploads, customer downloads,
+authentication and error responses remain `Cache-Control: no-store`.
+
+When testing a migration, verify both the first `200` and a repeated
+conditional `304`, confirm images render after an API container restart,
+and verify that corrupt or missing objects do not produce false `304`s.
+
+## Upload progress and failure handling
+
+CMS and Shop image pickers now display upload progress. Shop batch uploads
+continue after an individual file fails and report partial success, while
+preventing overlapping submissions. The shared transport distinguishes
+proxy `413` failures, network errors, explicit cancellation and expired
+sessions. Existing file-service, support and account upload call sites retain
+the original transport API unless they opt into progress reporting.
+
 ## Legacy image migration (dry-run first)
 
 PR #37 adds `backend/media_migration.py`. The migration covers media assets
@@ -84,10 +144,10 @@ and should be carried out after a verified backup.
    and chat key-quote photo (accessible only to authorized staff).
 5. Upload a vehicle photo, support image and tuning diagnostic photo. Verify
    each first returns a quarantined status, then transitions to `clean` after
-   the malware scanner runs, and only then becomes downloadable. The slim
-   Python images in the current Hostinger Compose profile do **not** include
-   ClamAV automatically. Configure `MALWARE_SCANNER` to an actual working
-   executable before calling this flow usable.
+   the malware scanner runs, and only then becomes downloadable. Configure
+   either `MALWARE_SCANNER` as a working local scanner executable, or an isolated
+   `CLAMAV_HOST`/`CLAMAV_PORT` service (see below). The standard API
+   images do **not** include ClamAV automatically.
 6. Check **previously uploaded images** separately. If those bytes are still
    in Emergent object storage, local volume readiness alone does not prove
    they can be read. Preserve remote storage credentials during migration,
