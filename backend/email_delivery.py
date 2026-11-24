@@ -125,6 +125,18 @@ def account_email_content(kind, name, link, language="en"):
         description = "Επιλέξτε τον σύνδεσμο για να ορίσετε νέο κωδικό πρόσβασης."
         action = "Ορισμός νέου κωδικού"
         text = f"Γεια σας {name},\n\n{description}\n\n{link}\n\nΟ σύνδεσμος λήγει σε 30 λεπτά. Αν δεν ζητήσατε επαναφορά, αγνοήστε το μήνυμα. Ο κωδικός σας δεν θα αλλάξει."
+    elif kind == "staff_event" and language == "el":
+        subject = "Ειδοποίηση εργασίας RTEQ OS"
+        title = "Νέα ενημέρωση εργασίας"
+        description = "Έχετε νέα ενημέρωση στην εργασία σας. Συνδεθείτε στον λογαριασμό σας για να δείτε μόνο όσα επιτρέπουν τα τρέχοντα δικαιώματά σας."
+        action = "Άνοιγμα RTEQ OS"
+        text = f"Γεια σας {name},\\n\\n{description}\\n\\n{link}\\n\\nΟι προαιρετικές ειδοποιήσεις email διαχειρίζονται από το Προφίλ σας."
+    elif kind == "staff_event":
+        subject = "RTEQ OS work notification"
+        title = "A new work update is available"
+        description = "There is a new update relevant to your RTEQ OS work. Sign in to see only information permitted by your current access."
+        action = "Open RTEQ OS"
+        text = f"Hello {name},\\n\\n{description}\\n\\n{link}\\n\\nManage optional email alerts in your profile settings."
     elif kind == "notification" and language == "el":
         subject = "Νέα ειδοποίηση στο RTEQ OS"
         title = "Νέα ειδοποίηση"
