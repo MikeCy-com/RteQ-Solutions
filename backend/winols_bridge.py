@@ -1,0 +1,323 @@
+"""Fail-closed WinOLS OLS530 bridge: review-only project discovery.
+
+There is NO undocumented WinOLS HTTP API here. A licensed Windows OLS530
+agent can pull tickets and return *untrusted match suggestions*. Uploading an
+output or releasing it to a customer is deliberately NOT implemented here:
+the existing scanned-asset, technician, independent-MFA-QA, and wallet workflow
+remains the only route to customer delivery.
+"""
+import asyncio
+import hashlib
+import hmac
+import os
+import re
+import secrets
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Literal
+
+import requests
+from fastapi import APIRouter, Depends, Header, Response
+from pydantic import Field
+from pymongo import ReturnDocument
+from pymongo.errors import DuplicateKeyError
+
+from auth import current_user
+from core import Input, Result, audit, db, document, fail, now, require
+
+router = APIRouter()
+MAX_ATTEMPTS = 3
+LEASE_SECONDS = 600
+ORDER_SEARCHABLE = frozenset((
+    'submitted', 'working', 'revision_requested', 'partially_fulfilled',
+))
+HEX_SHA = re.compile(r'^[a-f0-9]{64}$')
+SAFE_SOURCE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$')
+
+
+def agent_is_configured():
+    secret = os.environ.get('RTEQ_WINOLS_AGENT_TOKEN', '')
+    enabled = os.environ.get('RTEQ_WINOLS_BRIDGE_ENABLED', 'false').lower() == 'true'
+    return bool(enabled and len(secret) >= 32)
+
+
+def require_winols_agent(key: str | None = Header(default=None, alias='X-RTEQ-WINOLS-Key')):
+    if not agent_is_configured():
+        fail(503, 'WINOLS_DISABLED', 'WinOLS bridge is disabled or not configured.')
+    if not key or not hmac.compare_digest(
+        key.encode(), os.environ['RTEQ_WINOLS_AGENT_TOKEN'].encode()
+    ):
+        fail(401, 'WINOLS_AGENT_UNAUTHORIZED', 'Invalid agent credentials.')
+    return True
+
+
+def request_key(order_id: str, item_id: str, asset_id: str, sha256: str) -> str:
+    return hashlib.sha256(
+        ('winols-search:v1:' + ':'.join((order_id, item_id, asset_id, sha256))).encode()
+    ).hexdigest()
+
+
+def matches_original_asset(asset, order):
+    """A clean, non-deleted original on this order; never expose private paths."""
+    return bool(
+        asset and order and asset.get('order_id') == order.get('id')
+        and asset.get('customer_id') == order.get('customer_id')
+        and asset.get('role') == 'input'
+        and asset.get('category', 'original') == 'original'
+        and asset.get('status') == 'clean'
+        and asset.get('is_deleted') is not True
+        and isinstance(asset.get('sha256'), str)
+        and HEX_SHA.fullmatch(asset['sha256'])
+        and isinstance(asset.get('size'), int)
+        and 0 < asset['size'] <= 20 * 1024 * 1024
+    )
+
+
+def search_hints(order, item):
+    """No customer names, number plates, emails, wallet or secret storage URLs."""
+    intake = (order.get('technical_intake') or {}).get('customer_report') or {}
+    vehicle = intake.get('vehicle') or {}
+    read_method = (order.get('technical_intake') or {}).get('read_method') or {}
+    return {
+        'vehicle': str(order.get('vehicle') or '')[:200],
+        'ecu': str(order.get('ecu') or '')[:120],
+        'hardware_number': str(vehicle.get('hardware_number') or '')[:160],
+        'software_number': str(vehicle.get('software_number') or '')[:160],
+        'ecu_type': str(vehicle.get('ecu_type') or '')[:120],
+        'read_method': str(read_method.get('code') or '')[:48],
+        'service_id': item['service_id'],
+    }
+
+
+def public_job(row):
+    return {key: row.get(key) for key in (
+        'id', 'order_id', 'item_id', 'status', 'attempts', 'created_at',
+        'updated_at', 'completed_at', 'candidates', 'message',
+    )}
+
+
+def _lease_digest(token):
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+async def leased_job(job_id, lease):
+    if not lease or len(lease) < 24:
+        fail(403, 'WINOLS_LEASE_REQUIRED', 'A valid active lease is required.')
+    row = await db.winols_search_jobs.find_one({
+        'id': job_id, 'status': 'leased',
+        'lease_digest': _lease_digest(lease),
+        'lease_expires_at': {'$gt': now()},
+    }, {'_id': 0})
+    if not row:
+        fail(409, 'WINOLS_LEASE_EXPIRED', 'This job lease expired or was replaced.')
+    return row
+
+
+class WinolsCandidate(Input):
+    source_ref: str = Field(min_length=1, max_length=120)
+    similarity_percent: float = Field(ge=0, le=100)
+    original_sha256: str | None = Field(default=None, pattern=r'^[a-f0-9]{64}$')
+    hardware_number: str = Field(default='', max_length=160)
+    software_number: str = Field(default='', max_length=160)
+    checksum_verified: bool = False
+    rights_verified: bool = False
+
+    # This is an opaque local WinOLS project reference, never a path or URL.
+    # The server cannot treat a remote agent's confidence or claims as proof.
+    @staticmethod
+    def _safe_ref(source_ref):
+        return bool(SAFE_SOURCE.fullmatch(source_ref))
+
+    from pydantic import model_validator
+
+    @model_validator(mode='after')
+    def validate_reference(self):
+        if not self._safe_ref(self.source_ref):
+            raise ValueError('Use an opaque project reference, not a path or URL.')
+        return self
+
+
+class WinolsMatchResult(Input):
+    status: Literal['candidates', 'no_match', 'failed']
+    candidates: list[WinolsCandidate] = Field(default_factory=list, max_length=15)
+    message: str = Field(default='', max_length=250)
+
+    from pydantic import model_validator
+
+    @model_validator(mode='after')
+    def validate_candidates(self):
+        if self.status == 'candidates' and not self.candidates:
+            raise ValueError('Candidate results must include at least one match.')
+        if self.status != 'candidates' and self.candidates:
+            raise ValueError('Only candidate results may include matches.')
+        refs = [c.source_ref.casefold() for c in self.candidates]
+        if len(refs) != len(set(refs)):
+            raise ValueError('Duplicate project references are not permitted.')
+        return self
+
+
+@router.get('/winols/status', response_model=Result)
+async def winols_status(user=Depends(current_user)):
+    await require(user, 'tuning.orders.read')
+    return {
+        'enabled': agent_is_configured(),
+        'provider': 'EVC WinOLS OLS530 Lua (licensed Windows agent)',
+        'mode': 'candidate_review_only',
+        'automatic_delivery_enabled': False,
+        'instructions': 'WinOLS matching suggestions require technician and QA approval.',
+    }
+
+
+@router.post('/winols/orders/{order_id}/items/{item_id}/search', response_model=Result)
+async def queue_winols_search(order_id: str, item_id: str, user=Depends(current_user)):
+    await require(user, 'tuning.orders.manage')
+    if not agent_is_configured():
+        fail(503, 'WINOLS_DISABLED', 'Configure the licensed WinOLS agent before queuing a search.')
+    order = await db.file_orders.find_one({'id': order_id}, {'_id': 0})
+    if not order:
+        fail(404, 'NOT_FOUND', 'Order not found.')
+    if order.get('status') not in ORDER_SEARCHABLE:
+        fail(409, 'ORDER_NOT_SEARCHABLE', 'Only active submitted orders can be searched.')
+    item = next((i for i in order.get('items', []) if i.get('id') == item_id), None)
+    if not item:
+        fail(404, 'NOT_FOUND', 'Order item not found.')
+    if item.get('state') not in ('draft', 'working', 'revision_requested'):
+        fail(409, 'ITEM_NOT_SEARCHABLE', 'This item is not eligible for a new search.')
+    if (item.get('fitment') or {}).get('state') != 'confirmed':
+        fail(409, 'FITMENT_REVIEW_REQUIRED', 'Verified service fitment is required.')
+    assets = await db.file_assets.find({
+        'order_id': order_id, 'customer_id': order['customer_id'],
+        'role': 'input', 'status': 'clean', 'is_deleted': {'$ne': True},
+    }, {'_id': 0}).sort([('created_at', -1), ('id', -1)]).limit(100).to_list(100)
+    asset = next((a for a in assets if matches_original_asset(a, order)), None)
+    if not asset:
+        fail(409, 'CLEAN_ORIGINAL_REQUIRED', 'Upload and scan an original file first.')
+    key = request_key(order_id, item_id, asset['id'], asset['sha256'])
+    existing = await db.winols_search_jobs.find_one({'request_key': key}, {'_id': 0})
+    if existing:
+        return {'job': public_job(existing), 'already_queued': True}
+    record = document(request_key=key, order_id=order_id,
+        item_id=item_id, original_asset_id=asset['id'],
+        original_sha256=asset['sha256'], original_size=asset['size'],
+        hints=search_hints(order, item),
+        status='queued', attempts=0, candidates=[], message='',
+        created_by=user['id'], automatic_delivery=False)
+    try:
+        await db.winols_search_jobs.insert_one(record.copy())
+    except DuplicateKeyError:
+        existing = await db.winols_search_jobs.find_one({'request_key': key}, {'_id': 0})
+        if not existing:
+            fail(409, 'JOB_CONFLICT', 'The search was updated concurrently. Refresh.')
+        return {'job': public_job(existing), 'already_queued': True}
+    await audit(user, 'winols.search_queued', 'file_order', order_id,
+        after={'item_id': item_id, 'job_id': record['id']})
+    return {'job': public_job(record), 'already_queued': False}
+
+
+@router.get('/winols/orders/{order_id}/matches', response_model=list[Result])
+async def list_winols_matches(order_id: str, user=Depends(current_user)):
+    await require(user, 'tuning.orders.read')
+    found = await db.file_orders.find_one({'id': order_id}, {'_id': 0, 'id': 1})
+    if not found:
+        fail(404, 'NOT_FOUND', 'Order not found.')
+    rows = await db.winols_search_jobs.find(
+        {'order_id': order_id}, {'_id': 0}
+    ).sort('created_at', -1).limit(50).to_list(50)
+    return [public_job(row) for row in rows]
+
+
+@router.get('/winols/agent/jobs/next', response_model=Result)
+async def claim_winols_job(agent=Depends(require_winols_agent)):
+    lease = secrets.token_urlsafe(32)
+    expiry = (datetime.now(timezone.utc) + timedelta(seconds=LEASE_SECONDS)).isoformat()
+    row = await db.winols_search_jobs.find_one_and_update({
+        'attempts': {'$lt': MAX_ATTEMPTS},
+        '$or': [
+            {'status': 'queued'},
+            {'status': 'leased', 'lease_expires_at': {'$lte': now()}},
+        ],
+    }, {
+        '$set': {'status': 'leased', 'lease_digest': _lease_digest(lease),
+                 'lease_expires_at': expiry, 'updated_at': now()},
+        '$inc': {'attempts': 1},
+    }, sort=[('created_at', 1), ('id', 1)],
+       return_document=ReturnDocument.AFTER, projection={'_id': 0})
+    if not row:
+        return {'job': None}
+    return {'job': {
+        'id': row['id'], 'order_id': row['order_id'],
+        'item_id': row['item_id'], 'original_sha256': row['original_sha256'],
+        'original_size': row['original_size'], 'hints': row['hints'],
+        'lease': lease, 'expires_at': expiry,
+    }}
+
+
+@router.get('/winols/agent/jobs/{job_id}/original')
+async def download_winols_original(job_id: str,
+    lease: str | None = Header(default=None, alias='X-RTEQ-WinOLS-Lease'),
+    agent=Depends(require_winols_agent)):
+    row = await leased_job(job_id, lease)
+    order = await db.file_orders.find_one({'id': row['order_id']}, {'_id': 0})
+    if not order or order.get('status') not in ORDER_SEARCHABLE:
+        fail(409, 'ORDER_NOT_SEARCHABLE', 'The order is no longer eligible.')
+    item = next((i for i in order.get('items', []) if i.get('id') == row['item_id']), None)
+    if not item or item.get('state') not in ('draft', 'working', 'revision_requested'):
+        fail(409, 'ITEM_NOT_SEARCHABLE', 'The service item is no longer eligible.')
+    asset = await db.file_assets.find_one({
+        'id': row['original_asset_id'], 'order_id': row['order_id'],
+        'customer_id': order['customer_id'], 'role': 'input',
+        'status': 'clean', 'is_deleted': {'$ne': True},
+    }, {'_id': 0})
+    if not matches_original_asset(asset, order) or asset['sha256'] != row['original_sha256']:
+        fail(409, 'ORIGINAL_CHANGED', 'The original file no longer matches the search.')
+    from storage import get_object
+    try:
+        data = await asyncio.to_thread(get_object, asset['storage_path'])
+    except (requests.RequestException, OSError, KeyError):
+        fail(503, 'STORAGE_UNAVAILABLE', 'Private storage is unavailable.')
+    if (len(data) != row['original_size'] or
+        hashlib.sha256(data).hexdigest() != row['original_sha256']):
+        fail(503, 'INTEGRITY_FAILED', 'Original file integrity failed.')
+    return Response(data, media_type='application/octet-stream', headers={
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Disposition': 'attachment; filename="winols-original.bin"',
+    })
+
+
+@router.post('/winols/agent/jobs/{job_id}/result', response_model=Result)
+async def submit_winols_result(job_id: str, body: WinolsMatchResult,
+    lease: str | None = Header(default=None, alias='X-RTEQ-WinOLS-Lease'),
+    agent=Depends(require_winols_agent)):
+    row = await leased_job(job_id, lease)
+    order = await db.file_orders.find_one({'id': row['order_id']}, {'_id': 0})
+    if not order or order.get('status') not in ORDER_SEARCHABLE:
+        fail(409, 'ORDER_NOT_SEARCHABLE', 'The order is no longer eligible.')
+    item = next((i for i in order.get('items', []) if i.get('id') == row['item_id']), None)
+    if not item or item.get('state') not in ('draft', 'working', 'revision_requested'):
+        fail(409, 'ITEM_NOT_SEARCHABLE', 'The service item is no longer eligible.')
+    # Scores and rights flags are untrusted; no match can be automatically delivered.
+    candidates = [
+        {
+            **candidate.model_dump(),
+            'exact_original_digest_claim': (
+                candidate.original_sha256 == row['original_sha256']
+                if candidate.original_sha256 else False
+            ),
+            'approved': False,
+        }
+        for candidate in body.candidates
+    ]
+    next_state = {'candidates': 'review_required', 'no_match': 'no_match',
+                  'failed': 'failed'}[body.status]
+    updated = await db.winols_search_jobs.update_one({
+        'id': job_id, 'status': 'leased',
+        'lease_digest': _lease_digest(lease),
+        'lease_expires_at': {'$gt': now()},
+    }, {'$set': {
+        'status': next_state, 'candidates': candidates,
+        'message': body.message, 'completed_at': now(), 'updated_at': now(),
+    }, '$unset': {'lease_digest': '', 'lease_expires_at': ''}})
+    if not updated.modified_count:
+        fail(409, 'WINOLS_LEASE_EXPIRED', 'Another agent already finished this job.')
+    return {'ok': True, 'status': next_state, 'automatic_delivery': False}
