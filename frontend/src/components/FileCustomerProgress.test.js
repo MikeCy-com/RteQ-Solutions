@@ -50,3 +50,16 @@ test('a completed order shows readiness without a future delivery promise',async
  expect(container.querySelector('[data-testid="file-customer-delivery-estimate"]')).toBeNull();
  await act(async()=>root.unmount());container.remove();
 });
+
+test('a stale order refresh withholds an old delivery prediction',async()=>{
+ const container=document.createElement('div');document.body.appendChild(container);
+ const root=createRoot(container);
+ await act(async()=>root.render(<FileCustomerProgress language="en" stale items={[]}
+  progress={{stage:'processing',delivery:{
+   status:'estimated',estimated_from:'2026-11-25T12:00:00+00:00',
+   estimated_by:'2026-11-26T00:00:00+00:00'}}}/>));
+ expect(container.querySelector('[data-testid="delivery-window"]')).toBeNull();
+ expect(container.textContent).toContain('Current status could not be verified');
+ expect(container.querySelector('.rteq-file-engine').classList.contains('is-paused')).toBe(true);
+ await act(async()=>root.unmount());container.remove();
+});
