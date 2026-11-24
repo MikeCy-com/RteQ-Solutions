@@ -38,3 +38,17 @@ test('no-match makes a prominent staff-only action alert and routes to order',as
  await act(async()=>root.unmount());container.remove();
  api.mockReset();
 });
+
+test('staff sees a visible warning when the alert feed cannot be checked',async()=>{
+ api.mockRejectedValue(new Error('Network unavailable'));
+ const container=document.createElement('div');document.body.appendChild(container);
+ const root=createRoot(container);
+ await act(async()=>{
+  root.render(<WinolsActionAlerts language="en" onError={jest.fn()}/>);
+  await new Promise(resolve=>setTimeout(resolve,0));
+ });
+ expect(container.querySelector('[data-testid="winols-alerts-unavailable"]')).not.toBeNull();
+ expect(container.textContent).toContain('Alert status is unverified');
+ await act(async()=>root.unmount());container.remove();
+ api.mockReset();
+});
