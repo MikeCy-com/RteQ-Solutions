@@ -32,6 +32,7 @@ Windows worker environment:
     RTEQ_WINOLS_BRIDGE_URL=https://YOUR-RTEQ-HOST/api/v1
     RTEQ_WINOLS_AGENT_TOKEN=<same dedicated secret>
     RTEQ_WINOLS_TICKET_DIR=C:\RTEQ-WinOLS\Tickets
+    RTEQ_WINOLS_CLIENT_NAME=<licensed isolated WinOLS client name>
 
 Run the Windows HTTPS broker:
 
@@ -73,3 +74,19 @@ Never present a similarity score as proof of correctness or distribute modified 
 - No candidate-file binary export/import or customer auto-return is implemented. Existing technician file upload, malware scanning, QA and wallet gates remain the only delivery workflow.
 - Broker online status means a recently authenticated API poll, not a confirmed working WinOLS instance or verified EVC license.
 - One local broker per ticket directory is supported; crash recovery of orphaned local tickets requires operator review to avoid processing an expired/reassigned lease.
+
+## Crash recovery and local data retention
+
+The Windows broker uses a unique per-lease ticket directory, rechecks the
+server's expiry before writing its ticket, and deletes the temporary original
+on exit (success, timeout, or error). OLS530 rejects expired tickets,
+unknown ticket IDs, and any original outside the expected ticket directory.
+A restart sweeps old known ticket folders after 15 minutes; it never follows
+symlinks or deletes unrelated folders. Failed local attempts are reported to
+RTEQ using a generic message that omits private filenames, secrets and ECU
+contents. This is not a durable replacement for encrypted storage/backup.
+
+The global manager view is **customer-order scoped**, including for managers
+with delegated permissions. Agent heartbeat only indicates recent polling.
+No auto-return is enabled, no approved result is created, and no WinOLS
+binary ever bypasses the existing quarantined output and independent QA gate.
