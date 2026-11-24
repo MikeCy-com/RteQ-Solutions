@@ -151,3 +151,57 @@ def test_exhausted_file_scans_generate_privacy_safe_administrator_alert():
     assert operational_alerts.active_alerts({
         'failed_file_scans':0,'queues':{},
     },moment)==[]
+
+
+def test_operational_health_omits_customer_and_private_storage_metadata():
+    metrics={
+        'api_errors':4,'auth_failures':7,'failed_payments':1,'failed_file_scans':2,
+        'customer_email':'private@example.com','storage_path':'secret-media',
+        'queues':{
+            'email':{'count':3,'oldest_at':'2026-11-24T09:00:00+00:00','filename':'hidden.pdf'},
+            'file_scans':{'count':8,'oldest_at':None,'asset_id':'private-id'},
+            'untrusted':{'count':999,'customer_id':'secret'},
+        },
+    }
+    services={'storage':{'status':'ready','backend':'local'},
+              'scanner':{'status':'available'},'email':{'status':'configured'}}
+    snapshot=operational_alerts.summarize_operational_health(
+        metrics,services,'2026-11-24T10:00:00+00:00')
+    assert snapshot['counters']=={
+        'api_errors_5m':4,'auth_failures_10m':7,'failed_payment_events':1,
+        'failed_file_scans':2}
+    assert snapshot['queues']['file_scans']=={'count':8,'oldest_at':None}
+    assert snapshot['queues']['email']['count']==3
+    assert 'untrusted' not in snapshot['queues']
+    assert not any(term in str(snapshot) for term in
+                   ('private@example.com','hidden.pdf','private-id','secret-media'))
+
+
+def test_operational_health_requires_verified_admin_mfa(monkeypatch):
+    import pytest
+    from fastapi import HTTPException
+    async def allow(*args,**kwargs):return None
+    monkeypatch.setattr(operational_alerts,'require',allow)
+    for principal in (
+        {'id':'customer','roles':['customer'],'_session':{'mfa_verified':True}},
+        {'id':'admin','roles':['admin'],'_session':{'mfa_verified':False}},
+    ):
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(operational_alerts.operational_health(principal))
+        assert exc.value.status_code==403
+
+
+def test_health_dependency_probe_catches_independent_provider_failure(monkeypatch):
+    import sys
+    from types import ModuleType
+    from delivery_settings import smtp_delivery_ready
+    from storage import scanner_configured,storage_readiness
+    import delivery_settings,storage
+    async def fail_smtp():raise RuntimeError('Unreachable delivery config')
+    monkeypatch.setattr(delivery_settings,'smtp_delivery_ready',fail_smtp)
+    monkeypatch.setattr(storage,'scanner_configured',lambda:True)
+    monkeypatch.setattr(storage,'storage_readiness',lambda:{'backend':'local','status':'ready'})
+    result=asyncio.run(operational_alerts.dependency_readiness())
+    assert result=={'storage':{'status':'ready','backend':'local'},
+                    'scanner':{'status':'available'},
+                    'email':{'status':'unavailable'}}
