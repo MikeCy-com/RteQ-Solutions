@@ -43,7 +43,7 @@ def test_healthy_clamd_responds_to_ping(monkeypatch):
 
 @pytest.mark.parametrize(('reply','status'),[(b'stream: OK\0','clean'),
                                               (b'stream: Eicar-Test-Signature FOUND\0','rejected')])
-def test_instreaм_transmits_exact_file_bytes_and_interprets_results(monkeypatch,reply,status):
+def test_instream_transmits_exact_file_bytes_and_interprets_results(monkeypatch,reply,status):
     sock=fake_connection(monkeypatch,reply)
     assert clamav_client.scan_stream(b'abc','clamav',3310)==status
     assert bytes(sock.sent)==b'zINSTREAM\0'+b'\0\0\0\x03abc'+b'\0\0\0\0'
