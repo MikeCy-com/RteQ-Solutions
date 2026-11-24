@@ -99,6 +99,21 @@ it automatically. **Do not claim these files are fully usable until the
 scanner runs successfully and their status changes to clean.** Deploy scanner
 capacity only after checking available VPS memory/disk and backup coverage.
 
+### Mandatory persistent mount and legacy image migration
+
+Both Compose API profiles now set `STORAGE_REQUIRE_MOUNT=1`. The object-store
+adapter checks Linux `/proc/self/mountinfo` before accepting local uploads,
+and CMS storage readiness also fails when the expected Docker volume is
+absent. This prevents uploads to an ephemeral container directory.
+
+Before migrating older media, review `docs/IMAGE_UPLOAD_AUDIT.md` and run
+`python media_migration.py` from inside the running API container for a
+**read-only audit**. The optional `--execute` mode copies only missing assets
+with integrity checks, and deliberately never deletes the original objects.
+The migration requires the old object-store credentials and a real Docker
+media volume. Preserve the old keys and database backups until both old and
+new images have been independently opened and checked.
+
 Verification after reimport: upload a small JPEG using CMS → Media, verify
 its `/api/v1/media/<id>` GET returns image/webp, restart the API container
 and verify the same URL still returns the same content. Also verify an event
