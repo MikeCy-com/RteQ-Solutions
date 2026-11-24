@@ -317,6 +317,73 @@ async def winols_alert_action(job_id:str,body:WinolsAlertAction,
     return {'ok':True,'action_status':state}
 
 
+class WinolsMatchVerification(Input):
+    source_ref:str=Field(min_length=1,max_length=120)
+    hardware_verified:bool
+    software_verified:bool
+    flash_layout_verified:bool
+    checksum_verified:bool
+    rights_verified:bool
+    fitment_verified:bool
+    technical_note:str=Field(min_length=20,max_length=1500)
+
+    @model_validator(mode='after')
+    def require_full_review(self):
+        checks=(self.hardware_verified,self.software_verified,
+            self.flash_layout_verified,self.checksum_verified,
+            self.rights_verified,self.fitment_verified)
+        if not all(checks):
+            raise ValueError('All compatibility, checksum, and licensing checks must pass.')
+        if not SAFE_SOURCE.fullmatch(self.source_ref):
+            raise ValueError('Invalid project reference.')
+        return self
+
+
+@router.post('/winols/jobs/{job_id}/verify-match',response_model=Result)
+async def verify_winols_match(job_id:str,body:WinolsMatchVerification,
+    user=Depends(current_user)):
+    if not staff(user):fail(403,'STAFF_ONLY','Only staff may verify a candidate.')
+    await require(user,'tuning.orders.manage')
+    job=await db.winols_search_jobs.find_one(
+        {'id':job_id,'status':'review_required'},{'_id':0})
+    if not job:fail(404,'NOT_FOUND','Candidate review not found.')
+    scoped=await scoped_rows(user,'file_orders','file.read',{'id':job['order_id']},1)
+    if not scoped:fail(404,'NOT_FOUND','Order not found.')
+    order=scoped[0]
+    if order.get('status') not in ORDER_SEARCHABLE:
+        fail(409,'ORDER_NOT_SEARCHABLE','The order is no longer eligible.')
+    item=next((i for i in order.get('items',[]) if i.get('id')==job['item_id']),None)
+    if not item or (item.get('fitment') or {}).get('state')!='confirmed':
+        fail(409,'FITMENT_REVIEW_REQUIRED','Confirmed service fitment is required.')
+    if item.get('state') not in ('draft','working','revision_requested'):
+        fail(409,'ITEM_NOT_SEARCHABLE','The service item is no longer eligible.')
+    candidate=next((c for c in job.get('candidates',[])
+        if c.get('source_ref')==body.source_ref),None)
+    if not candidate:fail(422,'INVALID_MATCH','Select an existing candidate.')
+    asset=await db.file_assets.find_one({
+        'id':job['original_asset_id'],'order_id':job['order_id'],
+        'customer_id':order['customer_id']},{'_id':0})
+    if not matches_original_asset(asset,order) or asset['sha256']!=job['original_sha256']:
+        fail(409,'ORIGINAL_CHANGED','The original file is no longer eligible.')
+    # Verification controls only the ETA model; output still requires the
+    # original malware scanner, technician work and independent MFA QA.
+    updated=await db.winols_search_jobs.update_one({
+        'id':job_id,'status':'review_required','match_verified':{'$ne':True},
+    },{'$set':{
+        'match_verified':True,'verified_candidate_ref':body.source_ref,
+        'verified_at':now(),'verified_by_user_id':user['id'],
+        'verified_checks':body.model_dump(exclude={'technical_note','source_ref'}),
+        'verification_note':body.technical_note,
+        'updated_at':now(),
+    }})
+    if not updated.modified_count:
+        fail(409,'VERSION_CONFLICT','This match has already been verified or changed.')
+    await audit(user,'winols.match_manually_verified','file_order',job['order_id'],
+        after={'job_id':job_id,'item_id':job['item_id'],
+               'compatibility_reviewed':True,'automatic_delivery':False})
+    return {'ok':True,'status':'staff_verified','automatic_delivery':False}
+
+
 @router.post('/winols/jobs/{job_id}/retry', response_model=Result)
 async def retry_winols_search(job_id: str, user=Depends(current_user)):
     await require(user, 'tuning.orders.manage')
