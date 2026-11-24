@@ -270,16 +270,20 @@ async def winols_action_alerts(user=Depends(current_user)):
     if not staff(user):
         fail(403,'STAFF_ONLY','File matching alerts are internal.')
     await require(user,'tuning.orders.read')
-    orders=await scoped_rows(user,'file_orders','file.read',limit=350)
-    allowed={order['id']:order for order in orders
-             if can_act_on_winols_alert(user,order)}
-    if not allowed:return []
     jobs=await db.winols_search_jobs.find({
-        'order_id':{'$in':list(allowed)},
         'status':{'$in':['no_match','failed']},
         'action_status':{'$ne':'resolved'},
-    },{'_id':0}).sort([('completed_at',-1),('id',-1)]).limit(100).to_list(100)
-    return [staff_alert_view(job,allowed[job['order_id']]) for job in jobs]
+    },{'_id':0}).sort([('completed_at',-1),('id',-1)]).limit(150).to_list(150)
+    if not jobs:return []
+    # Scope the found jobs in ONE order query, rather than limiting the
+    # account's last 350 orders (which could hide an older unresolved alert).
+    ids=list({job['order_id'] for job in jobs})
+    orders=await scoped_rows(user,'file_orders','file.read',
+        {'id':{'$in':ids}},len(ids))
+    allowed={order['id']:order for order in orders
+             if can_act_on_winols_alert(user,order)}
+    return [staff_alert_view(job,allowed[job['order_id']]) for job in jobs
+            if job['order_id'] in allowed][:100]
 
 
 class WinolsAlertAction(Input):
