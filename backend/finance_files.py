@@ -374,6 +374,15 @@ def visible_file_assets(assets,order,user):
     return [asset for asset in assets if asset.get('role')!='output'
         or asset.get('id') in delivered_ids and is_return_file_asset(asset)]
 
+def validate_other_read_tool(method, name):
+    """Never accept a freeform tool label unless Other tool is selected."""
+    selected_other=bool(method and method.get('code')=='other-tool')
+    if selected_other and not name.strip():
+        fail(422,'READ_TOOL_NAME_REQUIRED','Enter the name of the other read tool.')
+    if not selected_other and name.strip():
+        fail(422,'READ_TOOL_NAME_UNEXPECTED','Select Other tool before providing a custom name.')
+
+
 async def resolve_file_order_read_method(method_id):
     if not method_id:return None
     row=await db.file_read_methods.find_one({'id':method_id,'status':'active'},
@@ -528,6 +537,7 @@ class ReportedVehicleIntake(Input):
     ecu_type:str=Field(default='',max_length=120)
     license_plate:str=Field(default='',max_length=32)
     read_method_id:str=Field(default='',max_length=120)
+    other_read_tool_name:str=Field(default='',max_length=120)
 
 
 class CustomerReportedTechnicalIntake(Input):
@@ -671,6 +681,7 @@ async def order_create(body:FileOrder,user=Depends(current_user)):
             'message':'A verified catalogue vehicle fitment has not been selected.'} for service_id in body.service_ids}
     # Freeze the selected method at draft creation; later catalogue edits do not alter orders.
     read_method=await resolve_file_order_read_method(body.technical_intake.vehicle.read_method_id)
+    validate_other_read_tool(read_method,body.technical_intake.vehicle.other_read_tool_name)
     answers=validate_file_answers(services,body.answers)
     items=[{'id':document()['id'],'service_id':s['id'],'name':s['name'],'token_price':s['token_price'],'schema_version':s['record_version'],
         'turnaround_target_hours':s.get('turnaround_target_hours'),
