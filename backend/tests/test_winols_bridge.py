@@ -84,7 +84,8 @@ def test_original_asset_matching_checks_scope_hash_cleanliness_and_size():
 
 def test_search_hints_do_not_export_personal_data():
     order=valid_order()
-    order.update(customer_name='John Private',email='secret@example.com')
+    order.update(customer_name='John Private',email='secret@example.com',
+                 vehicle='REGISTRATION CY123 PRIVATE', ecu='PRIVATE DETAILS')
     item=order['items'][0]
     hints=wb.search_hints(order,item)
     assert hints['hardware_number']=='HW123'
@@ -94,6 +95,8 @@ def test_search_hints_do_not_export_personal_data():
     assert 'customer_name' not in hints
     assert 'email' not in hints
     assert 'PRIVATE 123' not in str(hints)
+    assert 'REGISTRATION CY123 PRIVATE' not in str(hints)
+    assert 'PRIVATE DETAILS' not in str(hints)
     assert wb.request_key('o','i','a','x')!=wb.request_key('o','i','a','y')
 
 
