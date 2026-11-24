@@ -95,7 +95,7 @@ def test_vehicle_photos_allow_webp_without_accepting_other_binary_formats():
         validate_document_link('vehicle_photo','customer','vehicle-1','.gif')
 
 
-@pytest.mark.parametrize('payload',[b'hello\\x00binary',b'\\xff\\xfeinvalid-text'])
+@pytest.mark.parametrize('payload',[b'hello\x00binary',b'\xff\xfeinvalid-text'])
 def test_customer_document_text_rejects_binary_before_storage(monkeypatch,payload):
     async def permit(*args,**kwargs):return None
     monkeypatch.setattr(customer360_documents,'authorize',permit)
