@@ -31,13 +31,13 @@ export default function StaffEventBell(){
  const {language,user}=useApp(),greek=language==='el',navigate=useNavigate();
  const[items,setItems]=useState<StaffAlert[]>([]),[open,setOpen]=useState(false);
  const[unreadOnly,setUnreadOnly]=useState(false),[busy,setBusy]=useState(false);
- const seen=useRef<Set<string>|null>(null),request=useRef(false);
+ const seen=useRef<Set<string>|null>(null);
  useEffect(()=>{
-  let mounted=true;
+  let mounted=true,inFlight=false;
   seen.current=null;setItems([]);setOpen(false);
   const load=async()=>{
-   if(request.current)return;
-   request.current=true;
+   if(inFlight)return;
+   inFlight=true;
    try{
     const result=await api<{items:StaffAlert[]}>('/staff/event-notifications');
     if(!mounted)return;
@@ -49,7 +49,7 @@ export default function StaffEventBell(){
     }
     seen.current=new Set(next.map(row=>row.id));setItems(next);
    }catch{/* A transient inbox outage must not interrupt the workspace. */}
-   finally{request.current=false;}
+   finally{inFlight=false;}
   };
   void load();
   const timer=window.setInterval(()=>{if(document.visibilityState!=='hidden')void load();},25000);
