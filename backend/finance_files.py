@@ -725,8 +725,11 @@ async def submit_order(order_id:str,user=Depends(current_user)):
 @router.get('/file-read-methods',response_model=list[Result])
 async def list_file_read_methods(user=Depends(current_user)):
     from core import permissions
-    query={} if 'catalog.write' in permissions(user) else {'status':'active'}
-    return await db.file_read_methods.find(query,{'_id':0}).sort([('sort_order',1),('code',1)]).to_list(200)
+    manager='catalog.write' in permissions(user)
+    query={} if manager else {'status':'active'}
+    rows=await db.file_read_methods.find(query,{'_id':0}).sort([('sort_order',1),('code',1)]).to_list(200)
+    if manager:return rows
+    return [{key:row.get(key) for key in ('id','code','name','status','sort_order')} for row in rows]
 
 
 @router.post('/file-read-methods',response_model=Result)
