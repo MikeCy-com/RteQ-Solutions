@@ -33,7 +33,7 @@ but still only if the corresponding capability is allowed.
 | Sales opportunities | Sales manager, current opportunity owner, permitted administrators | Individual reps receive only their own opportunities; reassignment revokes old-owner access |
 | Shop and returns | Commerce/Shop managers, Sales managers, staff with permitted commerce capability | Return requests are not broadcast to every sales representative |
 | Product catalogue and inventory | Catalogue team, shop staff with relevant capabilities, permitted administrators | Commerce permissions checked on every read |
-| Invoices, payments, wallet requests, finance exceptions | Finance team, finance managers, authorized read-only accountants, super-admin with finance capability | Finance-read customer scopes enforced; no request payload included |
+| Invoices, payments, wallet requests, finance exceptions | Finance team, finance managers, authorized read-only accountants, tuning managers for wallet-only tasks, super-admin with finance capability | Finance-read or wallet-read customer scopes enforced; no request payload included |
 | CRM, customer records, tools and licenses | Customer support and authorized administrators | Customer read scope re-evaluated |
 | Remote technical sessions | Support personnel, assigned technicians, permitted administrators | Live assignment and remote/support permissions checked |
 | Website content and marketing | Marketing/content staff and permitted administrators | CMS/marketing/knowledge capability checked |
