@@ -6,8 +6,16 @@ os.environ.setdefault('DB_NAME','rteq_staff_notification_email_tests')
 os.environ.setdefault('APP_ORIGIN','http://localhost')
 os.environ.setdefault('ENCRYPTION_KEY','AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')
 
+import pytest
+import auth
 import notification_center
 from email_delivery import account_email_content
+
+
+@pytest.fixture(autouse=True)
+def stub_role_policy_lookup(monkeypatch):
+    async def loaded(principal,database=None):return principal
+    monkeypatch.setattr(auth,'attach_role_capability_overrides',loaded)
 
 
 class Cursor:
