@@ -26,7 +26,7 @@ const sample={
  queues:{
   email:{count:5,oldest_at:'2026-11-24T09:00:00+00:00'},
   ai:{count:0,oldest_at:null},
-  file_scans:{count:6,oldest_at:'2026-11-24T09:30:00+00:00'},
+  file_scans:{count:6,oldest_at:'2026-11-24T09:30:00+00:00',status:'attention'},
   report_exports:{count:0,oldest_at:null},
   payment_webhooks:{count:1,oldest_at:'2026-11-24T09:45:00+00:00'},
  }
@@ -49,6 +49,7 @@ test('renders aggregate health, error counts and workflow links without leaking 
  expect(node.querySelector('[data-testid="operational-health-service-email"]').textContent).toContain('not delivery-tested');
  expect(node.querySelector('[data-testid="operational-health-counter-failed_file_scans"]').textContent).toContain('4');
  expect(node.querySelector('[data-testid="operational-health-queue-file_scans"]').textContent).toContain('6');
+ expect(node.querySelector('[data-testid="operational-health-attention-file_scans"]').textContent).toContain('Needs review');
  expect(node.querySelector('a[href="/workspace/settings?tab=integrations&integration=file_scans"]')).not.toBeNull();
  expect(node.textContent).not.toContain('private@example.com');
  await act(async()=>root.unmount());
