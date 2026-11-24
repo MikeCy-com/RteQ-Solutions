@@ -16,3 +16,6 @@
 .operational-health td,.operational-health th{font-size:.86rem}
 .operational-health-warning{padding:12px 14px;border:1px solid var(--warning,#ae7a28);border-radius:8px;font-size:.88rem}
 @media(max-width:620px){.operational-health-heading{flex-direction:column}.operational-health-services,.operational-health-counters{grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr))}}
+
+.operational-alert-filters{display:flex;gap:9px;align-items:center;flex-wrap:wrap;margin:14px 0 18px}
+.operational-alert-filters button{font-variant-numeric:tabular-nums}
