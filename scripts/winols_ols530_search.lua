@@ -39,7 +39,9 @@ end
 local function search_ticket(ticket)
     if type(ticket) ~= "table" or ticket.protocol ~= "rteq-winols-ticket-v1" or
         type(ticket.original_file) ~= "string" or ticket.original_file == "" or
-        type(ticket.job_id) ~= "string" or type(ticket.result_file) ~= "string" then
+        type(ticket.job_id) ~= "string" or type(ticket.result_file) ~= "string" or
+        type(ticket.expires_epoch) ~= "number" or
+        ticket.expires_epoch <= os.time() then
         return {status="failed", message="Invalid local ticket", candidates={}}
     end
     local result = {status="failed", message="WinOLS project search failed", candidates={}}
@@ -101,8 +103,11 @@ local function run_once()
                 local raw = read_all(ticket_path)
                 if raw then
                     local parsed_ok, ticket = pcall(fromJSON, raw)
-                    if parsed_ok and ticket and ticket.job_id == name and
-                        ticket.result_file == result_path then
+                    if parsed_ok and type(ticket) == "table" and
+                        ticket.ticket_id == name and type(ticket.job_id) == "string" and
+                        ticket.result_file == result_path and
+                        type(ticket.expires_epoch) == "number" and
+                        ticket.expires_epoch > os.time() then
                         local result = search_ticket(ticket)
                         write_result(result_path, result)
                     end
