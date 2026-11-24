@@ -231,7 +231,7 @@ def main():
             ran = run_one(base, key, directory)
         except Exception as exc:
             # No token, private bytes, WinOLS project paths, or customer metadata in logs.
-            print('WinOLS bridge error:', type(exc).__name__, str(exc), file=sys.stderr)
+            print('WinOLS bridge error type:', type(exc).__name__, file=sys.stderr)
             if not args.loop:
                 return 1
             ran = False
