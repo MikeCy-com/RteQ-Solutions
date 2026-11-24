@@ -47,7 +47,7 @@ EVENT_ROLES={
  'event':('marketing','customer_support'),
  'audit':('auditor','super_admin'),
  'report':('auditor','finance_manager','super_admin'),
- 'wallet':('finance_manager','finance','super_admin'),
+ 'wallet':('finance_manager','finance','tuning_manager','super_admin'),
  'consent':('customer_support','marketing'),
  'tools':('customer_support',),
  'vehicles':('customer_support',),
@@ -225,8 +225,11 @@ async def _resource_currently_accessible(user,row,cache=None):
             if cache[owner_key]!=user['id']:return False
     customer_id=row.get('customer_id')
     if customer_id:
-        scope_permission=('finance.read' if category_for_event(kind)=='finance'
-                          else 'customer.read')
+        if category_for_event(kind)=='finance':
+            scope_permission=('finance.read' if 'finance.read' in permissions(user)
+                              else 'tuning.wallet.read' if prefix=='wallet' else 'finance.read')
+        else:
+            scope_permission='customer.read'
         if scope_permission not in permissions(user):return False
         scope_key=('scope',scope_permission)
         if scope_key not in cache:
