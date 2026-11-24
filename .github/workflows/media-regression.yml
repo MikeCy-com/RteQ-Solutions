@@ -19,14 +19,14 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install isolated image test dependencies
-        run: python -m pip install pytest==9.1.1 pillow==12.3.0
+        run: python -m pip install pytest==9.1.1 pillow==12.3.0 requests==2.34.2
       - name: Validate supported, corrupt, oversized and transparent images
         working-directory: backend
-        run: python -m pytest -q tests/test_image_processing.py
+        run: python -m pytest -q tests/test_image_processing.py tests/test_media_migration.py
       - name: Compile changed backend modules
         run: >-
           python -m py_compile
-          backend/image_processing.py backend/storage.py backend/editorial.py
+          backend/media_migration.py backend/image_processing.py backend/storage.py backend/editorial.py
           backend/shop_media.py backend/profile.py backend/customer360_documents.py
           backend/file_scan_worker.py backend/support_attachments.py
           backend/event_registration.py
