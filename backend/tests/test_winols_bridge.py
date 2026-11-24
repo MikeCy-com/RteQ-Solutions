@@ -330,3 +330,42 @@ def test_no_match_alert_action_requires_reason_and_never_releases_output(monkeyp
     assert jobs.changes['$set']['action_required'] is False
     assert 'delivery_asset_id' not in str(jobs.changes)
     assert 'wallet' not in str(jobs.changes)
+
+
+def test_verified_match_requires_every_independent_check_and_never_delivers(monkeypatch):
+    from pydantic import ValidationError
+    checks=dict(hardware_verified=True,software_verified=True,
+        flash_layout_verified=True,checksum_verified=True,
+        rights_verified=True,fitment_verified=True)
+    with pytest.raises(ValidationError):
+        wb.WinolsMatchVerification(source_ref='MATCH:ABC:1',
+            technical_note='Technician verified all compatibility details.',
+            **{**checks,'checksum_verified':False})
+    async def allowed(*args,**kwargs):return None
+    async def scoped(*args,**kwargs):return [valid_order()]
+    monkeypatch.setattr(wb,'require',allowed)
+    monkeypatch.setattr(wb,'scoped_rows',scoped)
+    monkeypatch.setattr(wb,'audit',allowed)
+    class Jobs:
+        changes=None
+        async def find_one(self,query,projection):
+            return {'id':'job-1','order_id':'order-1','item_id':'item-1',
+                'status':'review_required','original_asset_id':'asset-1',
+                'original_sha256':'a'*64,'candidates':[{'source_ref':'MATCH:ABC:1'}]}
+        async def update_one(self,query,changes):
+            self.changes=changes
+            return SimpleNamespace(modified_count=1)
+    class Assets:
+        async def find_one(self,query,projection):return valid_asset()
+    jobs=Jobs()
+    monkeypatch.setattr(wb,'db',SimpleNamespace(winols_search_jobs=jobs,
+        file_assets=Assets()))
+    result=asyncio.run(wb.verify_winols_match('job-1',
+        wb.WinolsMatchVerification(source_ref='MATCH:ABC:1',
+            technical_note='Technician verified correct full original.',
+            **checks),
+        {'id':'manager-1','roles':['tuning_manager'],'grants':['tuning.orders.manage']}))
+    assert result=={'ok':True,'status':'staff_verified','automatic_delivery':False}
+    assert jobs.changes['$set']['match_verified'] is True
+    assert 'delivery_asset_id' not in str(jobs.changes)
+    assert 'wallet' not in str(jobs.changes)
