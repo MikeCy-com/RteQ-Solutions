@@ -45,3 +45,64 @@ The existing `file_services` collection remains the sole source of service title
 - These are code and static contract improvements, **not live acceptance**.
   GitHub Actions must execute the frontend/backend builds and integration
   tests before the PR can leave draft.
+
+## Provider-neutral customer progress and conservative delivery estimates
+
+Customer order detail includes an API-produced `customer_progress` view:
+received → technician processing → quality check → ready. Additional review
+appears as a neutral technical state. Neither WinOLS names, project-match
+scores, no-match alerts, internal technician notes nor agent metadata are
+included in the customer projection. Customer UI deliberately hides the
+internal `sla_due_at` target and displays a distinct **estimated delivery
+window**, clearly not a guarantee.
+
+ETA policy (file_delivery_eta.py):
+- Real observed `submitted_at` → `items[].fulfilled_at` durations for
+  completed orders, from the last 365 days; excludes missing or invalid
+  timestamps and unusually long/inconsistent samples.
+- A particular technician and service with at least eight samples takes
+  precedence; otherwise require at least sixteen service samples.
+- The *90th percentile* rather than the mean, plus 35% buffer and 12 hours
+  QA time. Multi-service orders sum unfinished service estimates.
+- Never show a speculative deadline with sparse data. Never slide an old
+  deadline forward on page refresh. An elapsed due window is replaced with
+  a clear 'team is updating the delivery estimate' message.
+- A candidate similarity from the WinOLS agent **cannot accelerate ETA**.
+  A scoped manager must verify HW, SW, flash layout, checksum, ownership,
+  fitment and a technical note. Even then, an accelerated window requires
+  at least 8 technician-matched or 12 general matched completed service jobs;
+  a 24-hour minimum remains. The customer never learns which search provider
+  was used.
+- A manually verified candidate changes ETA eligibility only. It **never**
+  uploads, publishes or delivers ECU calibration binaries, charges a wallet,
+  or bypasses independent MFA QA. If no reliable history exists, show
+  'estimate being confirmed', not a made-up short time.
+
+## Staff actions when no matching project is found
+
+WinOLS agent results with `no_match` or `failed` set
+`action_required=true`, `action_status=open` atomically on the search job.
+Authorized staff see a high-visibility alert at the File Services dashboard
+and relevant technical order page, refreshed every 45 seconds. Alerts remain
+open until an assigned technician or authorized manager acknowledges or
+resolves them with a mandatory reason. Resolved means only *manual action
+handled*, not file delivery or payment approval. Audit events preserve the
+actor and action, not private file contents. Alert queries scope results to
+customer orders the staff member is authorized to handle.
+
+A no-match result does **not** change the customer status and does **not**
+generate a customer notification about internal providers. Customers continue
+to see the RTEQ technician-processing workflow while staff investigate.
+
+## Acceptance additions
+
+- Regression-test both real and sparse completion histories, overdue
+  estimates, multi-service delays, and verified/unverified match cases.
+- Verify customer API/UI never expose WinOLS, source refs, no-match alerts or
+  technical-worker paths and do not mistake internal SLA targets for ETA.
+- Verify assigned technician and scoped manager alerts, mandatory action
+  notes, alert acknowledgement, auditable resolution, and no wallet/file
+  side effects.
+- Run staging browser tests for customer and staff in EN/EL; validate ETA
+  against actual prior service outcomes before choosing any customer-facing
+  prediction policy. Estimates cannot guarantee an upper-bound finish time.
