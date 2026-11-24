@@ -42,8 +42,9 @@ Configure licensed WinOLS OLS530 to execute scripts/winols_ols530_search.lua. Th
 ## API routes under /api/v1
 
 Session-authenticated staff:
-- GET /winols/status — configuration and feature mode; not an agent heartbeat
+- GET /winols/status — configuration, last-two-minute polling heartbeat and feature mode; polling does not prove a working licensed WinOLS search
 - GET /winols/jobs — global queue, manager only
+- POST /winols/jobs/{job_id}/retry — controlled retry of a failed/no-match job after revalidating the original and scoped order
 - POST /winols/orders/{order_id}/items/{item_id}/search — manager, scoped order, clean original, confirmed fitment, idempotent
 - GET /winols/orders/{order_id}/matches — permission-scoped read-only candidate list
 
@@ -65,3 +66,10 @@ Returned candidate fields include an opaque WinOLS project reference, similarity
 7. Require checksum, owner rights, fitment, emission/safety compliance and independent MFA QA for any future output. Develop a separate scanned, quarantined output-ingestion API **only after** the licensed search bridge is proven.
 
 Never present a similarity score as proof of correctness or distribute modified ECU files automatically from this first stage. Do not add an external unverified WinOLS API URL or assume a direct cloud endpoint exists.
+
+### Current limitations
+
+- WinOLS and OLS530 must be licensed, installed, and tested by the operator. The Lua example is an unverified reference, not production-ready.
+- No candidate-file binary export/import or customer auto-return is implemented. Existing technician file upload, malware scanning, QA and wallet gates remain the only delivery workflow.
+- Broker online status means a recently authenticated API poll, not a confirmed working WinOLS instance or verified EVC license.
+- One local broker per ticket directory is supported; crash recovery of orphaned local tickets requires operator review to avoid processing an expired/reassigned lease.
