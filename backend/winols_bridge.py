@@ -353,6 +353,15 @@ async def submit_winols_result(job_id: str, body: WinolsMatchResult,
     item = next((i for i in order.get('items', []) if i.get('id') == row['item_id']), None)
     if not item or item.get('state') not in ('draft', 'working', 'revision_requested'):
         fail(409, 'ITEM_NOT_SEARCHABLE', 'The service item is no longer eligible.')
+    asset = await db.file_assets.find_one({
+        'id': row['original_asset_id'], 'order_id': row['order_id'],
+        'customer_id': order['customer_id'], 'role': 'input',
+        'status': 'clean', 'is_deleted': {'$ne': True},
+    }, {'_id': 0})
+    if not matches_original_asset(asset, order) or asset['sha256'] != row['original_sha256']:
+        fail(409, 'ORIGINAL_CHANGED', 'The original file was revoked or changed.')
+    if (item.get('fitment') or {}).get('state') != 'confirmed':
+        fail(409, 'FITMENT_REVIEW_REQUIRED', 'Confirmed fitment is required.')
     # Scores and rights flags are untrusted; no match can be automatically delivered.
     candidates = [
         {
