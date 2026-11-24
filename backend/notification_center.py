@@ -2,7 +2,7 @@
 from fastapi import APIRouter,Depends
 from pydantic import Field,StrictBool
 from pymongo.errors import DuplicateKeyError
-from core import db,document,now,fail,require,staff,permissions,audit,Input,Result,customer_scope
+from core import db,document,now,fail,require,staff,permissions,audit,Input,Result,customer_scope,rate_limit
 from auth import current_user
 from notification_access import (can_receive_staff_event,permitted_legacy_notification,
     staff_category_preferences,CATEGORIES,available_staff_categories,category_for_event)
@@ -141,7 +141,7 @@ async def staff_event_email_context(job):
     notice=await db.staff_event_notifications.find_one(
         {'id':job['notification_id'],'recipient_user_ids':recipient['id']},
         {'_id':0})
-    if not notice or recipient['id'] in notice.get('read_by',[]):
+    if not notice or recipient['id'] in (notice.get('read_by') or []):
         return None
     if not can_receive_staff_event(
         recipient,notice.get('kind',''),
@@ -153,8 +153,9 @@ async def staff_event_email_context(job):
     return recipient
 
 
-async def _resource_currently_accessible(user,row):
-    """Re-check current assignment and customer scope after role changes."""
+async def _resource_currently_accessible(user,row,cache=None):
+    """Re-check resource scope, sharing lookups only within this one request."""
+    cache=cache if cache is not None else {}
     kind=row.get('kind','')
     prefix=kind.split('.',1)[0].replace('-','_')
     entity_id=row.get('entity_id') or row.get('ticket_id')
@@ -162,27 +163,34 @@ async def _resource_currently_accessible(user,row):
         assigned_only=bool(row.get('_require_assignment'))
         exempt={'super_admin','admin'} if assigned_only else {'super_admin','admin','tuning_manager','customer_support'}
         if entity_id and not set(user.get('roles') or [])&exempt:
-            collection=(db.tickets if prefix=='support' else db.remote_sessions
-                        if prefix in ('remote','remote_session') else db.file_orders)
-            current=await collection.find_one(
-                {'id':entity_id},{'_id':0,'assigned_user_id':1,
-                                  'assigned_technician_id':1,'technician_id':1})
-            if not current:return False
-            assigned=(current.get('assigned_user_id') or
-                      current.get('assigned_technician_id') or current.get('technician_id'))
-            if assigned!=user['id']:return False
+            key=('assignment',prefix,entity_id)
+            if key not in cache:
+                collection=(db.tickets if prefix=='support' else db.remote_sessions
+                            if prefix in ('remote','remote_session') else db.file_orders)
+                current=await collection.find_one(
+                    {'id':entity_id},{'_id':0,'assigned_user_id':1,
+                                      'assigned_technician_id':1,'technician_id':1})
+                cache[key]=(current.get('assigned_user_id') or
+                            current.get('assigned_technician_id') or current.get('technician_id')) if current else None
+            if cache[key]!=user['id']:return False
     customer_id=row.get('customer_id')
     if customer_id:
         scope_permission=('finance.read' if category_for_event(kind)=='finance'
                           else 'customer.read')
         if scope_permission not in permissions(user):return False
-        try:
-            scope=await customer_scope(user,scope_permission)
-        except Exception:
-            return False
-        exists=await db.customers.find_one(
-            {'$and':[scope,{'id':customer_id}]},{'_id':0,'id':1})
-        if not exists:return False
+        scope_key=('scope',scope_permission)
+        if scope_key not in cache:
+            try:
+                cache[scope_key]=await customer_scope(user,scope_permission)
+            except Exception:
+                cache[scope_key]=None
+        if cache[scope_key] is None:return False
+        customer_key=('customer',scope_permission,customer_id)
+        if customer_key not in cache:
+            exists=await db.customers.find_one(
+                {'$and':[cache[scope_key],{'id':customer_id}]},{'_id':0,'id':1})
+            cache[customer_key]=bool(exists)
+        if not cache[customer_key]:return False
     return True
 
 
@@ -192,16 +200,17 @@ async def visible_staff_notifications(user):
         {'recipient_user_ids':user['id']},
         {'_id':0,'recipient_user_ids':0}).sort('created_at',-1).limit(120).to_list(120)
     visible=[]
+    resource_cache={}
     for row in rows:
         if not can_receive_staff_event(
             user,row.get('kind',''),row.get('recipient_roles') or roles_for_event(row.get('kind','')),
             row.get('assigned_user_id')):
             continue
-        if await _resource_currently_accessible(user,row):
+        if await _resource_currently_accessible(user,row,resource_cache):
             visible.append({
                 'id':row['id'],'kind':row.get('kind',''),
                 'entity_id':row.get('entity_id'),'summary':row.get('summary',''),
-                'created_at':row.get('created_at'),'unread':user['id'] not in row.get('read_by',[]),
+                'created_at':row.get('created_at'),'unread':user['id'] not in (row.get('read_by') or []),
                 'category':category_for_event(row.get('kind','')),
             })
     legacy=await db.staff_notifications.find(
@@ -215,7 +224,7 @@ async def visible_staff_notifications(user):
         if not await _resource_currently_accessible(
             user,{**row,'kind':'support.reply' if row.get('kind')=='support_customer_reply'
                   else row.get('kind',''),
-                  '_require_assignment':row.get('kind')=='support_customer_reply'}):
+                  '_require_assignment':row.get('kind')=='support_customer_reply'},resource_cache):
             continue
         kind=row.get('kind','staff.message')
         visible.append({
@@ -239,6 +248,7 @@ async def my_notifications(user=Depends(current_user)):
 
 @router.post('/staff/event-notifications/read-all',response_model=Result)
 async def mark_all_read(user=Depends(current_user)):
+    await rate_limit('staff-notification-bulk:'+user['id'],12,60)
     rows=await visible_staff_notifications(user)
     touched=0
     for row in rows:
@@ -291,6 +301,7 @@ class StaffNotificationSettings(Input):
 async def update_staff_notification_preferences(body:StaffNotificationSettings,
                                                 user=Depends(current_user)):
     if not staff(user):fail(403,'STAFF_ONLY','Staff only.')
+    await rate_limit('staff-notification-preferences:'+user['id'],12,300)
     invalid=set(body.categories)-set(available_staff_categories(user))
     if invalid:fail(422,'INVALID_NOTIFICATION_CATEGORY','Unknown or mandatory category cannot be disabled.')
     values={**staff_category_preferences(user),**body.categories}
