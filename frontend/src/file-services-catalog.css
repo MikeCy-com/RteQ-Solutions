@@ -59,3 +59,12 @@
 .winols-candidate strong{display:inline!important}
 .winols-candidate small{display:block;font-size:var(--fs-xs);color:var(--muted);line-height:1.5;margin-top:3px}
 @media(max-width:620px){.winols-integration{padding:14px}.winols-action-item{align-items:flex-start;flex-direction:column}}
+
+.winols-verification{padding:16px;border:1px solid var(--line);border-radius:8px;background:var(--paper);display:grid;gap:10px}
+.winols-verification h3{font-family:var(--heading);margin:0}
+.winols-verification p{font-size:var(--fs-sm);line-height:1.5;color:var(--muted);margin:0}
+.winols-verification-check{display:flex;gap:10px;align-items:flex-start;font-size:var(--fs-sm);color:var(--ink)}
+.winols-verification-check input{flex:none;margin-top:4px;accent-color:var(--accent)}
+.winols-verification>label:not(.winols-verification-check){font-size:var(--fs-sm);font-weight:700}
+.winols-verification textarea{display:block;width:100%;margin-top:6px;border:1px solid var(--line);border-radius:7px;background:white;padding:10px;color:var(--ink);font-size:var(--fs-sm)}
+.winols-verification .file-row-actions{justify-content:flex-end}
