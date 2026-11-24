@@ -27,14 +27,20 @@ export default function WinolsIntegrationPanel({language,canManage,onError,order
     .finally(()=>{if(!cancelled)setLoading(false);});
    return()=>{cancelled=true;};
  },[orderId]);
- const cleanOriginal=assets.some(a=>a.role==='input'&&a.status==='clean'&&!a.is_deleted&&(a.category||'original')==='original');
+ const originals=assets.filter(a=>a.role==='input'&&a.status==='clean'&&!a.is_deleted&&(a.category||'original')==='original').sort((a,b)=>(b.created_at||'').localeCompare(a.created_at||''));
+ const cleanOriginal=originals.length>0;const originalHash=originals[0]?.sha256||'';
  const canQueue=!!status?.enabled&&canManage&&cleanOriginal;
  const queue=async(itemId:string)=>{setBusy(itemId);try{
    await api('/winols/orders/'+encodeURIComponent(orderId||'')+'/items/'+encodeURIComponent(itemId)+'/search','POST');
    await refresh();
   }catch(error){onError(error);}finally{setBusy('');}
  };
- const existing=(itemId:string)=>jobs.find(j=>j.item_id===itemId&&(j.status==='queued'||j.status==='leased'));
+ const existing=(itemId:string)=>jobs.find(j=>j.item_id===itemId&&j.original_sha256===originalHash);
+ const retry=async(jobId:string)=>{setBusy(jobId);try{
+   await api('/winols/jobs/'+encodeURIComponent(jobId)+'/retry','POST');
+   await refresh();
+  }catch(error){onError(error);}finally{setBusy('');}};
+
  return <section className="winols-integration" data-testid="winols-integration-panel">
   <header className="file-section-heading"><div>
    <h2><PlugZap size={19} aria-hidden="true"/> {greek?'Σύνδεση WinOLS':'WinOLS integration'}</h2>
@@ -42,7 +48,7 @@ export default function WinolsIntegrationPanel({language,canManage,onError,order
    </div><Button variant="secondary small" disabled={loading} onClick={refresh}><RefreshCw size={15}/>{greek?'Ανανέωση':'Refresh'}</Button></header>
   <div className="winols-connection-state" role="status">
    <ShieldCheck size={19} aria-hidden="true"/>
-   <div><strong>{loading?(greek?'Έλεγχος κατάστασης':'Checking connection'):status?.enabled?(greek?'Η ουρά είναι ενεργή':'Search queue enabled'):(greek?'Δεν έχει ενεργοποιηθεί':'Integration not enabled')}</strong>
+   <div><strong>{loading?(greek?'Έλεγχος κατάστασης':'Checking connection'):status?.enabled?(status.agent_polling?(greek?'Ο τοπικός πράκτορας επικοινωνεί':'Agent recently polled'):(greek?'Ρυθμισμένο, αλλά ο πράκτορας είναι εκτός σύνδεσης':'Configured, but agent has not polled recently')):(greek?'Δεν έχει ενεργοποιηθεί':'Integration not enabled')}</strong>
     <small>{greek?'Προεπιλογή: μόνο προτεινόμενα αποτελέσματα, χωρίς αυτόματη παράδοση αρχείων.':'Default: match suggestions only. Automatic file delivery is disabled.'}</small>
    </div>
   </div>
@@ -64,6 +70,7 @@ export default function WinolsIntegrationPanel({language,canManage,onError,order
      <strong>{candidate.source_ref}</strong> · {candidate.similarity_percent}% 
      <small>{greek?'Μη επαληθευμένη πρόταση· απαιτείται ανθρώπινος έλεγχος HW/SW, checksum και δικαιωμάτων χρήσης.':'Unverified suggestion: staff must confirm HW/SW, checksum and usage rights.'}</small>
     </div>):(job.message||'—')}
+    {canManage&&['failed','no_match'].includes(job.status)&&<div className="file-row-actions"><Button variant="secondary small" data-testid={`winols-retry-${job.id}`} disabled={!!busy||!status?.enabled} onClick={()=>retry(job.id)}>{greek?'Νέα προσπάθεια':'Retry search'}</Button></div>}
    </td></tr>)}</tbody></table></div>:!loading&&<Empty title={greek?'Δεν υπάρχουν αναζητήσεις':'No WinOLS searches yet'}/>}
  </section>;
 }
