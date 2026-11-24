@@ -157,3 +157,32 @@ def test_no_match_hides_optimistic_window_but_never_reveals_provider():
     assert 'winols' not in str(progress).lower()
     assert 'no_match' not in str(progress).lower()
     assert jobs.query['status']=={'$in':['no_match','failed']}
+
+
+def test_resolved_no_match_only_uses_manual_completion_history():
+    rows=[sample(hours=72,days_ago=i+4) for i in range(18)]
+    for i,row in enumerate(rows):
+        row['id']='manual-history-'+str(i)
+        row['items'][0]['id']='manual-item-'+str(i)
+    current=active()
+    class History:
+        def find(self,query,projection):return self
+        def sort(self,*args):return self
+        def limit(self,*args):return self
+        async def to_list(self,*args):return rows
+    class JobsCursor:
+        def __init__(self,query):self.query=query
+        def limit(self,*args):return self
+        async def to_list(self,*args):
+            if isinstance(self.query.get('order_id'),str):
+                return [{'action_status':'resolved'}]
+            return [{'order_id':'manual-history-'+str(i),
+                'item_id':'manual-item-'+str(i)} for i in range(18)]
+    class Jobs:
+        def find(self,query,projection):return JobsCursor(query)
+    progress=asyncio.run(eta.customer_progress(current,[],SimpleNamespace(
+        file_orders=History(),winols_search_jobs=Jobs())))
+    assert progress['stage']=='processing'
+    assert progress['delivery']['status']=='estimated'
+    assert eta.parse_timestamp(progress['delivery']['estimated_by'])>NOW+timedelta(hours=60)
+    assert 'no_match' not in str(progress)
