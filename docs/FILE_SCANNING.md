@@ -6,6 +6,16 @@ If the scanner is missing, times out or reports an execution error, the asset st
 
 ## Deployment configuration
 
-Set `MALWARE_SCANNER` to a ClamAV `clamscan` executable available to the API process, for example `MALWARE_SCANNER=clamscan` when it is on `PATH`. The process must have current ClamAV signature databases. The worker invokes the executable with `--no-summary` and a temporary file path, without a shell. It treats exit code `0` as clean, `1` as malware found, and every other exit code as a scanner error. ClamAV documents `clamscan` as its one-time file scanner; the `clamscan` manual defines these return codes.
+RTEQ supports either `MALWARE_SCANNER=clamscan` (a working local executable) or a private ClamAV daemon configured through `CLAMAV_HOST`/`CLAMAV_PORT`. The optional `docker-compose.scanner.yml` adds a signature-persisting daemon with internal-only access to the API; it is not enabled automatically. Verify adequate VPS RAM, disk space, and signature-update connectivity before enabling it. Never publicly expose ClamAV port 3310.
 
-The Administration integration status reports the scanner as available only when the configured executable resolves. Without it, uploads continue to be accepted into quarantine and remain unavailable for download. Production acceptance still requires a deployment-level clean-file, infected-file, scanner-timeout, retry-recovery and private-download test using the installed scanner and signature database.
+For a local executable, the worker invokes `clamscan --no-summary` against a temporary file without a shell; exit codes `0` and `1` mean clean and infected respectively. For the daemon, RTEQ uses ClamAV's INSTREAM command so the private file volume is never mounted in the scanner. Connection failures, invalid scan responses and unavailable signatures do not release quarantined files.
+
+## Administration: queue monitoring and manual recovery
+
+Go to **Settings → Integrations → File scans**. The queue health panel shows pending work, processing jobs, failed jobs, completed scans, expired worker leases and the oldest queued job. The dead-letter table shows only scan IDs, asset kinds, bounded technical failure codes, retry counts and timestamps. It never reveals original filenames, object storage paths or customer details.
+
+A manual retry requires `settings.write` permission, a written reason (8–500 characters), fewer than three previous manual retries, an asset **still marked quarantined** and a healthy scanner. Rejected or already-cleared files cannot be manually requeued. A successful retry only returns the job to the scanner queue—it does not make the file available for download. The action remains audited.
+
+The existing operations monitor also generates a privacy-safe administrator alert when scan jobs exhaust their automatic retries, linking directly to the review queue. The alert resolves when no failed scan jobs remain.
+
+If the scanner is unavailable, uploads can still enter quarantine but cannot be downloaded. Production acceptance requires live tests of clean files, infected files, unavailable scanners, timeout/retry recovery, private downloads and the Hostinger persistent media volume.
