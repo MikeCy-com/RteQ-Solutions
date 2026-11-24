@@ -71,7 +71,7 @@ CATEGORY_ROLES={
 
 def available_staff_categories(user):
     if not staff(user):return []
-    roles=set(user.get('roles') or [])
+    roles=set(user.get('roles') or [])|set(user.get('_role_scope_profiles') or [])
     effective=permissions(user)
     result=[]
     for category in CATEGORIES:
@@ -118,7 +118,7 @@ def can_receive_staff_event(user,kind,recipient_roles=(),assigned_user_id=None,r
                 user.get('email_verified') is True and user.get('email')):
             return False
     if category_for_event(kind)=='critical':
-        roles=set(user.get('roles') or [])
+        roles=set(user.get('roles') or [])|set(user.get('_role_scope_profiles') or [])
         if not roles&set(recipient_roles or ()):
             return False
         if event_prefix(kind)=='security' and 'super_admin' not in user.get('roles',[]):
@@ -136,7 +136,7 @@ def can_receive_staff_event(user,kind,recipient_roles=(),assigned_user_id=None,r
         return False
     if not staff_category_preferences(user)[category_for_event(kind)]:
         return False
-    roles=set(user.get('roles') or [])
+    roles=set(user.get('roles') or [])|set(user.get('_role_scope_profiles') or [])
     eligible_roles=set(recipient_roles or ())
     return bool(roles & eligible_roles or 'super_admin' in roles
                 or assigned_user_id==user.get('id'))
