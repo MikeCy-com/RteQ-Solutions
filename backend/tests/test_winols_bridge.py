@@ -138,6 +138,10 @@ def test_queue_requires_clean_original_and_is_idempotent(monkeypatch):
 
 
 def test_agent_result_is_only_a_review_queue_not_file_delivery(monkeypatch):
+    audited=[]
+    async def audit(actor, action, entity, entity_id, after=None, **kwargs):
+        audited.append((action,entity,entity_id,after))
+    monkeypatch.setattr(wb,'audit',audit)
     async def lease(job_id,token):
         assert job_id=='job-1' and token=='lease'
         return {'id':job_id,'order_id':'order-1','item_id':'item-1',
@@ -162,6 +166,8 @@ def test_agent_result_is_only_a_review_queue_not_file_delivery(monkeypatch):
     assert done=={'ok':True,'status':'review_required','automatic_delivery':False}
     assert jobs.changed['$set']['candidates'][0]['approved'] is False
     assert jobs.changed['$set']['status']=='review_required'
+    assert audited==[('winols.agent.result_submitted','file_order','order-1',
+        {'job_id':'job-1','status':'review_required','candidate_count':1})]
 
 
 
