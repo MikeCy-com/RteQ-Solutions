@@ -100,6 +100,7 @@ jobs:
           tests/test_notification_center.py
           tests/test_portal_notification_bulk.py
           tests/test_staff_notification_email.py
+          tests/test_business_notification_events.py
           tests/test_support_message_idempotency.py
           tests/test_file_order_message_idempotency.py
           tests/test_mobile_notifications.py
