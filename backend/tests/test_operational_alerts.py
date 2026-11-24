@@ -257,3 +257,28 @@ def test_queue_backlog_age_respects_timezone_offsets_and_count_thresholds():
         {'queues':{'file_scans':{'count':1,'oldest_at':'2026-11-24T13:54:00+02:00'}}},
         {},moment.isoformat())
     assert snapshot['queues']['file_scans']['status']=='attention'
+
+
+def test_list_operational_alerts_keeps_open_incidents_separate_from_history(monkeypatch):
+    calls=[]
+    class Cursor:
+        def __init__(self,rows):self.rows=rows
+        def sort(self,order):return self
+        def limit(self,limit):
+            assert limit==100
+            return self
+        async def to_list(self,limit):return self.rows
+    class Alerts:
+        def find(self,query,projection):
+            calls.append(query)
+            if query=={'status':{'$in':['open','acknowledged']}}:
+                return Cursor([{'id':'open-incident','status':'open'}])
+            if query=={'status':'resolved'}:
+                return Cursor([{'id':'resolved-history','status':'resolved'}])
+            raise AssertionError('List must scope active and resolved separately')
+    monkeypatch.setattr(operational_alerts,'db',SimpleNamespace(operational_alerts=Alerts()))
+    async def permit(*args,**kwargs):return None
+    monkeypatch.setattr(operational_alerts,'_authorize_read',permit)
+    rows=asyncio.run(operational_alerts.list_operational_alerts({'id':'admin'}))
+    assert [row['id'] for row in rows]==['open-incident','resolved-history']
+    assert len(calls)==2
