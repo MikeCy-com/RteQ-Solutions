@@ -84,6 +84,13 @@ async def notify(kind,entity_id=None,assigned_user_id=None,customer_id=None,summ
         # Assigned technical events go to that technician, not to every technician.
         # Unassigned requests are routed to support/team managers.
         role_names.discard('technician')
+    if kind.startswith('sales.opportunity.') and entity_id:
+        owner=await db.sales_opportunities.find_one(
+            {'id':entity_id},{'_id':0,'owner_user_id':1})
+        assigned_user_id=(owner or {}).get('owner_user_id') or assigned_user_id
+        # Managers review the pipeline; individual sales reps only receive
+        # opportunities actually assigned to them.
+        role_names.discard('sales_rep')
     if kind.startswith('website_chat') or kind.startswith('key_quote'):role_names.add('admin')
     recipient_projection={'_id':0,'id':1,'roles':1,'grants':1,'denials':1,
                           '_role_capability_overrides':1,'notification_preferences':1,
@@ -198,6 +205,15 @@ async def _resource_currently_accessible(user,row,cache=None):
                 cache[key]=(current.get('assigned_user_id') or
                             current.get('assigned_technician_id') or current.get('technician_id')) if current else None
             if cache[key]!=user['id']:return False
+    if kind.startswith('sales.opportunity.') and entity_id:
+        effective_roles=set(user.get('roles') or [])|set(user.get('_role_scope_profiles') or [])
+        if not effective_roles&{'sales_manager','admin','super_admin'}:
+            owner_key=('sales_owner',entity_id)
+            if owner_key not in cache:
+                opportunity=await db.sales_opportunities.find_one(
+                    {'id':entity_id},{'_id':0,'owner_user_id':1})
+                cache[owner_key]=(opportunity or {}).get('owner_user_id')
+            if cache[owner_key]!=user['id']:return False
     customer_id=row.get('customer_id')
     if customer_id:
         scope_permission=('finance.read' if category_for_event(kind)=='finance'
