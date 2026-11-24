@@ -159,7 +159,9 @@ async def _resource_currently_accessible(user,row):
     prefix=kind.split('.',1)[0].replace('-','_')
     entity_id=row.get('entity_id') or row.get('ticket_id')
     if prefix in ('support','file','file_order','file_service','tuning','remote','remote_session'):
-        if entity_id and not set(user.get('roles') or [])&{'super_admin','admin','tuning_manager','customer_support'}:
+        assigned_only=bool(row.get('_require_assignment'))
+        exempt={'super_admin','admin'} if assigned_only else {'super_admin','admin','tuning_manager','customer_support'}
+        if entity_id and not set(user.get('roles') or [])&exempt:
             collection=(db.tickets if prefix=='support' else db.remote_sessions
                         if prefix in ('remote','remote_session') else db.file_orders)
             current=await collection.find_one(
@@ -210,7 +212,8 @@ async def visible_staff_notifications(user):
             continue
         if not await _resource_currently_accessible(
             user,{**row,'kind':'support.reply' if row.get('kind')=='support_customer_reply'
-                  else row.get('kind','')}):
+                  else row.get('kind',''),
+                  '_require_assignment':row.get('kind')=='support_customer_reply'}):
             continue
         kind=row.get('kind','staff.message')
         visible.append({
