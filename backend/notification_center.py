@@ -173,9 +173,11 @@ async def _resource_currently_accessible(user,row):
             if assigned!=user['id']:return False
     customer_id=row.get('customer_id')
     if customer_id:
-        if 'customer.read' not in permissions(user):return False
+        scope_permission=('finance.read' if category_for_event(kind)=='finance'
+                          else 'customer.read')
+        if scope_permission not in permissions(user):return False
         try:
-            scope=await customer_scope(user,'customer.read')
+            scope=await customer_scope(user,scope_permission)
         except Exception:
             return False
         exists=await db.customers.find_one(
