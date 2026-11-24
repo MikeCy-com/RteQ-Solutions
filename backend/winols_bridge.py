@@ -164,6 +164,15 @@ async def winols_status(user=Depends(current_user)):
     }
 
 
+@router.get('/winols/jobs', response_model=list[Result])
+async def recent_winols_jobs(user=Depends(current_user)):
+    await require(user, 'tuning.orders.read')
+    rows = await db.winols_search_jobs.find(
+        {}, {'_id': 0}
+    ).sort([('created_at', -1), ('id', -1)]).limit(100).to_list(100)
+    return [public_job(row) for row in rows]
+
+
 @router.post('/winols/orders/{order_id}/items/{item_id}/search', response_model=Result)
 async def queue_winols_search(order_id: str, item_id: str, user=Depends(current_user)):
     await require(user, 'tuning.orders.manage')
