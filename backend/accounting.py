@@ -17,6 +17,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, Query, Header, Response
 from pydantic import Field
 from pymongo.errors import DuplicateKeyError
+from business_notification_events import emit_business_notice
 
 from auth import current_user
 from core import db, Input, Result, document, fail, require, customer_scope, audit, now, digest, permissions, transaction, rate_limit
@@ -316,6 +317,7 @@ async def create_expense_draft(body: ExpenseDraft, key: str | None = Header(defa
             fail(409, 'REQUEST_CONFLICT', 'This request identifier was used for different expense details.')
         return {k: v for k, v in old.items() if k not in ('request_key', 'request_hash')}
     await audit(user, 'finance.expense_draft_created', 'expense', row['id'], after={'currency': row['currency'], 'amount_minor': row['amount_minor']})
+    await emit_business_notice('finance.expense_draft_created',None,row['id'])
     return {k: v for k, v in row.items() if k not in ('request_key', 'request_hash')}
 
 
@@ -360,6 +362,7 @@ async def create_accounting_invoice_draft(body: AccountingInvoiceDraft, key: str
     await audit(user, 'finance.invoice_draft_created', 'invoice', row['id'], after={
         'customer_id': body.customer_id, 'line_count': len(lines), 'subtotal_minor': row['subtotal_minor'],
     })
+    await emit_business_notice('invoice.draft_created',body.customer_id,row['id'])
     return {k: v for k, v in row.items() if k not in ('request_key', 'request_hash')}
 
 
