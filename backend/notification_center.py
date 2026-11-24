@@ -1,8 +1,11 @@
 """Role-directed in-app event notifications. No customer text or secrets in alerts."""
 from fastapi import APIRouter,Depends
+from pydantic import Field,StrictBool
 from pymongo.errors import DuplicateKeyError
-from core import db,document,now,fail,require,staff,permissions
+from core import db,document,now,fail,require,staff,permissions,audit,Input,Result,customer_scope
 from auth import current_user
+from notification_access import (can_receive_staff_event,permitted_legacy_notification,
+    staff_category_preferences,CATEGORIES,category_for_event)
 router=APIRouter()
 
 EVENT_ROLES={
@@ -35,6 +38,12 @@ EVENT_ROLES={
  'knowledge':('admin',),
  'ai':('admin',),
  'security':('super_admin',),
+ 'operations':('admin','super_admin'),
+ 'marketing':('marketing',),
+ 'cms':('marketing','admin'),
+ 'events':('marketing','customer_support'),
+ 'event':('marketing','customer_support'),
+ 'audit':('super_admin',),
 }
 def roles_for_event(kind):
     prefix=kind.split('.',1)[0].replace('-','_')
@@ -55,15 +64,23 @@ async def notify(kind,entity_id=None,assigned_user_id=None,customer_id=None,summ
         # Unassigned requests are routed to support/team managers.
         role_names.discard('technician')
     if kind.startswith('website_chat') or kind.startswith('key_quote'):role_names.add('admin')
-    users=await db.users.find({'status':'active','roles':{'$in':list(role_names)}},{'_id':0,'id':1,'roles':1}).limit(500).to_list(500)
-    ids={u['id'] for u in users if set(u.get('roles',[])) & role_names}
+    recipient_projection={'_id':0,'id':1,'roles':1,'grants':1,'denials':1,
+                          '_role_capability_overrides':1,'notification_preferences':1,
+                          'staff_notification_categories':1,'status':1}
+    users=await db.users.find({'status':'active','roles':{'$in':list(role_names)}},
+                              recipient_projection).limit(500).to_list(500)
+    ids={u['id'] for u in users if can_receive_staff_event(
+        u,kind,role_names,require_session_mfa=False)}
     if assigned_user_id:
         assigned=await db.users.find_one({'id':assigned_user_id,'status':'active'},
-            {'_id':0,'id':1,'roles':1})
-        if assigned and staff(assigned):ids.add(assigned_user_id)
+            recipient_projection)
+        if assigned and can_receive_staff_event(
+            assigned,kind,role_names,assigned_user_id=assigned_user_id,
+            require_session_mfa=False):ids.add(assigned_user_id)
     if not ids:return None
     alert=document(kind=kind,entity_id=entity_id,customer_id=customer_id,
-        assigned_user_id=assigned_user_id,recipient_user_ids=sorted(ids),read_by=[],
+        assigned_user_id=assigned_user_id,recipient_roles=sorted(role_names),
+        recipient_user_ids=sorted(ids),read_by=[],
         summary=(summary or kind.replace('.',' ').replace('_',' '))[:200],
         status='unread',channel='in_app')
     if source_event_id:
@@ -78,34 +95,144 @@ async def notify(kind,entity_id=None,assigned_user_id=None,customer_id=None,summ
     await db.staff_event_notifications.insert_one(alert.copy())
     return alert['id']
 
-@router.get('/staff/event-notifications')
-async def my_notifications(user=Depends(current_user)):
+async def _resource_currently_accessible(user,row):
+    """Re-check current assignment and customer scope after role changes."""
+    kind=row.get('kind','')
+    prefix=kind.split('.',1)[0].replace('-','_')
+    entity_id=row.get('entity_id') or row.get('ticket_id')
+    if prefix in ('support','file','file_order','file_service','tuning','remote','remote_session'):
+        if entity_id and not set(user.get('roles') or [])&{'super_admin','admin','tuning_manager','customer_support'}:
+            collection=(db.tickets if prefix=='support' else db.remote_sessions
+                        if prefix in ('remote','remote_session') else db.file_orders)
+            current=await collection.find_one(
+                {'id':entity_id},{'_id':0,'assigned_user_id':1,
+                                  'assigned_technician_id':1,'technician_id':1})
+            if not current:return False
+            assigned=(current.get('assigned_user_id') or
+                      current.get('assigned_technician_id') or current.get('technician_id'))
+            if assigned!=user['id']:return False
+    customer_id=row.get('customer_id')
+    if customer_id:
+        if 'customer.read' not in permissions(user):return False
+        try:
+            scope=await customer_scope(user,'customer.read')
+        except Exception:
+            return False
+        exists=await db.customers.find_one(
+            {'$and':[scope,{'id':customer_id}]},{'_id':0,'id':1})
+        if not exists:return False
+    return True
+
+
+async def visible_staff_notifications(user):
     if not staff(user):fail(403,'STAFF_ONLY','Staff only.')
-    rows=await db.staff_event_notifications.find({'recipient_user_ids':user['id']},
-        {'_id':0,'recipient_user_ids':0,'customer_id':0}).sort('created_at',-1).limit(60).to_list(60)
-    for row in rows:row['unread']=user['id'] not in row.get('read_by',[])
-    # Surface existing assigned support-reply and note-reminder alerts in the
-    # same header feed instead of hiding them in a separate notification area.
-    legacy=await db.staff_notifications.find({'recipient_user_id':user['id']},
-        {'_id':0,'id':1,'kind':1,'created_at':1,'read_at':1,'ticket_id':1,'note_id':1}).sort('created_at',-1).limit(50).to_list(50)
-    for notice in legacy:
-        rows.append({'id':'staff:'+notice['id'],'kind':notice.get('kind','staff.message'),
-            'entity_id':notice.get('ticket_id') or notice.get('note_id'),
-            'summary':notice.get('kind','Staff notification').replace('_',' ').capitalize(),
-            'created_at':notice['created_at'],'unread':not bool(notice.get('read_at'))})
-    rows.sort(key=lambda item:item.get('created_at') or '',reverse=True)
-    rows=rows[:60]
+    rows=await db.staff_event_notifications.find(
+        {'recipient_user_ids':user['id']},
+        {'_id':0,'recipient_user_ids':0}).sort('created_at',-1).limit(120).to_list(120)
+    visible=[]
+    for row in rows:
+        if not can_receive_staff_event(
+            user,row.get('kind',''),row.get('recipient_roles') or roles_for_event(row.get('kind','')),
+            row.get('assigned_user_id')):
+            continue
+        if await _resource_currently_accessible(user,row):
+            visible.append({
+                'id':row['id'],'kind':row.get('kind',''),
+                'entity_id':row.get('entity_id'),'summary':row.get('summary',''),
+                'created_at':row.get('created_at'),'unread':user['id'] not in row.get('read_by',[]),
+                'category':category_for_event(row.get('kind','')),
+            })
+    legacy=await db.staff_notifications.find(
+        {'recipient_user_id':user['id']},
+        {'_id':0,'id':1,'kind':1,'created_at':1,'read_at':1,'ticket_id':1,
+         'note_id':1,'customer_id':1,'action_path':1}
+    ).sort('created_at',-1).limit(80).to_list(80)
+    for row in legacy:
+        if not permitted_legacy_notification(user,row):
+            continue
+        if not await _resource_currently_accessible(
+            user,{**row,'kind':'support.reply' if row.get('kind')=='support_customer_reply'
+                  else row.get('kind','')}):
+            continue
+        kind=row.get('kind','staff.message')
+        visible.append({
+            'id':'staff:'+row['id'],'kind':kind,
+            'entity_id':row.get('ticket_id') or row.get('note_id'),
+            'summary':kind.replace('_',' ').capitalize()[:120],
+            'created_at':row.get('created_at'),'unread':not bool(row.get('read_at')),
+            'category':'critical' if kind=='operational_alert' else
+                       'support' if kind=='support_customer_reply' else 'customers',
+            'action_path':row.get('action_path') if kind=='operational_alert' else None,
+        })
+    visible.sort(key=lambda item:item.get('created_at') or '',reverse=True)
+    return visible[:60]
+
+
+@router.get('/staff/event-notifications',response_model=Result)
+async def my_notifications(user=Depends(current_user)):
+    rows=await visible_staff_notifications(user)
     return {'items':rows,'unread':sum(row['unread'] for row in rows)}
 
-@router.post('/staff/event-notifications/{notification_id}/read')
+
+@router.post('/staff/event-notifications/read-all',response_model=Result)
+async def mark_all_read(user=Depends(current_user)):
+    rows=await visible_staff_notifications(user)
+    touched=0
+    for row in rows:
+        if not row.get('unread'):continue
+        if row['id'].startswith('staff:'):
+            result=await db.staff_notifications.update_one(
+                {'id':row['id'][6:],'recipient_user_id':user['id']},
+                {'$set':{'read_at':now()}})
+        else:
+            result=await db.staff_event_notifications.update_one(
+                {'id':row['id'],'recipient_user_ids':user['id']},
+                {'$addToSet':{'read_by':user['id']}})
+        touched+=int(bool(result.matched_count))
+    return {'ok':True,'marked':touched}
+
+
+@router.post('/staff/event-notifications/{notification_id}/read',response_model=Result)
 async def mark_read(notification_id:str,user=Depends(current_user)):
-    if not staff(user):fail(403,'STAFF_ONLY','Staff only.')
+    rows=await visible_staff_notifications(user)
+    if notification_id not in {row['id'] for row in rows}:
+        fail(404,'NOT_FOUND','Notification not found or no longer available.')
     if notification_id.startswith('staff:'):
         result=await db.staff_notifications.update_one(
             {'id':notification_id[6:],'recipient_user_id':user['id']},
             {'$set':{'read_at':now()}})
     else:
-        result=await db.staff_event_notifications.update_one({'id':notification_id,'recipient_user_ids':user['id']},
+        result=await db.staff_event_notifications.update_one(
+            {'id':notification_id,'recipient_user_ids':user['id']},
             {'$addToSet':{'read_by':user['id']}})
     if not result.matched_count:fail(404,'NOT_FOUND','Notification not found.')
     return {'ok':True}
+
+
+@router.get('/staff/event-notifications/preferences',response_model=Result)
+async def get_staff_notification_preferences(user=Depends(current_user)):
+    if not staff(user):fail(403,'STAFF_ONLY','Staff only.')
+    return {'categories':staff_category_preferences(user),
+            'mandatory_categories':['critical'],
+            'in_app_enabled':user.get('notification_preferences',{}).get('in_app') is not False}
+
+
+class StaffNotificationSettings(Input):
+    categories:dict[str,StrictBool]=Field(min_length=1,max_length=10)
+
+
+@router.patch('/staff/event-notifications/preferences',response_model=Result)
+async def update_staff_notification_preferences(body:StaffNotificationSettings,
+                                                user=Depends(current_user)):
+    if not staff(user):fail(403,'STAFF_ONLY','Staff only.')
+    invalid=set(body.categories)-set(CATEGORIES)
+    if invalid:fail(422,'INVALID_NOTIFICATION_CATEGORY','Unknown or mandatory category cannot be disabled.')
+    values={**staff_category_preferences(user),**body.categories}
+    result=await db.users.update_one(
+        {'id':user['id'],'status':'active'},
+        {'$set':{'staff_notification_categories':values,'updated_at':now()},
+         '$inc':{'record_version':1}})
+    if not result.matched_count:fail(409,'ACCOUNT_CHANGED','Refresh your account and try again.')
+    await audit(user,'profile.staff_notification_categories_changed','user',user['id'],
+                after={'changed_categories':sorted(body.categories)})
+    return {'categories':values,'mandatory_categories':['critical']}
