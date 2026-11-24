@@ -23,13 +23,13 @@ function destination(row:PortalNotice){
 export default function PortalNotificationBell(){
  const {user,language}=useApp(),el=language==='el',navigate=useNavigate();
  const[rows,setRows]=useState<PortalNotice[]>([]),[open,setOpen]=useState(false),[busy,setBusy]=useState(false);
- const alive=useRef(false),loading=useRef(false);
+ const loading=useRef(false);
  useEffect(()=>{
-  alive.current=true;setRows([]);setOpen(false);
+  let active=true;setRows([]);setOpen(false);
   const load=async()=>{
    if(loading.current)return;
    loading.current=true;
-   try{const data=await api<PortalNotice[]>('/portal/notifications');if(alive.current)setRows(data);}
+   try{const data=await api<PortalNotice[]>('/portal/notifications');if(active)setRows(data);}
    catch{/* Keep the existing read-only snapshot during temporary disconnection. */}
    finally{loading.current=false;}
   };
@@ -37,7 +37,7 @@ export default function PortalNotificationBell(){
   const interval=window.setInterval(()=>{if(document.visibilityState==='visible')void load();},30000);
   const visible=()=>{if(document.visibilityState==='visible')void load();};
   document.addEventListener('visibilitychange',visible);
-  return()=>{alive.current=false;window.clearInterval(interval);document.removeEventListener('visibilitychange',visible);};
+  return()=>{active=false;window.clearInterval(interval);document.removeEventListener('visibilitychange',visible);};
  },[user.id]);
  const unread=rows.filter(row=>!row.read_by?.includes(user.id)).length;
  const markOne=async(row:PortalNotice)=>{
