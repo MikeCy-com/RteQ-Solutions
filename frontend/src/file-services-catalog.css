@@ -35,3 +35,7 @@
 .file-intake-advanced summary{cursor:pointer;font-weight:700;color:var(--ink);padding:4px 0}
 .file-intake-advanced[open] summary{margin-bottom:16px}
 @media(max-width:720px){.file-dashboard-banner{align-items:flex-start;flex-direction:column;padding:16px}.file-order-stepper{grid-template-columns:1fr}.file-price-table th,.file-price-table td{padding:11px 9px}.file-section-heading{align-items:flex-start}.file-catalog-toolbar{align-items:stretch}.file-catalog-toolbar select{width:100%}}
+
+.file-request-services{padding:15px 17px;border:1px solid var(--line);border-radius:8px;background:white;margin:16px 0}
+.file-request-services h3{font-family:var(--heading);font-size:var(--fs-md);margin:0 0 12px}
+.file-request-services .service-checks{margin-top:8px}
