@@ -14,7 +14,7 @@ from pydantic import ValidationError
 
 import core
 import finance_files
-from finance_files import FileReadMethod,FileOrder,resolve_file_order_read_method
+from finance_files import FileReadMethod,FileOrder,resolve_file_order_read_method,validate_other_read_tool
 
 def method(**overrides):
     return {'code':'pcmflash','name':{'en':'PCM Flash','el':'PCM Flash'},
@@ -38,7 +38,7 @@ def test_customer_report_can_capture_technical_identifiers_without_changing_file
             'ecu_type':'EDC17CP09','license_plate':'BD51 SMR',
             'read_method_id':'readmethod-1'}})
     report=order.technical_intake.vehicle
-    assert report.hardware_number==' 03G906021AB '
+    assert report.hardware_number=='03G906021AB'
     assert report.software_number=='0030'
     assert report.ecu_type=='EDC17CP09'
     assert report.license_plate=='BD51 SMR'
@@ -80,3 +80,16 @@ def test_only_catalog_managers_can_view_inactive_methods(monkeypatch):
     asyncio.run(finance_files.list_file_read_methods({'permissions':[]}))
     asyncio.run(finance_files.list_file_read_methods({'permissions':['catalog.write']}))
     assert methods.queries==[{'status':'active'},{}]
+
+
+def test_other_tool_requires_description_and_rejects_stale_freeform_data():
+    with pytest.raises(HTTPException) as missing:
+        validate_other_read_tool({'code':'other-tool'},'')
+    assert missing.value.status_code==422
+    assert missing.value.detail['code']=='READ_TOOL_NAME_REQUIRED'
+    with pytest.raises(HTTPException) as unexpected:
+        validate_other_read_tool({'code':'flex'},'Unknown tool')
+    assert unexpected.value.status_code==422
+    assert unexpected.value.detail['code']=='READ_TOOL_NAME_UNEXPECTED'
+    assert validate_other_read_tool({'code':'other-tool'},'My programmer') is None
+    assert validate_other_read_tool({'code':'alientech'},'') is None
