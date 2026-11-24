@@ -21,6 +21,12 @@ EVENT_RULES={
  'inventory':('commerce',('catalog.write','pos.read')),
  'sales':('sales','sales.view'),
  'finance':('finance','finance.read'),
+ 'wallet':('finance','finance.read'),
+ 'report':('critical','report.read'),
+ 'consent':('customers',('customer.read','marketing.write')),
+ 'tools':('customers','customer.read'),
+ 'vehicles':('customers','customer.read'),
+ 'appointment':('support','support.read'),
  'invoice':('finance','finance.read'),
  'payment':('finance','finance.read'),
  'payments':('finance','finance.read'),
@@ -111,7 +117,7 @@ def can_receive_staff_event(user,kind,recipient_roles=(),assigned_user_id=None,r
             return False
         if event_prefix(kind)=='operations' and not set(user.get('roles',[]))&{'admin','super_admin'}:
             return False
-        if event_prefix(kind)=='audit' and not set(user.get('roles',[]))&{'auditor','admin','super_admin'}:
+        if event_prefix(kind) in ('audit','report') and not set(user.get('roles',[]))&{'auditor','finance','finance_manager','admin','super_admin'}:
             return False
         if require_session_mfa and not user.get('_session',{}).get('mfa_verified',False):
             # Security/operations notices must never appear in an unverified
