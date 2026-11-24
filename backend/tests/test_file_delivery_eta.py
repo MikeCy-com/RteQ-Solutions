@@ -247,3 +247,29 @@ def test_unknown_workload_fails_closed_without_a_short_time_promise():
         file_orders=History(),winols_search_jobs=Empty())))
     assert progress['delivery']['status']=='being_confirmed'
     assert progress['delivery']['estimated_by'] is None
+
+
+def test_customer_eta_refuses_an_implausibly_short_remaining_window():
+    history=[sample(hours=2,days_ago=i+1) for i in range(18)]
+    order=active(hours_ago=30)
+    projected=eta.estimate_delivery(order,history,NOW)
+    assert projected['status']=='needs_update'
+    assert projected['estimated_by'] is None
+
+
+def test_very_long_technician_queue_requires_manual_delivery_confirmation():
+    class History:
+        def find(self,*args):return self
+        def sort(self,*args):return self
+        def limit(self,*args):return self
+        async def to_list(self,*args):
+            return [sample(hours=16,days_ago=i+1) for i in range(19)]
+        async def count_documents(self,query):return 35
+    class Empty:
+        def find(self,*args):return self
+        def limit(self,*args):return self
+        async def to_list(self,*args):return []
+    projected=asyncio.run(eta.customer_progress(
+        active(),[],SimpleNamespace(file_orders=History(),winols_search_jobs=Empty())))
+    assert projected['delivery']['status']=='being_confirmed'
+    assert projected['delivery']['estimated_by'] is None
