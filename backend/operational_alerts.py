@@ -271,6 +271,76 @@ async def _authorize_read(user):
         fail(403, 'MFA_REQUIRED', 'A verified staff MFA session is required to view operations alerts.')
 
 
+async def dependency_readiness():
+    """Read-only admin-facing probes, isolated so one outage cannot hide others.
+
+    Storage performs its normal write/read/delete readiness probe on the
+    private volume. This is not a migration or a customer-file operation.
+    """
+    from delivery_settings import smtp_delivery_ready
+    from storage import scanner_configured, storage_readiness
+
+    async def probe_storage():
+        try:
+            result=await asyncio.to_thread(storage_readiness)
+            status={'ready':'ready','credentials_available':'unverified'}.get(result.get('status'),'unavailable')
+            return {'status':status,'backend':result.get('backend','unknown')}
+        except Exception:
+            return {'status':'unavailable','backend':'unknown'}
+
+    async def probe_scanner():
+        try:
+            configured=await asyncio.to_thread(scanner_configured)
+            return {'status':'available' if configured else 'unavailable'}
+        except Exception:
+            return {'status':'unavailable'}
+
+    async def probe_email():
+        try:
+            configured=await smtp_delivery_ready()
+            # Configuration presence alone is not a successful delivery test.
+            return {'status':'configured' if configured else 'unconfigured'}
+        except Exception:
+            return {'status':'unavailable'}
+
+    storage,scanner,email=await asyncio.gather(
+        probe_storage(),probe_scanner(),probe_email())
+    return {'storage':storage,'scanner':scanner,'email':email}
+
+
+def summarize_operational_health(metrics,dependencies,generated_at):
+    """Expose strictly aggregated reliability counters; no names or secrets."""
+    allowed_queues=('email','ai','file_scans','report_exports','payment_webhooks')
+    queues={
+        name:{
+            'count':max(0,int((metrics.get('queues') or {}).get(name,{}).get('count') or 0)),
+            'oldest_at':(metrics.get('queues') or {}).get(name,{}).get('oldest_at'),
+        }
+        for name in allowed_queues
+    }
+    return {
+        'generated_at':generated_at,
+        'services':dependencies,
+        'counters':{
+            'api_errors_5m':int(metrics.get('api_errors') or 0),
+            'auth_failures_10m':int(metrics.get('auth_failures') or 0),
+            'failed_payment_events':int(metrics.get('failed_payments') or 0),
+            'failed_file_scans':int(metrics.get('failed_file_scans') or 0),
+        },
+        'queues':queues,
+    }
+
+
+@router.get('/admin/operational-health', response_model=Result)
+async def operational_health(user=Depends(current_user)):
+    # Inherits the same admin + permission + verified staff MFA checks as
+    # the Operations Alerts page. No resource IDs or private payloads.
+    await _authorize_read(user)
+    metrics,dependencies=await asyncio.gather(
+        gather_metrics(),dependency_readiness())
+    return summarize_operational_health(metrics,dependencies,now())
+
+
 @router.get('/admin/operational-alerts', response_model=list[Result])
 async def list_operational_alerts(user=Depends(current_user)):
     await _authorize_read(user)
