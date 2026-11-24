@@ -729,14 +729,14 @@ class QualityDecision(Input):
 
 
 class CustomerRevisionRequest(Input):
-    reason:str=Field(min_length=5,max_length=2000)
+    reason:str=Field(min_length=15,max_length=2000)
     issue_type:Literal['performance','read_write','vehicle_fault','other']='other'
 
     @field_validator('reason')
     @classmethod
     def validate_reason(cls,value):
         value=value.strip()
-        if len(value)<5:raise ValueError('Describe the requested revision.')
+        if len(value)<15:raise ValueError('Describe the file problem in at least 15 characters.')
         return value
 
 
