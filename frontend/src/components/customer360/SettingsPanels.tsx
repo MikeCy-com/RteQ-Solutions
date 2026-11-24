@@ -5,6 +5,7 @@ import {useApp} from '../../context';
 import {api,uploadFile,download} from '../../api';
 import {CUSTOMER_DOCUMENT_EXTENSIONS,privateFileIssue} from '../../private-file-upload';
 import {useResourceEffect} from '../../hooks';
+import {usePendingScanRefresh} from '../../use-pending-scan-refresh';
 import {Button,Modal,FormActions,Badge,DateText} from '../Elements';
 import {InlineError} from '../InlineError';
 import {Fields,Spec} from './RecordForm';
@@ -33,6 +34,8 @@ export const DocumentsPanel=({cid,version,refresh,canWrite,vehicles=[]}:{cid:str
  const vehicleCategory=(category:string)=>category==='vehicle_photo'||category==='diagnostic_report';
  const updateMetadata=(next:any)=>{const linked=vehicleCategory(next.category),leavingVehicleCategory=vehicleCategory(metadata.category)&&!linked;setMetadata({...next,visibility:linked?'customer':leavingVehicleCategory?'staff':next.visibility,vehicle_id:linked?next.vehicle_id||'':''});};
  useResourceEffect(()=>{api(`/customers/${cid}/360/documents`).then(setRows).catch(error);},[cid,version]);
+ usePendingScanRefresh(rows.some((asset:any)=>asset.status==='quarantined'),
+  ()=>api(`/customers/${cid}/360/documents`).then(setRows),cid);
  return <section><div className="c360-section-top"><h2>{L('documents')}</h2>{canWrite&&<label className="btn secondary small c360-upload"><Upload size={15}/>{busy?`${language==='el'?'Μεταφόρτωση':'Uploading'} ${progress}%`:L('upload')}<input data-testid="c360-document-upload" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.csv" disabled={busy||(vehicleCategory(metadata.category)&&!metadata.vehicle_id)} onChange={async e=>{
    const input=e.currentTarget;const file=input.files?.[0];
    if(!file||uploadLock.current)return;
