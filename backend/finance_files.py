@@ -376,8 +376,11 @@ def visible_file_assets(assets,order,user):
     for asset in assets or []:
         for field in RETENTION_PRIVATE_FIELDS:asset.pop(field,None)
     if can_access_internal_file_assets(user):return assets
+    # A reopened free revision must not erase the previously QA-approved
+    # delivery from the customer's history. Only the recorded approved
+    # delivery_asset_id is visible, never the new unreviewed technician file.
     delivered_ids={item.get('delivery_asset_id') for item in order.get('items',[])
-        if item.get('state')=='fulfilled' and item.get('delivery_asset_id')}
+        if item.get('delivery_asset_id')}
     return [asset for asset in assets if asset.get('role')!='output'
         or asset.get('id') in delivered_ids and is_return_file_asset(asset)]
 
