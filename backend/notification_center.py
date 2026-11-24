@@ -84,6 +84,10 @@ async def notify(kind,entity_id=None,assigned_user_id=None,customer_id=None,summ
         # Assigned technical events go to that technician, not to every technician.
         # Unassigned requests are routed to support/team managers.
         role_names.discard('technician')
+    if kind.startswith('shop.return_'):
+        # Return/inspection requests are handled by shop managers, not
+        # broadcast to every individual salesperson on the commercial team.
+        role_names.discard('sales_rep')
     if kind.startswith('sales.opportunity.') and entity_id:
         owner=await db.sales_opportunities.find_one(
             {'id':entity_id},{'_id':0,'owner_user_id':1})
