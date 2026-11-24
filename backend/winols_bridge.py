@@ -93,6 +93,7 @@ def public_job(row):
         'id', 'order_id', 'item_id', 'status', 'attempts', 'created_at',
         'updated_at', 'completed_at', 'candidates', 'message', 'original_sha256',
         'action_required', 'action_status', 'action_updated_at',
+        'match_verified', 'verified_candidate_ref', 'verified_at',
     )}
 
 
