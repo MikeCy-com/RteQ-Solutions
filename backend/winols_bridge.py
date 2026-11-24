@@ -18,7 +18,7 @@ from typing import Literal
 
 import requests
 from fastapi import APIRouter, Depends, Header, Response
-from pydantic import Field
+from pydantic import Field, model_validator
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
@@ -128,8 +128,6 @@ class WinolsCandidate(Input):
     def _safe_ref(source_ref):
         return bool(SAFE_SOURCE.fullmatch(source_ref))
 
-    from pydantic import model_validator
-
     @model_validator(mode='after')
     def validate_reference(self):
         if not self._safe_ref(self.source_ref):
@@ -141,8 +139,6 @@ class WinolsMatchResult(Input):
     status: Literal['candidates', 'no_match', 'failed']
     candidates: list[WinolsCandidate] = Field(default_factory=list, max_length=15)
     message: str = Field(default='', max_length=250)
-
-    from pydantic import model_validator
 
     @model_validator(mode='after')
     def validate_candidates(self):
@@ -228,6 +224,13 @@ async def list_winols_matches(order_id: str, user=Depends(current_user)):
 
 @router.get('/winols/agent/jobs/next', response_model=Result)
 async def claim_winols_job(agent=Depends(require_winols_agent)):
+    # Reap exhausted, expired leases instead of leaving jobs indefinitely processing.
+    await db.winols_search_jobs.update_many({
+        'status': 'leased', 'attempts': {'$gte': MAX_ATTEMPTS},
+        'lease_expires_at': {'$lte': now()},
+    }, {'$set': {'status': 'failed', 'updated_at': now(),
+                 'message': 'The WinOLS agent exhausted its retry budget.'},
+        '$unset': {'lease_digest': '', 'lease_expires_at': ''}})
     lease = secrets.token_urlsafe(32)
     expiry = (datetime.now(timezone.utc) + timedelta(seconds=LEASE_SECONDS)).isoformat()
     row = await db.winols_search_jobs.find_one_and_update({
