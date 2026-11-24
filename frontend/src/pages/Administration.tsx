@@ -1,4 +1,4 @@
-import React,{useState} from 'react';
+import React,{useRef,useState} from 'react';
 import {Link,useSearchParams} from 'react-router-dom';
 import {ShieldCheck,Check,ArrowUpRight} from 'lucide-react';
 import {toast} from 'sonner';
@@ -129,8 +129,17 @@ function Sessions(){const{t,error}=useApp();const[rows,setRows]=useState<any[]>(
 function OperationalAlerts(){
  const{error,language}=useApp();
  const[rows,setRows]=useState<any[]>([]),[target,setTarget]=useState<any>(null),[reason,setReason]=useState(''),[busy,setBusy]=useState(false);
- const load=(reportError=false)=>api('/admin/operational-alerts').then(setRows).catch(exception=>{if(reportError)error(exception);});
- useResourceEffect(()=>{let active=true;load(true);const timer=window.setInterval(()=>{if(active)load();},30000);return()=>{active=false;window.clearInterval(timer);};},[]);
+ const alertRequestInFlight=useRef(false);
+ const load=async(reportError=false)=>{
+  if(alertRequestInFlight.current)return;
+  alertRequestInFlight.current=true;
+  try{setRows(await api('/admin/operational-alerts'));}
+  catch(exception){if(reportError)error(exception);}
+  finally{alertRequestInFlight.current=false;}
+ };
+ useResourceEffect(()=>{let active=true;void load(true);const timer=window.setInterval(()=>{
+  if(active&&document.visibilityState!=='hidden')void load();
+ },30000);return()=>{active=false;window.clearInterval(timer);};},[]);
  const acknowledge=async(event:React.FormEvent)=>{event.preventDefault();if(!target)return;setBusy(true);try{await api(`/admin/operational-alerts/${target.id}/acknowledge`,'POST',{reason});setTarget(null);setReason('');await load();}catch(exception){error(exception);}finally{setBusy(false);}};
  const text=(en:string,el:string)=>language==='el'?el:en;
  return <>
