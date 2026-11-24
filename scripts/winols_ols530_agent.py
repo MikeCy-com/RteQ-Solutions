@@ -21,6 +21,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from datetime import datetime
 
 MAX_ORIGINAL_BYTES = 20 * 1024 * 1024
 JOB_ID = re.compile(r'^[A-Za-z0-9-]{8,80}$')
@@ -84,78 +85,126 @@ def atomic_json(path, value):
     temp.replace(path)
 
 
+def sweep_stale_tickets(directory, min_age_seconds=900):
+    """Purge orphaned local originals after crash, never follow directory symlinks.
+
+    The caller owns this private NTFS directory. Retrying uses an attempt-specific
+    ticket folder, so old tickets cannot be mistaken for the new lease.
+    """
+    for folder in directory.iterdir():
+        if not folder.is_dir() or folder.is_symlink() or not re.fullmatch(
+                r'[A-Za-z0-9-]{8,80}-[a-f0-9]{16}', folder.name):
+            continue
+        try:
+            age = time.time() - folder.stat().st_mtime
+            if age < min_age_seconds:
+                continue
+            for leaf in ('winols-ticket.json', 'winols-result.json',
+                         'winols-result.json.tmp', 'winols-ticket.json.tmp',
+                         'original.bin'):
+                (folder / leaf).unlink(missing_ok=True)
+            folder.rmdir()
+        except OSError:
+            # Restrict cleanup to known files; report leftovers in Windows logs.
+            continue
+
+
+def cleanup_attempt(folder):
+    """Remove original data and expected metadata on success or failure."""
+    for leaf in ('winols-ticket.json', 'winols-result.json',
+                 'winols-result.json.tmp', 'winols-ticket.json.tmp',
+                 'original.bin'):
+        try:
+            (folder / leaf).unlink(missing_ok=True)
+        except OSError:
+            pass
+    try:
+        folder.rmdir()
+    except OSError:
+        pass
+
+
 def run_one(base, key, directory, max_wait=300):
+    sweep_stale_tickets(directory)
     queue = request(base, key, '/winols/agent/jobs/next')
     job = queue.get('job')
     if job is None:
         return False
     job_id = job.get('id', '')
-    if not JOB_ID.fullmatch(job_id):
+    if not isinstance(job_id, str) or not JOB_ID.fullmatch(job_id):
         raise RuntimeError('Invalid job id from server.')
-    lease = job['lease']
-    root = directory / job_id
-    root.mkdir(exist_ok=True)
+    lease = job.get('lease', '')
+    if not isinstance(lease, str) or len(lease) < 24:
+        raise RuntimeError('Missing job lease.')
+    attempt_id = job_id + '-' + hashlib.sha256(lease.encode()).hexdigest()[:16]
+    root = directory / attempt_id
+    if root.exists():
+        raise RuntimeError('Lease-specific ticket folder already exists.')
+    root.mkdir()
     original = root / 'original.bin'
     answer_path = root / 'winols-result.json'
     ticket_path = root / 'winols-ticket.json'
-    if answer_path.exists() or ticket_path.exists():
-        # The matching lease may have expired or been reassigned.
-        # Never consume stale tickets from an older attempt.
-        raise RuntimeError('Stale WinOLS ticket exists; operator cleanup required.')
-    data = request(base, key, '/winols/agent/jobs/' + job_id + '/original',
-                   lease=lease)
-    expected_size = job['original_size']
-    expected_sha = job['original_sha256']
-    if len(data) != expected_size or hashlib.sha256(data).hexdigest() != expected_sha:
-        raise RuntimeError('Clean original failed hash/size verification.')
-    with original.open('xb') as stream:
-        stream.write(data)
-        stream.flush()
-        os.fsync(stream.fileno())
-    # Ticket schema is OUR bridge protocol, not a claimed EVC API.
-    atomic_json(ticket_path, {
-        'protocol': 'rteq-winols-ticket-v1',
-        'job_id': job_id,
-        'original_file': str(original),
-        'original_sha256': expected_sha,
-        'original_size': expected_size,
-        'match_hints': job.get('hints', {}),
-        'result_file': str(answer_path),
-        'note': 'Licensed OLS530 worker: output metadata only; no automatic delivery.',
-    })
-    print('Queued local WinOLS ticket:', job_id, flush=True)
-    end = time.monotonic() + min(max_wait, 480)
-    while time.monotonic() < end:
-        if answer_path.is_file():
-            try:
-                result = json.loads(answer_path.read_text(encoding='utf-8'))
-            except (OSError, ValueError):
-                raise RuntimeError('Invalid OLS530 result JSON.') from None
-            if not isinstance(result, dict) or result.get('status') not in (
-                    'candidates', 'no_match', 'failed'):
-                raise RuntimeError('OLS530 result status is invalid.')
-            if set(result) - {'status', 'candidates', 'message'}:
-                raise RuntimeError('Unknown result fields are not allowed.')
-            response = request(base, key,
-                '/winols/agent/jobs/' + job_id + '/result',
-                lease=lease, method='POST', payload=result)
-            if not response.get('ok'):
-                raise RuntimeError('RTEQ did not accept the WinOLS result.')
-            print('WinOLS candidate result recorded for staff review:', job_id,
-                  flush=True)
-            for p in (original, ticket_path, answer_path):
-                p.unlink(missing_ok=True)
-            try:root.rmdir()
-            except OSError:pass
-            return True
-        time.sleep(2)
-    # Deliberate timeout: never turn missing WinOLS output into a false 'match'.
-    request(base, key, '/winols/agent/jobs/' + job_id + '/result', lease=lease,
-            method='POST',
-            payload={'status': 'failed', 'message': 'No OLS530 ticket result before timeout.'})
-    print('WinOLS ticket timed out without a match:', job_id, flush=True)
-    return True
-
+    try:
+        data = request(base, key, '/winols/agent/jobs/' + job_id + '/original',
+                       lease=lease)
+        expected_size = job['original_size']
+        expected_sha = job['original_sha256']
+        if not isinstance(expected_size, int) or expected_size < 1 or expected_size > MAX_ORIGINAL_BYTES:
+            raise RuntimeError('Invalid original size in agent ticket.')
+        if not isinstance(expected_sha, str) or not re.fullmatch(r'[a-f0-9]{64}', expected_sha):
+            raise RuntimeError('Invalid original SHA-256 in agent ticket.')
+        if len(data) != expected_size or hashlib.sha256(data).hexdigest() != expected_sha:
+            raise RuntimeError('Clean original failed hash/size verification.')
+        with original.open('xb') as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        expiry = datetime.fromisoformat(job['expires_at'].replace('Z', '+00:00'))
+        if expiry.tzinfo is None:
+            raise RuntimeError('Server lease expiry has no timezone.')
+        expires_epoch = int(expiry.timestamp())
+        if expires_epoch <= int(time.time()):
+            raise RuntimeError('Search lease expired before WinOLS ticket creation.')
+        # Ticket protocol belongs to RTEQ, NOT a vendor REST API.
+        atomic_json(ticket_path, {
+            'protocol': 'rteq-winols-ticket-v1',
+            'job_id': job_id,
+            'ticket_id': attempt_id,
+            'expires_epoch': expires_epoch,
+            'original_file': str(original),
+            'original_sha256': expected_sha,
+            'original_size': expected_size,
+            'match_hints': job.get('hints', {}),
+            'result_file': str(answer_path),
+            'note': 'Licensed OLS530: results are untrusted metadata for staff review only.',
+        })
+        print('Queued WinOLS search ticket:', job_id, flush=True)
+        end = time.monotonic() + min(max_wait, 480, max(0, expires_epoch - time.time() - 15))
+        while time.monotonic() < end:
+            if answer_path.is_file():
+                try:
+                    result = json.loads(answer_path.read_text(encoding='utf-8'))
+                except (OSError, ValueError):
+                    raise RuntimeError('Invalid OLS530 result JSON.') from None
+                if not isinstance(result, dict) or result.get('status') not in (
+                        'candidates', 'no_match', 'failed'):
+                    raise RuntimeError('OLS530 result status is invalid.')
+                if set(result) - {'status', 'candidates', 'message'}:
+                    raise RuntimeError('Unknown result fields are not allowed.')
+                response = request(base, key, '/winols/agent/jobs/' + job_id + '/result',
+                    lease=lease, method='POST', payload=result)
+                if not response.get('ok'):
+                    raise RuntimeError('RTEQ did not accept the WinOLS result.')
+                print('WinOLS candidates queued for staff review:', job_id, flush=True)
+                return True
+            time.sleep(2)
+        # No successful OLS530 response => no alleged match.
+        request(base, key, '/winols/agent/jobs/' + job_id + '/result', lease=lease,
+                method='POST',
+                payload={'status': 'failed', 'message': 'WinOLS search timed out.'})
+        return True
+    finally:
+        cleanup_attempt(root)
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
