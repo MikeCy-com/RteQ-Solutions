@@ -1,0 +1,114 @@
+-- RTEQ / EVC WinOLS OLS530 read-only project search, version 1.
+-- Requires purchased WinOLS + licensed OLS530 Lua plugin on a Windows machine.
+-- Uses EVC-documented ReadDirectory, fromJSON, toJSON, NewProject, projectImport,
+-- projectFindSimilarProjectsSql, projectClose, MessagePump and Sleep.
+--
+-- NOT validated on a licensed WinOLS machine. Run ONLY on an isolated testing
+-- workstation / disposable projects until acceptance tests have passed.
+-- Do not apply calibration changes, export binaries, or deliver files here.
+-- A match percentage is an untrusted search suggestion, NOT approval.
+
+local root = os.getenv("RTEQ_WINOLS_TICKET_DIR")
+if not root or root == "" then
+    error("RTEQ_WINOLS_TICKET_DIR must be set before starting the OLS530 script")
+end
+
+local function read_all(path)
+    local file = io.open(path, "rb")
+    if not file then return nil end
+    local body = file:read("*all")
+    file:close()
+    return body
+end
+
+local function write_result(path, result)
+    local temporary = path .. ".tmp"
+    local file = io.open(temporary, "wb")
+    if not file then return false end
+    file:write(toJSON(result))
+    file:close()
+    os.remove(path) -- clear stale output only if this worker owns this ticket
+    return os.rename(temporary, path)
+end
+
+local function safe_ref(filename, index)
+    local basename = string.match(tostring(filename or ""), "[^\\/]+$") or ""
+    local value = string.gsub(basename, "[^%w._:-]", "_")
+    value = string.sub(value, 1, 98)
+    if value == "" then value = "project" end
+    return "OLS:" .. value .. ":" .. tostring(index)
+end
+
+local function search_ticket(ticket)
+    if type(ticket) ~= "table" or ticket.protocol ~= "rteq-winols-ticket-v1" or
+        type(ticket.original_file) ~= "string" or ticket.original_file == "" or
+        type(ticket.job_id) ~= "string" or type(ticket.result_file) ~= "string" then
+        return {status="failed", message="Invalid local ticket", candidates={}}
+    end
+    local result = {status="failed", message="WinOLS project search failed", candidates={}}
+    local created = false
+    local ok, err = pcall(function()
+        NewProject()
+        created = true
+        if not projectImport(ticket.original_file, eFiletypeBinary) then
+            error("WinOLS project import failed")
+        end
+        -- Similarity search is EVC's documented OLS530 function and runs
+        -- on the current licensed WinOLS client/project database.
+        local matches = projectFindSimilarProjectsSql(90, 15, ePrjFilename)
+        if type(matches) ~= "table" then error("WinOLS similarity search failed") end
+        local candidates = {}
+        local length = math.floor(#matches / 2)
+        for i=1, length do
+            local similarity = tonumber(matches[(i-1)*2+1]) or -1
+            local filename = tostring(matches[(i-1)*2+2] or "")
+            if similarity >= 90 and similarity <= 100 and filename ~= "" then
+                table.insert(candidates, {
+                    source_ref=safe_ref(filename, i),
+                    similarity_percent=similarity,
+                    checksum_verified=false,
+                    rights_verified=false
+                })
+            end
+        end
+        if #candidates == 0 then
+            result = {status="no_match", message="No sufficiently similar project found", candidates={}}
+        else
+            result = {status="candidates", message="Review required: similarity is not compatibility", candidates=candidates}
+        end
+    end)
+    if created then pcall(function() projectClose(FALSE) end) end
+    if not ok then
+        -- Never include raw WinOLS error messages or private paths in RTEQ.
+        result = {status="failed", message="WinOLS project search failed", candidates={}}
+    end
+    return result
+end
+
+local function run_once()
+    local folders = ReadDirectory(root .. "\\*")
+    if type(folders) ~= "table" then return end
+    for _, name in ipairs(folders) do
+        if string.match(name, "^[A-Za-z0-9%-]+$") and #name >= 8 and #name <= 80 then
+            local ticket_path = root .. "\\" .. name .. "\\winols-ticket.json"
+            local result_path = root .. "\\" .. name .. "\\winols-result.json"
+            if read_all(result_path) == nil then
+                local raw = read_all(ticket_path)
+                if raw then
+                    local parsed_ok, ticket = pcall(fromJSON, raw)
+                    if parsed_ok and ticket and ticket.job_id == name and
+                        ticket.result_file == result_path then
+                        local result = search_ticket(ticket)
+                        write_result(result_path, result)
+                    end
+                end
+            end
+        end
+    end
+end
+
+while true do
+    pcall(run_once)
+    MessagePump()
+    Sleep(5000)
+end
