@@ -2,6 +2,7 @@ import React,{useRef,useState} from 'react';
 import {ImagePlus,GripVertical,Star,Trash2,Images} from 'lucide-react';
 import {toast} from 'sonner';
 import {api,uploadFile} from '../../api';
+import {supportedImageFile} from '../../image-upload';
 import {useApp} from '../../context';
 import {useResourceEffect} from '../../hooks';
 import {Button} from '../Elements';
@@ -19,19 +20,28 @@ export default function ShopMediaPicker({urls,onChange,max=16,title}:Props){
   if(busy)return;
   const items=Array.from(files).slice(0,Math.max(0,max-list.length));
   if(!items.length){toast.error(txt('Image limit reached.','Εξαντλήθηκε το όριο εικόνων.'));return;}
-  setBusy(true);let next=list;
+  setBusy(true);let next=list,failures=0,uploaded=0;
+  let lastError:unknown=null;
   try{
    for(let i=0;i<items.length;i++){
     const file=items[i];
-    if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>10*1024*1024){
-     toast.error(txt('JPEG, PNG or WebP up to 10 MB.','JPEG, PNG ή WebP έως 10 MB.'));continue;
+    if(!supportedImageFile(file)){
+     failures++;continue;
     }
     setProgress(`${i+1} / ${items.length}`);
-    const media=await uploadFile('/shop/media',file);
-    if(!next.includes(media.url)){next=[...next,media.url];onChange(next);}
-    setLibrary(rows=>[media,...rows.filter((row:any)=>row.id!==media.id)]);
+    try{
+     const media=await uploadFile('/shop/media',file);
+     if(!next.includes(media.url)){next=[...next,media.url];onChange(next);}
+     setLibrary(rows=>[media,...rows.filter((row:any)=>row.id!==media.id)]);
+     uploaded++;
+    }catch(err){failures++;lastError=err;}
    }
-  }catch(err){error(err);}finally{setBusy(false);setProgress('');}
+   if(failures)toast.error(txt(
+    `${failures} image(s) could not be uploaded. Check format, size and connection.`,
+    `${failures} εικόνα/ες δεν μεταφορτώθηκαν. Ελέγξτε μορφή, μέγεθος και σύνδεση.`));
+   if(uploaded)toast.success(txt(`${uploaded} image(s) uploaded.`,`${uploaded} εικόνα/ες μεταφορτώθηκαν.`));
+   if(lastError&&!uploaded)error(lastError);
+  }finally{setBusy(false);setProgress('');}
  };
  const move=(from:number,to:number)=>{if(from<0||from>=list.length||to<0||to>=list.length||from===to)return;const next=[...list],item=next.splice(from,1)[0];next.splice(to,0,item);onChange(next);};
  const addExisting=(url:string)=>{if(list.includes(url))return;if(list.length>=max){toast.error(txt('Image limit reached.','Εξαντλήθηκε το όριο εικόνων.'));return;}onChange([...list,url]);};
