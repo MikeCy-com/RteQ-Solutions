@@ -21,6 +21,39 @@ as WebP before a public URL is recorded. For private attachments, the original
 file is stored and kept quarantined until verified by the worker. The storage
 object paths are never exposed by list endpoints.
 
+## Legacy image migration (dry-run first)
+
+PR #37 adds `backend/media_migration.py`. The migration covers media assets
+(CMS, events and Shop), user avatars, website-chat key photos, customer 360
+documents, support ticket attachments and tuning/file-service assets. It
+**does not delete legacy data or modify MongoDB records**.
+
+Run only inside an API container with the original MongoDB connection, the
+mounted `rteq_media_data` volume, and the still-authorized legacy object
+store credentials. Do not print or commit secrets.
+
+```bash
+# From /app for the built API, or /src/backend on Hostinger Docker Manager:
+python media_migration.py
+# The report includes totals for present/missing/failed; it makes no writes.
+
+# Once backups, the old source credentials and the mounted volume are verified:
+python media_migration.py --execute
+# A second dry-run should show zero missing and zero failed.
+python media_migration.py
+```
+
+Only `--execute` permits writes, and it additionally requires
+`STORAGE_BACKEND=local`, `STORAGE_REQUIRE_MOUNT=1`,
+`EMERGENT_LLM_KEY` and a successful volume readiness test. Source checksums
+and sizes are checked before copy when stored metadata provides them.
+Existing local copies with mismatched metadata are reported as failed and
+are never overwritten. Review any nonzero `failed` count before release.
+
+**Important:** the migration is deliberately not called at API startup or
+by any Docker Compose service, because it can involve confidential uploads
+and should be carried out after a verified backup.
+
 ## Staging verification: required before merging/deploying
 
 1. Identify which Compose profile is **actually running**. Back up existing
