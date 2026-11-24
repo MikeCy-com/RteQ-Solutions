@@ -1,43 +1,115 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {Bell,Check,MessageCircle} from 'lucide-react';
+import {Bell,Check,CheckCheck,MessageCircle,Settings2} from 'lucide-react';
 import {useNavigate} from 'react-router-dom';
 import {toast} from 'sonner';
 import {api} from '../api';
 import {useApp} from '../context';
 import './StaffEventBell.css';
 
-function destination(event:any){
+type StaffAlert={id:string;kind:string;entity_id?:string;summary:string;created_at?:string;unread:boolean;category?:string;action_path?:string};
+
+function destination(event:StaffAlert){
  const kind=String(event.kind||'');
  const id=encodeURIComponent(String(event.entity_id||''));
+ if(event.action_path?.startsWith('/workspace/')&&!event.action_path.startsWith('//'))return event.action_path;
+ if(kind==='operational_alert')return '/workspace/settings?tab=operations_alerts';
  if(kind.startsWith('website_chat.')||kind.startsWith('key_quote.'))return '/workspace/messages?tab=live'+(id?'&chat='+id:'');
- if(kind.startsWith('support.')||kind.startsWith('support_customer_reply'))return id?'/workspace/support/'+id:'/workspace/support';
+ if(kind.startsWith('support.')||kind==='support_customer_reply')return id?'/workspace/support/'+id:'/workspace/support';
  if(kind.startsWith('file.')||kind.startsWith('file_order.')||kind.startsWith('file_service.')||kind.startsWith('tuning.'))
   return id?'/workspace/files/'+id:'/workspace/files';
- if(kind.startsWith('shop.')||kind.startsWith('checkout.')||kind.startsWith('order.')||kind.startsWith('catalogue.')||kind.startsWith('inventory.'))
-  return '/workspace/shop';
+ if(['shop.','checkout.','order.','catalogue.','inventory.','pos.'].some(x=>kind.startsWith(x)))return '/workspace/shop';
  if(kind.startsWith('sales.')||kind.startsWith('loyalty.'))return '/workspace/sales';
- if(kind.startsWith('finance.')||kind.startsWith('invoice.')||kind.startsWith('payment.')||kind.startsWith('payments.')||kind.startsWith('refund.'))return '/workspace/finance';
- if(kind.startsWith('customer.')||kind.startsWith('customer360.')||kind.startsWith('customer_note')||
-    kind.startsWith('licenses.')||kind.startsWith('license.'))return '/workspace/customers';
- if(kind.startsWith('remote.')||kind.startsWith('remote_session.'))return '/workspace/support';
+ if(['finance.','invoice.','payment.','payments.','refund.'].some(x=>kind.startsWith(x)))return '/workspace/finance';
+ if(['customer.','customer360.','customer_note','licenses.','license.','crm.'].some(x=>kind.startsWith(x)))return '/workspace/customers';
+ if(kind.startsWith('remote.')||kind.startsWith('remote_session.'))return '/workspace/remote';
+ if(['cms.','events.','event.','marketing.','knowledge.'].some(x=>kind.startsWith(x)))return '/workspace/website';
+ if(kind.startsWith('security.'))return '/workspace/settings?tab=security';
  return '/workspace';
 }
+
 export default function StaffEventBell(){
- const {language}=useApp(),greek=language==='el',navigate=useNavigate();
- const[items,setItems]=useState<any[]>([]),[open,setOpen]=useState(false);const seen=useRef<Set<string>|null>(null);
- useEffect(()=>{let mounted=true;const load=async()=>{try{
-   const result=await api<any>('/staff/event-notifications');
-   if(!mounted)return;
-   const next=result.items||[];
-   if(seen.current){const fresh=next.filter((row:any)=>row.unread&&!seen.current?.has(row.id));if(fresh.length)toast.info(greek?'Νέες ειδοποιήσεις στο RTEQ OS':'New RTEQ OS notifications',{description:fresh.length===1?fresh[0].summary:undefined});}
-   seen.current=new Set(next.map((row:any)=>row.id));setItems(next);
-  }catch{/* Do not interrupt the workspace when the bell cannot sync. */}};
-  void load();const timer=window.setInterval(load,25000);return()=>{mounted=false;window.clearInterval(timer);};
- },[greek]);
+ const {language,user}=useApp(),greek=language==='el',navigate=useNavigate();
+ const[items,setItems]=useState<StaffAlert[]>([]),[open,setOpen]=useState(false);
+ const[unreadOnly,setUnreadOnly]=useState(false),[busy,setBusy]=useState(false);
+ const seen=useRef<Set<string>|null>(null),request=useRef(false);
+ useEffect(()=>{
+  let mounted=true;
+  seen.current=null;setItems([]);setOpen(false);
+  const load=async()=>{
+   if(request.current)return;
+   request.current=true;
+   try{
+    const result=await api<{items:StaffAlert[]}>('/staff/event-notifications');
+    if(!mounted)return;
+    const next=result.items||[];
+    if(seen.current){
+     const fresh=next.filter(row=>row.unread&&!seen.current?.has(row.id));
+     if(fresh.length)toast.info(greek?'Νέες ειδοποιήσεις στο RTEQ OS':'New RTEQ OS notifications',
+      {description:fresh.length===1?fresh[0].summary:undefined});
+    }
+    seen.current=new Set(next.map(row=>row.id));setItems(next);
+   }catch{/* A transient inbox outage must not interrupt the workspace. */}
+   finally{request.current=false;}
+  };
+  void load();
+  const timer=window.setInterval(()=>{if(document.visibilityState!=='hidden')void load();},25000);
+  const onVisible=()=>{if(document.visibilityState==='visible')void load();};
+  document.addEventListener('visibilitychange',onVisible);
+  return()=>{mounted=false;window.clearInterval(timer);document.removeEventListener('visibilitychange',onVisible);};
+ },[greek,user.id]);
  const unread=items.filter(row=>row.unread).length;
- const openEvent=async(row:any)=>{try{await api('/staff/event-notifications/'+row.id+'/read','POST');setItems(old=>old.map(item=>item.id===row.id?{...item,unread:false}:item));}catch{/* Navigation remains available. */}setOpen(false);navigate(destination(row));};
+ const visible=unreadOnly?items.filter(row=>row.unread):items;
+ const markAll=async()=>{
+  if(busy)return;
+  setBusy(true);
+  try{
+   await api('/staff/event-notifications/read-all','POST');
+   setItems(old=>old.map(row=>({...row,unread:false})));
+  }catch{
+   toast.error(greek?'Δεν ήταν δυνατή η ενημέρωση των ειδοποιήσεων.':'Could not update the notifications.');
+  }finally{setBusy(false);}
+ };
+ const openEvent=async(row:StaffAlert)=>{
+  if(!busy){
+   try{
+    await api('/staff/event-notifications/'+encodeURIComponent(row.id)+'/read','POST');
+    setItems(old=>old.map(item=>item.id===row.id?{...item,unread:false}:item));
+   }catch{
+    // The server checks live permissions again. Do not navigate to a
+    // potentially revoked sensitive resource when the read is denied.
+    toast.error(greek?'Η ειδοποίηση δεν είναι πλέον διαθέσιμη.':'This notification is no longer available.');
+    return;
+   }
+  }
+  setOpen(false);
+  navigate(destination(row));
+ };
  return <div className="staff-event-bell">
-  <button type="button" className="staff-event-trigger" data-testid="staff-notification-bell" aria-label={greek?'Ειδοποιήσεις':'Notifications'} aria-expanded={open} onClick={()=>setOpen(!open)}><Bell size={18}/>{unread>0&&<span>{Math.min(unread,99)}</span>}</button>
-  {open&&<div className="staff-event-dropdown" role="region" aria-label={greek?'Πρόσφατες ειδοποιήσεις':'Recent notifications'}><header><strong>{greek?'Ειδοποιήσεις':'Notifications'}</strong><button onClick={()=>setOpen(false)} aria-label={greek?'Κλείσιμο':'Close'}>×</button></header><div className="staff-event-list">{items.length?items.slice(0,20).map(row=><button className={row.unread?'unread':''} key={row.id} type="button" onClick={()=>void openEvent(row)}><span className="staff-event-dot"/><div><strong>{row.summary}</strong><small>{row.kind.replaceAll('.',' · ')} · {new Date(row.created_at).toLocaleString(greek?'el-CY':'en-GB')}</small></div>{row.unread&&<Check size={13}/>}</button>):<p>{greek?'Δεν υπάρχουν νέες ειδοποιήσεις.':'No notifications yet.'}</p>}</div></div>}
+  <button type="button" className="staff-event-trigger" data-testid="staff-notification-bell"
+   aria-label={greek?'Ειδοποιήσεις':'Notifications'} aria-expanded={open}
+   onClick={()=>setOpen(!open)}><Bell size={18}/>{unread>0&&<span>{Math.min(unread,99)}</span>}</button>
+  {open&&<div className="staff-event-dropdown" role="region" aria-label={greek?'Πρόσφατες ειδοποιήσεις':'Recent notifications'}>
+   <header><strong>{greek?'Ειδοποιήσεις':'Notifications'}</strong>
+    <button onClick={()=>setOpen(false)} aria-label={greek?'Κλείσιμο':'Close'}>×</button></header>
+   <div className="staff-event-actions">
+    <button type="button" data-testid="staff-notifications-filter" onClick={()=>setUnreadOnly(value=>!value)}>
+     {unreadOnly?(greek?'Όλες':'All'):(greek?'Μη αναγνωσμένες':'Unread')} ({unread})
+    </button>
+    <button type="button" data-testid="staff-notifications-read-all" disabled={!unread||busy}
+      onClick={()=>void markAll()}><CheckCheck size={14}/>{greek?'Όλα διαβάστηκαν':'Mark all read'}</button>
+    <button type="button" aria-label={greek?'Ρυθμίσεις ειδοποιήσεων':'Notification settings'}
+      data-testid="staff-notifications-settings"
+      onClick={()=>{setOpen(false);navigate('/workspace/profile');}}><Settings2 size={15}/></button>
+   </div>
+   <div className="staff-event-list">
+    {visible.length?visible.slice(0,25).map(row=><button className={row.unread?'unread':''} key={row.id}
+      type="button" disabled={busy} data-testid={'staff-notification-'+row.id}
+      onClick={()=>void openEvent(row)}>
+     <span className="staff-event-dot"/>
+     <div><strong>{row.summary}</strong><small>{(row.category||row.kind).replaceAll('_',' ')} · {row.created_at?new Date(row.created_at).toLocaleString(greek?'el-CY':'en-GB'):''}</small></div>
+     {row.unread&&<Check size={13}/>}
+    </button>):<p>{greek?'Δεν υπάρχουν ειδοποιήσεις.':'No notifications to show.'}</p>}
+   </div>
+  </div>}
  </div>;
 }
