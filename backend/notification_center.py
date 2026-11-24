@@ -5,7 +5,7 @@ from pymongo.errors import DuplicateKeyError
 from core import db,document,now,fail,require,staff,permissions,audit,Input,Result,customer_scope
 from auth import current_user
 from notification_access import (can_receive_staff_event,permitted_legacy_notification,
-    staff_category_preferences,CATEGORIES,category_for_event)
+    staff_category_preferences,CATEGORIES,available_staff_categories,category_for_event)
 router=APIRouter()
 
 EVENT_ROLES={
@@ -212,7 +212,10 @@ async def mark_read(notification_id:str,user=Depends(current_user)):
 @router.get('/staff/event-notifications/preferences',response_model=Result)
 async def get_staff_notification_preferences(user=Depends(current_user)):
     if not staff(user):fail(403,'STAFF_ONLY','Staff only.')
-    return {'categories':staff_category_preferences(user),
+    available=available_staff_categories(user)
+    return {'categories':{key:value for key,value in staff_category_preferences(user).items()
+                          if key in available},
+            'available_categories':available,
             'mandatory_categories':['critical'],
             'in_app_enabled':user.get('notification_preferences',{}).get('in_app') is not False}
 
@@ -225,7 +228,7 @@ class StaffNotificationSettings(Input):
 async def update_staff_notification_preferences(body:StaffNotificationSettings,
                                                 user=Depends(current_user)):
     if not staff(user):fail(403,'STAFF_ONLY','Staff only.')
-    invalid=set(body.categories)-set(CATEGORIES)
+    invalid=set(body.categories)-set(available_staff_categories(user))
     if invalid:fail(422,'INVALID_NOTIFICATION_CATEGORY','Unknown or mandatory category cannot be disabled.')
     values={**staff_category_preferences(user),**body.categories}
     result=await db.users.update_one(
@@ -235,4 +238,6 @@ async def update_staff_notification_preferences(body:StaffNotificationSettings,
     if not result.matched_count:fail(409,'ACCOUNT_CHANGED','Refresh your account and try again.')
     await audit(user,'profile.staff_notification_categories_changed','user',user['id'],
                 after={'changed_categories':sorted(body.categories)})
-    return {'categories':values,'mandatory_categories':['critical']}
+    available=available_staff_categories(user)
+    return {'categories':{key:value for key,value in values.items() if key in available},
+            'available_categories':available,'mandatory_categories':['critical']}
