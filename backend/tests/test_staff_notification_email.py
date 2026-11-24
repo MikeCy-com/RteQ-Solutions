@@ -1,0 +1,100 @@
+"""Durable optional staff emails must be generic and revalidate roles before send."""
+import os,asyncio
+from types import SimpleNamespace
+os.environ.setdefault('MONGO_URL','mongodb://127.0.0.1:27017')
+os.environ.setdefault('DB_NAME','rteq_staff_notification_email_tests')
+os.environ.setdefault('APP_ORIGIN','http://localhost')
+os.environ.setdefault('ENCRYPTION_KEY','AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')
+
+import notification_center
+from email_delivery import account_email_content
+
+
+class Cursor:
+    def __init__(self,rows):self.rows=rows
+    def limit(self,n):return self
+    async def to_list(self,n):return self.rows
+
+class Users:
+    def __init__(self,rows):self.rows=rows
+    def find(self,*args,**kwargs):return Cursor(self.rows)
+    async def find_one(self,query,projection):
+        for row in self.rows:
+            if row['id']==query.get('id'):return row
+        return None
+
+class Events:
+    def __init__(self):self.items={}
+    async def insert_one(self,row):self.items[row['id']]=row
+    async def find_one(self,query,projection):
+        for row in self.items.values():
+            if row['id']==query.get('id') and query.get('recipient_user_ids') in row['recipient_user_ids']:
+                return row
+        return None
+
+
+def person(role='finance',**props):
+    return {'id':'staff-1','roles':[role],'status':'active','name':'Staff member',
+      'email':'staff@example.test','email_verified':True,'notification_preferences':{'in_app':False,'email':True},
+      **props}
+
+
+def test_email_only_staff_recipient_is_durably_queued_without_private_details(monkeypatch):
+    users=Users([person()])
+    events=Events()
+    queued=[]
+    async def queue(id,recipients,strict=False):queued.append((id,recipients,strict))
+    monkeypatch.setattr(notification_center,'db',SimpleNamespace(users=users,staff_event_notifications=events))
+    monkeypatch.setattr(notification_center,'_queue_staff_email_notices',queue)
+    event_id=asyncio.run(notification_center.notify('payment.received',customer_id=None,entity_id='payment-1'))
+    assert event_id in events.items
+    notice=events.items[event_id]
+    assert notice['recipient_user_ids']==['staff-1']
+    assert queued==[(event_id,{'staff-1'},False)]
+    assert notice['summary']=='payment received'
+    assert 'email' not in notice and 'password' not in notice
+
+
+def test_email_context_cancels_if_role_was_revoked_before_delivery(monkeypatch):
+    recipient=person(denials=['finance.read'])
+    event=Events()
+    event.items['notice-1']={
+      'id':'notice-1','recipient_user_ids':['staff-1'],'read_by':[],
+      'kind':'payment.received','recipient_roles':['finance','finance_manager'],
+      'assigned_user_id':None,'customer_id':None,
+    }
+    monkeypatch.setattr(notification_center,'db',SimpleNamespace(users=Users([recipient]),
+       staff_event_notifications=event))
+    job={'user_id':'staff-1','notification_id':'notice-1'}
+    assert asyncio.run(notification_center.staff_event_email_context(job)) is None
+
+
+def test_email_context_cancels_if_opted_out_or_read_already(monkeypatch):
+    recipient=person()
+    event=Events()
+    event.items['notice-1']={
+      'id':'notice-1','recipient_user_ids':['staff-1'],'read_by':[],
+      'kind':'payment.received','recipient_roles':['finance','finance_manager'],
+      'assigned_user_id':None,'customer_id':None,
+    }
+    monkeypatch.setattr(notification_center,'db',SimpleNamespace(users=Users([recipient]),
+        staff_event_notifications=event))
+    job={'user_id':'staff-1','notification_id':'notice-1'}
+    assert asyncio.run(notification_center.staff_event_email_context(job))['id']=='staff-1'
+    event.items['notice-1']['read_by']=['staff-1']
+    assert asyncio.run(notification_center.staff_event_email_context(job)) is None
+    event.items['notice-1']['read_by']=[]
+    recipients=Users([person(notification_preferences={'in_app':True,'email':False})])
+    monkeypatch.setattr(notification_center,'db',SimpleNamespace(users=recipients,
+        staff_event_notifications=event))
+    assert asyncio.run(notification_center.staff_event_email_context(job)) is None
+
+
+def test_staff_email_templates_have_no_resource_payload_and_use_workspace_link():
+    for lang in ('en','el'):
+        subject,text,html=account_email_content('staff_event','Test User',
+            'https://rteq.example/workspace',lang)
+        assert subject and html and 'https://rteq.example/workspace' in text
+        assert 'customer' not in subject.lower()
+        assert 'private invoice content' not in text
+        assert '\\n' not in text
