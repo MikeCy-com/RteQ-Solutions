@@ -6,6 +6,7 @@ import {api,download,uploadFile} from '../api';
 import {SUPPORT_EXTENSIONS,privateFileIssue,uploadPrivateBatch} from '../private-file-upload';
 import {useApp} from '../context';
 import {useResourceEffect} from '../hooks';
+import {usePendingScanRefresh} from '../use-pending-scan-refresh';
 import {Badge,Button,DateText,Field,FormActions,Notice,PageHeading} from '../components/Elements';
 import '../support-attachments.css';
 import '../components/support-sla.css';
@@ -20,6 +21,8 @@ export default function SupportTicketDetail(){
  const canAssign=!portal&&user.permissions?.includes('support.assign');
  const load=()=>api(`/support/tickets/${id}`).then((row:any)=>{setD(row);setTechnicianId(row.assigned_user_id||'');setRequiredSkills(row.required_technician_skills||[]);}).catch(error);
  useResourceEffect(()=>{load();if(canAssign)api('/support/technicians').then((data:any)=>{setTechnicians(data.technicians||[]);setSkillOptions(data.skill_options||[]);}).catch(error);},[id,canAssign]);
+ usePendingScanRefresh(Boolean(d?.attachments?.some((asset:any)=>asset.status==='quarantined')),
+  ()=>api(`/support/tickets/${id}`).then(setD),String(id));
  if(!d)return <div className="page-loading"><span className="loader"/></div>;
  const candidates=technicians.filter(tech=>requiredSkills.every(skill=>(tech.technician_skills||[]).includes(skill)));
  const saveAssignment=async(e:React.FormEvent)=>{e.preventDefault();setBusy(true);try{await api(`/support/tickets/${id}/assign`,'POST',{assigned_user_id:technicianId||null,required_technician_skills:requiredSkills,reason});toast.success(t('saved'));await load();}catch(e){error(e);}finally{setBusy(false);}};
