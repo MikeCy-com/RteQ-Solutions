@@ -43,10 +43,10 @@ jest.mock('../components/FileOrderTechnicalIntake',()=>({
 
 globalThis.IS_REACT_ACT_ENVIRONMENT=true;
 
-async function renderAt(path,services=[],permissions=[]){
+async function renderAt(path,services=[],permissions=[],orders=[]){
  globalThis.__fileServicesPath=path;globalThis.__fileServicesPermissions=permissions;
  api.mockImplementation(request=>request==='/file-services'?Promise.resolve(services):
-  request.startsWith('/file-orders/page')?Promise.resolve({items:[],next_cursor:null}):Promise.resolve([]));
+  request.startsWith('/file-orders/page')?Promise.resolve({items:orders,next_cursor:null}):Promise.resolve([]));
  const container=document.createElement('div'),root=createRoot(container);
  await act(async()=>{
   root.render(<FileServices/>);
@@ -96,5 +96,27 @@ test('catalogue staff can reach create and removal actions, and read-method sett
  await act(async()=>container.querySelector('[data-testid="tab-read_methods"]').click());
  expect(container.querySelector('[data-testid="file-read-methods"]')).not.toBeNull();
  expect(container.querySelector('[data-testid="add-file-read-method"]')).not.toBeNull();
+ await act(async()=>root.unmount());container.remove();
+});
+
+
+test('closed customer history links to the report-a-problem flow for free aftercare',async()=>{
+ const order={id:'order-closed-1',order_no:'FS-001',vehicle:'VW Golf',
+  customer_name:'Customer',token_total:120,status:'fulfilled',created_at:'2026-11-24T12:00:00Z'};
+ const{container,root}=await renderAt('/portal/files',[],[],[order]);
+ expect(container.querySelector('[data-testid="closed-file-order-order-closed-1"]')).not.toBeNull();
+ expect(container.querySelector('[data-testid="reopen-file-order-order-closed-1"]').getAttribute('href'))
+  .toBe('/portal/files/order-closed-1');
+ expect(container.textContent).toContain('Closed · Delivered');
+ expect(container.textContent).toContain('Report a problem');
+ await act(async()=>root.unmount());container.remove();
+});
+
+test('customer history distinguishes reopened free revisions from closed orders',async()=>{
+ const order={id:'order-reopened-1',order_no:'FS-002',vehicle:'VW Polo',
+  customer_name:'Customer',token_total:120,status:'revision_requested',created_at:'2026-11-24T12:00:00Z'};
+ const{container,root}=await renderAt('/portal/files',[],[],[order]);
+ expect(container.textContent).toContain('Reopened · Revision');
+ expect(container.querySelector('[data-testid="closed-file-order-order-reopened-1"]')).toBeNull();
  await act(async()=>root.unmount());container.remove();
 });
