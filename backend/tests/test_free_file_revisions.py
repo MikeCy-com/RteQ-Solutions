@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 import file_workflow as wf
-from finance_files import visible_file_assets
+from finance_files import visible_file_assets,customer_approved_delivery_ids
 from file_revision_policy import customer_revision_request_is_open
 
 
@@ -118,3 +118,32 @@ def test_problem_category_rejects_unsupported_values():
     with pytest.raises(ValidationError):
         wf.CustomerRevisionRequest(reason='The problem persists in the file.',
                                     issue_type='charge_extra_tokens')
+
+
+def test_historical_revision_versions_include_only_previous_qa_approved_outputs():
+    order=delivered_order()
+    order['items'][0].update(state='fulfilled',delivery_asset_id='asset-v3',
+        customer_revision_requests=[
+            {'id':'req-1','status':'completed','output_asset_id':'asset-approved',
+             'completed_asset_id':'asset-v2','billing_status':'included'},
+            {'id':'req-2','status':'completed','output_asset_id':'asset-v2',
+             'completed_asset_id':'asset-v3','billing_status':'included'},
+        ])
+    approved=customer_approved_delivery_ids(order)
+    assert approved=={'asset-approved','asset-v2','asset-v3'}
+    clean_versions=[
+        approved_asset(),
+        {**approved_asset(),'id':'asset-v2','version_no':2},
+        {**approved_asset(),'id':'asset-v3','version_no':3},
+        {**approved_asset(),'id':'asset-unreviewed','version_no':4}
+    ]
+    visible=visible_file_assets(clean_versions,order,{
+        'roles':['customer'],'permissions':['file.read']})
+    assert {asset['id'] for asset in visible}==approved
+
+
+def test_customer_approved_delivery_ids_ignore_random_unreviewed_review_files():
+    order=delivered_order()
+    order['items'][0].update(review_asset_id='asset-unreviewed',
+        quality_review={'asset_id':'asset-unreviewed'})
+    assert customer_approved_delivery_ids(order)=={'asset-approved'}
