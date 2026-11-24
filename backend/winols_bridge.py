@@ -250,6 +250,27 @@ def can_act_on_winols_alert(user,order):
         'tuning.files.work' in grants and order.get('assigned_user_id')==user.get('id'))
 
 
+async def publish_winols_staff_alert(job, order):
+    """Use the existing durable staff bell with idempotent source IDs.
+
+    The recipient policy is internal. The customer receives no provider
+    information or no-match notice; their normal RTEQ workflow continues.
+    """
+    from notification_center import notify
+    await notify(
+        kind='file_order.match_action_required',
+        entity_id=order['id'],
+        assigned_user_id=order.get('assigned_user_id'),
+        customer_id=order.get('customer_id'),
+        recipient_roles=('tuning_manager', 'admin'),
+        summary='File matching requires manual technician review',
+        source_event_id='winols-search-alert:' + job['id'],
+    )
+    await db.winols_search_jobs.update_one(
+        {'id':job['id'], 'status':{'$in':['no_match','failed']}},
+        {'$set':{'staff_alert_emitted':True,'staff_alert_emitted_at':now()}})
+
+
 def staff_alert_view(job,order):
     return {
         'id':job['id'],'order_id':job['order_id'],'item_id':job['item_id'],
@@ -282,6 +303,16 @@ async def winols_action_alerts(user=Depends(current_user)):
         {'id':{'$in':ids}},len(ids))
     allowed={order['id']:order for order in orders
              if can_act_on_winols_alert(user,order)}
+    # Recover a notification if an agent committed the result while the
+    # bell service was unavailable. Unique source IDs prevent duplicates.
+    for job in jobs:
+        if job['order_id'] in allowed and not job.get('staff_alert_emitted'):
+            try:
+                await publish_winols_staff_alert(job,allowed[job['order_id']])
+            except Exception:
+                # The persisted action remains visible even if bell delivery
+                # needs another poll. Never turn an admin's alert view into 500.
+                pass
     return [staff_alert_view(job,allowed[job['order_id']]) for job in jobs
             if job['order_id'] in allowed][:100]
 
@@ -548,4 +579,11 @@ async def submit_winols_result(job_id: str, body: WinolsMatchResult,
     }, '$unset': {'lease_digest': '', 'lease_expires_at': ''}})
     if not updated.modified_count:
         fail(409, 'WINOLS_LEASE_EXPIRED', 'Another agent already finished this job.')
+    if next_state in ('no_match','failed'):
+        try:
+            await publish_winols_staff_alert({**row,'id':job_id},order)
+        except Exception:
+            # Durable search result and action_required remain recorded;
+            # staff alert listing retries bell publication.
+            pass
     return {'ok': True, 'status': next_state, 'automatic_delivery': False}
