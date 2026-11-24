@@ -10,6 +10,7 @@ import EmailOutbox from '../components/EmailOutbox';
 import DeliveryProviderSettings from '../components/DeliveryProviderSettings';
 import AiOutboxReview from '../components/AiOutboxReview';
 import FileScanReview from '../components/FileScanReview';
+import OperationalHealth from '../components/OperationalHealth';
 import FileRetentionReview from '../components/FileRetentionReview';
 import LoyaltyProgramSettings from '../components/LoyaltyProgramSettings';
 import RoleCapabilityMatrix from '../components/RoleCapabilityMatrix';
@@ -133,6 +134,7 @@ function OperationalAlerts(){
  const acknowledge=async(event:React.FormEvent)=>{event.preventDefault();if(!target)return;setBusy(true);try{await api(`/admin/operational-alerts/${target.id}/acknowledge`,'POST',{reason});setTarget(null);setReason('');await load();}catch(exception){error(exception);}finally{setBusy(false);}};
  const text=(en:string,el:string)=>language==='el'?el:en;
  return <>
+  <OperationalHealth/>
   <section className="detail-section" data-testid="operations-alerts">
    <header><div><h2>{text('Operational alerts','Ειδοποιήσεις λειτουργίας')}</h2><p>{text('API errors, authentication anomalies, payment webhooks and work queues are checked every 30 seconds.','Τα σφάλματα API, οι ασυνήθιστες αποτυχίες σύνδεσης, οι ειδοποιήσεις πληρωμών και οι ουρές εργασιών ελέγχονται κάθε 30 δευτερόλεπτα.')}</p></div><Button variant="secondary small" data-testid="refresh-operations-alerts" onClick={()=>load(true)}>{text('Refresh','Ανανέωση')}</Button></header>
    {rows.length?<div className="operations-alert-list">{rows.map(alert=><article className="detail-section" key={alert.id} data-testid={`operations-alert-${alert.alert_key}`}>
