@@ -41,3 +41,35 @@ def test_webp_signature_for_private_uploads():
     assert not image_file_signature_matches('.webp',b'RIFF1234WAVE')
     assert not image_file_signature_matches('.webp',b'<html>broken upload</html>')
     assert image_file_signature_matches('.png',b'\x89PNG\r\n\x1a\n')
+
+
+def test_storage_readiness_uses_the_actual_volume_and_cleans_up(tmp_path,monkeypatch):
+    from storage import storage_readiness
+    monkeypatch.setenv('STORAGE_BACKEND','local')
+    monkeypatch.setenv('STORAGE_LOCAL_ROOT',str(tmp_path))
+    assert storage_readiness()=={'backend':'local','status':'ready'}
+    assert not list(tmp_path.iterdir())
+
+
+def test_symlink_cannot_redirect_a_media_upload_outside_the_volume(tmp_path,monkeypatch):
+    external=tmp_path/'external'
+    external.mkdir()
+    root=tmp_path/'media'
+    root.mkdir()
+    (root/'unsafe').symlink_to(external,target_is_directory=True)
+    monkeypatch.setenv('STORAGE_BACKEND','local')
+    monkeypatch.setenv('STORAGE_LOCAL_ROOT',str(root))
+    with pytest.raises(requests.RequestException):
+        put_object('unsafe/stolen.webp',b'data','image/webp')
+    assert not (external/'stolen.webp').exists()
+
+
+def test_local_storage_overwrite_is_atomic_and_latest_bytes_survive(tmp_path,monkeypatch):
+    monkeypatch.setenv('STORAGE_BACKEND','local')
+    monkeypatch.setenv('STORAGE_LOCAL_ROOT',str(tmp_path))
+    monkeypatch.delenv('STORAGE_FALLBACK_TO_REMOTE',raising=False)
+    name='rteq/shop/product.webp'
+    put_object(name,b'first','image/webp')
+    put_object(name,b'second','image/webp')
+    assert get_object(name)==b'second'
+    assert not list((tmp_path/'rteq/shop').glob('.upload-*'))
