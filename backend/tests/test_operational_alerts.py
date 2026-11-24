@@ -205,3 +205,39 @@ def test_health_dependency_probe_catches_independent_provider_failure(monkeypatc
     assert result=={'storage':{'status':'ready','backend':'local'},
                     'scanner':{'status':'available'},
                     'email':{'status':'unavailable'}}
+
+
+def test_operational_health_route_preserves_aggregates_behind_admin_mfa(monkeypatch):
+    checks=[]
+    async def require_permission(user,permission):
+        checks.append(permission)
+    async def get_metrics():
+        return {'api_errors':1,'auth_failures':0,'failed_payments':0,
+                'failed_file_scans':2,'queues':{'file_scans':{'count':3,'oldest_at':None}}}
+    async def get_services():
+        return {'storage':{'status':'unverified','backend':'emergent'},
+                'scanner':{'status':'unavailable'},'email':{'status':'unconfigured'}}
+    monkeypatch.setattr(operational_alerts,'require',require_permission)
+    monkeypatch.setattr(operational_alerts,'gather_metrics',get_metrics)
+    monkeypatch.setattr(operational_alerts,'dependency_readiness',get_services)
+    response=asyncio.run(operational_alerts.operational_health({
+        'id':'admin-1','roles':['admin'],'_session':{'mfa_verified':True},
+    }))
+    assert checks==['operations.alerts.read']
+    assert response['services']['storage']['status']=='unverified'
+    assert response['counters']['failed_file_scans']==2
+    assert response['queues']['file_scans']['count']==3
+    assert response['generated_at']
+
+
+def test_external_credentials_are_never_reported_as_verified_storage(monkeypatch):
+    import delivery_settings,storage
+    async def configured_email():return True
+    monkeypatch.setattr(delivery_settings,'smtp_delivery_ready',configured_email)
+    monkeypatch.setattr(storage,'scanner_configured',lambda:False)
+    monkeypatch.setattr(storage,'storage_readiness',
+        lambda:{'backend':'emergent','status':'credentials_available'})
+    result=asyncio.run(operational_alerts.dependency_readiness())
+    assert result['storage']=={'status':'unverified','backend':'emergent'}
+    assert result['scanner']=={'status':'unavailable'}
+    assert result['email']=={'status':'configured'}
