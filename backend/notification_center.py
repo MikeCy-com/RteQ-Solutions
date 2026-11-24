@@ -92,9 +92,9 @@ async def notify(kind,entity_id=None,assigned_user_id=None,customer_id=None,summ
         owner=await db.sales_opportunities.find_one(
             {'id':entity_id},{'_id':0,'owner_user_id':1})
         assigned_user_id=(owner or {}).get('owner_user_id') or assigned_user_id
-        # Managers review the pipeline; individual sales reps only receive
-        # opportunities actually assigned to them.
-        role_names.discard('sales_rep')
+        # Keep the sales-rep role in the validated recipient policy, but
+        # never fan out an opportunity to all representatives. Non-owners are
+        # filtered below unless they have manager/admin authority.
     if kind.startswith('website_chat') or kind.startswith('key_quote'):role_names.add('admin')
     recipient_projection={'_id':0,'id':1,'roles':1,'grants':1,'denials':1,
                           '_role_capability_overrides':1,'notification_preferences':1,
@@ -127,6 +127,11 @@ async def notify(kind,entity_id=None,assigned_user_id=None,customer_id=None,summ
             except Exception:
                 # A revoked, disabled or invalid custom role must not receive
                 # event content; access is checked again when the user reads.
+                continue
+        if kind.startswith('sales.opportunity.') and assigned_user_id:
+            effective_roles=set(recipient.get('roles') or [])|set(recipient.get('_role_scope_profiles') or [])
+            if (recipient['id']!=assigned_user_id and
+                not effective_roles&{'sales_manager','admin','super_admin'}):
                 continue
         assigned=assigned_user_id if recipient['id']==assigned_user_id else None
         if can_receive_staff_event(recipient,kind,role_names,assigned_user_id=assigned,
