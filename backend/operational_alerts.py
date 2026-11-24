@@ -362,7 +362,14 @@ async def operational_health(user=Depends(current_user)):
 @router.get('/admin/operational-alerts', response_model=list[Result])
 async def list_operational_alerts(user=Depends(current_user)):
     await _authorize_read(user)
-    return await db.operational_alerts.find({}, {'_id': 0}).sort([('updated_at', -1), ('id', -1)]).limit(100).to_list(100)
+    # A long history of resolved notifications must never crowd out an older
+    # incident that is still open or acknowledged. Bound each list separately.
+    order=[('updated_at',-1),('id',-1)]
+    current=await db.operational_alerts.find(
+        {'status':{'$in':['open','acknowledged']}},{'_id':0}).sort(order).limit(100).to_list(100)
+    history=await db.operational_alerts.find(
+        {'status':'resolved'},{'_id':0}).sort(order).limit(100).to_list(100)
+    return current+history
 
 
 class AlertAcknowledgement(Input):
