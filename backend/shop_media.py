@@ -1,5 +1,5 @@
 """Product image uploads reuse the existing public media store, but Shop permissions."""
-import io,asyncio,os
+import io,asyncio,os,hashlib
 from fastapi import APIRouter,Depends,UploadFile,File
 from PIL import Image,UnidentifiedImageError,ImageOps
 from auth import current_user
@@ -34,7 +34,7 @@ async def upload_image(file:UploadFile=File(...),user=Depends(current_user)):
         fail(422,'INVALID_IMAGE','Upload a JPEG, PNG or WebP image under 30 megapixels.')
     from storage import put_object
     row=document(name=(file.filename or 'product-image')[:180],purpose='shop',
-        alt={'en':'','el':''},size=len(clean),width=width,height=height,
+        alt={'en':'','el':''},size=len(clean),sha256=hashlib.sha256(clean).hexdigest(),width=width,height=height,
         archived=False,created_by=user['id'])
     try:
         stored=await asyncio.to_thread(put_object,
