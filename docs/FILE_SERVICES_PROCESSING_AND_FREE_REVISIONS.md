@@ -41,3 +41,17 @@ Older already-created quoted revision records remain available so existing accep
 6. A failed replacement keeps the free revision open and actionable for technical staff.
 7. Test mobile/desktop, EN/EL copy, reduced motion and accessibility.
 8. Verify CI + staging, plus the existing PR #36/#37 upload, scanning, revisions, wallet and MFA QA flows, before merging PR #39.
+
+## Live stage refresh (customer order)
+
+The open customer order polls the scoped server order detail every **30 seconds**
+while the page is visible, automatically reflecting technician assignment,
+processing, QA, closure and free revisions. Polling stops when the component is
+unmounted or route changes. A failed refresh pauses the packet animation,
+marks the stage as temporarily unavailable and withholds a stale historical
+ETA instead of pretending an old response is fresh. Recovery restores the
+server-confirmed stage. No artificial percentage or scheduled progress
+animation is allowed.
+
+The client continues to use its authenticated order scope; status refresh
+never calls internal WinOLS endpoints or exposes technical matching details.
