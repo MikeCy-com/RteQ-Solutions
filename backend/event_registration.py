@@ -36,6 +36,10 @@ def event_sessions(publication):
     # slots now saved by the CMS. Derive stable, bookable hours without rewriting
     # reservations. Preserve the original 'default' ID for the first hour.
     def fallback_hours():
+        # An event supports at most 30 bookable sessions in total. Never
+        # drop historical configured session IDs to manufacture default hours.
+        budget=max(0,30-len(configured))
+        if not budget:return []
         try:
             start = datetime.fromisoformat(default['starts_at'].replace('Z', '+00:00'))
             end = datetime.fromisoformat(default['ends_at'].replace('Z', '+00:00'))
@@ -45,7 +49,7 @@ def event_sessions(publication):
             if cursor < start:
                 cursor += timedelta(hours=1)
             slots = []
-            while cursor + timedelta(hours=1) <= end and len(slots) < 30:
+            while cursor + timedelta(hours=1) <= end and len(slots) < budget:
                 slots.append({**default,
                     'id': 'default' if not slots else f'default-hour-{len(slots)}',
                     'starts_at': cursor.isoformat(),
