@@ -3,7 +3,7 @@ import {CheckCircle2,Clock3,FileCheck2,FileCog,FileUp,ShieldCheck} from 'lucide-
 import '../file-customer-progress.css';
 import FileProcessingVisual from './FileProcessingVisual';
 
-type Props={progress?:any;items?:any[];language:string};
+type Props={progress?:any;items?:any[];language:string;stale?:boolean};
 const labels:any={
  en:{awaiting_upload:'Upload your original file',upload_received:'File uploaded — awaiting submission',
  received:'File received by RTEQ',received_by_technician:'File received by technician',
@@ -27,7 +27,7 @@ const labels:any={
  no_guarantee:'Η εκτίμηση βασίζεται σε ιστορικές ολοκληρωμένες εργασίες και δεν είναι εγγυημένος χρόνος παράδοσης.',
  processing_for:'Υπηρεσία υπό επεξεργασία',check:'Θα σας ενημερώσουμε όταν το αρχείο είναι έτοιμο.'}
 };
-export default function FileCustomerProgress({progress,items=[],language}:Props){
+export default function FileCustomerProgress({progress,items=[],language,stale=false}:Props){
  if(!progress)return null;
  const text=labels[language==='el'?'el':'en'];
  const stage=progress.stage||'awaiting_upload';
@@ -38,12 +38,12 @@ export default function FileCustomerProgress({progress,items=[],language}:Props)
  const format=(value:string)=>new Date(value).toLocaleString(language==='el'?'el-CY':'en-GB',{
   day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'
  });
- const showWindow=eta.status==='estimated'&&eta.estimated_by&&eta.estimated_from
+ const showWindow=!stale&&eta.status==='estimated'&&eta.estimated_by&&eta.estimated_from
   &&!Number.isNaN(Date.parse(eta.estimated_by))&&!Number.isNaN(Date.parse(eta.estimated_from));
  const names=items.filter(item=>!['cancelled','fulfilled'].includes(item.state)).map(item=>item.name?.[language]||item.name?.en||'').filter(Boolean).slice(0,4);
  const steps=[{icon:FileUp,label:text.step1},{icon:FileCog,label:text.step2},
   {icon:ShieldCheck,label:text.step3},{icon:FileCheck2,label:text.step4}];
- return <><FileProcessingVisual stage={stage} language={language}/><section className="file-customer-progress" data-testid="file-customer-progress">
+ return <><FileProcessingVisual stage={stage} language={language} stale={stale}/><section className="file-customer-progress" data-testid="file-customer-progress">
   <header><h2>{text[stage]||text.received}</h2><p>{text.check}</p></header>
   {!cancelled&&<ol aria-label={language==='el'?'Πρόοδος αρχείου':'File progress'} className="file-customer-steps">
    {steps.map((step,index)=>{const Icon=step.icon;return <li key={step.label} className={index<=current?'is-completed':''} aria-current={index===current?'step':undefined}>
@@ -55,7 +55,7 @@ export default function FileCustomerProgress({progress,items=[],language}:Props)
   {!done&&!cancelled&&<div className="file-customer-eta" data-testid="file-customer-delivery-estimate">
    <Clock3 size={19}/><div><strong>{text.delivery}</strong>
     {showWindow?<><p data-testid="delivery-window">{format(eta.estimated_from)} – {format(eta.estimated_by)}</p>
-     <small>{text.no_guarantee}</small></>:<p>{eta.status==='needs_update'?text.delayed:
+     <small>{text.no_guarantee}</small></>:<p>{stale?(language==='el'?'Αδυναμία επιβεβαίωσης τρέχουσας κατάστασης.':'Current status could not be verified.'):eta.status==='needs_update'?text.delayed:
       eta.status==='being_reviewed'?text.reviewing:
       eta.status==='not_submitted'?text.not_submitted:text.confirming}</p>}
    </div></div>}
