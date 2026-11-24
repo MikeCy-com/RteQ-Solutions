@@ -23,7 +23,7 @@ from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
 from auth import current_user
-from core import Input, Result, audit, db, document, fail, now, require
+from core import Input, Result, audit, db, document, fail, now, require, scoped_rows
 
 router = APIRouter()
 MAX_ATTEMPTS = 3
@@ -162,7 +162,7 @@ async def winols_status(user=Depends(current_user)):
 
 @router.get('/winols/jobs', response_model=list[Result])
 async def recent_winols_jobs(user=Depends(current_user)):
-    await require(user, 'tuning.orders.read')
+    await require(user, 'tuning.orders.manage')
     rows = await db.winols_search_jobs.find(
         {}, {'_id': 0}
     ).sort([('created_at', -1), ('id', -1)]).limit(100).to_list(100)
@@ -174,9 +174,10 @@ async def queue_winols_search(order_id: str, item_id: str, user=Depends(current_
     await require(user, 'tuning.orders.manage')
     if not agent_is_configured():
         fail(503, 'WINOLS_DISABLED', 'Configure the licensed WinOLS agent before queuing a search.')
-    order = await db.file_orders.find_one({'id': order_id}, {'_id': 0})
-    if not order:
+    rows = await scoped_rows(user, 'file_orders', 'file.read', {'id': order_id}, 1)
+    if not rows:
         fail(404, 'NOT_FOUND', 'Order not found.')
+    order = rows[0]
     if order.get('status') not in ORDER_SEARCHABLE:
         fail(409, 'ORDER_NOT_SEARCHABLE', 'Only active submitted orders can be searched.')
     item = next((i for i in order.get('items', []) if i.get('id') == item_id), None)
@@ -218,7 +219,7 @@ async def queue_winols_search(order_id: str, item_id: str, user=Depends(current_
 @router.get('/winols/orders/{order_id}/matches', response_model=list[Result])
 async def list_winols_matches(order_id: str, user=Depends(current_user)):
     await require(user, 'tuning.orders.read')
-    found = await db.file_orders.find_one({'id': order_id}, {'_id': 0, 'id': 1})
+    found = await scoped_rows(user, 'file_orders', 'file.read', {'id': order_id}, 1)
     if not found:
         fail(404, 'NOT_FOUND', 'Order not found.')
     rows = await db.winols_search_jobs.find(
