@@ -49,6 +49,36 @@ CATEGORIES=(
  'customers','remote','content','ai',
 )
 MANDATORY_CATEGORIES=frozenset({'critical'})
+CATEGORY_ROLES={
+ 'communications':{'customer_support','sales_manager','sales_rep','admin','super_admin'},
+ 'support':{'customer_support','technician','admin','super_admin'},
+ 'tuning':{'tuning_manager','technician','customer_support','admin','super_admin'},
+ 'commerce':{'shop_manager','sales_manager','sales_rep','catalogue_manager','catalog_manager','admin','super_admin'},
+ 'sales':{'sales_manager','sales_rep','admin','super_admin'},
+ 'finance':{'finance','finance_manager','accountant_read_only','super_admin'},
+ 'customers':{'customer_support','license_operator','admin','super_admin'},
+ 'remote':{'customer_support','technician','admin','super_admin'},
+ 'content':{'marketing','admin','super_admin'},
+ 'ai':{'admin','super_admin'},
+}
+
+
+def available_staff_categories(user):
+    if not staff(user):return []
+    roles=set(user.get('roles') or [])
+    effective=permissions(user)
+    result=[]
+    for category in CATEGORIES:
+        if not roles&CATEGORY_ROLES[category]:
+            continue
+        matching=(rule for kind,rule in EVENT_RULES.items() if rule[0]==category)
+        if any(
+            (perm in effective if isinstance(required,str) else bool(set(required)&effective))
+            for _,required in matching for perm in
+            ([required] if isinstance(required,str) else [None])
+        ):
+            result.append(category)
+    return result
 
 
 def event_prefix(kind):
