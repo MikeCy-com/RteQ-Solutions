@@ -183,3 +183,22 @@ def test_legacy_event_window_skips_partial_hours_and_keeps_explicit_slots():
         'ends_at':'2027-02-10T19:00:00+02:00',
         'location':{'en':'Limassol','el':'Λεμεσός'},'capacity':5}],**published}
     assert event_sessions(configured)==configured['event_sessions']
+
+
+def test_legacy_default_venue_never_exceeds_event_session_capacity():
+    publication={
+        'event_starts_at':'2027-06-10T08:00:00+03:00',
+        'event_ends_at':'2027-06-10T12:00:00+03:00',
+        'venue':{'en':'Main Venue','el':'Κεντρικός Χώρος'},
+        'event_sessions':[{'id':f'other-{i}',
+            'starts_at':'2027-06-10T08:00:00+03:00',
+            'ends_at':'2027-06-10T09:00:00+03:00',
+            'location':{'en':'Other','el':'Άλλος'},'capacity':0} for i in range(29)]
+    }
+    slots=event_sessions(publication)
+    assert len(slots)==30 and slots[0]['id']=='default'
+    publication['event_sessions'].append({'id':'other-29',
+        'starts_at':'2027-06-10T08:00:00+03:00',
+        'ends_at':'2027-06-10T09:00:00+03:00',
+        'location':{'en':'Other','el':'Άλλος'},'capacity':0})
+    assert event_sessions(publication)==publication['event_sessions']
