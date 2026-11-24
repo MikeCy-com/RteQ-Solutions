@@ -218,7 +218,7 @@ async def queue_winols_search(order_id: str, item_id: str, user=Depends(current_
         item_id=item_id, original_asset_id=asset['id'],
         original_sha256=asset['sha256'], original_size=asset['size'],
         hints=search_hints(order, item),
-        status='queued', attempts=0, candidates=[], message='',
+        status='queued', attempts=0, alert_generation=0, candidates=[], message='',
         created_by=user['id'], automatic_delivery=False)
     try:
         await db.winols_search_jobs.insert_one(record.copy())
@@ -267,7 +267,13 @@ async def publish_winols_staff_alert(job, order):
         source_event_id='winols-search-alert:' + job['id'] + ':' + str(job.get('alert_generation',0)),
     )
     await db.winols_search_jobs.update_one(
-        {'id':job['id'], 'status':{'$in':['no_match','failed']}},
+        {'id':job['id'], 'status':{'$in':['no_match','failed']},
+         '$or':([
+             {'alert_generation':0},
+             {'alert_generation':{'$exists':False}},
+         ] if not job.get('alert_generation') else [
+             {'alert_generation':job['alert_generation']},
+         ])},
         {'$set':{'staff_alert_emitted':True,'staff_alert_emitted_at':now()}})
 
 
