@@ -340,6 +340,9 @@ async def download_winols_original(job_id: str,
     if (len(data) != row['original_size'] or
         hashlib.sha256(data).hexdigest() != row['original_sha256']):
         fail(503, 'INTEGRITY_FAILED', 'Original file integrity failed.')
+    # Record access before returning private bytes; fail closed if audit storage fails.
+    await audit(None, 'winols.agent.original_accessed', 'file_asset', asset['id'],
+        after={'order_id': row['order_id'], 'job_id': job_id, 'size': len(data)})
     return Response(data, media_type='application/octet-stream', headers={
         'Cache-Control': 'no-store',
         'X-Content-Type-Options': 'nosniff',
@@ -381,6 +384,10 @@ async def submit_winols_result(job_id: str, body: WinolsMatchResult,
     ]
     next_state = {'candidates': 'review_required', 'no_match': 'no_match',
                   'failed': 'failed'}[body.status]
+    # Audit the attempted result before mutating the job. The audit omits
+    # local project references, customer details, and WinOLS file paths.
+    await audit(None, 'winols.agent.result_submitted', 'file_order', row['order_id'],
+        after={'job_id': job_id, 'status': next_state, 'candidate_count': len(candidates)})
     updated = await db.winols_search_jobs.update_one({
         'id': job_id, 'status': 'leased',
         'lease_digest': _lease_digest(lease),
