@@ -9,12 +9,13 @@ type Props={orderId:string;item:any;language:string;canRequest?:boolean;canRevie
 
 export default function FileOrderRevisionRequest({orderId,item,language,canRequest=false,canReview=false,onChanged}:Props){
  const{error}=useApp();
- const[mode,setMode]=useState<'request'|'review'|'quote'|null>(null),[reason,setReason]=useState(''),[decision,setDecision]=useState('approve_included'),[amount,setAmount]=useState(''),[quoteReason,setQuoteReason]=useState(''),[busy,setBusy]=useState(false);
+ const[mode,setMode]=useState<'request'|'review'|'quote'|null>(null),[issueType,setIssueType]=useState('other'),[reason,setReason]=useState(''),[decision,setDecision]=useState('approve_included'),[amount,setAmount]=useState(''),[quoteReason,setQuoteReason]=useState(''),[busy,setBusy]=useState(false);
  const greek=language==='el';
  const{latest,canRequest:requestAllowed,canReview:reviewAllowed,canQuote:quoteAllowed}=customerRevisionState(item);
+ const isFreeAftercare=latest?.kind==='delivered_file_problem';
  const statusText=(status:string)=>({
   pending:greek?'Σε αναμονή ελέγχου':'Awaiting review',
-  approved:greek?'Εγκρίθηκε ως συμπεριλαμβανόμενη':'Approved as included',
+  approved:isFreeAftercare?(greek?'Δωρεάν διόρθωση σε εξέλιξη':'Free revision in progress'):(greek?'Εγκρίθηκε ως συμπεριλαμβανόμενη':'Approved as included'),
   awaiting_quote:greek?'Απαιτείται προσφορά· η εργασία δεν ξεκίνησε':'Quote required; work has not started',
   quote_issued:greek?'Η προσφορά περιμένει απάντηση':'Quote awaiting your response',
   accepted:greek?'Η προσφορά εγκρίθηκε':'Quote accepted',
@@ -36,14 +37,14 @@ export default function FileOrderRevisionRequest({orderId,item,language,canReque
  const save=async(e:React.FormEvent)=>{
   e.preventDefault();setBusy(true);
   try{
-   if(mode==='request')await api(`/file-orders/${orderId}/items/${item.id}/revision-requests`,'POST',{reason});
+   if(mode==='request')await api(`/file-orders/${orderId}/items/${item.id}/revision-requests`,'POST',{reason,issue_type:issueType});
    else if(mode==='review'&&latest)await api(`/file-orders/${orderId}/items/${item.id}/revision-requests/decision`,'POST',{
     request_id:latest.id,action:decision,reason
    });
    else if(mode==='quote')await api(`/file-orders/${orderId}/items/${item.id}/revision-requests/quote`,'POST',{
     amount_tokens:Number(amount),reason:quoteReason
    });
-   setMode(null);setReason('');setAmount('');setQuoteReason('');await onChanged();toast.success(greek?'Αποθηκεύτηκε':'Saved');
+   setMode(null);setReason('');setIssueType('other');setAmount('');setQuoteReason('');await onChanged();toast.success(greek?'Αποθηκεύτηκε':'Saved');
   }catch(e){error(e);}finally{setBusy(false);}
  };
  return <>
@@ -61,8 +62,8 @@ export default function FileOrderRevisionRequest({orderId,item,language,canReque
     <Button variant="secondary small" disabled={busy} data-testid={`decline-revision-quote-${item.id}`} onClick={()=>respond('decline_quote')}>{greek?'Απόρριψη προσφοράς':'Decline quote'}</Button>
    </div>}
   </section>}
-  {canRequest&&requestAllowed&&<Button variant="secondary small" data-testid={`request-customer-revision-${item.id}`} onClick={()=>{setReason('');setMode('request');}}>
-   {greek?'Αίτημα διόρθωσης':'Request a revision'}
+  {canRequest&&requestAllowed&&<Button variant="secondary small" data-testid={`request-customer-revision-${item.id}`} onClick={()=>{setReason('');setIssueType('other');setMode('request');}}>
+   {greek?'Αναφορά προβλήματος · Δωρεάν διόρθωση':'Report a problem · Free revision'}
   </Button>}
   {canReview&&reviewAllowed&&<div className="tuning-review-actions">
    <Button variant="secondary small" data-testid={`review-customer-revision-${item.id}`} onClick={()=>{setDecision('approve_included');setReason('');setMode('review');}}>
@@ -72,7 +73,7 @@ export default function FileOrderRevisionRequest({orderId,item,language,canReque
   {canReview&&quoteAllowed&&<Button variant="secondary small" data-testid={`issue-revision-quote-${item.id}`} onClick={()=>{setAmount(String(latest?.quote_amount_tokens||''));setQuoteReason(latest?.quote_reason||'');setMode('quote');}}>
    {latest?.status==='quote_issued'?(greek?'Ενημέρωση προσφοράς':'Update quote'):(greek?'Έκδοση προσφοράς':'Issue quote')}
   </Button>}
-  <Modal open={!!mode} onClose={()=>setMode(null)} title={mode==='request'?(greek?'Αίτημα διόρθωσης':'Request a revision'):mode==='quote'?(greek?'Προσφορά διόρθωσης':'Revision quote'):(greek?'Έλεγχος αιτήματος πελάτη':'Review customer request')}>
+  <Modal open={!!mode} onClose={()=>setMode(null)} title={mode==='request'?(greek?'Επανάνοιγμα παραγγελίας · Δωρεάν διόρθωση':'Reopen delivered file · Free revision'):mode==='quote'?(greek?'Προσφορά διόρθωσης':'Revision quote'):(greek?'Έλεγχος αιτήματος πελάτη':'Review customer request')}>
    <form onSubmit={save}>
     {mode==='review'&&<Field label={greek?'Απόφαση':'Decision'}>
      <select data-testid={`customer-revision-decision-${item.id}`} value={decision} onChange={e=>setDecision(e.target.value)}>
@@ -89,8 +90,21 @@ export default function FileOrderRevisionRequest({orderId,item,language,canReque
      <textarea data-testid={`revision-quote-reason-${item.id}`} required minLength={5} maxLength={2000} value={quoteReason} onChange={e=>setQuoteReason(e.target.value)}/>
      </Field>
     </>}
-    {mode!=='quote'&&<Field label={mode==='request'?(greek?'Γιατί χρειάζεστε διόρθωση;':'Why do you need a revision?'):(greek?'Αιτιολόγηση ελέγχου':'Review reason')}>
-     <textarea data-testid={`customer-revision-reason-${item.id}`} required minLength={5} maxLength={2000} value={reason} onChange={e=>setReason(e.target.value)}/>
+    {mode==='request'&&<>
+      <p className="file-free-revision-promise" data-testid="file-free-revision-promise">{greek?
+       'Το αρχείο θα επανανοίξει για διόρθωση χωρίς πρόσθετη χρέωση ή δέσμευση tokens. Περιγράψτε το πρόβλημα και ο τεχνικός θα το επανεξετάσει.':
+       'Your delivered file will reopen for a free correction. No extra tokens will be charged or reserved. Describe the problem for technical review.'}</p>
+      <Field label={greek?'Κατηγορία προβλήματος':'Problem category'}>
+       <select data-testid={`revision-problem-type-${item.id}`} value={issueType} onChange={e=>setIssueType(e.target.value)}>
+        <option value="performance">{greek?'Απόδοση / συμπεριφορά':'Performance / behavior'}</option>
+        <option value="read_write">{greek?'Ανάγνωση / εγγραφή / checksum':'Read / write / checksum'}</option>
+        <option value="vehicle_fault">{greek?'Σφάλμα / πρόβλημα οχήματος':'Vehicle fault / issue'}</option>
+        <option value="other">{greek?'Άλλο πρόβλημα':'Other problem'}</option>
+       </select>
+      </Field>
+    </>}
+    {mode!=='quote'&&<Field label={mode==='request'?(greek?'Περιγράψτε το πρόβλημα στο παραδομένο αρχείο':'Describe the problem with the delivered file'):(greek?'Αιτιολόγηση ελέγχου':'Review reason')}>
+     <textarea data-testid={`customer-revision-reason-${item.id}`} required minLength={mode==='request'?15:5} maxLength={2000} value={reason} onChange={e=>setReason(e.target.value)}/>
     </Field>}
     {mode==='review'&&decision==='require_quote'&&<p className="tuning-review-note">{greek?'Αυτή η ενέργεια δεν χρεώνει τον πελάτη ούτε ξεκινά εργασία. Χρειάζονται προσφορά και αποδοχή από τον πελάτη.':'This does not charge the customer or start work. A quote and customer acceptance are still required.'}</p>}
     <FormActions busy={busy} onClose={()=>setMode(null)}/>
