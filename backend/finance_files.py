@@ -372,6 +372,23 @@ def can_access_internal_file_assets(user):
 RETENTION_PRIVATE_FIELDS={'retention_policy','retention_review_status','retention_review_decision','retention_reviewed_at','retention_reviewed_by','retention_review_reason'}
 
 
+def customer_approved_delivery_ids(order):
+    """Only files that are or were recorded as delivered after independent QA.
+
+    Never expose intermediate technician outputs or review candidates to the
+    customer. The storage download route checks this same allowlist.
+    """
+    approved=set()
+    for item in order.get('items',[]) or []:
+        if item.get('delivery_asset_id'):approved.add(item['delivery_asset_id'])
+        for request in item.get('customer_revision_requests',[]) or []:
+            if not isinstance(request,dict):continue
+            # A revision starts from a previously approved delivered file.
+            for key in ('output_asset_id','completed_asset_id'):
+                if request.get(key):approved.add(request[key])
+    return approved
+
+
 def visible_file_assets(assets,order,user):
     for asset in assets or []:
         for field in RETENTION_PRIVATE_FIELDS:asset.pop(field,None)
@@ -379,8 +396,7 @@ def visible_file_assets(assets,order,user):
     # A reopened free revision must not erase the previously QA-approved
     # delivery from the customer's history. Only the recorded approved
     # delivery_asset_id is visible, never the new unreviewed technician file.
-    delivered_ids={item.get('delivery_asset_id') for item in order.get('items',[])
-        if item.get('delivery_asset_id')}
+    delivered_ids=customer_approved_delivery_ids(order)
     return [asset for asset in assets if asset.get('role')!='output'
         or asset.get('id') in delivered_ids and is_return_file_asset(asset)]
 
