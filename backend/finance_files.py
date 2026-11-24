@@ -313,7 +313,14 @@ def visible_file_order(row,user):
                 'escalated_at','escalation_history','escalation_resolution','escalation_resolved_by','escalation_resolved_at'):
             view.pop(key,None)
         if not staff(user):view.pop('escalation_status',None)
-    if not staff(user):view.pop('cancel_reason',None)
+    if not staff(user):
+        view.pop('cancel_reason',None)
+        # Service-level targets are internal SLAs, not a customer ETA.
+        # The portal receives only the separately calculated conservative
+        # customer_progress.delivery window.
+        for item in view.get('items',[]):
+            item.pop('sla_due_at',None)
+            item.pop('turnaround_target_hours',None)
     return view
 
 
