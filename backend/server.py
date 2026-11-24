@@ -65,7 +65,14 @@ app.add_middleware(CORSMiddleware,allow_origins=ALLOWED_ORIGINS,allow_credential
 async def secure_request(request:Request,call_next):
     request.state.request_id=secrets.token_hex(12)
     response=await call_next(request)
-    for key,value in {'X-Request-ID':request.state.request_id,'X-Content-Type-Options':'nosniff','Referrer-Policy':'strict-origin-when-cross-origin','X-Frame-Options':'DENY','Strict-Transport-Security':'max-age=31536000; includeSubDomains','Cache-Control':'no-store'}.items():response.headers[key]=value
+    for key,value in {'X-Request-ID':request.state.request_id,'X-Content-Type-Options':'nosniff','Referrer-Policy':'strict-origin-when-cross-origin','X-Frame-Options':'DENY','Strict-Transport-Security':'max-age=31536000; includeSubDomains'}.items():response.headers[key]=value
+    # Only immutable-by-ID, public media routes may opt into caching. All
+    # private downloads, account responses and errors remain non-cacheable.
+    public_media=request.method in ('GET','HEAD') and request.url.path.startswith('/api/v1/media/') and response.status_code in (200,304)
+    if not public_media:
+        response.headers['Cache-Control']='no-store'
+    elif 'Cache-Control' not in response.headers:
+        response.headers['Cache-Control']='public, max-age=3600'
     return response
 
 def error_response(request,status,code,message):
