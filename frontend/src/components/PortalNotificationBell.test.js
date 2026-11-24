@@ -3,9 +3,9 @@ import {createRoot} from 'react-dom/client';
 import {api} from '../api';
 import PortalNotificationBell from './PortalNotificationBell';
 
-const navigate=jest.fn();
+const mockNavigate=jest.fn();
 jest.mock('../api',()=>({api:jest.fn()}));
-jest.mock('react-router-dom',()=>({useNavigate:()=>navigate}));
+jest.mock('react-router-dom',()=>({useNavigate:()=>mockNavigate}));
 jest.mock('../context',()=>({useApp:()=>({language:'en',user:{id:'portal-user'}})}));
 jest.mock('sonner',()=>({toast:{error:jest.fn()}}));
 globalThis.IS_REACT_ACT_ENVIRONMENT=true;
@@ -30,7 +30,7 @@ test('customer/dealer bell reads only portal-scoped records and marks them read'
   await Promise.resolve();
  });
  expect(api).toHaveBeenCalledWith('/customers/owned-customer/360/notifications/notice-1/read','POST');
- expect(navigate).toHaveBeenCalledWith('/portal/support/ticket-1');
+ expect(mockNavigate).toHaveBeenCalledWith('/portal/support/ticket-1');
  await act(async()=>root.unmount());
 });
 
