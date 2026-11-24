@@ -8,8 +8,9 @@ type Props={services:any[];language:string;canManage:boolean;portal:boolean;
 export default function FileServicePriceList({services,language,canManage,portal,onCreate,onEdit,onRequest,onDeactivate}:Props){
  const greek=language==='el';const[search,setSearch]=useState(''),[category,setCategory]=useState('');
  const localized=(v:any)=>typeof v==='string'?v:(v?.[language]||v?.en||v?.el||'');
- const categories=Array.from(new Set(services.map(service=>service.category||'general'))).sort();
- const rows=services.filter(s=>(!category||s.category===category)&&
+ const visibleServices=portal?services.filter(service=>service.status==='active'):services;
+ const categories=Array.from(new Set(visibleServices.map(service=>service.category||'general'))).sort();
+ const rows=visibleServices.filter(s=>(!category||s.category===category)&&
   [localized(s.name),localized(s.description),s.category].join(' ').toLowerCase().includes(search.toLowerCase()))
   .sort((a,b)=>(a.category||'').localeCompare(b.category||'')||localized(a.name).localeCompare(localized(b.name)));
  return <section className="file-service-price-list" data-testid="file-service-price-list">
