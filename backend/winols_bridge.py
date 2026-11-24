@@ -124,13 +124,9 @@ class WinolsCandidate(Input):
 
     # This is an opaque local WinOLS project reference, never a path or URL.
     # The server cannot treat a remote agent's confidence or claims as proof.
-    @staticmethod
-    def _safe_ref(source_ref):
-        return bool(SAFE_SOURCE.fullmatch(source_ref))
-
     @model_validator(mode='after')
     def validate_reference(self):
-        if not self._safe_ref(self.source_ref):
+        if not SAFE_SOURCE.fullmatch(self.source_ref):
             raise ValueError('Use an opaque project reference, not a path or URL.')
         return self
 
