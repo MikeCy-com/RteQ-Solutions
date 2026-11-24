@@ -59,10 +59,10 @@ CATEGORY_ROLES={
  'communications':{'customer_support','sales_manager','sales_rep','admin','super_admin'},
  'support':{'customer_support','technician','admin','super_admin'},
  'tuning':{'tuning_manager','technician','customer_support','admin','super_admin'},
- 'commerce':{'shop_manager','sales_manager','sales_rep','catalogue_manager','catalog_manager','admin','super_admin'},
+ 'commerce':{'shop_manager','sales_manager','sales_rep','catalogue_manager','catalog_manager','finance_manager','accountant_read_only','admin','super_admin'},
  'sales':{'sales_manager','sales_rep','admin','super_admin'},
  'finance':{'finance','finance_manager','accountant_read_only','super_admin'},
- 'customers':{'customer_support','license_operator','admin','super_admin'},
+ 'customers':{'customer_support','license_operator','marketing','admin','super_admin'},
  'remote':{'customer_support','technician','admin','super_admin'},
  'content':{'marketing','admin','super_admin'},
  'ai':{'admin','super_admin'},
@@ -118,6 +118,9 @@ def can_receive_staff_event(user,kind,recipient_roles=(),assigned_user_id=None,r
                 user.get('email_verified') is True and user.get('email')):
             return False
     if category_for_event(kind)=='critical':
+        roles=set(user.get('roles') or [])
+        if not roles&set(recipient_roles or ()):
+            return False
         if event_prefix(kind)=='security' and 'super_admin' not in user.get('roles',[]):
             return False
         if event_prefix(kind)=='operations' and not set(user.get('roles',[]))&{'admin','super_admin'}:
