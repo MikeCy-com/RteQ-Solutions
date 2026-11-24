@@ -138,7 +138,7 @@ def test_agent_result_is_only_a_review_queue_not_file_delivery(monkeypatch):
     async def lease(job_id,token):
         assert job_id=='job-1' and token=='lease'
         return {'id':job_id,'order_id':'order-1','item_id':'item-1',
-                'original_sha256':'a'*64}
+                'original_asset_id':'asset-1','original_sha256':'a'*64}
     monkeypatch.setattr(wb,'leased_job',lease)
     class Orders:
         async def find_one(self,query,projection):return valid_order()
@@ -147,9 +147,11 @@ def test_agent_result_is_only_a_review_queue_not_file_delivery(monkeypatch):
         async def update_one(self,query,update):
             self.changed=update
             return SimpleNamespace(modified_count=1)
+    class Assets:
+        async def find_one(self,query,projection):return valid_asset()
     jobs=Jobs()
     monkeypatch.setattr(wb,'db',SimpleNamespace(file_orders=Orders(),
-        winols_search_jobs=jobs))
+        file_assets=Assets(),winols_search_jobs=jobs))
     result=wb.WinolsMatchResult(status='candidates',candidates=[
         wb.WinolsCandidate(source_ref='PROJ:123',similarity_percent=100,
             original_sha256='a'*64,checksum_verified=True,rights_verified=True)])
@@ -157,6 +159,23 @@ def test_agent_result_is_only_a_review_queue_not_file_delivery(monkeypatch):
     assert done=={'ok':True,'status':'review_required','automatic_delivery':False}
     assert jobs.changed['$set']['candidates'][0]['approved'] is False
     assert jobs.changed['$set']['status']=='review_required'
+
+
+
+def test_agent_result_rejects_revoked_original(monkeypatch):
+    async def lease(job_id,token):
+        return {'id':job_id,'order_id':'order-1','item_id':'item-1',
+                'original_asset_id':'asset-1','original_sha256':'a'*64}
+    monkeypatch.setattr(wb,'leased_job',lease)
+    class Orders:
+        async def find_one(self,query,projection):return valid_order()
+    class Assets:
+        async def find_one(self,query,projection):return valid_asset(status='quarantined')
+    monkeypatch.setattr(wb,'db',SimpleNamespace(file_orders=Orders(),file_assets=Assets()))
+    result=wb.WinolsMatchResult(status='no_match',message='No match')
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(wb.submit_winols_result('job-1',result,'lease',True))
+    assert exc.value.status_code==409
 
 
 def test_retry_rechecks_order_scope_asset_and_resets_failed_job(monkeypatch):
