@@ -6,6 +6,7 @@ import {useApp} from '../context';
 import {api,download,uploadFile} from '../api';
 import {TUNING_FILE_EXTENSIONS,privateFileIssue} from '../private-file-upload';
 import {useResourceEffect} from '../hooks';
+import {usePendingScanRefresh} from '../use-pending-scan-refresh';
 import {PageHeading,Button,Modal,Field,FormActions,Badge,DateText,Notice} from '../components/Elements';
 import FileOrderAnswers from '../components/FileOrderAnswers';
 import FileOrderTimeline from '../components/FileOrderTimeline';
@@ -22,6 +23,8 @@ export default function TuningOrderDetail(){
  const uploadLock=useRef(false);
  const load=()=>{setData(null);return api(`/file-orders/${id}`).then(setData).catch(error);};
  useResourceEffect(()=>{setRole('output');setAssetCategory('return_file');setUploadItemId('');load();},[id]);
+ usePendingScanRefresh(Boolean(data?.assets?.some((asset:any)=>asset.status==='quarantined')),
+  ()=>api(`/file-orders/${id}`).then(setData),String(id));
  const perform=async()=>{if(!action)return;setBusy(true);try{
   if(action.type==='submit')await api(`/file-orders/${id}/fulfil`,'POST',{item_id:action.item.id,asset_id:assetId,note:reason});
   else await api(`/file-orders/${id}/items/${action.item.id}/quality-review`,'POST',{action:action.type,reason,
