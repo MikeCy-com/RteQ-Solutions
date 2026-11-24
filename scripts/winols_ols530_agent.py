@@ -203,6 +203,18 @@ def run_one(base, key, directory, max_wait=300):
                 method='POST',
                 payload={'status': 'failed', 'message': 'WinOLS search timed out.'})
         return True
+    except Exception:
+        # A local corrupt ticket, disk issue or WinOLS error should become an
+        # actionable failed job instead of waiting for a lease timeout.
+        # Never transmit filesystem paths, private bytes or exception strings.
+        try:
+            request(base, key, '/winols/agent/jobs/' + job_id + '/result',
+                    lease=lease, method='POST',
+                    payload={'status': 'failed',
+                             'message': 'Windows WinOLS agent failed during search.'})
+        except Exception:
+            pass  # A revoked/expired lease is handled by the server's retry budget.
+        raise
     finally:
         cleanup_attempt(root)
 
