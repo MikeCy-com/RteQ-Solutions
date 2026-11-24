@@ -99,6 +99,7 @@ local function run_once()
         if string.match(name, "^[A-Za-z0-9%-]+$") and #name >= 8 and #name <= 80 then
             local ticket_path = root .. "\\" .. name .. "\\winols-ticket.json"
             local result_path = root .. "\\" .. name .. "\\winols-result.json"
+            local expected_original = root .. "\\" .. name .. "\\original.bin"
             if read_all(result_path) == nil then
                 local raw = read_all(ticket_path)
                 if raw then
@@ -106,6 +107,7 @@ local function run_once()
                     if parsed_ok and type(ticket) == "table" and
                         ticket.ticket_id == name and type(ticket.job_id) == "string" and
                         ticket.result_file == result_path and
+                        ticket.original_file == expected_original and
                         type(ticket.expires_epoch) == "number" and
                         ticket.expires_epoch > os.time() then
                         local result = search_ticket(ticket)
