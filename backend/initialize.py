@@ -17,6 +17,10 @@ async def initialize():
     await db.winols_search_jobs.create_index('request_key',unique=True,name='winols_search_request_unique')
     await db.winols_search_jobs.create_index([('status',1),('created_at',1)],name='winols_search_queue')
     await db.winols_search_jobs.create_index([('order_id',1),('created_at',-1)],name='winols_search_by_order')
+    await db.winols_search_jobs.create_index([('order_id',1),('status',1),('action_status',1),
+        ('completed_at',-1)],name='winols_action_by_order')
+    await db.winols_search_jobs.create_index([('match_verified',1),('order_id',1)],
+        name='winols_verified_history')
     await db.file_read_methods.create_index('code',unique=True,name='file_read_method_code_unique')
     # Starter choices are ordinary persisted catalogue rows; subsequent staff edits,
     # deactivations and labels are never overwritten by initialization.
