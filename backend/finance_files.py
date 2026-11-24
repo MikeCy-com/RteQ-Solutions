@@ -383,7 +383,55 @@ async def resolve_file_order_read_method(method_id):
 
 
 class FileReadMethod(Input):
-    code:str=Field(min_length=2,max_length=48,pattern=r'^[a-z][a-z0-9_-]*
+    code:str=Field(min_length=2,max_length=48,pattern=r'^[a-z][a-z0-9_-]*$')
+    name:dict[str,str]
+    status:Literal['active','inactive']='active'
+    sort_order:int=Field(default=0,ge=0,le=10000)
+
+    @model_validator(mode='after')
+    def check_languages(self):
+        if set(self.name)!={'en','el'} or any(not isinstance(self.name.get(lang),str) or
+            not self.name[lang].strip() or len(self.name[lang])>100 for lang in ('en','el')):
+            raise ValueError('Provide an English and Greek read-method name (1–100 characters each).')
+        self.name={key:value.strip() for key,value in self.name.items()}
+        return self
+
+
+@router.get('/file-read-methods',response_model=list[Result])
+async def list_file_read_methods(user=Depends(current_user)):
+    from core import permissions
+    manager='catalog.write' in permissions(user)
+    query={} if manager else {'status':'active'}
+    rows=await db.file_read_methods.find(query,{'_id':0}).sort([('sort_order',1),('code',1)]).to_list(200)
+    if manager:return rows
+    return [{key:row.get(key) for key in ('id','code','name','status','sort_order')} for row in rows]
+
+
+@router.post('/file-read-methods',response_model=Result)
+async def create_file_read_method(body:FileReadMethod,user=Depends(current_user)):
+    await require(user,'catalog.write')
+    row=document(**body.model_dump(),created_by=user['id'])
+    try:await db.file_read_methods.insert_one(row.copy())
+    except DuplicateKeyError:fail(409,'READ_METHOD_EXISTS','A read method with this code already exists.')
+    await audit(user,'file_read_method.created','file_read_method',row['id'])
+    return row
+
+
+@router.put('/file-read-methods/{method_id}',response_model=Result)
+async def update_file_read_method(method_id:str,body:FileReadMethod,user=Depends(current_user)):
+    await require(user,'catalog.write')
+    old=await db.file_read_methods.find_one({'id':method_id},{'_id':0})
+    if not old:fail(404,'NOT_FOUND','Read method not found.')
+    if old['code']!=body.code:fail(409,'READ_METHOD_CODE_IMMUTABLE','The code cannot change. Rename or deactivate this method.')
+    result=await db.file_read_methods.update_one({'id':method_id},
+        {'$set':{**body.model_dump(),'updated_at':now()},'$inc':{'record_version':1}})
+    if not result.matched_count:fail(404,'NOT_FOUND','Read method not found.')
+    await audit(user,'file_read_method.updated','file_read_method',method_id,
+        after={'status':body.status})
+    return await db.file_read_methods.find_one({'id':method_id},{'_id':0})
+
+
+@router.get('/file-services',response_model=list[Result])
 async def services(user=Depends(current_user)):
     from core import permissions
     query={} if 'catalog.write' in permissions(user) else {'status':'active'}
@@ -621,7 +669,7 @@ async def order_create(body:FileOrder,user=Depends(current_user)):
     else:
         fitment_by_service={service_id:{'state':'needs_review','verified_on':None,'confidence':None,'final_price_available':False,
             'message':'A verified catalogue vehicle fitment has not been selected.'} for service_id in body.service_ids}
-    # Snapshot the selected method so future catalogue edits never rewrite prior orders.
+    # Freeze the selected method at draft creation; later catalogue edits do not alter orders.
     read_method=await resolve_file_order_read_method(body.technical_intake.vehicle.read_method_id)
     answers=validate_file_answers(services,body.answers)
     items=[{'id':document()['id'],'service_id':s['id'],'name':s['name'],'token_price':s['token_price'],'schema_version':s['record_version'],
@@ -646,371 +694,6 @@ async def order_create(body:FileOrder,user=Depends(current_user)):
     row['technical_intake']={'vehicle':customer_vehicle_technical_snapshot(customer_vehicle),
         'customer_report':body.technical_intake.model_dump(exclude_none=True),
         'read_method':read_method,
-        'control_units':control_units,'catalog_variant_id':body.catalog_variant_id}
-    row['fitment_by_service']=fitment_by_service
-    await db.file_orders.insert_one(row.copy());await audit(user,'file_order.draft_created','file_order',row['id']);return row
-
-@router.get('/file-orders/{order_id}',response_model=Result)
-async def order_detail(order_id:str,user=Depends(current_user)):
-    rows=await scoped_rows(user,'file_orders','file.read',{'id':order_id},1)
-    if not rows:fail(404,'NOT_FOUND','Order not found.')
-    row=visible_file_order(rows[0],user)
-    assets=await db.file_assets.find({'order_id':order_id,'is_deleted':{'$ne':True}},{'_id':0,'storage_path':0}).sort([('created_at',1),('id',1)]).to_list(1000)
-    assets=visible_file_assets(assets,rows[0],user)
-    return {**row,'assets':assets}
-
-@router.post('/file-orders/{order_id}/submit',response_model=Result)
-async def submit_order(order_id:str,user=Depends(current_user)):
-    order=await order_detail(order_id,user)
-    c=await customer_record(user,order['customer_id'],'file.write')
-    if c['status']!='active' or c.get('file_services_enabled') is False or c.get('wallet_enabled') is False:fail(403,'CUSTOMER_RESTRICTED','New file-service submission is disabled for this customer.')
-    if staff(user):await require(user,'file.write')
-    if any(i['requires_file'] for i in order['items']) and not has_clean_original_upload(order['assets']):
-        fail(409,'CLEAN_FILE_REQUIRED','A scanned original file is required before submission.')
-    async def commit(session):
-        current=await db.file_orders.find_one({'id':order_id},{'_id':0},session=session)
-        if current['status']=='submitted':return {'ok':True,'status':'submitted'}
-        if current['status']!='draft':fail(409,'INVALID_STATE','Order is not a draft.')
-        cid=current['customer_id']
-        if not current.get('items'):fail(409,'INVALID_STATE','The draft no longer contains services.')
-        variant_id=current.get('catalog_variant_id')
-        if not variant_id:fail(409,'FITMENT_REVIEW_REQUIRED','Select a catalogue vehicle fitment before submitting this order.')
-        linked_vehicle=None
-        if current.get('vehicle_id'):
-            linked_vehicle=await db.vehicles.find_one({'id':current['vehicle_id'],'customer_id':cid},{'_id':0},session=session)
-            if not linked_vehicle:fail(409,'FITMENT_REVIEW_REQUIRED','The linked customer vehicle is no longer available.')
-            if not await variant_matches_customer_vehicle(linked_vehicle,variant_id,session=session):
-                fail(409,'FITMENT_REVIEW_REQUIRED','The selected catalogue fitment does not match the linked customer vehicle.')
-        unit_ids=current.get('control_unit_ids') or ([current['control_unit_id']] if current.get('control_unit_id') else [])
-        current_fitments=await resolve_file_order_fitments(
-            [item['service_id'] for item in current['items']],variant_id,unit_ids,session=session)
-        for fitment in current_fitments.values():
-            if fitment.get('state')!='confirmed':
-                fail(409,'FITMENT_REVIEW_REQUIRED',fitment.get('message') or 'The selected service fitment requires review.')
-        submitted_at=now()
-        current_items=[]
-        for item in current.get('items',[]):
-            saved_item={**item,'fitment':current_fitments[item['service_id']],'submitted_at':submitted_at}
-            due_at=service_deadline(submitted_at,item.get('turnaround_target_hours'))
-            if due_at:saved_item['sla_due_at']=due_at
-            else:saved_item.pop('sla_due_at',None)
-            current_items.append(saved_item)
-        amount=current['token_total']
-        updated=await db.wallets.update_one({'customer_id':cid,'available':{'$gte':amount}}, {'$inc':{'available':-amount,'reserved':amount,'record_version':1}},session=session)
-        if not updated.matched_count:fail(409,'INSUFFICIENT_TOKENS','Insufficient available tokens.')
-        await db.wallet_entries.insert_one(document(customer_id=cid,type='hold',amount_tokens=amount,reference_id=order_id,idempotency_key='reserve:'+order_id,created_by=user['id']),session=session)
-        saved=await db.file_orders.update_one({'id':order_id,'status':'draft','record_version':current.get('record_version',1)},{'$set':{
-            'status':'submitted','submitted_at':submitted_at,'updated_at':submitted_at,'items':current_items,'fitment_by_service':current_fitments},'$inc':{'record_version':1},
-            **order_status_history_push('draft','submitted',user)},session=session)
-        if not saved.matched_count:fail(409,'VERSION_CONFLICT','The order changed during submission. Reload and retry.')
-        await create_file_order_status_notice(current,'draft','submitted',current.get('record_version',1)+1,session=session)
-        await audit(user,'file_order.submitted','file_order',order_id,session=session)
-        await event('file_order.created',cid,order_id,session)
-        return {'ok':True,'status':'submitted'}
-    return await transaction(commit)
-)
-    name:dict[str,str]
-    status:Literal['active','inactive']='active'
-    sort_order:int=Field(default=0,ge=0,le=10000)
-
-    @model_validator(mode='after')
-    def check_languages(self):
-        if set(self.name)!={'en','el'} or any(not isinstance(self.name.get(lang),str) or
-            not self.name[lang].strip() or len(self.name[lang])>100 for lang in ('en','el')):
-            raise ValueError('Provide an English and Greek read-method name (1–100 characters each).')
-        self.name={key:value.strip() for key,value in self.name.items()}
-        return self
-
-
-@router.get('/file-read-methods',response_model=list[Result])
-async def list_file_read_methods(user=Depends(current_user)):
-    from core import permissions
-    manager='catalog.write' in permissions(user)
-    query={} if manager else {'status':'active'}
-    rows=await db.file_read_methods.find(query,{'_id':0}).sort([('sort_order',1),('code',1)]).to_list(200)
-    if manager:return rows
-    return [{key:row.get(key) for key in ('id','code','name','status','sort_order')} for row in rows]
-
-
-@router.post('/file-read-methods',response_model=Result)
-async def create_file_read_method(body:FileReadMethod,user=Depends(current_user)):
-    await require(user,'catalog.write')
-    row=document(**body.model_dump(),created_by=user['id'])
-    try:await db.file_read_methods.insert_one(row.copy())
-    except DuplicateKeyError:fail(409,'READ_METHOD_EXISTS','A read method with this code already exists.')
-    await audit(user,'file_read_method.created','file_read_method',row['id'])
-    return row
-
-
-@router.put('/file-read-methods/{method_id}',response_model=Result)
-async def update_file_read_method(method_id:str,body:FileReadMethod,user=Depends(current_user)):
-    await require(user,'catalog.write')
-    old=await db.file_read_methods.find_one({'id':method_id},{'_id':0})
-    if not old:fail(404,'NOT_FOUND','Read method not found.')
-    if old['code']!=body.code:fail(409,'READ_METHOD_CODE_IMMUTABLE','The code cannot change. Rename or deactivate this method.')
-    result=await db.file_read_methods.update_one({'id':method_id},
-        {'$set':{**body.model_dump(),'updated_at':now()},'$inc':{'record_version':1}})
-    if not result.matched_count:fail(404,'NOT_FOUND','Read method not found.')
-    await audit(user,'file_read_method.updated','file_read_method',method_id,
-        after={'status':body.status})
-    return await db.file_read_methods.find_one({'id':method_id},{'_id':0})
-
-
-@router.get('/file-services',response_model=list[Result])
-async def services(user=Depends(current_user)):
-    from core import permissions
-    query={} if 'catalog.write' in permissions(user) else {'status':'active'}
-    rows=await db.file_services.find(query,{'_id':0}).to_list(200)
-    if 'catalog.write' not in permissions(user):
-        for row in rows:row.pop('technician_skills',None)
-    return rows
-
-@router.post('/file-services',response_model=Result)
-async def create_service(body:Service,user=Depends(current_user)):
-    await require(user,'catalog.write');validate_fields(body.fields)
-    row=document(**body.model_dump(),created_by=user['id']);await db.file_services.insert_one(row.copy())
-    await audit(user,'file_service.created','file_service',row['id']);return row
-
-@router.put('/file-services/{service_id}',response_model=Result)
-async def update_service(service_id:str,body:Service,user=Depends(current_user)):
-    await require(user,'catalog.write');validate_fields(body.fields)
-    old=await db.file_services.find_one({'id':service_id},{'_id':0})
-    if not old:fail(404,'NOT_FOUND','Service not found.')
-    data=body.model_dump()
-    if 'turnaround_target_hours' not in body.model_fields_set:data['turnaround_target_hours']=old.get('turnaround_target_hours')
-    result=await db.file_services.update_one({'id':service_id},{'$set':{**data,'updated_at':now()},'$inc':{'record_version':1}})
-    if not result.matched_count:fail(404,'NOT_FOUND','Service not found.')
-    await audit(user,'file_service.updated','file_service',service_id)
-    return await db.file_services.find_one({'id':service_id},{'_id':0})
-
-def customer_vehicle_technical_snapshot(vehicle):
-    if not vehicle:return None
-    fields=('make','model','year','engine','transmission','fuel_type','ecu_identifier','tcu_identifier',
-        'registration_country','mileage_km','modifications','technical_details')
-    snapshot={key:vehicle.get(key) for key in fields if vehicle.get(key) not in (None,'')}
-    raw_units=vehicle.get('technical_control_units')
-    if isinstance(raw_units,list):
-        saved_units=[]
-        for unit in raw_units[:20]:
-            if not isinstance(unit,dict):continue
-            saved={'unit_type':unit.get('unit_type') if unit.get('unit_type') in ('ecu','tcu','other') else 'other',
-                'manufacturer':unit.get('manufacturer','') if isinstance(unit.get('manufacturer',''),str) else '',
-                'model':unit.get('model','') if isinstance(unit.get('model',''),str) else ''}
-            for key in ('hardware_ids','software_ids','calibration_ids'):
-                values=unit.get(key,[])
-                saved[key]=[value.strip() for value in values[:20] if isinstance(value,str) and value.strip()] if isinstance(values,list) else []
-            saved_units.append(saved)
-        if saved_units:snapshot['technical_control_units']=saved_units
-    return snapshot or None
-
-
-class ReportedControlUnit(Input):
-    unit_type:Literal['ecu','tcu','other']='ecu'
-    manufacturer:str=Field(default='',max_length=120)
-    model:str=Field(default='',max_length=120)
-    hardware_ids:list[str]=Field(default_factory=list,max_length=20)
-    software_ids:list[str]=Field(default_factory=list,max_length=20)
-    calibration_ids:list[str]=Field(default_factory=list,max_length=20)
-
-    @field_validator('hardware_ids','software_ids','calibration_ids',mode='before')
-    @classmethod
-    def normalize_reported_identifiers(cls,value):
-        if value is None:return []
-        if not isinstance(value,list):raise ValueError('Reported identifiers must be provided as a list.')
-        cleaned=[];seen=set()
-        for identifier in value:
-            if not isinstance(identifier,str):raise ValueError('Reported identifiers must be text.')
-            identifier=identifier.strip()
-            if not identifier:continue
-            if len(identifier)>160:raise ValueError('Reported identifiers must be 160 characters or less.')
-            key=identifier.casefold()
-            if key not in seen:cleaned.append(identifier);seen.add(key)
-        return cleaned
-
-
-class ReportedVehicleIntake(Input):
-    vehicle_type:Literal['car','van','truck','bus','motorcycle','agricultural','marine','other']|None=None
-    make:str=Field(default='',max_length=100)
-    model:str=Field(default='',max_length=120)
-    generation:str=Field(default='',max_length=100)
-    model_year:int|None=Field(default=None,ge=1886,le=2100)
-    production_year:int|None=Field(default=None,ge=1886,le=2100)
-    market:str=Field(default='',max_length=80)
-    body_style:str=Field(default='',max_length=80)
-    drivetrain:str=Field(default='',max_length=80)
-    fuel_type:str=Field(default='',max_length=80)
-    displacement_cc:int|None=Field(default=None,ge=0,le=20000)
-    engine_code:str=Field(default='',max_length=100)
-    cylinders:int|None=Field(default=None,ge=0,le=32)
-    power_kw:int|None=Field(default=None,ge=0,le=5000)
-    transmission:str=Field(default='',max_length=100)
-    registration_country:str=Field(default='',max_length=2,pattern=r'^[A-Z]{0,2}$')
-    mileage_km:int|None=Field(default=None,ge=0,le=2000000)
-    modifications:str=Field(default='',max_length=2000)
-    technical_notes:str=Field(default='',max_length=2000)
-
-
-class CustomerReportedTechnicalIntake(Input):
-    vehicle:ReportedVehicleIntake=Field(default_factory=ReportedVehicleIntake)
-    control_units:list[ReportedControlUnit]=Field(default_factory=list,max_length=20)
-
-
-class FileOrder(Input):
-    customer_id:str|None=None
-    vehicle_id:str|None=Field(default=None,max_length=100)
-    catalog_variant_id:str|None=Field(default=None,max_length=100)
-    control_unit_id:str|None=Field(default=None,max_length=100)
-    control_unit_ids:list[str]=Field(default_factory=list,max_length=20)
-    service_ids:list[str]=Field(min_length=1,max_length=20)
-    vehicle:str=Field(min_length=2,max_length=200)
-    ecu:str=Field(default='',max_length=120)
-    notes:str=Field(default='',max_length=5000)
-    answers:dict=Field(default_factory=dict,max_length=600)
-    technical_intake:CustomerReportedTechnicalIntake=Field(default_factory=CustomerReportedTechnicalIntake)
-
-    @model_validator(mode='after')
-    def control_unit_needs_variant(self):
-        if self.control_unit_id and self.control_unit_id not in self.control_unit_ids:
-            self.control_unit_ids=[self.control_unit_id,*self.control_unit_ids]
-        self.control_unit_ids=list(dict.fromkeys(self.control_unit_ids))
-        if len(self.control_unit_ids)>20:
-            raise ValueError('Select no more than 20 control units.')
-        if self.control_unit_ids and not self.catalog_variant_id:
-            raise ValueError('Select a catalogue vehicle variant before selecting a control unit.')
-        return self
-
-
-def combine_control_unit_fitments(control_unit_ids,unit_results):
-    """A service is confirmed only when every selected control unit is confirmed."""
-    if not unit_results:return {}
-    service_ids=unit_results[0].keys()
-    rank={'confirmed':0,'needs_review':1,'unsupported':2,'restricted':3}
-    message={'needs_review':'Compatibility and lawful service availability are not fully confirmed.',
-        'unsupported':'This service is not supported for the selected vehicle fitment.',
-        'restricted':'This service is restricted for the selected vehicle fitment.'}
-    combined={}
-    for service_id in service_ids:
-        rows=[result.get(service_id,{'state':'needs_review'}) for result in unit_results]
-        states=[row.get('state') if row.get('state') in rank else 'needs_review' for row in rows]
-        state=max(states,key=lambda value:rank.get(value,1))
-        if all(value=='confirmed' for value in states):state='confirmed'
-        verified=[row.get('verified_on') for row in rows if row.get('verified_on')]
-        confidence=[row.get('confidence') for row in rows if row.get('confidence') is not None]
-        combined[service_id]={'state':state,'verified_on':min(verified) if state=='confirmed' and verified else None,
-            'confidence':min(confidence) if state=='confirmed' and confidence else None,'final_price_available':False,
-            'message':message.get(state),'control_units':[{'id':unit_id,'state':row.get('state','needs_review')}
-                for unit_id,row in zip(control_unit_ids,rows)]}
-    return combined
-
-
-async def resolve_file_order_fitments(service_ids,variant_id,control_unit_ids=None,session=None):
-    """Recheck every selected control unit against the current catalogue before submission."""
-    unit_ids=list(dict.fromkeys(unit_id for unit_id in (control_unit_ids or []) if isinstance(unit_id,str) and unit_id))
-    if not unit_ids:
-        return await resolve_compatibility_batch(service_ids,variant_id,session=session)
-    rows=await db.vehicle_control_units.find({'id':{'$in':unit_ids},'variant_id':variant_id,'status':'active'},
-        {'_id':0,'id':1},session=session).to_list(len(unit_ids))
-    if len({row.get('id') for row in rows})!=len(unit_ids):
-        fail(409,'FITMENT_REVIEW_REQUIRED','A selected control unit is no longer active for this vehicle variant.')
-    unit_results=[]
-    for unit_id in unit_ids:
-        unit_results.append(await resolve_compatibility_batch(service_ids,variant_id,unit_id,session=session))
-    return combine_control_unit_fitments(unit_ids,unit_results)
-
-@router.get('/file-orders',response_model=list[Result])
-async def orders(user=Depends(current_user)):
-    rows=await scoped_rows(user,'file_orders','file.read')
-    return [visible_file_order(row,user) for row in rows]
-
-@router.get('/file-orders/page',response_model=Result)
-async def orders_page(limit:int=Query(50,ge=1,le=100),cursor:str|None=Query(None,max_length=1100),user=Depends(current_user)):
-    if staff(user):await require(user,'file.read')
-    scope=await customer_scope(user,'file.read')
-    customer_ids=await db.customers.distinct('id',scope)
-    roles=set(user.get('roles',[]))
-    assigned_user_id=user['id'] if 'technician' in roles and not roles & {'admin','super_admin','tuning_manager','customer_support'} else None
-    query={'customer_id':{'$in':customer_ids}}
-    if assigned_user_id:query['assigned_user_id']=assigned_user_id
-    context=_file_order_cursor_context(customer_ids,assigned_user_id,limit,user['id'])
-    after=_decode_file_order_cursor(cursor,context,user['id']) if cursor else None
-    if after:query={'$and':[query,_after_file_order_cursor(after['created_at'],after['id'])]}
-    rows=await db.file_orders.find(query,{'_id':0}).sort([('created_at',-1),('id',-1)]).limit(limit+1).to_list(limit+1)
-    has_more=len(rows)>limit
-    rows=rows[:limit]
-    items=[visible_file_order(row,user) for row in rows]
-    next_cursor=_encode_file_order_cursor(rows[-1],context,user['id']) if has_more and rows else None
-    return {'items':items,'next_cursor':next_cursor}
-
-def require_customer_file_order_request(user):
-    if staff(user):
-        fail(403,'CUSTOMER_REQUEST_REQUIRED','Customers must request file services from their portal; staff continue work inside the submitted order.')
-
-
-@router.post('/file-orders',response_model=Result)
-async def order_create(body:FileOrder,user=Depends(current_user)):
-    require_customer_file_order_request(user)
-    cid=body.customer_id or next(iter(user.get('customer_ids',[])),None)
-    if not cid:fail(422,'CUSTOMER_REQUIRED','Select a customer.')
-    c=await customer_record(user,cid,'file.write')
-    if c['status']!='active':fail(403,'CUSTOMER_INACTIVE','This customer account is inactive.')
-    if c.get('file_services_enabled') is False:fail(403,'FILE_SERVICES_DISABLED','File services are disabled for this customer.')
-    services=await db.file_services.find({'id':{'$in':body.service_ids},'status':'active'},{'_id':0}).to_list(20)
-    if len(body.service_ids)!=len(set(body.service_ids)) or len(services)!=len(set(body.service_ids)):
-        fail(422,'INVALID_SERVICE','One or more selected services are duplicated or unavailable.')
-    customer_vehicle=None
-    if body.vehicle_id:
-        customer_vehicle=await db.vehicles.find_one({'id':body.vehicle_id,'customer_id':cid},{'_id':0})
-        if not customer_vehicle:fail(404,'NOT_FOUND','Vehicle not found for this customer.')
-    vehicle_fitment_matches=True
-    if body.catalog_variant_id and customer_vehicle:
-        vehicle_fitment_matches=await variant_matches_customer_vehicle(customer_vehicle,body.catalog_variant_id)
-    control_unit_ids=body.control_unit_ids
-    control_units=[]
-    if control_unit_ids:
-        control_unit_rows=await db.vehicle_control_units.find({'id':{'$in':control_unit_ids},
-            'variant_id':body.catalog_variant_id,'status':'active'},
-            {'_id':0,'id':1,'unit_type':1,'manufacturer':1,'model':1,'hardware_ids':1,'software_ids':1,
-                'calibration_ids':1,'read_methods':1,'write_methods':1,'verification_state':1,'source_reference':1,'verified_on':1}).to_list(len(control_unit_ids))
-        by_id={row['id']:row for row in control_unit_rows}
-        if len(by_id)!=len(control_unit_ids):fail(422,'INVALID_CONTROL_UNIT','A selected control unit is not active for this vehicle variant.')
-        control_units=[public_control_unit_view(by_id[unit_id]) for unit_id in control_unit_ids]
-    if body.catalog_variant_id:
-        if control_unit_ids:
-            per_unit=[]
-            for unit_id in control_unit_ids:
-                per_unit.append(await resolve_compatibility_batch(body.service_ids,body.catalog_variant_id,unit_id))
-            fitment_by_service=combine_control_unit_fitments(control_unit_ids,per_unit)
-        else:
-            fitment_by_service=await resolve_compatibility_batch(body.service_ids,body.catalog_variant_id)
-        if not vehicle_fitment_matches:
-            fitment_by_service={service_id:{**fitment,'state':'needs_review','verified_on':None,'confidence':None,
-                'message':'The selected catalogue fitment does not match the linked customer vehicle.'}
-                for service_id,fitment in fitment_by_service.items()}
-    else:
-        fitment_by_service={service_id:{'state':'needs_review','verified_on':None,'confidence':None,'final_price_available':False,
-            'message':'A verified catalogue vehicle fitment has not been selected.'} for service_id in body.service_ids}
-    answers=validate_file_answers(services,body.answers)
-    items=[{'id':document()['id'],'service_id':s['id'],'name':s['name'],'token_price':s['token_price'],'schema_version':s['record_version'],
-        'turnaround_target_hours':s.get('turnaround_target_hours'),
-        'technician_skills':normalize_technician_skills(s.get('technician_skills',[])),
-        'fields':s['fields'],'requires_file':s['requires_file'],'state':'draft','fitment':fitment_by_service[s['id']]} for s in services]
-    required_technician_skills=sorted({skill for item in items for skill in item['technician_skills']})
-    technician_skills_configured=all(bool(item['technician_skills']) for item in items)
-    created_at=now()
-    row=document(customer_id=cid,customer_name=c['business_name'],vehicle=body.vehicle,ecu=body.ecu,notes=body.notes,answers=answers,
-        items=items,token_total=sum(s['token_price'] for s in services),status='draft',assigned_user_id=None,created_by=user['id'],
-        technician_skills=required_technician_skills,technician_skills_configured=technician_skills_configured,
-        created_at=created_at,updated_at=created_at,
-        status_history=[{'id':uid(),'from_status':None,'to_status':'draft','actor_user_id':user['id'],'actor_name':user.get('name',''),
-            'occurred_at':created_at,'reason':'','customer_message':'','customer_visible':True}])
-    row['order_no']='FS-'+row['id'][:8].upper()
-    row['vehicle_id']=body.vehicle_id
-    row['catalog_variant_id']=body.catalog_variant_id
-    row['control_unit_id']=control_unit_ids[0] if control_unit_ids else None
-    row['control_unit_ids']=control_unit_ids
-    row['control_units']=control_units
-    row['technical_intake']={'vehicle':customer_vehicle_technical_snapshot(customer_vehicle),
-        'customer_report':body.technical_intake.model_dump(exclude_none=True),
         'control_units':control_units,'catalog_variant_id':body.catalog_variant_id}
     row['fitment_by_service']=fitment_by_service
     await db.file_orders.insert_one(row.copy());await audit(user,'file_order.draft_created','file_order',row['id']);return row
