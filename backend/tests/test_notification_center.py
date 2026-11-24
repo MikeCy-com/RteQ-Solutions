@@ -142,8 +142,13 @@ def test_custom_sales_role_is_selected_by_its_authorized_scope_profile(monkeypat
             '_role_scope_profiles':['sales_rep'],
             '_role_capability_overrides':{'regional_sales':{'sales.view'}}}
     monkeypatch.setattr(auth,'attach_role_capability_overrides',attach)
+    class Opportunities:
+        async def find_one(self,query,projection):
+            assert query['id']=='opportunity-1'
+            return {'owner_user_id':'custom-staff-1'}
     monkeypatch.setattr(notification_center,'db',SimpleNamespace(
-        users=Users(),roles=Roles(),staff_event_notifications=Events()))
+        users=Users(),roles=Roles(),staff_event_notifications=Events(),
+        sales_opportunities=Opportunities()))
     result=asyncio.run(notification_center.notify('sales.opportunity.created',
         entity_id='opportunity-1'))
     assert result==stored[0]['id']
