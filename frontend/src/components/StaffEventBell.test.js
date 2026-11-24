@@ -3,9 +3,9 @@ import {createRoot} from 'react-dom/client';
 import {api} from '../api';
 import StaffEventBell from './StaffEventBell';
 
-const navigate=jest.fn();
+const mockNavigate=jest.fn();
 jest.mock('../api',()=>({api:jest.fn()}));
-jest.mock('react-router-dom',()=>({useNavigate:()=>navigate}));
+jest.mock('react-router-dom',()=>({useNavigate:()=>mockNavigate}));
 jest.mock('../context',()=>({useApp:()=>({language:'en',user:{id:'tech-1'}})}));
 jest.mock('sonner',()=>({toast:{info:jest.fn(),error:jest.fn()}}));
 globalThis.IS_REACT_ACT_ENVIRONMENT=true;
@@ -51,6 +51,6 @@ test('revoked notification refuses navigation if read access has changed',async(
   node.querySelector('[data-testid="staff-notification-event-revoked"]').click();
   await Promise.resolve();
  });
- expect(navigate).not.toHaveBeenCalled();
+ expect(mockNavigate).not.toHaveBeenCalled();
  await act(async()=>root.unmount());
 });
