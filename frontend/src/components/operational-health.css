@@ -19,3 +19,5 @@
 
 .operational-alert-filters{display:flex;gap:9px;align-items:center;flex-wrap:wrap;margin:14px 0 18px}
 .operational-alert-filters button{font-variant-numeric:tabular-nums}
+
+.operational-health-queue-attention{display:block;margin-top:4px;font-size:.74rem;font-family:inherit;font-weight:600;color:var(--warning,#ae7a28)}
