@@ -92,7 +92,7 @@ def search_hints(order, item):
 def public_job(row):
     return {key: row.get(key) for key in (
         'id', 'order_id', 'item_id', 'status', 'attempts', 'created_at',
-        'updated_at', 'completed_at', 'candidates', 'message',
+        'updated_at', 'completed_at', 'candidates', 'message', 'original_sha256',
     )}
 
 
@@ -151,12 +151,21 @@ class WinolsMatchResult(Input):
 @router.get('/winols/status', response_model=Result)
 async def winols_status(user=Depends(current_user)):
     await require(user, 'tuning.orders.read')
+    configured = agent_is_configured()
+    latest = await db.winols_agent_status.find_one({'id': 'primary'}, {'_id': 0, 'last_seen': 1}) if configured else None
+    online = False
+    if latest and isinstance(latest.get('last_seen'), str):
+        try:
+            delta = datetime.now(timezone.utc) - datetime.fromisoformat(latest['last_seen'])
+            online = 0 <= delta.total_seconds() <= 120
+        except ValueError:
+            online = False
     return {
-        'enabled': agent_is_configured(),
+        'enabled': configured, 'agent_polling': online,
         'provider': 'EVC WinOLS OLS530 Lua (licensed Windows agent)',
         'mode': 'candidate_review_only',
         'automatic_delivery_enabled': False,
-        'instructions': 'WinOLS matching suggestions require technician and QA approval.',
+        'instructions': 'Agent polling does not prove WinOLS or a licensed project is ready.',
     }
 
 
@@ -228,8 +237,47 @@ async def list_winols_matches(order_id: str, user=Depends(current_user)):
     return [public_job(row) for row in rows]
 
 
+@router.post('/winols/jobs/{job_id}/retry', response_model=Result)
+async def retry_winols_search(job_id: str, user=Depends(current_user)):
+    await require(user, 'tuning.orders.manage')
+    if not agent_is_configured():
+        fail(503, 'WINOLS_DISABLED', 'The WinOLS bridge is not active.')
+    job = await db.winols_search_jobs.find_one({'id': job_id}, {'_id': 0})
+    if not job:fail(404, 'NOT_FOUND', 'Search job not found.')
+    permitted = await scoped_rows(user, 'file_orders', 'file.read',
+        {'id': job['order_id']}, 1)
+    if not permitted:fail(404, 'NOT_FOUND', 'Order not found.')
+    order = permitted[0]
+    if order.get('status') not in ORDER_SEARCHABLE:
+        fail(409, 'ORDER_NOT_SEARCHABLE', 'The order is no longer eligible.')
+    if job.get('status') not in ('failed', 'no_match'):
+        fail(409, 'INVALID_STATE', 'Only completed unsuccessful searches can be retried.')
+    item = next((i for i in order.get('items', []) if i.get('id') == job['item_id']), None)
+    if not item or item.get('state') not in ('draft', 'working', 'revision_requested'):
+        fail(409, 'ITEM_NOT_SEARCHABLE', 'The item is no longer eligible.')
+    if (item.get('fitment') or {}).get('state') != 'confirmed':
+        fail(409, 'FITMENT_REVIEW_REQUIRED', 'Confirmed fitment is required.')
+    asset = await db.file_assets.find_one({'id': job['original_asset_id'],
+        'order_id': job['order_id'], 'customer_id': order['customer_id']}, {'_id': 0})
+    if not matches_original_asset(asset, order) or asset['sha256'] != job['original_sha256']:
+        fail(409, 'ORIGINAL_CHANGED', 'The source file is no longer available.')
+    updated = await db.winols_search_jobs.update_one(
+        {'id': job_id, 'status': job['status']},
+        {'$set': {'status': 'queued', 'attempts': 0, 'candidates': [],
+                  'message': '', 'updated_at': now()},
+         '$unset': {'completed_at': '', 'lease_digest': '', 'lease_expires_at': ''}})
+    if not updated.modified_count:
+        fail(409, 'VERSION_CONFLICT', 'The search state changed during retry.')
+    await audit(user, 'winols.search_retried', 'file_order', job['order_id'],
+        after={'item_id': job['item_id'], 'job_id': job_id})
+    return {'ok': True, 'status': 'queued'}
+
+
 @router.get('/winols/agent/jobs/next', response_model=Result)
 async def claim_winols_job(agent=Depends(require_winols_agent)):
+    await db.winols_agent_status.update_one({'id': 'primary'},
+        {'$set': {'last_seen': now(), 'mode': 'metadata_only'}, '$setOnInsert': {'id': 'primary'}},
+        upsert=True)
     # Reap exhausted, expired leases instead of leaving jobs indefinitely processing.
     await db.winols_search_jobs.update_many({
         'status': 'leased', 'attempts': {'$gte': MAX_ATTEMPTS},
