@@ -9,8 +9,13 @@
 -- A match percentage is an untrusted search suggestion, NOT approval.
 
 local root = os.getenv("RTEQ_WINOLS_TICKET_DIR")
+local client_name = os.getenv("RTEQ_WINOLS_CLIENT_NAME")
 if not root or root == "" then
     error("RTEQ_WINOLS_TICKET_DIR must be set before starting the OLS530 script")
+end
+
+if not client_name or client_name == "" then
+    error("RTEQ_WINOLS_CLIENT_NAME must point to an approved isolated WinOLS project client.")
 end
 
 local function read_all(path)
@@ -31,14 +36,6 @@ local function write_result(path, result)
     return os.rename(temporary, path)
 end
 
-local function safe_ref(filename, index)
-    local basename = string.match(tostring(filename or ""), "[^\\/]+$") or ""
-    local value = string.gsub(basename, "[^%w._:-]", "_")
-    value = string.sub(value, 1, 98)
-    if value == "" then value = "project" end
-    return "OLS:" .. value .. ":" .. tostring(index)
-end
-
 local function search_ticket(ticket)
     if type(ticket) ~= "table" or ticket.protocol ~= "rteq-winols-ticket-v1" or
         type(ticket.original_file) ~= "string" or ticket.original_file == "" or
@@ -47,7 +44,11 @@ local function search_ticket(ticket)
     end
     local result = {status="failed", message="WinOLS project search failed", candidates={}}
     local created = false
+    local previous_client = SetClient()
     local ok, err = pcall(function()
+        if SetClient(client_name) ~= TRUE then
+            error("The approved WinOLS client is not accessible.")
+        end
         NewProject()
         created = true
         -- EVC API returns numeric TRUE/FALSE (1/0); in Lua, 0 is truthy.
@@ -65,7 +66,7 @@ local function search_ticket(ticket)
             local filename = tostring(matches[(i-1)*2+2] or "")
             if similarity >= 90 and similarity <= 100 and filename ~= "" then
                 table.insert(candidates, {
-                    source_ref=safe_ref(filename, i),
+                    source_ref="MATCH:" .. ticket.job_id .. ":" .. tostring(i),
                     similarity_percent=similarity,
                     checksum_verified=false,
                     rights_verified=false
@@ -79,6 +80,9 @@ local function search_ticket(ticket)
         end
     end)
     if created then pcall(function() projectClose(FALSE) end) end
+    if previous_client and previous_client ~= "" then
+        pcall(function() SetClient(previous_client) end)
+    end
     if not ok then
         -- Never include raw WinOLS error messages or private paths in RTEQ.
         result = {status="failed", message="WinOLS project search failed", candidates={}}
