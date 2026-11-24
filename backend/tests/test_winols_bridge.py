@@ -218,3 +218,41 @@ def test_status_is_offline_until_recent_agent_heartbeat(monkeypatch):
     assert state['enabled'] is True
     assert state['agent_polling'] is False
     assert state['automatic_delivery_enabled'] is False
+
+
+def test_global_job_queue_is_scoped_to_manager_visible_customer_orders(monkeypatch):
+    async def allowed(*args,**kwargs):return None
+    async def scoped(user,collection,permission,extra=None,limit=None):
+        assert collection=='file_orders'
+        assert permission=='file.read'
+        assert limit==200
+        return [{'id':'order-allowed','customer_id':'customer-visible'}]
+    monkeypatch.setattr(wb,'require',allowed)
+    monkeypatch.setattr(wb,'scoped_rows',scoped)
+    class Cursor:
+        def sort(self,*args):return self
+        def limit(self,n):assert n==100;return self
+        async def to_list(self,n):return [{'id':'job-allowed','order_id':'order-allowed','status':'review_required'}]
+    class Collection:
+        filter=None
+        def find(self,query,projection):
+            self.filter=query
+            assert projection=={'_id':0}
+            return Cursor()
+    jobs=Collection()
+    monkeypatch.setattr(wb,'db',SimpleNamespace(winols_search_jobs=jobs))
+    result=asyncio.run(wb.recent_winols_jobs({'id':'manager-1'}))
+    assert jobs.filter=={'order_id':{'$in':['order-allowed']}}
+    assert result[0]['id']=='job-allowed'
+
+
+def test_global_job_queue_empty_scope_returns_no_results(monkeypatch):
+    async def allowed(*args,**kwargs):return None
+    async def scoped(*args,**kwargs):return []
+    monkeypatch.setattr(wb,'require',allowed)
+    monkeypatch.setattr(wb,'scoped_rows',scoped)
+    class NoAccess:
+        def find(self,*args,**kwargs):
+            raise AssertionError('Cross-customer job collection must not be queried.')
+    monkeypatch.setattr(wb,'db',SimpleNamespace(winols_search_jobs=NoAccess()))
+    assert asyncio.run(wb.recent_winols_jobs({'id':'manager-no-customers'}))==[]
