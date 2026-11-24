@@ -128,7 +128,7 @@ function Sessions(){const{t,error}=useApp();const[rows,setRows]=useState<any[]>(
 
 function OperationalAlerts(){
  const{error,language}=useApp();
- const[rows,setRows]=useState<any[]>([]),[target,setTarget]=useState<any>(null),[reason,setReason]=useState(''),[busy,setBusy]=useState(false);
+ const[rows,setRows]=useState<any[]>([]),[target,setTarget]=useState<any>(null),[reason,setReason]=useState(''),[busy,setBusy]=useState(false),[showResolved,setShowResolved]=useState(false);
  const alertRequestInFlight=useRef(false);
  const load=async(reportError=false)=>{
   if(alertRequestInFlight.current)return;
@@ -142,11 +142,18 @@ function OperationalAlerts(){
  },30000);return()=>{active=false;window.clearInterval(timer);};},[]);
  const acknowledge=async(event:React.FormEvent)=>{event.preventDefault();if(!target)return;setBusy(true);try{await api(`/admin/operational-alerts/${target.id}/acknowledge`,'POST',{reason});setTarget(null);setReason('');await load();}catch(exception){error(exception);}finally{setBusy(false);}};
  const text=(en:string,el:string)=>language==='el'?el:en;
+ const activeAlerts=rows.filter(row=>row.status==='open'||row.status==='acknowledged');
+ const resolvedAlerts=rows.filter(row=>row.status==='resolved');
+ const displayedAlerts=showResolved?resolvedAlerts:activeAlerts;
  return <>
   <OperationalHealth/>
   <section className="detail-section" data-testid="operations-alerts">
-   <header><div><h2>{text('Operational alerts','Ειδοποιήσεις λειτουργίας')}</h2><p>{text('API errors, authentication anomalies, payment webhooks and work queues are checked every 30 seconds.','Τα σφάλματα API, οι ασυνήθιστες αποτυχίες σύνδεσης, οι ειδοποιήσεις πληρωμών και οι ουρές εργασιών ελέγχονται κάθε 30 δευτερόλεπτα.')}</p></div><Button variant="secondary small" data-testid="refresh-operations-alerts" onClick={()=>load(true)}>{text('Refresh','Ανανέωση')}</Button></header>
-   {rows.length?<div className="operations-alert-list">{rows.map(alert=><article className="detail-section" key={alert.id} data-testid={`operations-alert-${alert.alert_key}`}>
+   <header><div><h2>{text('Operational alerts','Ειδοποιήσεις λειτουργίας')}</h2><p>{text('API errors, authentication anomalies, payment webhooks and work queues are checked every 30 seconds.','Τα σφάλματα API, οι ασυνήθιστες αποτυχίες σύνδεσης, οι ειδοποιήσεις πληρωμών και οι ουρές εργασιών ελέγχονται κάθε 30 δευτερόλεπτα.')}</p></div><Button variant="secondary small" data-testid="refresh-operations-alerts" onClick={()=>{void load(true);}}>{text('Refresh','Ανανέωση')}</Button></header>
+   <nav className="operational-alert-filters" aria-label={text('Alert status','Κατάσταση ειδοποιήσεων')}>
+    <Button type="button" variant={showResolved?'secondary small':'small'} data-testid="operations-active-alerts" onClick={()=>setShowResolved(false)}>{text('Active','Ενεργές')} ({activeAlerts.length})</Button>
+    <Button type="button" variant={showResolved?'small':'secondary small'} data-testid="operations-resolved-alerts" onClick={()=>setShowResolved(true)}>{text('Resolved','Επιλυμένες')} ({resolvedAlerts.length})</Button>
+   </nav>
+   {displayedAlerts.length?<div className="operations-alert-list">{displayedAlerts.map(alert=><article className="detail-section" key={alert.id} data-testid={`operations-alert-${alert.alert_key}`}>
     <div className="provider-summary"><strong>{alert.title}</strong><Badge value={alert.status}/><small><DateText value={alert.last_observed_at||alert.updated_at}/></small></div>
     <p>{alert.summary}</p><p>{text('Incident','Περιστατικό')} #{alert.incident_number} · {text('Observed','Μετρήθηκαν')}: {alert.observed_value}{alert.threshold?` / ${alert.threshold}`:''}</p>
     {alert.status==='acknowledged'&&alert.acknowledged_by&&<p>{text('Acknowledged by','Αναγνώριση από')}: {alert.acknowledged_by}</p>}
