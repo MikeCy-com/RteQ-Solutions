@@ -106,3 +106,15 @@ to see the RTEQ technician-processing workflow while staff investigate.
 - Run staging browser tests for customer and staff in EN/EL; validate ETA
   against actual prior service outcomes before choosing any customer-facing
   prediction policy. Estimates cannot guarantee an upper-bound finish time.
+
+### No-match ETA recovery
+
+When an internal match fails, the portal keeps the usual RTEQ processing
+stage, but suspends the previously projected window. While a staff action
+is open, customers see a neutral 'delivery timing under review' message.
+After staff resolves the action, any subsequent ETA uses **only completed
+historical jobs with resolved manual-path exceptions**, not successful
+fast-path jobs. If that cohort lacks eight same-technician samples or
+sixteen service samples, the UI continues to say the estimate is being
+confirmed. This avoids pretending that an automated search failure is an
+ordinary fast delivery.
