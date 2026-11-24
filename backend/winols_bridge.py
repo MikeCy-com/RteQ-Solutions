@@ -79,8 +79,7 @@ def search_hints(order, item):
     vehicle = intake.get('vehicle') or {}
     read_method = (order.get('technical_intake') or {}).get('read_method') or {}
     return {
-        'vehicle': str(order.get('vehicle') or '')[:200],
-        'ecu': str(order.get('ecu') or '')[:120],
+        # Use structured ECU identifiers; freeform vehicle/ECU notes can contain PII.
         'hardware_number': str(vehicle.get('hardware_number') or '')[:160],
         'software_number': str(vehicle.get('software_number') or '')[:160],
         'ecu_type': str(vehicle.get('ecu_type') or '')[:120],
