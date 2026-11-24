@@ -87,6 +87,33 @@ proxy `413` failures, network errors, explicit cancellation and expired
 sessions. Existing file-service, support and account upload call sites retain
 the original transport API unless they opt into progress reporting.
 
+## Customer-facing private file uploads
+
+Support-ticket creation now separates the **ticket record** from its
+attachments. If a file fails, the modal retains the saved ticket ID and only
+the unconfirmed files remain selected for a manual retry. The customer can
+open the saved request directly. The API never receives a second ticket
+creation request merely because an attachment was rejected. Before any retry
+following a network timeout, inspect the saved attachment list: the server
+may have committed the file even when the browser did not receive a response.
+
+Support ticket detail, Customer 360 vehicle documents and tuning-file orders
+now use the same 20 MB and extension-validation hints before sending uploads,
+plus authenticated progress tracking. Tuning diagnostic/support attachments
+reject BIN/ORI/MOD at the UI as well as in the backend. Customer vehicle
+photos require an image file and a linked vehicle; downloads remain gated
+until the scanner returns `clean`. These checks are **not** a substitute for
+server-side validation or permissions.
+
+The three private-file screens refresh scan badges every 15 seconds **only**
+while a quarantined asset exists and the page is visible, with at most one
+status request in flight. A failed scan never becomes downloadable, and the
+polling stops when there are no pending files.
+
+Customer 360 TXT/CSV uploads now reject null-containing or malformed UTF-8
+content at the backend; a missing storage namespace raises an actionable
+`STORAGE_NOT_CONFIGURED` 503 error rather than an unhandled exception.
+
 ## Legacy image migration (dry-run first)
 
 PR #37 adds `backend/media_migration.py`. The migration covers media assets
