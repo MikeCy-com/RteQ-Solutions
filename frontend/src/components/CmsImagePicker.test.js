@@ -31,8 +31,26 @@ test('uploads valid images into CMS managed storage and uses returned reference'
  const file=new File(['image bytes'],'photo.png',{type:'image/png'});
  const input=container.querySelector('[data-testid="test-image-upload"]');
  await act(async()=>{Object.defineProperty(input,'files',{configurable:true,value:[file]});input.dispatchEvent(new Event('change',{bubbles:true}));await Promise.resolve();});
- expect(uploadFile).toHaveBeenCalledWith('/cms/media',file);
+ expect(uploadFile).toHaveBeenCalledWith('/cms/media',file,undefined,{},expect.objectContaining({onProgress:expect.any(Function)}));
  expect(onChange).toHaveBeenCalledWith('/api/v1/media/asset-1');
+ await act(async()=>root.unmount());
+});
+
+test('shows live upload progress and clears it after confirmation',async()=>{
+ let resolveUpload;
+ uploadFile.mockReturnValue(new Promise(resolve=>{resolveUpload=resolve;}));
+ const {container,root}=await mount();
+ const file=new File(['image bytes'],'photo.jpg',{type:'image/jpeg'});
+ const input=container.querySelector('[data-testid="test-image-upload"]');
+ await act(async()=>{
+  Object.defineProperty(input,'files',{configurable:true,value:[file]});
+  input.dispatchEvent(new Event('change',{bubbles:true}));
+ });
+ const progress=uploadFile.mock.calls[0][4].onProgress;
+ await act(async()=>progress(43));
+ expect(container.querySelector('[data-testid="test-image-progress"]').textContent).toContain('43%');
+ await act(async()=>resolveUpload({id:'photo-1',url:'/api/v1/media/photo-1',name:'photo.webp'}));
+ expect(container.querySelector('[data-testid="test-image-progress"]')).toBeNull();
  await act(async()=>root.unmount());
 });
 
