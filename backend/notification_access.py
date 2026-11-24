@@ -11,14 +11,14 @@ EVENT_RULES={
  'key_quote':('communications','message.read'),
  'support':('support','support.read'),
  'file':('tuning','file.read'),
- 'file_order':('tuning','file.read'),
+ 'file_order':('tuning',('file.read','tuning.orders.read')),
  'file_service':('tuning','file.read'),
  'tuning':('tuning','file.read'),
- 'shop':('commerce','catalog.write'),
+ 'shop':('commerce',('catalog.write','pos.read')),
  'checkout':('commerce','pos.read'),
  'order':('commerce','pos.read'),
  'catalogue':('commerce','catalog.write'),
- 'inventory':('commerce','pos.read'),
+ 'inventory':('commerce',('catalog.write','pos.read')),
  'sales':('sales','sales.view'),
  'finance':('finance','finance.read'),
  'invoice':('finance','finance.read'),
@@ -30,8 +30,8 @@ EVENT_RULES={
  'crm':('customers','customer.read'),
  'license':('customers','customer.read'),
  'licenses':('customers','customer.read'),
- 'remote':('remote','remote.manage'),
- 'remote_session':('remote','remote.manage'),
+ 'remote':('remote',('remote.manage','support.read')),
+ 'remote_session':('remote',('remote.manage','support.read')),
  'loyalty':('sales','sales.view'),
  'knowledge':('content','knowledge.write'),
  'cms':('content','cms.write'),
@@ -39,6 +39,8 @@ EVENT_RULES={
  'events':('content','cms.write'),
  'event':('content','cms.write'),
  'ai':('ai','ai.verify'),
+ 'audit':('critical','audit.read'),
+ 'pos':('commerce','pos.read'),
  'security':('critical','settings.write'),
  'operations':('critical','operations.alerts.read'),
 }
@@ -71,12 +73,16 @@ def can_receive_staff_event(user,kind,recipient_roles=(),assigned_user_id=None,r
     if not staff(user) or user.get('status') not in (None,'active'):
         return False
     effective=permissions(user)
-    if permission_for_event(kind) not in effective:
+    required=permission_for_event(kind)
+    if isinstance(required,str):required=(required,)
+    if not any(permission in effective for permission in required):
         return False
     if category_for_event(kind)=='critical':
         if event_prefix(kind)=='security' and 'super_admin' not in user.get('roles',[]):
             return False
         if event_prefix(kind)=='operations' and not set(user.get('roles',[]))&{'admin','super_admin'}:
+            return False
+        if event_prefix(kind)=='audit' and not set(user.get('roles',[]))&{'auditor','admin','super_admin'}:
             return False
         if require_session_mfa and not user.get('_session',{}).get('mfa_verified',False):
             # Security/operations notices must never appear in an unverified
