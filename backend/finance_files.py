@@ -280,7 +280,7 @@ def visible_order_status_history(history,include_internal=False):
 def visible_item_quality_reviews(items,include_internal=False):
     rows=[]
     visible_fields={'technician_note','revision_number','decision','submitted_at','action','reason','checklist','reviewed_at','output_version_no','additional_charge_tokens','billing_status'}
-    customer_revision_fields={'id','status','reason','requested_at','output_version_no','included','billing_status',
+    customer_revision_fields={'id','status','kind','issue_type','reason','requested_at','output_version_no','included','billing_status',
         'additional_charge_tokens','revision_number','completed_at','completed_output_version_no','quote_version',
         'quote_amount_tokens','quote_reason','quote_issued_at','accepted_at','declined_at'}
     for source in items or []:
