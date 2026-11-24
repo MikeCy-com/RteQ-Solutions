@@ -262,3 +262,71 @@ def test_global_job_queue_empty_scope_returns_no_results(monkeypatch):
             raise AssertionError('Cross-customer job collection must not be queried.')
     monkeypatch.setattr(wb,'db',SimpleNamespace(winols_search_jobs=NoAccess()))
     assert asyncio.run(wb.recent_winols_jobs({'id':'manager-no-customers'}))==[]
+
+
+def test_no_match_result_creates_actionable_internal_alert_without_customer_notice(monkeypatch):
+    async def lease(job_id,token):
+        return {'id':job_id,'order_id':'order-1','item_id':'item-1',
+                'original_asset_id':'asset-1','original_sha256':'a'*64}
+    async def allowed(*args,**kwargs):return None
+    monkeypatch.setattr(wb,'leased_job',lease)
+    monkeypatch.setattr(wb,'audit',allowed)
+    class Orders:
+        async def find_one(self,query,projection):return valid_order()
+    class Assets:
+        async def find_one(self,query,projection):return valid_asset()
+    class Jobs:
+        update=None
+        async def update_one(self,query,changes):
+            self.update=changes
+            return SimpleNamespace(modified_count=1)
+    jobs=Jobs()
+    monkeypatch.setattr(wb,'db',SimpleNamespace(file_orders=Orders(),
+       file_assets=Assets(),winols_search_jobs=jobs))
+    result=asyncio.run(wb.submit_winols_result('job-1',
+        wb.WinolsMatchResult(status='no_match',message='No similar projects'),
+        'lease',True))
+    assert result=={'ok':True,'status':'no_match','automatic_delivery':False}
+    assert jobs.update['$set']['action_required'] is True
+    assert jobs.update['$set']['action_status']=='open'
+    assert 'customer_message' not in jobs.update['$set']
+
+
+def test_staff_alert_permissions_and_immutable_customer_isolation(monkeypatch):
+    assert wb.can_act_on_winols_alert({'roles':['technician'],
+         'grants':['tuning.files.work'],'id':'t1'},
+         {'id':'order-1','assigned_user_id':'t1'})
+    assert not wb.can_act_on_winols_alert({'roles':['technician'],
+         'grants':['tuning.files.work'],'id':'t2'},
+         {'id':'order-1','assigned_user_id':'t1'})
+    assert wb.can_act_on_winols_alert({'roles':['tuning_manager'],
+         'grants':['tuning.orders.manage'],'id':'manager'},
+         {'id':'order-1','assigned_user_id':'t1'})
+
+
+def test_no_match_alert_action_requires_reason_and_never_releases_output(monkeypatch):
+    from pydantic import ValidationError
+    with pytest.raises(ValidationError):
+        wb.WinolsAlertAction(action='resolve',reason='ok')
+    async def allowed(*args,**kwargs):return None
+    async def scoped(*args,**kwargs):return [valid_order()]
+    monkeypatch.setattr(wb,'require',allowed)
+    monkeypatch.setattr(wb,'scoped_rows',scoped)
+    monkeypatch.setattr(wb,'audit',allowed)
+    class Jobs:
+        changes=None
+        async def find_one(self,query,projection):
+            return {'id':'job-1','order_id':'order-1','item_id':'item-1',
+                    'status':'no_match','action_status':'open'}
+        async def update_one(self,query,update):
+            self.changes=update
+            return SimpleNamespace(modified_count=1)
+    jobs=Jobs()
+    monkeypatch.setattr(wb,'db',SimpleNamespace(winols_search_jobs=jobs))
+    done=asyncio.run(wb.winols_alert_action('job-1',
+        wb.WinolsAlertAction(action='resolve',reason='Manual review assigned'),
+        {'id':'t1','roles':['technician'],'grants':['tuning.orders.read','tuning.files.work']}))
+    assert done=={'ok':True,'action_status':'resolved'}
+    assert jobs.changes['$set']['action_required'] is False
+    assert 'delivery_asset_id' not in str(jobs.changes)
+    assert 'wallet' not in str(jobs.changes)
