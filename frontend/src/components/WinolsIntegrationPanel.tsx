@@ -12,6 +12,17 @@ export default function WinolsIntegrationPanel({language,canManage,onError,order
  const[jobs,setJobs]=useState<any[]>([]);
  const[loading,setLoading]=useState(true);
  const[busy,setBusy]=useState('');
+ const[verification,setVerification]=useState<{jobId:string;ref:string}|null>(null);
+ const[checks,setChecks]=useState<Record<string,boolean>>({});
+ const[technicalNote,setTechnicalNote]=useState('');
+ const checkKeys=['hardware_verified','software_verified','flash_layout_verified','checksum_verified','rights_verified','fitment_verified'];
+ const checkLabels:any={hardware_verified:greek?'HW ταυτοποιήθηκε':'Hardware ID verified',
+  software_verified:greek?'SW ταυτοποιήθηκε':'Software ID verified',
+  flash_layout_verified:greek?'Διάταξη αρχείου συμβατή':'Flash layout compatible',
+  checksum_verified:greek?'Checksum επιβεβαιώθηκε':'Checksum independently verified',
+  rights_verified:greek?'Δικαιώματα χρήσης επιβεβαιώθηκαν':'Usage rights confirmed',
+  fitment_verified:greek?'Συμβατότητα επιβεβαιώθηκε':'Vehicle and ECU fitment verified'};
+
  const refresh=async()=>{setLoading(true);try{
    const [configuration,results]=await Promise.all([
     api('/winols/status'),
@@ -32,6 +43,17 @@ export default function WinolsIntegrationPanel({language,canManage,onError,order
  const canQueue=!!status?.enabled&&canManage&&cleanOriginal;
  const queue=async(itemId:string)=>{setBusy(itemId);try{
    await api('/winols/orders/'+encodeURIComponent(orderId||'')+'/items/'+encodeURIComponent(itemId)+'/search','POST');
+   await refresh();
+  }catch(error){onError(error);}finally{setBusy('');}
+ };
+ const verify=async()=>{if(!verification||technicalNote.trim().length<20||!checkKeys.every(key=>checks[key]))return;
+  setBusy(verification.jobId);
+  try{
+   await api('/winols/jobs/'+encodeURIComponent(verification.jobId)+'/verify-match','POST',{
+    source_ref:verification.ref,technical_note:technicalNote.trim(),
+    ...Object.fromEntries(checkKeys.map(key=>[key,!!checks[key]]))
+   });
+   setVerification(null);setChecks({});setTechnicalNote('');
    await refresh();
   }catch(error){onError(error);}finally{setBusy('');}
  };
@@ -69,8 +91,27 @@ export default function WinolsIntegrationPanel({language,canManage,onError,order
     {job.candidates?.length?job.candidates.map((candidate:any)=><div key={candidate.source_ref} className="winols-candidate">
      <strong>{candidate.source_ref}</strong> · {candidate.similarity_percent}% 
      <small>{greek?'Μη επαληθευμένη πρόταση· απαιτείται ανθρώπινος έλεγχος HW/SW, checksum και δικαιωμάτων χρήσης.':'Unverified suggestion: staff must confirm HW/SW, checksum and usage rights.'}</small>
+     {job.match_verified&&job.verified_candidate_ref===candidate.source_ref?<small><strong>{greek?'Επαληθεύτηκε από προσωπικό · όχι έγκριση παράδοσης':'Staff verified · not cleared for delivery'}</strong></small>:
+      canManage&&orderId&&job.status==='review_required'&&!job.match_verified&&
+       <Button variant="secondary small" data-testid={`verify-match-${job.id}`} onClick={()=>{setVerification({jobId:job.id,ref:candidate.source_ref});setChecks({});setTechnicalNote('');}}>
+        {greek?'Επιβεβαίωση συμβατότητας':'Verify compatibility'}</Button>}
     </div>):(job.message||'—')}
     {canManage&&['failed','no_match'].includes(job.status)&&<div className="file-row-actions"><Button variant="secondary small" data-testid={`winols-retry-${job.id}`} disabled={!!busy||!status?.enabled} onClick={()=>retry(job.id)}>{greek?'Νέα προσπάθεια':'Retry search'}</Button></div>}
    </td></tr>)}</tbody></table></div>:!loading&&<Empty title={greek?'Δεν υπάρχουν αναζητήσεις':'No WinOLS searches yet'}/>}
+  {verification&&<div className="winols-verification" data-testid="winols-verification-checklist">
+   <h3>{greek?'Ανεξάρτητη επιβεβαίωση συμβατότητας':'Independent compatibility confirmation'}</h3>
+   <p>{greek?'Απαιτείται τεχνικός έλεγχος. Η επαλήθευση επιτρέπει μόνο υπολογισμό χρόνου παράδοσης από ιστορικά δεδομένα. Δεν εγκρίνει ή αποστέλλει αρχείο.':'All checks must be independently completed. Verification can inform delivery estimates only; it does not approve or send any file.'}</p>
+   {checkKeys.map(key=><label key={key} className="winols-verification-check">
+    <input type="checkbox" checked={!!checks[key]} onChange={e=>setChecks(c=>({...c,[key]:e.target.checked}))}/>{checkLabels[key]}
+   </label>)}
+   <label>{greek?'Τεκμηρίωση ελέγχου (τουλάχιστον 20 χαρακτήρες)':'Technical review evidence (at least 20 characters)'}
+    <textarea rows={3} maxLength={1500} value={technicalNote} onChange={e=>setTechnicalNote(e.target.value)}/>
+   </label>
+   <div className="file-row-actions">
+    <Button variant="secondary small" onClick={()=>setVerification(null)}>{greek?'Άκυρο':'Cancel'}</Button>
+    <Button disabled={!!busy||technicalNote.trim().length<20||!checkKeys.every(key=>checks[key])}
+      onClick={verify}>{greek?'Καταχώρηση επαλήθευσης':'Record verification'}</Button>
+   </div>
+  </div>}
  </section>;
 }
