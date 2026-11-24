@@ -87,3 +87,38 @@ def test_customer_progress_has_no_search_or_vendor_fields():
     assert progress['delivery']['status']=='estimated'
     assert 'winols' not in str(progress).lower()
     assert 'assigned_user_id' not in str(progress).lower()
+
+
+def test_unverified_possible_match_never_shortens_customer_eta():
+    history=[sample(hours=60,days_ago=i+1) for i in range(17)]
+    current=active()
+    current['items'][0]['id']='current-item'
+    regular=eta.estimate_delivery(current,history,NOW)
+    assert eta.estimate_delivery(current,history,NOW,verified_items=set(),
+        history_verified={('order-1','item-1')})==regular
+
+
+def test_verified_match_needs_completed_matched_history_to_shorten_eta():
+    history=[sample(hours=60,days_ago=i+1) for i in range(17)]
+    for i,entry in enumerate(history):
+        entry['id']='history-'+str(i)
+        entry['items'][0]['id']='item-'+str(i)
+    current=active()
+    current['items'][0]['id']='current-item'
+    baseline=eta.estimate_delivery(current,history,NOW)
+    # Staff verification alone cannot manufacture a shorter ETA.
+    sparse={('history-'+str(i),'item-'+str(i)) for i in range(3)}
+    still=eta.estimate_delivery(current,history,NOW,verified_items={'current-item'},
+                                history_verified=sparse)
+    assert still['estimated_by']==baseline['estimated_by']
+    # With adequate independent matched delivery history, future estimates
+    # may use actual matched-job duration, never vendor similarity alone.
+    for i,entry in enumerate(history[:10]):
+        entry['items'][0]['fulfilled_at']=(
+            eta.parse_timestamp(entry['submitted_at'])+timedelta(hours=10)).isoformat()
+    evidence={('history-'+str(i),'item-'+str(i)) for i in range(10)}
+    shorter=eta.estimate_delivery(current,history,NOW,verified_items={'current-item'},
+                                  history_verified=evidence)
+    assert shorter['status']=='estimated'
+    assert eta.parse_timestamp(shorter['estimated_by']) < eta.parse_timestamp(baseline['estimated_by'])
+    assert eta.parse_timestamp(shorter['estimated_by']) >= NOW+timedelta(hours=22)
