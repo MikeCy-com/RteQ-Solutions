@@ -200,7 +200,9 @@ async def customer_progress(order,assets,database):
                 backlog_unavailable=True
         eta=estimate_delivery(order,history,verified_items=current_verified,
                               history_verified=history_verified,backlog_count=backlog)
-        if backlog_unavailable and eta.get('status')=='estimated':
+        if (backlog_unavailable or backlog>MAX_BACKLOG_JOBS) and eta.get('status')=='estimated':
+            # A queue too large to model safely is a reason to confirm a time
+            # manually, never to claim the configured backlog cap is the truth.
             eta={'status':'being_confirmed','estimated_from':None,'estimated_by':None}
         if order.get('id') and order.get('status') in (
                 'submitted','working','quality_review','partially_fulfilled'):
