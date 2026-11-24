@@ -716,6 +716,10 @@ async def order_detail(order_id:str,user=Depends(current_user)):
     row=visible_file_order(rows[0],user)
     assets=await db.file_assets.find({'order_id':order_id,'is_deleted':{'$ne':True}},{'_id':0,'storage_path':0}).sort([('created_at',1),('id',1)]).to_list(1000)
     assets=visible_file_assets(assets,rows[0],user)
+    if not staff(user):
+        from file_delivery_eta import customer_progress
+        progress=await customer_progress(rows[0],assets,db)
+        return {**row,'assets':assets,'customer_progress':progress}
     return {**row,'assets':assets}
 
 @router.post('/file-orders/{order_id}/submit',response_model=Result)
