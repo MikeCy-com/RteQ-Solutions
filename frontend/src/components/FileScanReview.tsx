@@ -17,16 +17,16 @@ export default function FileScanReview(){
  const[selected,setSelected]=useState<FailedScan|null>(null),[reason,setReason]=useState(''),[busy,setBusy]=useState(false),[loading,setLoading]=useState(false);
  const copy=el?{
   title:'Αποτυχημένοι έλεγχοι αρχείων',subtitle:'Οι αποτυχίες παραμένουν σε καραντίνα μέχρι να ολοκληρωθεί καθαρός έλεγχος.',
-  scanner:'Δεν βρέθηκε διαθέσιμος σαρωτής. Τα αρχεία παραμένουν σε καραντίνα.',refresh:'Ανανέωση',kind:'Αναγνωριστικό αρχείου',failed:'Αποτυχία',attempts:'Προσπάθειες',issue:'Κωδικός σφάλματος',actions:'Ενέργειες',retry:'Επανάληψη',
+  scanner:'Η υπηρεσία ελέγχου αρχείων δεν είναι διαθέσιμη. Τα αρχεία παραμένουν σε καραντίνα.',refresh:'Ανανέωση',kind:'Αναγνωριστικό αρχείου',failed:'Αποτυχία',attempts:'Προσπάθειες',issue:'Κωδικός σφάλματος',actions:'Ενέργειες',retry:'Επανάληψη',
   retryCount:'Χειροκίνητες επαναλήψεις',limitReached:'Εξαντλήθηκε το όριο επαναλήψεων',empty:'Δεν υπάρχουν αποτυχημένοι έλεγχοι',emptyDetail:'Οι έλεγχοι που εξαντλούν τις αυτόματες προσπάθειες θα εμφανίζονται εδώ.',
   confirm:'Επανάληψη ελέγχου αρχείου',confirmText:'Το αρχείο θα παραμείνει σε καραντίνα μέχρι ο σαρωτής να επιβεβαιώσει καθαρό αποτέλεσμα.',reason:'Αιτιολογία επανάληψης',queued:'Η επανάληψη προστέθηκε στην ουρά',
-  queue:'Εργασίες σε αναμονή',processing:'Σε επεξεργασία',failedCount:'Αποτυχίες',complete:'Ολοκληρωμένοι έλεγχοι',expired:'Ληγμένες δεσμεύσεις',oldest:'Παλαιότερη εργασία',assetType:'Τύπος αρχείου',
+  queue:'Ενεργές εργασίες ελέγχου',processing:'Σε επεξεργασία',failedCount:'Αποτυχίες',complete:'Ολοκληρωμένοι έλεγχοι',expired:'Ληγμένες δεσμεύσεις',oldest:'Παλαιότερη εργασία',assetType:'Τύπος αρχείου',
  }:{
   title:'Failed file scans',subtitle:'Failed jobs remain quarantined until a clean scan completes.',
-  scanner:'No scanner executable is available. Files remain quarantined.',refresh:'Refresh',kind:'Asset ID',failed:'Failed',attempts:'Attempts',issue:'Failure code',actions:'Actions',retry:'Retry',
+  scanner:'The file-scanning service is unavailable. Files remain quarantined.',refresh:'Refresh',kind:'Asset ID',failed:'Failed',attempts:'Attempts',issue:'Failure code',actions:'Actions',retry:'Retry',
   retryCount:'Manual retries',limitReached:'Retry limit reached',empty:'No failed file scans',emptyDetail:'Jobs that exhaust automatic attempts will appear here.',
   confirm:'Retry file scan',confirmText:'The asset remains quarantined until the scanner confirms a clean result.',reason:'Retry reason',queued:'Retry queued',
-  queue:'Queued / retrying',processing:'Processing',failedCount:'Failed',complete:'Completed scans',expired:'Expired leases',oldest:'Oldest queued job',assetType:'File type',
+  queue:'Active scan jobs',processing:'Processing',failedCount:'Failed',complete:'Completed scans',expired:'Expired leases',oldest:'Oldest queued job',assetType:'File type',
  };
  const load=async()=>{setLoading(true);try{const [items,health]=await Promise.all([api('/admin/file-scan-jobs/dead-letters?limit=100'),api('/admin/file-scan-jobs/summary')]);setRows(items);setSummary(health);}catch(e){error(e);}finally{setLoading(false);}};
  useResourceEffect(()=>{load();},[]);
@@ -49,6 +49,7 @@ export default function FileScanReview(){
    <div><strong>{copy.oldest}</strong><span>{time(summary.oldest_queued_at||undefined)}</span></div>
   </div>}
   {summary&&!scannerReady&&<Notice>{copy.scanner}</Notice>}
+  {!!summary?.expired_leases&&<Notice>{el?'Υπάρχουν εργασίες με ληγμένη δέσμευση. Ο διαθέσιμος σαρωτής θα επιχειρήσει την ασφαλή ανάκτησή τους.':'Some scan jobs have expired worker leases. A healthy scanner worker will attempt safe recovery.'}</Notice>}
   {rows.length?<div className="table-wrap file-scan-table"><table><thead><tr>{[copy.kind,copy.assetType,copy.failed,copy.attempts,copy.issue,copy.actions].map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>{rows.map(row=><tr key={row.id} data-testid={`failed-file-scan-${row.id}`}>
    <td><code>{row.asset_id}</code></td><td>{row.asset_kind||'file_asset'}</td><td>{time(row.failed_at)}</td><td>{row.attempts}<small>{copy.retryCount}: {row.manual_retry_count}/{row.manual_retry_limit}</small></td><td><code>{row.last_error_code}</code></td>
    <td>{row.retryable?<Button variant="secondary small" data-testid={`retry-file-scan-${row.id}`} disabled={!scannerReady} onClick={()=>{setSelected(row);setReason('');}}><RotateCcw size={14}/>{copy.retry}</Button>:<span className="file-scan-limit">{copy.limitReached}</span>}</td>
