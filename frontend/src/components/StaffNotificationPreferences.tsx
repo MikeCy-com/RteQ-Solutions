@@ -25,13 +25,24 @@ const LABELS:Record<string,[string,string]>={
  ai:['AI and knowledge oversight','AI και εποπτεία γνώσης'],
 };
 
-export default function StaffNotificationPreferences(){
+export default function StaffNotificationPreferences({profile,onChanged}:{profile:any;onChanged:()=>Promise<void>}){
  const {user,language,error}=useApp(),el=language==='el';
  const[state,setState]=useState<NotificationSettings|null>(null);
  const[busy,setBusy]=useState(false);
  const load=()=>api<NotificationSettings>('/staff/event-notifications/preferences').then(setState).catch(error);
  useResourceEffect(()=>{void load();},[user.id]);
  const label=(en:string,greek:string)=>el?greek:en;
+ const changeDelivery=async(key:'in_app'|'email',value:boolean)=>{
+  if(busy)return;
+  setBusy(true);
+  try{
+   await api('/auth/profile/notifications','PATCH',{[key]:value});
+   await onChanged();
+   await load();
+   toast.success(label('Delivery preference saved.','Η προτίμηση παράδοσης αποθηκεύτηκε.'));
+  }catch(e){error(e);}
+  finally{setBusy(false);}
+ };
  const change=async(key:string,value:boolean)=>{
   if(busy)return;
   setBusy(true);
@@ -50,6 +61,26 @@ export default function StaffNotificationPreferences(){
    <p>{label('Only categories relevant to your current role and permissions are shown.',
      'Εμφανίζονται μόνο οι κατηγορίες που αφορούν τον τρέχοντα ρόλο και τα δικαιώματά σας.')}</p>
   </div></div>
+  <div className="staff-notification-delivery">
+   <label className="checkbox-label"><input type="checkbox" disabled={busy}
+    data-testid="staff-notification-in-app"
+    checked={profile?.notification_preferences?.in_app!==false}
+    onChange={e=>void changeDelivery('in_app',e.target.checked)}/>
+    {label('In-app notifications (critical alerts always remain visible)','Ειδοποιήσεις εφαρμογής (οι κρίσιμες παραμένουν ενεργές)')}
+   </label>
+   <label className="checkbox-label"><input type="checkbox" disabled={busy}
+    data-testid="staff-notification-email"
+    checked={profile?.notification_preferences?.email===true}
+    onChange={e=>void changeDelivery('email',e.target.checked)}/>
+    {label('Email notifications (opt-in)','Ειδοποιήσεις email (προαιρετικές)')}
+   </label>
+   <small>{!profile?.email_verified?
+     label('Verify your email address before work notifications can be delivered.','Επιβεβαιώστε το email σας πριν την αποστολή ειδοποιήσεων.'):
+     !profile?.email_delivery_available?
+     label('Email delivery is not configured. This preference will apply when delivery is available.','Η παράδοση email δεν έχει ρυθμιστεί. Η προτίμηση θα ισχύσει όταν ενεργοποιηθεί.'):
+     label('Only generic messages are emailed; open RTEQ OS for private details.','Αποστέλλονται μόνο γενικά μηνύματα. Ανοίξτε το RTEQ OS για ιδιωτικές λεπτομέρειες.')}
+   </small>
+  </div>
   {!state.in_app_enabled&&<p role="status">{label('Optional in-app notifications are switched off in your general preferences.',
     'Οι προαιρετικές ειδοποιήσεις εφαρμογής έχουν απενεργοποιηθεί από τις γενικές προτιμήσεις.')}</p>}
   <div className="staff-notification-categories">
