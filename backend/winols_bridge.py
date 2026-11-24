@@ -305,14 +305,14 @@ async def winols_action_alerts(user=Depends(current_user)):
              if can_act_on_winols_alert(user,order)}
     # Recover a notification if an agent committed the result while the
     # bell service was unavailable. Unique source IDs prevent duplicates.
-    for job in jobs[:5]:
-        if job['order_id'] in allowed and not job.get('staff_alert_emitted'):
-            try:
-                await publish_winols_staff_alert(job,allowed[job['order_id']])
-            except Exception:
-                # The persisted action remains visible even if bell delivery
-                # needs another poll. Never turn an admin's alert view into 500.
-                pass
+    for job in [item for item in jobs
+                if item['order_id'] in allowed and not item.get('staff_alert_emitted')][:5]:
+        try:
+            await publish_winols_staff_alert(job,allowed[job['order_id']])
+        except Exception:
+            # The persisted action remains visible even if bell delivery
+            # needs another poll. Never turn an admin's alert view into 500.
+            pass
     return [staff_alert_view(job,allowed[job['order_id']]) for job in jobs
             if job['order_id'] in allowed][:100]
 
