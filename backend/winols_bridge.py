@@ -264,7 +264,7 @@ async def publish_winols_staff_alert(job, order):
         customer_id=order.get('customer_id'),
         recipient_roles=('tuning_manager', 'admin'),
         summary='File matching requires manual technician review',
-        source_event_id='winols-search-alert:' + job['id'],
+        source_event_id='winols-search-alert:' + job['id'] + ':' + str(job.get('alert_generation',0)),
     )
     await db.winols_search_jobs.update_one(
         {'id':job['id'], 'status':{'$in':['no_match','failed']}},
@@ -305,7 +305,7 @@ async def winols_action_alerts(user=Depends(current_user)):
              if can_act_on_winols_alert(user,order)}
     # Recover a notification if an agent committed the result while the
     # bell service was unavailable. Unique source IDs prevent duplicates.
-    for job in jobs:
+    for job in jobs[:5]:
         if job['order_id'] in allowed and not job.get('staff_alert_emitted'):
             try:
                 await publish_winols_staff_alert(job,allowed[job['order_id']])
@@ -448,7 +448,9 @@ async def retry_winols_search(job_id: str, user=Depends(current_user)):
         {'id': job_id, 'status': job['status']},
         {'$set': {'status': 'queued', 'attempts': 0, 'candidates': [],
                   'message': '', 'updated_at': now(),
-                  'action_status':'none','action_required':False},
+                  'action_status':'none','action_required':False,
+                  'staff_alert_emitted':False},
+         '$inc':{'alert_generation':1},
          '$unset': {'completed_at': '', 'lease_digest': '', 'lease_expires_at': ''}})
     if not updated.modified_count:
         fail(409, 'VERSION_CONFLICT', 'The search state changed during retry.')
@@ -467,6 +469,8 @@ async def claim_winols_job(agent=Depends(require_winols_agent)):
         'status': 'leased', 'attempts': {'$gte': MAX_ATTEMPTS},
         'lease_expires_at': {'$lte': now()},
     }, {'$set': {'status': 'failed', 'updated_at': now(),
+                 'completed_at':now(), 'action_required':True,
+                 'action_status':'open', 'staff_alert_emitted':False,
                  'message': 'The WinOLS agent exhausted its retry budget.'},
         '$unset': {'lease_digest': '', 'lease_expires_at': ''}})
     lease = secrets.token_urlsafe(32)
@@ -576,6 +580,7 @@ async def submit_winols_result(job_id: str, body: WinolsMatchResult,
         'message': body.message, 'completed_at': now(), 'updated_at': now(),
         'action_required':next_state in ('no_match','failed'),
         'action_status':'open' if next_state in ('no_match','failed') else 'none',
+        'staff_alert_emitted':False,
     }, '$unset': {'lease_digest': '', 'lease_expires_at': ''}})
     if not updated.modified_count:
         fail(409, 'WINOLS_LEASE_EXPIRED', 'Another agent already finished this job.')
