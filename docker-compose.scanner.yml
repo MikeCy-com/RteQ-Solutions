@@ -18,6 +18,9 @@ services:
     restart: unless-stopped
     networks:
       - database
+      # Outbound access is required only to refresh antivirus signatures.
+      # No ports are published; the API reaches clamd via rteq_database.
+      - signature_updates
     volumes:
       - clamav_signatures:/var/lib/clamav
 
@@ -29,3 +32,8 @@ services:
 volumes:
   clamav_signatures:
     name: rteq_clamav_signatures
+
+networks:
+  signature_updates:
+    name: rteq_clamav_signature_updates
+    driver: bridge
