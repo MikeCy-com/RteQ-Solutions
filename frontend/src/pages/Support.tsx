@@ -57,7 +57,7 @@ export default function Support(){
     setFiles(result.failed);
     if(result.uploaded)toast.success(attachmentStatus(result.uploaded));
     if(result.failed.length){
-     toast.error(language==='el'?'Το αίτημα δημιουργήθηκε. '+result.failed.length+' συνημμένα απέτυχαν· δοκιμάστε ξανά εδώ ή από το αίτημα.':'Request saved. '+result.failed.length+' attachments failed; retry here or in the existing request.');
+     toast.error(language==='el'?'Το αίτημα αποθηκεύτηκε· '+result.failed.length+' συνημμένα χρειάζονται έλεγχο. Ελέγξτε το αίτημα πριν από επανάληψη.':'Request saved; '+result.failed.length+' attachment(s) need checking. Open the saved request before retrying.');
      await load();
      return;
     }
@@ -74,7 +74,7 @@ export default function Support(){
   {!portal&&user.permissions?.includes('support.assign')&&<><InboundSupportInbox/><SupportSLAReport/><SupportRoutingRules/><SupportSLAPolicy/></>}
   {canRequest&&<Modal open={open} onClose={()=>{if(!busy)setOpen(false);}} title={t('new_ticket')}>
    <form onSubmit={e=>{e.preventDefault();void submitTicket();}}>
-    {createdTicketId&&<Notice><span data-testid="support-ticket-created-note">{language==='el'?'Το αίτημα έχει δημιουργηθεί. Μπορείτε να ανεβάσετε ξανά μόνο τα συνημμένα που απέτυχαν.':'The request has already been created. Only remaining attachments will be retried.'}</span> <Link className="text-link" to={'/portal/support/'+createdTicketId}>{language==='el'?'Άνοιγμα αιτήματος':'Open saved request'}</Link></Notice>}
+    {createdTicketId&&<Notice><span data-testid="support-ticket-created-note">{language==='el'?'Το αίτημα έχει δημιουργηθεί. Ελέγξτε πρώτα τα συνημμένα στο αίτημα πριν ξαναδοκιμάσετε, για να αποφύγετε διπλά αρχεία.':'The request has been created. Check its attachment list before retrying: a network error may occur after the server saves a file.'}</span> <Link className="text-link" to={'/portal/support/'+createdTicketId}>{language==='el'?'Άνοιγμα αιτήματος':'Open saved request'}</Link></Notice>}
     {busy&&attachmentProgress&&<output role="status" aria-live="polite" data-testid="support-create-attachment-progress">{attachmentProgress}</output>}
     <div className="form-grid"><Field label={t('vehicle')}><select data-testid="ticket-vehicle" disabled={optionsBusy||!vehicles.length} value={f.vehicle_id} onChange={e=>setF({...f,vehicle_id:e.target.value})}><option value="">{optionsBusy?t('loading'):t('none')}</option>{vehicles.map(vehicle=><option key={vehicle.id} value={vehicle.id}>{[vehicle.year,vehicle.make,vehicle.model,vehicle.engine].filter(Boolean).join(' ')}</option>)}</select></Field><Field label={t('tools')}><select data-testid="ticket-tool" disabled={optionsBusy||!tools.length} value={f.tool_id} onChange={e=>setF({...f,tool_id:e.target.value})}><option value="">{optionsBusy?t('loading'):t('none')}</option>{tools.map(tool=><option key={tool.id} value={tool.id}>{[tool.name,tool.brand,tool.sku].filter(Boolean).join(' · ')}</option>)}</select></Field></div>
     <Field label={t('subject')}><input data-testid="ticket-subject" required minLength={3} value={f.subject} onChange={e=>setF({...f,subject:e.target.value})}/></Field>
