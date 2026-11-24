@@ -157,6 +157,11 @@ async def staff_event_email_context(job):
          'organization_id':1,'_role_capability_overrides':1,
          'notification_preferences':1,'staff_notification_categories':1})
     if not recipient:return None
+    from auth import attach_role_capability_overrides
+    try:
+        recipient=await attach_role_capability_overrides(recipient)
+    except Exception:
+        return None
     notice=await db.staff_event_notifications.find_one(
         {'id':job['notification_id'],'recipient_user_ids':recipient['id']},
         {'_id':0})
