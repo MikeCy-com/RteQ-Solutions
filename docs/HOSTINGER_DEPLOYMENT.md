@@ -102,6 +102,20 @@ capacity before enabling it, and never publish clamd TCP port 3310. **Do not
 claim quarantined uploads are usable until they pass a real scan and change
 to clean.** See `docs/IMAGE_UPLOAD_AUDIT.md`.
 
+### Operational health verification after a future staging deployment
+
+Use **Administration → Operations Alerts** to review the new restricted,
+MFA-protected system health snapshot and incident history. Verify the private
+media mount and scanner availability, and compare email/AI/file-scan/report/
+payment job counts to the staging work queues. A configured SMTP provider is
+not proof of successful delivery, and external storage credentials alone do
+not verify file persistence. The display marks aged or oversized queues for
+review and indicates when health results are stale.
+
+See `docs/OPERATIONS_HEALTH.md` for security boundaries, operational
+thresholds and a pre-production acceptance checklist. Do not consider a green
+health label a replacement for backup restoration or payment/email tests.
+
 ### Mandatory persistent mount and legacy image migration
 
 Both Compose API profiles now set `STORAGE_REQUIRE_MOUNT=1`. The object-store
