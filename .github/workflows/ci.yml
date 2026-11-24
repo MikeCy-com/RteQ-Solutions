@@ -83,6 +83,7 @@ jobs:
           tests/test_file_service_fields.py
           tests/test_file_read_methods.py
           tests/test_winols_bridge.py
+          tests/test_winols_agent.py
           tests/test_file_scan_admin.py
           tests/test_file_scan_worker.py
           tests/test_customer360_relationship_history.py
