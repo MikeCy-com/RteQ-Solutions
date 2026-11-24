@@ -185,5 +185,21 @@ async def customer_progress(order,assets,database):
                 needs_action=any(j.get('action_status')!='resolved' for j in failed)
                 eta={'status':'being_reviewed' if needs_action else 'being_confirmed',
                      'estimated_from':None,'estimated_by':None}
+                if not needs_action and history:
+                    # After staff handles the exception, use ONLY completed
+                    # manual-path history. Normal fast-path examples could
+                    # otherwise under-promise manual delivery.
+                    past_ids=[row['id'] for row in history if row.get('id')]
+                    past_manual=await database.winols_search_jobs.find({
+                        'order_id':{'$in':past_ids},
+                        'status':{'$in':['no_match','failed']},
+                        'action_status':'resolved',
+                    },{'_id':0,'order_id':1,'item_id':1}).limit(MAX_HISTORY*4).to_list(MAX_HISTORY*4)
+                    manual_pairs={(job['order_id'],job['item_id']) for job in past_manual
+                        if job.get('order_id') and job.get('item_id')}
+                    manual_history=[{**row,'items':[item for item in row.get('items',[])
+                        if (row.get('id'),item.get('id')) in manual_pairs]}
+                        for row in history if row.get('id')]
+                    eta=estimate_delivery(order,manual_history)
     # No WinOLS, provider identity, agent state, source project or unverified claims.
     return {'stage':stage,'delivery':eta}
