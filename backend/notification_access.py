@@ -71,13 +71,12 @@ def available_staff_categories(user):
     for category in CATEGORIES:
         if not roles&CATEGORY_ROLES[category]:
             continue
-        matching=(rule for kind,rule in EVENT_RULES.items() if rule[0]==category)
-        if any(
-            (perm in effective if isinstance(required,str) else bool(set(required)&effective))
-            for _,required in matching for perm in
-            ([required] if isinstance(required,str) else [None])
-        ):
-            result.append(category)
+        for event_category,required in EVENT_RULES.values():
+            if event_category!=category:continue
+            required=(required,) if isinstance(required,str) else required
+            if set(required)&effective:
+                result.append(category)
+                break
     return result
 
 
