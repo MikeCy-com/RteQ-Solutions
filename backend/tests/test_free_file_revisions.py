@@ -147,3 +147,12 @@ def test_customer_approved_delivery_ids_ignore_random_unreviewed_review_files():
     order['items'][0].update(review_asset_id='asset-unreviewed',
         quality_review={'asset_id':'asset-unreviewed'})
     assert customer_approved_delivery_ids(order)=={'asset-approved'}
+
+
+def test_free_aftercare_requires_meaningful_description():
+    from pydantic import ValidationError
+    with pytest.raises(ValidationError):
+        wf.CustomerRevisionRequest(reason='bad')
+    assert wf.CustomerRevisionRequest(
+        reason='The delivered file causes a repeatable engine fault.'
+    ).issue_type=='other'
