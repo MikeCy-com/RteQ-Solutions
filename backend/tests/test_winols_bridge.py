@@ -1,0 +1,157 @@
+"""WinOLS queue is opt-in, private and review-only; no WinOLS license needed."""
+import asyncio
+import os
+from types import SimpleNamespace
+
+os.environ.setdefault('MONGO_URL','mongodb://127.0.0.1:27017')
+os.environ.setdefault('DB_NAME','rteq_winols_bridge_tests')
+os.environ.setdefault('APP_ORIGIN','http://localhost')
+os.environ.setdefault('ENCRYPTION_KEY','AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')
+
+import pytest
+from fastapi import HTTPException
+from pydantic import ValidationError
+
+import winols_bridge as wb
+
+
+def valid_asset(**changes):
+    return {
+        'id':'asset-1','customer_id':'customer-1','order_id':'order-1',
+        'role':'input','category':'original','status':'clean','is_deleted':False,
+        'sha256':'a'*64,'size':2048,'created_at':'2026-11-20T00:00:00+00:00',
+        **changes,
+    }
+
+
+def valid_order():
+    return {'id':'order-1','customer_id':'customer-1','status':'submitted',
+        'vehicle':'VW Golf 2.0','ecu':'EDC17',
+        'technical_intake':{'customer_report':{'vehicle':{
+            'hardware_number':'HW123','software_number':'SW004',
+            'license_plate':'PRIVATE 123'}},
+            'read_method':{'code':'flex'}},
+        'items':[{'id':'item-1','service_id':'svc-1','state':'working',
+                  'fitment':{'state':'confirmed'}}]}
+
+
+def test_bridge_is_off_by_default_and_uses_constant_time_token_check(monkeypatch):
+    monkeypatch.delenv('RTEQ_WINOLS_BRIDGE_ENABLED',raising=False)
+    monkeypatch.setenv('RTEQ_WINOLS_AGENT_TOKEN','x'*48)
+    assert wb.agent_is_configured() is False
+    with pytest.raises(HTTPException) as disabled:
+        wb.require_winols_agent('x'*48)
+    assert disabled.value.status_code==503
+    monkeypatch.setenv('RTEQ_WINOLS_BRIDGE_ENABLED','true')
+    monkeypatch.setenv('RTEQ_WINOLS_AGENT_TOKEN','too-short')
+    assert wb.agent_is_configured() is False
+    monkeypatch.setenv('RTEQ_WINOLS_AGENT_TOKEN','safe-secret-'+'z'*38)
+    with pytest.raises(HTTPException) as denied:
+        wb.require_winols_agent('wrong-agent-secret')
+    assert denied.value.status_code==401
+    assert wb.require_winols_agent('safe-secret-'+'z'*38) is True
+
+
+def test_reference_and_score_validation_never_suggests_auto_publish():
+    valid={'source_ref':'OLS:4412','similarity_percent':99.9}
+    candidate=wb.WinolsCandidate(**valid)
+    assert candidate.checksum_verified is False
+    assert candidate.rights_verified is False
+    assert wb.WinolsMatchResult(status='candidates',candidates=[candidate]).status=='candidates'
+    for bad in ('../private/calibration.bin','file:///etc/passwd','C:\\private\\x.ols',
+                'https://somewhere','..', 'a/b'):
+        with pytest.raises(ValidationError):
+            wb.WinolsCandidate(source_ref=bad,similarity_percent=90)
+    with pytest.raises(ValidationError):
+        wb.WinolsCandidate(source_ref='OLS:4412',similarity_percent=101)
+    with pytest.raises(ValidationError):
+        wb.WinolsMatchResult(status='candidates',candidates=[])
+    with pytest.raises(ValidationError):
+        wb.WinolsMatchResult(status='no_match',candidates=[candidate])
+    with pytest.raises(ValidationError):
+        wb.WinolsMatchResult(status='candidates',candidates=[candidate,candidate])
+
+
+def test_original_asset_matching_checks_scope_hash_cleanliness_and_size():
+    assert wb.matches_original_asset(valid_asset(),valid_order()) is True
+    for bad in [
+        {'status':'quarantined'}, {'is_deleted':True}, {'customer_id':'other'},
+        {'role':'output'}, {'order_id':'other'}, {'sha256':'0'}, {'size':0},
+        {'category':'diagnostic_report'}, {'size':21*1024*1024},
+    ]:
+        assert not wb.matches_original_asset(valid_asset(**bad),valid_order())
+
+
+def test_search_hints_do_not_export_personal_data():
+    order=valid_order()
+    order.update(customer_name='John Private',email='secret@example.com')
+    item=order['items'][0]
+    hints=wb.search_hints(order,item)
+    assert hints['hardware_number']=='HW123'
+    assert hints['software_number']=='SW004'
+    assert hints['read_method']=='flex'
+    assert 'license_plate' not in hints
+    assert 'customer_name' not in hints
+    assert 'email' not in hints
+    assert 'PRIVATE 123' not in str(hints)
+    assert wb.request_key('o','i','a','x')!=wb.request_key('o','i','a','y')
+
+
+def test_queue_requires_clean_original_and_is_idempotent(monkeypatch):
+    monkeypatch.setattr(wb,'agent_is_configured',lambda:True)
+    async def allowed(*args,**kwargs):return None
+    monkeypatch.setattr(wb,'require',allowed)
+    monkeypatch.setattr(wb,'audit',allowed)
+    class Cursor:
+        def sort(self,*args,**kwargs):return self
+        def limit(self,*args,**kwargs):return self
+        async def to_list(self,*args):return [valid_asset()]
+    class Jobs:
+        row=None
+        inserts=0
+        async def find_one(self,query,projection):
+            return self.row
+        async def insert_one(self,row):
+            self.row=row
+            self.inserts+=1
+    jobs=Jobs()
+    class Orders:
+        async def find_one(self,query,projection):return valid_order()
+    class Assets:
+        def find(self,query,projection):return Cursor()
+    monkeypatch.setattr(wb,'db',SimpleNamespace(file_orders=Orders(),
+        file_assets=Assets(),winols_search_jobs=jobs))
+    user={'id':'staff-1'}
+    first=asyncio.run(wb.queue_winols_search('order-1','item-1',user))
+    second=asyncio.run(wb.queue_winols_search('order-1','item-1',user))
+    assert first['already_queued'] is False
+    assert second['already_queued'] is True
+    assert first['job']['id']==second['job']['id']
+    assert jobs.inserts==1
+    assert jobs.row['automatic_delivery'] is False
+    assert jobs.row['hints']['read_method']=='flex'
+
+
+def test_agent_result_is_only_a_review_queue_not_file_delivery(monkeypatch):
+    async def lease(job_id,token):
+        assert job_id=='job-1' and token=='lease'
+        return {'id':job_id,'order_id':'order-1','item_id':'item-1',
+                'original_sha256':'a'*64}
+    monkeypatch.setattr(wb,'leased_job',lease)
+    class Orders:
+        async def find_one(self,query,projection):return valid_order()
+    class Jobs:
+        changed=None
+        async def update_one(self,query,update):
+            self.changed=update
+            return SimpleNamespace(modified_count=1)
+    jobs=Jobs()
+    monkeypatch.setattr(wb,'db',SimpleNamespace(file_orders=Orders(),
+        winols_search_jobs=jobs))
+    result=wb.WinolsMatchResult(status='candidates',candidates=[
+        wb.WinolsCandidate(source_ref='PROJ:123',similarity_percent=100,
+            original_sha256='a'*64,checksum_verified=True,rights_verified=True)])
+    done=asyncio.run(wb.submit_winols_result('job-1',result,'lease',True))
+    assert done=={'ok':True,'status':'review_required','automatic_delivery':False}
+    assert jobs.changed['$set']['candidates'][0]['approved'] is False
+    assert jobs.changed['$set']['status']=='review_required'
