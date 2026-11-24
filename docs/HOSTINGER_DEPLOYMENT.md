@@ -91,13 +91,16 @@ existing remotely stored images have been migrated: test their URLs separately.
 
 Vehicle-photo and customer-document uploads now quarantine immediately and
 queue a durable malware scan, like support and tuning files. The existing
-download gate is intentionally retained: the scanner must be installed,
-configured and running to release these files. `MALWARE_SCANNER` must resolve
-to the configured scanner executable in the API container, with up-to-date
-signature data; the standard slim-Python Hostinger image does not provide
-it automatically. **Do not claim these files are fully usable until the
-scanner runs successfully and their status changes to clean.** Deploy scanner
-capacity only after checking available VPS memory/disk and backup coverage.
+download gate is intentionally retained: a scanner must be healthy to
+release these files. The API supports either a local `MALWARE_SCANNER`
+executable or an isolated ClamAV daemon via `CLAMAV_HOST`/`CLAMAV_PORT`.
+The standard Hostinger Python API image does not include a scanner binary.
+An **optional**, private-network `docker-compose.scanner.yml` is available,
+with a persistent ClamAV signature volume; this is not enabled by default.
+ClamAV recommends approximately **4 GiB scanner RAM**. Verify VPS RAM/disk
+capacity before enabling it, and never publish clamd TCP port 3310. **Do not
+claim quarantined uploads are usable until they pass a real scan and change
+to clean.** See `docs/IMAGE_UPLOAD_AUDIT.md`.
 
 ### Mandatory persistent mount and legacy image migration
 
