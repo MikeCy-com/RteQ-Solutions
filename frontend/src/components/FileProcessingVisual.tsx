@@ -3,14 +3,14 @@ import {CheckCheck, Cpu, FileCode2, ScanLine, ShieldCheck} from 'lucide-react';
 import '../file-processing-visual.css';
 
 type Stage='awaiting_upload'|'upload_received'|'received'|'received_by_technician'|
- 'processing'|'quality_check'|'additional_review'|'ready'|'cancelled';
+ 'processing'|'revision_processing'|'quality_check'|'additional_review'|'ready'|'cancelled';
 type Props={stage:Stage|string;language:string;orderNo?:string};
 
 export default function FileProcessingVisual({stage,language,orderNo}:Props){
  const greek=language==='el';
  const paused=['awaiting_upload','upload_received','cancelled','additional_review'].includes(stage);
  const done=stage==='ready';
- const active=stage==='quality_check'?2:done?3:stage==='processing'?1:0;
+ const active=stage==='quality_check'?2:done?3:['processing','revision_processing'].includes(stage)?1:0;
  const labels=greek?['ΠΑΡΑΛΑΒΗ','ΤΕΧΝΙΚΗ ΕΠΕΞΕΡΓΑΣΙΑ','ΠΟΙΟΤΙΚΟΣ ΕΛΕΓΧΟΣ','ΟΛΟΚΛΗΡΩΣΗ']:
   ['RECEIVED','TECHNICAL PROCESSING','QUALITY CONTROL','COMPLETE'];
  const message=stage==='awaiting_upload'?(greek?'Αναμονή αρχείου':'Awaiting your file'):
@@ -18,6 +18,7 @@ export default function FileProcessingVisual({stage,language,orderNo}:Props){
   stage==='received'?(greek?'Το αίτημα παραλήφθηκε':'Request received'):
   stage==='received_by_technician'?(greek?'Το αρχείο ανατέθηκε σε τεχνικό':'File assigned to technician'):
   stage==='processing'?(greek?'Το αρχείο βρίσκεται υπό τεχνική επεξεργασία':'Your file is in technical processing'):
+  stage==='revision_processing'?(greek?'Γίνεται δωρεάν διόρθωση του αρχείου':'Your free file revision is being processed'):
   stage==='quality_check'?(greek?'Ο τελικός έλεγχος βρίσκεται σε εξέλιξη':'Final quality checks are underway'):
   stage==='additional_review'?(greek?'Απαιτείται πρόσθετη τεχνική εξέταση':'Additional technical review is underway'):
   stage==='ready'?(greek?'Το αρχείο παραδόθηκε. Η παραγγελία ολοκληρώθηκε.':'File delivered. Order completed and closed.'):
