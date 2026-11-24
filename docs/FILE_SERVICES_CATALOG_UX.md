@@ -29,3 +29,19 @@ The existing `file_services` collection remains the sole source of service title
 5. Verify scanner unavailable/rejected remains fail-closed, duplicate submits and refresh do not create duplicate orders or uploads, and old File Service/vehicle routes still work.
 6. Run backend targeted unit tests + frontend tests/build, then browser smoke in EN and EL on narrow and desktop viewports.
 7. Because draft PR #36 changes the same File Services and private storage workflows, merge only after combined-head integration and staging validation; do not overwrite #36's progress-aware upload and scanner UI.
+
+## Reliability follow-up (24 November 2026)
+
+- Customers can specify the exact device name when selecting the persisted
+  Other tool read method. The backend requires that name and rejects a stale
+  custom name for any different method.
+- The service price list and customer total consistently say **tokens**.
+  Prices are still snapshotted on the server, not trusted from the browser.
+- Read-only WinOLS job candidates are customer-order scoped, even when the
+  account holds tuning-management permissions. The licensed agent is opt-in.
+- Windows WinOLS search tickets use a unique per-lease folder with strict
+  expiry; success, failure and timeout clean the original file. Old
+  abandoned folders are swept without touching unrelated files.
+- These are code and static contract improvements, **not live acceptance**.
+  GitHub Actions must execute the frontend/backend builds and integration
+  tests before the PR can leave draft.
