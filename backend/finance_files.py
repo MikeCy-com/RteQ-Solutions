@@ -374,6 +374,14 @@ def visible_file_assets(assets,order,user):
     return [asset for asset in assets if asset.get('role')!='output'
         or asset.get('id') in delivered_ids and is_return_file_asset(asset)]
 
+async def resolve_file_order_read_method(method_id):
+    if not method_id:return None
+    row=await db.file_read_methods.find_one({'id':method_id,'status':'active'},
+        {'_id':0,'id':1,'code':1,'name':1})
+    if not row:fail(422,'INVALID_READ_METHOD','Select an active read method.')
+    return row
+
+
 class FileReadMethod(Input):
     code:str=Field(min_length=2,max_length=48,pattern=r'^[a-z][a-z0-9_-]*
 async def services(user=Depends(current_user)):
@@ -614,12 +622,7 @@ async def order_create(body:FileOrder,user=Depends(current_user)):
         fitment_by_service={service_id:{'state':'needs_review','verified_on':None,'confidence':None,'final_price_available':False,
             'message':'A verified catalogue vehicle fitment has not been selected.'} for service_id in body.service_ids}
     # Snapshot the selected method so future catalogue edits never rewrite prior orders.
-    read_method=None
-    selected_method=body.technical_intake.vehicle.read_method_id
-    if selected_method:
-        read_method=await db.file_read_methods.find_one(
-            {'id':selected_method,'status':'active'},{'_id':0,'id':1,'code':1,'name':1})
-        if not read_method:fail(422,'INVALID_READ_METHOD','Select an active read method.')
+    read_method=await resolve_file_order_read_method(body.technical_intake.vehicle.read_method_id)
     answers=validate_file_answers(services,body.answers)
     items=[{'id':document()['id'],'service_id':s['id'],'name':s['name'],'token_price':s['token_price'],'schema_version':s['record_version'],
         'turnaround_target_hours':s.get('turnaround_target_hours'),
