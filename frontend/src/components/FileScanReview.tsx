@@ -4,6 +4,7 @@ import {toast} from 'sonner';
 import {useApp} from '../context';
 import {api} from '../api';
 import {useResourceEffect} from '../hooks';
+import {usePendingScanRefresh} from '../use-pending-scan-refresh';
 import {Button,Empty,Field,FormActions,Modal,Notice} from './Elements';
 import './file-scan-review.css';
 
@@ -30,6 +31,7 @@ export default function FileScanReview(){
  };
  const load=async()=>{setLoading(true);try{const [items,health]=await Promise.all([api('/admin/file-scan-jobs/dead-letters?limit=100'),api('/admin/file-scan-jobs/summary')]);setRows(items);setSummary(health);}catch(e){error(e);}finally{setLoading(false);}};
  useResourceEffect(()=>{load();},[]);
+ usePendingScanRefresh(Boolean(summary?.backlog),load,'admin-file-scan-queue');
  const time=(value?:string)=>value?new Date(value).toLocaleString(el?'el-GR':'en-GB',{dateStyle:'medium',timeStyle:'short'}):'—';
  const close=()=>{if(busy)return;setSelected(null);setReason('');};
  const submit=async(e:React.FormEvent)=>{e.preventDefault();if(!selected)return;setBusy(true);try{
