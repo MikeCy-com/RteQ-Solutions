@@ -8,6 +8,7 @@ import {useResourceEffect} from '../hooks';
 import {PageHeading,Button,Modal,Field,FormActions,Badge,DateText,Notice} from '../components/Elements';
 import FileOrderAnswers from '../components/FileOrderAnswers';
 import FileOrderTimeline from '../components/FileOrderTimeline';
+import FileProcessingVisual from '../components/FileProcessingVisual';
 import FileOrderFitment from '../components/FileOrderFitment';
 import WinolsIntegrationPanel from '../components/WinolsIntegrationPanel';
 import WinolsActionAlerts from '../components/WinolsActionAlerts';
@@ -49,6 +50,7 @@ export default function TuningOrderDetail(){
  const outputFor=(itemId:string)=>data.assets.filter((file:any)=>file.role==='output'&&file.status==='clean'&&isReturnFileAsset(file)&&(file.item_id===itemId||(!file.item_id&&data.items.length===1)));
  return <><Link className="back-link" data-testid="tuning-order-back" to="/workspace/files"><ArrowLeft size={16}/>{t('files')}</Link>
   <PageHeading title={data.order_no} subtitle={`${data.customer_name} · ${data.vehicle||t('vehicle_fitment_pending')}`} action={<Badge value={data.status}/>}/>
+  <FileProcessingVisual language={language} orderNo={data.order_no} stage={data.status==='fulfilled'?'ready':data.status==='quality_review'||data.status==='partially_fulfilled'?'quality_check':data.status==='revision_requested'||data.status==='on_hold'?'additional_review':data.status==='working'?'processing':data.status==='submitted'?(data.assigned_user_id?'received_by_technician':'received'):data.status==='cancelled'?'cancelled':'awaiting_upload'}/>
   {(canHold||(canManage&&onHold)||(canEscalate&&!['draft','cancelled','fulfilled'].includes(data.status)&&data.escalation_status!=='open')||canResolveEscalation)&&<div className="tuning-order-actions" data-testid="tuning-workflow-actions">
    {canHold&&<Button variant="secondary small" data-testid="tuning-hold-order" onClick={()=>{setWorkflowAction('hold');setWorkflowReason('');setCustomerMessage('');}}>{language==='el'?'Παύση εργασίας':'Place on hold'}</Button>}
    {canManage&&onHold&&<Button variant="secondary small" data-testid="tuning-resume-order" onClick={()=>{setWorkflowAction('resume');setWorkflowReason('');setCustomerMessage('');}}>{language==='el'?'Συνέχιση εργασίας':'Resume work'}</Button>}
