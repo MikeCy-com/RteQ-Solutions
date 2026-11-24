@@ -50,7 +50,8 @@ local function search_ticket(ticket)
     local ok, err = pcall(function()
         NewProject()
         created = true
-        if not projectImport(ticket.original_file, eFiletypeBinary) then
+        -- EVC API returns numeric TRUE/FALSE (1/0); in Lua, 0 is truthy.
+        if projectImport(ticket.original_file, eFiletypeBinary) ~= TRUE then
             error("WinOLS project import failed")
         end
         -- Similarity search is EVC's documented OLS530 function and runs
