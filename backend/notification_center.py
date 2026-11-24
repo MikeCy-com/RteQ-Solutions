@@ -4,6 +4,7 @@ from pydantic import Field,StrictBool
 from pymongo.errors import DuplicateKeyError
 from core import db,document,now,fail,require,staff,permissions,audit,Input,Result,customer_scope,rate_limit
 from auth import current_user
+from notification_policy import notification_preferences
 from notification_access import (can_receive_staff_event,permitted_legacy_notification,
     staff_category_preferences,CATEGORIES,available_staff_categories,category_for_event)
 router=APIRouter()
@@ -248,6 +249,7 @@ async def my_notifications(user=Depends(current_user)):
 
 @router.post('/staff/event-notifications/read-all',response_model=Result)
 async def mark_all_read(user=Depends(current_user)):
+    if not staff(user):fail(403,'STAFF_ONLY','Staff only.')
     await rate_limit('staff-notification-bulk:'+user['id'],12,60)
     rows=await visible_staff_notifications(user)
     touched=0
@@ -290,7 +292,7 @@ async def get_staff_notification_preferences(user=Depends(current_user)):
                           if key in available},
             'available_categories':available,
             'mandatory_categories':['critical'],
-            'in_app_enabled':user.get('notification_preferences',{}).get('in_app') is not False}
+            'in_app_enabled':notification_preferences(user)['in_app']}
 
 
 class StaffNotificationSettings(Input):
