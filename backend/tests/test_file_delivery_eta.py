@@ -186,3 +186,64 @@ def test_resolved_no_match_only_uses_manual_completion_history():
     assert progress['delivery']['status']=='estimated'
     assert eta.parse_timestamp(progress['delivery']['estimated_by'])>NOW+timedelta(hours=60)
     assert 'no_match' not in str(progress)
+
+
+def test_eta_waits_for_technician_assignment():
+    order=active()
+    order.pop('assigned_user_id')
+    history=[sample(hours=8,days_ago=i+1) for i in range(20)]
+    result=eta.estimate_delivery(order,history,NOW)
+    assert result['status']=='being_confirmed'
+    assert result['estimated_by'] is None
+
+
+def test_older_pending_jobs_extend_customer_estimate_conservatively():
+    history=[sample(hours=16,days_ago=i+1) for i in range(18)]
+    order=active()
+    empty=eta.estimate_delivery(order,history,NOW,backlog_count=0)
+    busy=eta.estimate_delivery(order,history,NOW,backlog_count=4)
+    assert empty['status']==busy['status']=='estimated'
+    assert eta.parse_timestamp(busy['estimated_by']) >= (
+        eta.parse_timestamp(empty['estimated_by'])+timedelta(hours=48))
+
+
+def test_customer_progress_counts_only_older_jobs_for_same_technician():
+    class History:
+        query=None
+        def find(self,query,projection):return self
+        def sort(self,*args):return self
+        def limit(self,*args):return self
+        async def to_list(self,*args):
+            return [sample(hours=16,days_ago=i+1) for i in range(19)]
+        async def count_documents(self,query):
+            self.query=query
+            return 3
+    class Empty:
+        def find(self,*args):return self
+        def limit(self,*args):return self
+        async def to_list(self,*args):return []
+    orders=History()
+    progress=asyncio.run(eta.customer_progress(
+        active(),[],SimpleNamespace(file_orders=orders,winols_search_jobs=Empty())))
+    assert progress['delivery']['status']=='estimated'
+    assert orders.query['assigned_user_id']=='t1'
+    assert orders.query['id']=={'$ne':'current'}
+    assert orders.query['submitted_at']=={'$lt':active()['submitted_at']}
+
+
+def test_unknown_workload_fails_closed_without_a_short_time_promise():
+    class History:
+        def find(self,*args):return self
+        def sort(self,*args):return self
+        def limit(self,*args):return self
+        async def to_list(self,*args):
+            return [sample(hours=16,days_ago=i+1) for i in range(19)]
+        async def count_documents(self,query):raise RuntimeError('Mongo temporary failure')
+    class Empty:
+        def find(self,*args):return self
+        def limit(self,*args):return self
+        async def to_list(self,*args):return []
+    progress=asyncio.run(eta.customer_progress(active(),[],SimpleNamespace(
+        file_orders=History(),winols_search_jobs=Empty())))
+    assert progress['delivery']['status']=='being_confirmed'
+    assert progress['delivery']['estimated_by'] is None
