@@ -172,5 +172,18 @@ async def customer_progress(order,assets,database):
                     if row.get('order_id') and row.get('item_id')}
         eta=estimate_delivery(order,history,verified_items=current_verified,
                               history_verified=history_verified)
+        if order.get('id') and order.get('status') in (
+                'submitted','working','quality_review','partially_fulfilled'):
+            # An unsuccessful internal lookup changes the expected manual
+            # workload. Hide the earlier prediction rather than leave a
+            # misleading short promise visible to the customer.
+            failed=await database.winols_search_jobs.find({
+                'order_id':order['id'],
+                'status':{'$in':['no_match','failed']},
+            },{'_id':0,'action_status':1}).limit(20).to_list(20)
+            if failed:
+                needs_action=any(j.get('action_status')!='resolved' for j in failed)
+                eta={'status':'being_reviewed' if needs_action else 'being_confirmed',
+                     'estimated_from':None,'estimated_by':None}
     # No WinOLS, provider identity, agent state, source project or unverified claims.
     return {'stage':stage,'delivery':eta}
