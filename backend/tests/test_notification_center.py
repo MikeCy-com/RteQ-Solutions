@@ -120,3 +120,33 @@ def test_staff_categories_update_never_allows_critical_or_other_role_preferences
         notification_center.StaffNotificationSettings(categories={'support':False}),user()))
     assert updated['categories']['support'] is False
     assert data.users.updates[0][0]=={'id':'tech-1','status':'active'}
+
+
+def test_custom_sales_role_is_selected_by_its_authorized_scope_profile(monkeypatch):
+    import auth
+    recipients=[{'id':'custom-staff-1','status':'active','roles':['regional_sales'],
+       'notification_preferences':{'in_app':True}}]
+    class Roles:
+        def find(self,query,projection):
+            assert 'sales_rep' in query['scope_profile']['$in']
+            return Cursor([{'key':'regional_sales'}])
+    class Users:
+        def find(self,query,projection):
+            assert 'regional_sales' in query['roles']['$in']
+            return Cursor(recipients)
+    stored=[]
+    class Events:
+        async def insert_one(self,row):stored.append(row)
+    async def attach(recipient,database=None):
+        return {**recipient,
+            '_role_scope_profiles':['sales_rep'],
+            '_role_capability_overrides':{'regional_sales':{'sales.view'}}}
+    monkeypatch.setattr(auth,'attach_role_capability_overrides',attach)
+    monkeypatch.setattr(notification_center,'db',SimpleNamespace(
+        users=Users(),roles=Roles(),staff_event_notifications=Events()))
+    result=asyncio.run(notification_center.notify('sales.opportunity.created',
+        entity_id='opportunity-1'))
+    assert result==stored[0]['id']
+    assert stored[0]['recipient_user_ids']==['custom-staff-1']
+    assert 'regional_sales' not in stored[0]['recipient_roles']
+    assert 'sales_rep' in stored[0]['recipient_roles']
