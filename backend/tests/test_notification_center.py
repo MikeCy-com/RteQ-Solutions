@@ -90,6 +90,8 @@ def test_revoked_customer_scope_cannot_read_previously_delivered_notice(monkeypa
 
 
 def test_mark_all_only_touches_visible_authorized_notifications(monkeypatch):
+    async def no_rate(*args,**kwargs):return None
+    monkeypatch.setattr(notification_center,'rate_limit',no_rate)
     data=make_db()
     monkeypatch.setattr(notification_center,'db',data)
     async def allow(*args,**kwargs):return {}
@@ -101,6 +103,8 @@ def test_mark_all_only_touches_visible_authorized_notifications(monkeypatch):
 
 
 def test_staff_categories_update_never_allows_critical_or_other_role_preferences(monkeypatch):
+    async def no_rate(*args,**kwargs):return None
+    monkeypatch.setattr(notification_center,'rate_limit',no_rate)
     data=make_db()
     monkeypatch.setattr(notification_center,'db',data)
     async def no_audit(*args,**kwargs):return None
