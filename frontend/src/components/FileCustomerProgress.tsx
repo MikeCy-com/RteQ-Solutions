@@ -7,7 +7,7 @@ type Props={progress?:any;items?:any[];language:string};
 const labels:any={
  en:{awaiting_upload:'Upload your original file',upload_received:'File uploaded — awaiting submission',
  received:'File received by RTEQ',received_by_technician:'File received by technician',
- processing:'Your file is being processed',quality_check:'Final quality checks',
+ processing:'Your file is being processed',revision_processing:'Your free revision is being processed',quality_check:'Final quality checks',
  additional_review:'Additional technical review',ready:'Order completed · File ready for download',cancelled:'Order cancelled',
  step1:'Received',step2:'Processing',step3:'Quality check',step4:'Ready',
  delivery:'Estimated delivery window',confirming:'Our team is confirming the delivery estimate.',
@@ -17,7 +17,7 @@ const labels:any={
  processing_for:'Service being processed',check:'We will notify you when your file is ready.'},
  el:{awaiting_upload:'Ανεβάστε το αρχικό σας αρχείο',upload_received:'Το αρχείο ανέβηκε — αναμένει υποβολή',
  received:'Το αρχείο παραλήφθηκε από το RTEQ',received_by_technician:'Το αρχείο παραλήφθηκε από τεχνικό',
- processing:'Το αρχείο σας βρίσκεται υπό επεξεργασία',quality_check:'Τελικός έλεγχος ποιότητας',
+ processing:'Το αρχείο σας βρίσκεται υπό επεξεργασία',revision_processing:'Η δωρεάν διόρθωσή σας βρίσκεται υπό επεξεργασία',quality_check:'Τελικός έλεγχος ποιότητας',
  additional_review:'Πρόσθετος τεχνικός έλεγχος',ready:'Η παραγγελία ολοκληρώθηκε · Το αρχείο είναι έτοιμο για λήψη',
  cancelled:'Η παραγγελία ακυρώθηκε',step1:'Παραλαβή',step2:'Επεξεργασία',step3:'Έλεγχος',step4:'Έτοιμο',
  delivery:'Εκτιμώμενο χρονικό παράθυρο παράδοσης',confirming:'Η ομάδα μας επιβεβαιώνει τον εκτιμώμενο χρόνο παράδοσης.',
@@ -33,7 +33,7 @@ export default function FileCustomerProgress({progress,items=[],language}:Props)
  const stage=progress.stage||'awaiting_upload';
  const done=stage==='ready';
  const cancelled=stage==='cancelled';
- const current=stage==='quality_check'?2:done?3:['processing','additional_review'].includes(stage)?1:0;
+ const current=stage==='quality_check'?2:done?3:['processing','revision_processing','additional_review'].includes(stage)?1:0;
  const eta=progress.delivery||{};
  const format=(value:string)=>new Date(value).toLocaleString(language==='el'?'el-CY':'en-GB',{
   day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'
@@ -50,7 +50,7 @@ export default function FileCustomerProgress({progress,items=[],language}:Props)
     <span className="file-customer-step-icon">{index<current||done?<CheckCircle2 size={17}/>:<Icon size={17}/>}</span>
     <span>{step.label}</span></li>;})}
   </ol>}
-  {names.length>0&&['processing','received_by_technician','additional_review','quality_check'].includes(stage)&&
+  {names.length>0&&['processing','revision_processing','received_by_technician','additional_review','quality_check'].includes(stage)&&
    <p className="file-customer-services"><strong>{text.processing_for}:</strong> {names.join(' · ')}</p>}
   {!done&&!cancelled&&<div className="file-customer-eta" data-testid="file-customer-delivery-estimate">
    <Clock3 size={19}/><div><strong>{text.delivery}</strong>
