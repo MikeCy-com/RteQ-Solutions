@@ -2,7 +2,7 @@
 from fastapi import APIRouter,Depends
 from pydantic import Field,StrictBool
 from pymongo.errors import DuplicateKeyError
-from core import db,document,now,fail,require,staff,permissions,audit,Input,Result,customer_scope,rate_limit
+from core import db,document,now,fail,require,staff,permissions,audit,Input,Result,customer_scope,rate_limit,PERMISSIONS
 from auth import current_user
 from notification_policy import notification_preferences
 from notification_access import (can_receive_staff_event,permitted_legacy_notification,
@@ -89,7 +89,17 @@ async def notify(kind,entity_id=None,assigned_user_id=None,customer_id=None,summ
                           '_role_capability_overrides':1,'notification_preferences':1,
                           'staff_notification_categories':1,'status':1,'email':1,
                           'email_verified':1}
-    users=await db.users.find({'status':'active','roles':{'$in':list(role_names)}},
+    # Include active custom roles with an authorized scope profile. Profiles
+    # and capabilities are loaded from the live role policy, not trusted from
+    # a user-supplied role label.
+    query_roles=set(role_names)
+    roles_collection=getattr(db,'roles',None)
+    if roles_collection is not None:
+        custom=await roles_collection.find(
+            {'role_type':'custom','status':'active','scope_profile':{'$in':sorted(role_names)}},
+            {'_id':0,'key':1}).limit(200).to_list(200)
+        query_roles.update(row['key'] for row in custom if row.get('key'))
+    users=await db.users.find({'status':'active','roles':{'$in':sorted(query_roles)}},
                               recipient_projection).limit(500).to_list(500)
     if assigned_user_id:
         assigned=await db.users.find_one({'id':assigned_user_id,'status':'active'},
@@ -99,6 +109,14 @@ async def notify(kind,entity_id=None,assigned_user_id=None,customer_id=None,summ
     ids=set()
     email_ids=set()
     for recipient in users:
+        if any(role not in PERMISSIONS for role in recipient.get('roles') or []):
+            from auth import attach_role_capability_overrides
+            try:
+                recipient=await attach_role_capability_overrides(recipient)
+            except Exception:
+                # A revoked, disabled or invalid custom role must not receive
+                # event content; access is checked again when the user reads.
+                continue
         assigned=assigned_user_id if recipient['id']==assigned_user_id else None
         if can_receive_staff_event(recipient,kind,role_names,assigned_user_id=assigned,
                                    require_session_mfa=False):
@@ -163,7 +181,8 @@ async def _resource_currently_accessible(user,row,cache=None):
     if prefix in ('support','file','file_order','file_service','tuning','remote','remote_session'):
         assigned_only=bool(row.get('_require_assignment'))
         exempt={'super_admin','admin'} if assigned_only else {'super_admin','admin','tuning_manager','customer_support'}
-        if entity_id and not set(user.get('roles') or [])&exempt:
+        effective_roles=set(user.get('roles') or [])|set(user.get('_role_scope_profiles') or [])
+        if entity_id and not effective_roles&exempt:
             key=('assignment',prefix,entity_id)
             if key not in cache:
                 collection=(db.tickets if prefix=='support' else db.remote_sessions
