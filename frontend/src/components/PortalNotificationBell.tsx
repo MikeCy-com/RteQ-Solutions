@@ -1,4 +1,4 @@
-import React,{useEffect,useRef,useState} from 'react';
+import React,{useEffect,useState} from 'react';
 import {Bell,CheckCheck} from 'lucide-react';
 import {useNavigate} from 'react-router-dom';
 import {toast} from 'sonner';
@@ -23,15 +23,14 @@ function destination(row:PortalNotice){
 export default function PortalNotificationBell(){
  const {user,language}=useApp(),el=language==='el',navigate=useNavigate();
  const[rows,setRows]=useState<PortalNotice[]>([]),[open,setOpen]=useState(false),[busy,setBusy]=useState(false);
- const loading=useRef(false);
  useEffect(()=>{
-  let active=true;setRows([]);setOpen(false);
+  let active=true,loading=false;setRows([]);setOpen(false);
   const load=async()=>{
-   if(loading.current)return;
-   loading.current=true;
+   if(loading)return;
+   loading=true;
    try{const data=await api<PortalNotice[]>('/portal/notifications');if(active)setRows(data);}
    catch{/* Keep the existing read-only snapshot during temporary disconnection. */}
-   finally{loading.current=false;}
+   finally{loading=false;}
   };
   void load();
   const interval=window.setInterval(()=>{if(document.visibilityState==='visible')void load();},30000);
