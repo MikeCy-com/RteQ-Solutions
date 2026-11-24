@@ -1,8 +1,9 @@
-import React,{useState} from 'react';
+import React,{useRef,useState} from 'react';
 import {Link,useLocation,useParams} from 'react-router-dom';
 import {ArrowLeft,Clock3,Download,FileText,Headphones,LockKeyhole,Monitor,Paperclip,Send} from 'lucide-react';
 import {toast} from 'sonner';
 import {api,download,uploadFile} from '../api';
+import {SUPPORT_EXTENSIONS,privateFileIssue,uploadPrivateBatch} from '../private-file-upload';
 import {useApp} from '../context';
 import {useResourceEffect} from '../hooks';
 import {Badge,Button,DateText,Field,FormActions,Notice,PageHeading} from '../components/Elements';
@@ -13,7 +14,8 @@ export default function SupportTicketDetail(){
  const{id}=useParams();
  const{t,error,user,language}=useApp();
  const portal=useLocation().pathname.startsWith('/portal');
- const[d,setD]=useState<any>(null),[message,setMessage]=useState(''),[internal,setInternal]=useState(false),[busy,setBusy]=useState(false),[attachmentBusy,setAttachmentBusy]=useState(false);
+ const[d,setD]=useState<any>(null),[message,setMessage]=useState(''),[internal,setInternal]=useState(false),[busy,setBusy]=useState(false),[attachmentBusy,setAttachmentBusy]=useState(false),[attachmentProgress,setAttachmentProgress]=useState('');
+ const attachmentLock=useRef(false);
  const[technicians,setTechnicians]=useState<any[]>([]),[skillOptions,setSkillOptions]=useState<string[]>([]),[technicianId,setTechnicianId]=useState(''),[requiredSkills,setRequiredSkills]=useState<string[]>([]),[reason,setReason]=useState('');
  const canAssign=!portal&&user.permissions?.includes('support.assign');
  const load=()=>api(`/support/tickets/${id}`).then((row:any)=>{setD(row);setTechnicianId(row.assigned_user_id||'');setRequiredSkills(row.required_technician_skills||[]);}).catch(error);
@@ -22,13 +24,30 @@ export default function SupportTicketDetail(){
  const candidates=technicians.filter(tech=>requiredSkills.every(skill=>(tech.technician_skills||[]).includes(skill)));
  const saveAssignment=async(e:React.FormEvent)=>{e.preventDefault();setBusy(true);try{await api(`/support/tickets/${id}/assign`,'POST',{assigned_user_id:technicianId||null,required_technician_skills:requiredSkills,reason});toast.success(t('saved'));await load();}catch(e){error(e);}finally{setBusy(false);}};
  const claim=async()=>{setBusy(true);try{await api(`/support/tickets/${id}/claim`,'POST');toast.success(t('saved'));await load();}catch(e){error(e);}finally{setBusy(false);}};
- const addAttachments=async(files:FileList|null)=>{if(!files?.length)return;setAttachmentBusy(true);let failures=0;try{for(const file of Array.from(files)){try{await uploadFile(`/support/tickets/${id}/attachments`,file);}catch{failures++;}}await load();if(failures)toast.error(language==='el'?`Αποτυχία μεταφόρτωσης ${failures} συνημμένων.`:`${failures} attachment${failures===1?'':'s'} could not be uploaded.`);else toast.success(language==='el'?'Τα συνημμένα μεταφορτώθηκαν':'Attachments uploaded');}finally{setAttachmentBusy(false);}}; return <>
+ const addAttachments=async(files:FileList|null)=>{
+  if(!files?.length||attachmentLock.current)return;
+  const selected=Array.from(files);
+  const invalid=selected.filter(file=>privateFileIssue(file,SUPPORT_EXTENSIONS));
+  const valid=selected.filter(file=>!privateFileIssue(file,SUPPORT_EXTENSIONS));
+  if(invalid.length)toast.error(language==='el'?`${invalid.length} αρχεία απορρίφθηκαν (μορφή ή όριο 20 MB).`:`${invalid.length} file(s) rejected (format or 20 MB limit).`);
+  if(!valid.length)return;
+  attachmentLock.current=true;setAttachmentBusy(true);
+  try{
+   const outcome=await uploadPrivateBatch(valid,
+    (file,onProgress)=>uploadFile(`/support/tickets/${id}/attachments`,file,undefined,{}, {onProgress}),
+    (index,total,percent)=>setAttachmentProgress(`${index}/${total} · ${percent}%`));
+   await load();
+   if(outcome.uploaded)toast.success(language==='el'?`${outcome.uploaded} συνημμένα υποβλήθηκαν για έλεγχο ασφαλείας.`:`${outcome.uploaded} attachment(s) saved and queued for a security scan.`);
+   if(outcome.failed.length)toast.error(language==='el'?`${outcome.failed.length} συνημμένα απέτυχαν. Ελέγξτε τα πριν από νέα υποβολή.`:`${outcome.failed.length} attachment(s) failed. Check the uploaded list before retrying.`);
+  }catch(e){error(e);}
+  finally{attachmentLock.current=false;setAttachmentBusy(false);setAttachmentProgress('');}
+ }; return <>
   <Link className="back-link" data-testid="ticket-back" to={`${portal?'/portal':'/workspace'}/support`}><ArrowLeft size={16}/>{t('support')}</Link>
   <PageHeading title={d.subject} subtitle={`${d.ticket_no} · ${d.customer_name}`} action={<Badge value={d.status}/>}/>
   <div className="ticket-workspace">
    <section className="ticket-conversation">
     <div className="ticket-original"><span className="eyebrow">{t(d.category)}</span><p data-testid="ticket-description-text">{d.description}</p><small><DateText value={d.created_at}/></small></div>
-    <section className="support-attachments" data-testid="support-attachments"><header><h2>{language==='el'?'Συνημμένα':'Attachments'}</h2><small>{language==='el'?'Οι λήψεις είναι διαθέσιμες μετά τον έλεγχο ασφαλείας.':'Files can be downloaded after the security scan.'}</small></header>{d.attachments?.map((a:any)=><div className="support-attachment-row" key={a.id} data-testid={`support-attachment-${a.id}`}><FileText size={17}/><div><strong>{a.original_filename}</strong><small>{Math.ceil(a.size/1024)} KB · <DateText value={a.created_at}/></small></div><Badge value={t(a.status)}/>{a.status==='clean'&&<button type="button" data-testid={`download-support-attachment-${a.id}`} aria-label={language==='el'?'Λήψη':'Download'} onClick={()=>download(`/support/attachments/${a.id}/download`,a.original_filename).catch(error)}><Download size={15}/></button>}</div>)}{user.permissions?.includes('support.write')&&d.status!=='closed'&&<label className="support-upload"><Paperclip size={15}/><span>{attachmentBusy?(language==='el'?'Μεταφόρτωση...':'Uploading...'):(language==='el'?'Προσθήκη στιγμιότυπων, αρχείων καταγραφής ή αναφορών':'Add screenshots, logs or reports')}</span><input data-testid="support-attachment-upload" type="file" accept=".pdf,.png,.jpg,.jpeg,.txt,.log,.csv" multiple disabled={attachmentBusy} onChange={e=>{void addAttachments(e.target.files);e.target.value='';}}/></label>}</section>
+    <section className="support-attachments" data-testid="support-attachments"><header><h2>{language==='el'?'Συνημμένα':'Attachments'}</h2><small>{language==='el'?'Οι λήψεις είναι διαθέσιμες μετά τον έλεγχο ασφαλείας.':'Files can be downloaded after the security scan.'}</small></header>{d.attachments?.map((a:any)=><div className="support-attachment-row" key={a.id} data-testid={`support-attachment-${a.id}`}><FileText size={17}/><div><strong>{a.original_filename}</strong><small>{Math.ceil(a.size/1024)} KB · <DateText value={a.created_at}/></small></div><Badge value={t(a.status)}/>{a.status==='clean'&&<button type="button" data-testid={`download-support-attachment-${a.id}`} aria-label={language==='el'?'Λήψη':'Download'} onClick={()=>download(`/support/attachments/${a.id}/download`,a.original_filename).catch(error)}><Download size={15}/></button>}</div>)}{user.permissions?.includes('support.write')&&d.status!=='closed'&&<label className="support-upload"><Paperclip size={15}/><span>{attachmentBusy?(language==='el'?'Μεταφόρτωση ':'Uploading ')+attachmentProgress:(language==='el'?'Προσθήκη στιγμιότυπων, αρχείων καταγραφής ή αναφορών':'Add screenshots, logs or reports')}</span><input data-testid="support-attachment-upload" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.log,.csv" multiple disabled={attachmentBusy} onChange={e=>{void addAttachments(e.target.files);e.target.value='';}}/></label>}{attachmentBusy&&<output role="status" aria-live="polite" data-testid="support-detail-upload-progress">{attachmentProgress}</output>}</section>
     <div className="conversation-messages">{d.messages.map((m:any)=><div key={m.id} className={`message-bubble ${m.internal?'internal':''}`} data-testid={`ticket-message-${m.id}`}><div><strong>{m.author_name}</strong><small>{m.internal?t('internal_note'):t('customer_message')}</small></div><p>{m.body}</p><small><DateText value={m.created_at}/></small></div>)}</div>
     {d.status!=='closed'&&<form className="message-composer" onSubmit={async e=>{e.preventDefault();setBusy(true);try{await api(`/support/tickets/${id}/messages`,'POST',{body:message,internal});setMessage('');await load();}catch(e){error(e);}finally{setBusy(false);}}}>{!portal&&<label className="checkbox-label"><input data-testid="ticket-internal-toggle" type="checkbox" checked={internal} onChange={e=>setInternal(e.target.checked)}/>{t('internal_note')}</label>}<textarea data-testid="ticket-reply" placeholder={t('message')} value={message} onChange={e=>setMessage(e.target.value)} required rows={3}/><Button disabled={busy} data-testid="ticket-send-reply">{t('send')}<Send size={16}/></Button></form>}
    </section>
