@@ -73,3 +73,14 @@ def test_local_storage_overwrite_is_atomic_and_latest_bytes_survive(tmp_path,mon
     put_object(name,b'second','image/webp')
     assert get_object(name)==b'second'
     assert not list((tmp_path/'rteq/shop').glob('.upload-*'))
+
+
+def test_missing_required_docker_mount_blocks_writes_and_readiness(tmp_path,monkeypatch):
+    from storage import storage_readiness
+    monkeypatch.setenv('STORAGE_BACKEND','local')
+    monkeypatch.setenv('STORAGE_LOCAL_ROOT',str(tmp_path))
+    monkeypatch.setenv('STORAGE_REQUIRE_MOUNT','1')
+    assert storage_readiness()=={'backend':'local','status':'unavailable'}
+    with pytest.raises(requests.RequestException,match='mounted'):
+        put_object('rteq/cms/no-volume.webp',b'image','image/webp')
+    assert not (tmp_path/'rteq').exists()
