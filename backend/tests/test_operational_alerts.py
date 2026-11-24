@@ -133,3 +133,21 @@ def test_event_schedule_delivery_alerts_are_staff_only_and_privacy_safe():
         'event_schedule_notification_pending': 0,
         'queues': {},
     }, moment) == []
+
+
+def test_exhausted_file_scans_generate_privacy_safe_administrator_alert():
+    moment = datetime(2026, 11, 24, 10, 0, tzinfo=timezone.utc)
+    alerts = operational_alerts.active_alerts({
+        'api_errors':0,'auth_failures':0,'failed_payments':0,
+        'failed_file_scans':3,'queues':{},
+    },moment)
+    assert len(alerts)==1
+    failure=alerts[0]
+    assert failure['alert_key']=='file_scan_manual_review'
+    assert failure['observed_value']==3
+    assert failure['action_path']=='/workspace/settings?tab=integrations&integration=file_scans'
+    assert 'filename' not in str(failure).lower()
+    assert 'storage_path' not in str(failure).lower()
+    assert operational_alerts.active_alerts({
+        'failed_file_scans':0,'queues':{},
+    },moment)==[]
