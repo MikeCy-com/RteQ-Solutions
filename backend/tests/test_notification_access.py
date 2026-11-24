@@ -87,3 +87,18 @@ def test_public_preferences_cannot_include_unknown_mandatory_values():
     assert StaffNotificationSettings(categories={'support':False}).categories=={'support':False}
     with pytest.raises(ValidationError):
         StaffNotificationSettings(categories={'support':'no'})
+
+
+def test_custom_staff_scope_profile_receives_only_its_effective_permissions():
+    sales={
+        'id':'custom-1','roles':['regional_sales_coordinator'],'status':'active',
+        '_role_scope_profiles':['sales_rep'],
+        '_role_capability_overrides':{'regional_sales_coordinator':{'sales.view'}},
+        '_session':{'mfa_verified':True},
+    }
+    assert can_receive_staff_event(sales,'sales.opportunity.assigned',('sales_rep',))
+    assert 'sales' in available_staff_categories(sales)
+    assert 'finance' not in available_staff_categories(sales)
+    assert not can_receive_staff_event(sales,'payment.succeeded',('finance',))
+    stripped={**sales,'_role_capability_overrides':{'regional_sales_coordinator':set()}}
+    assert not can_receive_staff_event(stripped,'sales.opportunity.assigned',('sales_rep',))
