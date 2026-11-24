@@ -1,0 +1,107 @@
+"""Server-owned staff notification policy. Never trust a browser-supplied role.
+
+The recipient list captured on delivery is not sufficient authorization:
+roles, explicit denies, assignments and notification preferences can change.
+"""
+from core import permissions,staff
+from notification_policy import notification_preferences
+
+EVENT_RULES={
+ 'website_chat':('communications','message.read'),
+ 'key_quote':('communications','message.read'),
+ 'support':('support','support.read'),
+ 'file':('tuning','file.read'),
+ 'file_order':('tuning','file.read'),
+ 'file_service':('tuning','file.read'),
+ 'tuning':('tuning','file.read'),
+ 'shop':('commerce','catalog.write'),
+ 'checkout':('commerce','pos.read'),
+ 'order':('commerce','pos.read'),
+ 'catalogue':('commerce','catalog.write'),
+ 'inventory':('commerce','pos.read'),
+ 'sales':('sales','sales.view'),
+ 'finance':('finance','finance.read'),
+ 'invoice':('finance','finance.read'),
+ 'payment':('finance','finance.read'),
+ 'payments':('finance','finance.read'),
+ 'refund':('finance','finance.read'),
+ 'customer':('customers','customer.read'),
+ 'customer360':('customers','customer.read'),
+ 'crm':('customers','customer.read'),
+ 'license':('customers','customer.read'),
+ 'licenses':('customers','customer.read'),
+ 'remote':('remote','remote.manage'),
+ 'remote_session':('remote','remote.manage'),
+ 'loyalty':('sales','sales.view'),
+ 'knowledge':('content','knowledge.write'),
+ 'cms':('content','cms.write'),
+ 'marketing':('content','marketing.write'),
+ 'events':('content','cms.write'),
+ 'event':('content','cms.write'),
+ 'ai':('ai','ai.verify'),
+ 'security':('critical','settings.write'),
+ 'operations':('critical','operations.alerts.read'),
+}
+CATEGORIES=(
+ 'communications','support','tuning','commerce','sales','finance',
+ 'customers','remote','content','ai',
+)
+MANDATORY_CATEGORIES=frozenset({'critical'})
+
+
+def event_prefix(kind):
+    return str(kind or '').split('.',1)[0].replace('-','_')
+
+
+def category_for_event(kind):
+    return EVENT_RULES.get(event_prefix(kind),('critical','settings.write'))[0]
+
+
+def permission_for_event(kind):
+    return EVENT_RULES.get(event_prefix(kind),('critical','settings.write'))[1]
+
+
+def staff_category_preferences(user):
+    saved=user.get('staff_notification_categories') or {}
+    if not isinstance(saved,dict):saved={}
+    return {category:saved.get(category) is not False for category in CATEGORIES}
+
+
+def can_receive_staff_event(user,kind,recipient_roles=(),assigned_user_id=None):
+    if not staff(user) or user.get('status') not in (None,'active'):
+        return False
+    effective=permissions(user)
+    if permission_for_event(kind) not in effective:
+        return False
+    if category_for_event(kind)=='critical':
+        if event_prefix(kind)=='security' and 'super_admin' not in user.get('roles',[]):
+            return False
+        if event_prefix(kind)=='operations' and not set(user.get('roles',[]))&{'admin','super_admin'}:
+            return False
+        if not user.get('_session',{}).get('mfa_verified',False):
+            # Security/operations notices must never appear in an unverified
+            # staff session even if the recipient ID was persisted previously.
+            return False
+        return True
+    if not notification_preferences(user)['in_app']:
+        return False
+    if not staff_category_preferences(user)[category_for_event(kind)]:
+        return False
+    roles=set(user.get('roles') or [])
+    eligible_roles=set(recipient_roles or ())
+    return bool(roles & eligible_roles or 'super_admin' in roles
+                or assigned_user_id==user.get('id'))
+
+
+def permitted_legacy_notification(user,notice):
+    kind=notice.get('kind','')
+    if kind=='operational_alert':
+        return can_receive_staff_event(user,'operations.alert',('admin','super_admin'))
+    if kind.startswith('customer_note'):
+        return bool(staff(user) and 'customer.notes.read' in permissions(user)
+                    and notification_preferences(user)['in_app']
+                    and staff_category_preferences(user)['customers'])
+    if kind.startswith('support_'):
+        return can_receive_staff_event(user,'support.reply',('customer_support','technician'),
+                                      assigned_user_id=user.get('id'))
+    return False
