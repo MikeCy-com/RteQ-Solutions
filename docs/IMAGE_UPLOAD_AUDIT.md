@@ -43,6 +43,21 @@ python media_migration.py --execute
 python media_migration.py
 ```
 
+In the image-only Hostinger Docker Manager profile, Python libraries are
+installed into `/tmp/rteq-python-libs` by the API startup command. A fresh
+`docker exec` shell does **not** inherit that command's temporary
+`PYTHONPATH` export. For that profile, use:
+
+```bash
+# In the running API container with /src/backend as its working directory:
+PYTHONPATH=/tmp/rteq-python-libs python media_migration.py
+# Only after inspecting the dry-run report and verifying backups:
+PYTHONPATH=/tmp/rteq-python-libs python media_migration.py --execute
+```
+
+The built `Dockerfile.backend` image has Python dependencies installed
+system-wide and does not need this extra `PYTHONPATH`.
+
 Only `--execute` permits writes, and it additionally requires
 `STORAGE_BACKEND=local`, `STORAGE_REQUIRE_MOUNT=1`,
 `EMERGENT_LLM_KEY` and a successful volume readiness test. Source checksums
