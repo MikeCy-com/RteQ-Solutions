@@ -1,9 +1,10 @@
-import React,{useState} from 'react';
+import React,{useRef,useState} from 'react';
 import {Link,useParams} from 'react-router-dom';
 import {ArrowLeft,Download,FileText,Upload,ShieldCheck} from 'lucide-react';
 import {toast} from 'sonner';
 import {useApp} from '../context';
 import {api,download,uploadFile} from '../api';
+import {TUNING_FILE_EXTENSIONS,privateFileIssue} from '../private-file-upload';
 import {useResourceEffect} from '../hooks';
 import {PageHeading,Button,Modal,Field,FormActions,Badge,DateText,Notice} from '../components/Elements';
 import FileOrderAnswers from '../components/FileOrderAnswers';
@@ -17,7 +18,8 @@ import '../tuning-order.css';
 
 export default function TuningOrderDetail(){
  const{id}=useParams();const{t,error,local,user,language}=useApp();
- const[data,setData]=useState<any>(null),[busy,setBusy]=useState(false),[role,setRole]=useState('output'),[assetCategory,setAssetCategory]=useState('return_file'),[uploadItemId,setUploadItemId]=useState(''),[action,setAction]=useState<any>(null),[workflowAction,setWorkflowAction]=useState(''),[workflowReason,setWorkflowReason]=useState(''),[customerMessage,setCustomerMessage]=useState(''),[assetId,setAssetId]=useState(''),[reason,setReason]=useState(''),[revisionChecklist,setRevisionChecklist]=useState('');
+ const[data,setData]=useState<any>(null),[busy,setBusy]=useState(false),[uploadProgress,setUploadProgress]=useState(0),[role,setRole]=useState('output'),[assetCategory,setAssetCategory]=useState('return_file'),[uploadItemId,setUploadItemId]=useState(''),[action,setAction]=useState<any>(null),[workflowAction,setWorkflowAction]=useState(''),[workflowReason,setWorkflowReason]=useState(''),[customerMessage,setCustomerMessage]=useState(''),[assetId,setAssetId]=useState(''),[reason,setReason]=useState(''),[revisionChecklist,setRevisionChecklist]=useState('');
+ const uploadLock=useRef(false);
  const load=()=>{setData(null);return api(`/file-orders/${id}`).then(setData).catch(error);};
  useResourceEffect(()=>{setRole('output');setAssetCategory('return_file');setUploadItemId('');load();},[id]);
  const perform=async()=>{if(!action)return;setBusy(true);try{
@@ -33,7 +35,28 @@ export default function TuningOrderDetail(){
   await api(`/file-orders/${id}/${endpoint}`,'POST',payload);
   setWorkflowAction('');setWorkflowReason('');setCustomerMessage('');await load();toast.success(t('saved'));
  }catch(e){error(e);}finally{setBusy(false);}};
- const upload=async(e:React.ChangeEvent<HTMLInputElement>)=>{const file=e.target.files?.[0];if(!file)return;setBusy(true);try{await uploadFile(`/file-orders/${id}/upload`,file,role,role==='output'&&uploadItemId?{item_id:uploadItemId,category:assetCategory}:{category:assetCategory});await load();toast.success(t('saved'));}catch(e){error(e);}finally{setBusy(false);e.target.value='';}};
+ const upload=async(e:React.ChangeEvent<HTMLInputElement>)=>{
+  const input=e.currentTarget,file=input.files?.[0];
+  if(!file||uploadLock.current)return;
+  input.value='';
+  const isSupportFile=(role==='input'&&['supporting_attachment','diagnostic_report'].includes(assetCategory));
+  if(privateFileIssue(file,TUNING_FILE_EXTENSIONS)||
+     isSupportFile&&/\.(bin|ori|mod)$/i.test(file.name)){
+   toast.error(language==='el'?'Μη επιτρεπτός τύπος αρχείου ή υπέρβαση του ορίου 20 MB.':'Unsupported file type or 20 MB file limit exceeded.');return;
+  }
+  if(role==='output'&&!uploadItemId){
+   toast.error(language==='el'?'Επιλέξτε αντικείμενο υπηρεσίας πριν τη μεταφόρτωση.':'Choose a service item before uploading a return file.');return;
+  }
+  uploadLock.current=true;setBusy(true);setUploadProgress(0);
+  try{
+   await uploadFile(`/file-orders/${id}/upload`,file,role,
+    role==='output'?{item_id:uploadItemId,category:assetCategory}:{category:assetCategory},
+    {onProgress:setUploadProgress});
+   await load();
+   toast.success(language==='el'?'Το αρχείο υποβλήθηκε για έλεγχο ασφαλείας.':'File saved and queued for a security scan.');
+  }catch(e){error(e);}
+  finally{uploadLock.current=false;setBusy(false);setUploadProgress(0);}
+ };
  if(!data)return <div className="page-loading"><span className="loader"/></div>;
  const canWork=user.permissions?.includes('tuning.files.work')&&data.assigned_user_id===user.id;
  const canManage=user.permissions?.includes('tuning.orders.manage');
@@ -60,8 +83,8 @@ export default function TuningOrderDetail(){
     {!onHold&&canReview&&item.state==='quality_review'&&<div className="tuning-review-actions"><Button variant="secondary small" data-testid={`tuning-approve-${item.id}`} onClick={()=>{setAction({type:'approve',item});setReason('');setRevisionChecklist('');}}>{t('approve_delivery')}</Button><Button variant="secondary small" data-testid={`tuning-request-revision-${item.id}`} onClick={()=>{setAction({type:'request_revision',item});setReason('');setRevisionChecklist('');}}>{t('request_revision')}</Button></div>}
     {item.state==='quality_review'&&<p className="tuning-review-note">{t('quality_review_pending')}</p>}
    </article>)}<FileOrderFitment items={data.items} language={language} controlUnits={data.technical_intake?.control_units||data.control_units||[]} vehicleSnapshot={data.technical_intake?.vehicle||null} customerReport={data.technical_intake?.customer_report||null}/><FileOrderConversation orderId={id||''} language={language} canMessage={!!user.permissions?.includes('file.write')} canRequest={!!user.permissions?.includes('file.write')} canInternal={!!user.permissions?.includes('tuning.orders.manage')}/><FileOrderTimeline history={data.status_history} t={t} showInternal/><FileOrderAnswers items={data.items} answers={data.answers||{}} local={local} title={t('file_order_answers')} yes={t('yes')} no={t('no')}/><p data-testid="tuning-order-notes">{data.notes}</p><Notice>{t('financial_gate')}</Notice></section>
-   <section className="detail-section"><h2>{t('documents')}</h2>{canWork&&canUploadOrder&&<><Field label={t('upload_as')}><select data-testid="tuning-upload-role" value={role} onChange={e=>{const next=e.target.value;setRole(next);setAssetCategory(defaultFileAssetCategory(next));}}><option value="output">{t('technician_output')}</option><option value="input">{t('customer_input')}</option></select></Field>{role==='output'&&<Field label={language==='el'?'Αντικείμενο υπηρεσίας':'Service item'}><select required data-testid="tuning-upload-item" value={uploadItemId} onChange={e=>setUploadItemId(e.target.value)}><option value="">—</option>{data.items.filter((i:any)=>['draft','working','revision_requested'].includes(i.state)).map((i:any)=><option key={i.id} value={i.id}>{local(i.name)}</option>)}</select></Field>}<Field label={t("asset_category")}><select data-testid="tuning-upload-category" value={assetCategory} onChange={e=>setAssetCategory(e.target.value)}>{fileCategoriesForRole(role).map(category=><option key={category} value={category}>{t("file_category."+category)}</option>)}</select></Field><label className="upload-drop"><Upload size={22}/><span>{busy?t('loading'):t('upload_file')}</span><small>20 MB · BIN / ORI / MOD / PDF / PNG / JPG</small><input data-testid="tuning-upload-file" type="file" disabled={busy||!canUploadOrder||(role==='output'&&!data.items.some((i:any)=>i.id===uploadItemId&&['draft','working','revision_requested'].includes(i.state)))} accept=".bin,.ori,.mod,.pdf,.png,.jpg,.jpeg,.webp,.txt,.csv,.log" onChange={upload}/></label></>}
-    {data.assets.map((file:any)=><div className="file-asset-row" key={file.id} data-testid={`tuning-file-${file.id}`}><FileText size={18}/><div><strong>{file.original_filename}</strong><small>{t("file_category."+categoryForFileAsset(file))} · v{file.version_no}{file.item_id&&data.items.find((i:any)=>i.id===file.item_id)?` · ${local(data.items.find((i:any)=>i.id===file.item_id).name)}`:''}</small></div><Badge value={file.status}/>{file.status==='clean'&&<button aria-label={t('download_file')} data-testid={`tuning-download-${file.id}`} onClick={()=>download(`/files/${file.id}/download`,file.original_filename).catch(error)}><Download size={15}/></button>}</div>)}
+   <section className="detail-section"><h2>{t('documents')}</h2>{canWork&&canUploadOrder&&<><Field label={t('upload_as')}><select data-testid="tuning-upload-role" value={role} onChange={e=>{const next=e.target.value;setRole(next);setAssetCategory(defaultFileAssetCategory(next));}}><option value="output">{t('technician_output')}</option><option value="input">{t('customer_input')}</option></select></Field>{role==='output'&&<Field label={language==='el'?'Αντικείμενο υπηρεσίας':'Service item'}><select required data-testid="tuning-upload-item" value={uploadItemId} onChange={e=>setUploadItemId(e.target.value)}><option value="">—</option>{data.items.filter((i:any)=>['draft','working','revision_requested'].includes(i.state)).map((i:any)=><option key={i.id} value={i.id}>{local(i.name)}</option>)}</select></Field>}<Field label={t("asset_category")}><select data-testid="tuning-upload-category" value={assetCategory} onChange={e=>setAssetCategory(e.target.value)}>{fileCategoriesForRole(role).map(category=><option key={category} value={category}>{t("file_category."+category)}</option>)}</select></Field><label className="upload-drop"><Upload size={22}/><span>{busy?`${language==='el'?'Μεταφόρτωση':'Uploading'} ${uploadProgress}%`:t('upload_file')}</span><small>20 MB · BIN / ORI / MOD / PDF / PNG / JPG / WebP / CSV / TXT / LOG</small><input data-testid="tuning-upload-file" type="file" disabled={busy||!canUploadOrder||(role==='output'&&!data.items.some((i:any)=>i.id===uploadItemId&&['draft','working','revision_requested'].includes(i.state)))} accept=".bin,.ori,.mod,.pdf,.png,.jpg,.jpeg,.webp,.txt,.csv,.log" onChange={upload}/></label>{busy&&<output role="status" aria-live="polite" data-testid="tuning-upload-progress">{uploadProgress}%</output>}</>}
+    {data.assets.map((file:any)=><div className="file-asset-row" key={file.id} data-testid={`tuning-file-${file.id}`}><FileText size={18}/><div><strong>{file.original_filename}</strong><small>{t("file_category."+categoryForFileAsset(file))} · v{file.version_no}{file.item_id&&data.items.find((i:any)=>i.id===file.item_id)?` · ${local(data.items.find((i:any)=>i.id===file.item_id).name)}`:''}</small></div><Badge value={file.status}/>{file.status==='quarantined'&&<small>{language==='el'?'Σε αναμονή ελέγχου':'Awaiting scan'}</small>}{file.status==='rejected'&&<small>{language==='el'?'Απορρίφθηκε από έλεγχο':'Rejected by scan'}</small>}{file.status==='clean'&&<button aria-label={t('download_file')} data-testid={`tuning-download-${file.id}`} onClick={()=>download(`/files/${file.id}/download`,file.original_filename).catch(error)}><Download size={15}/></button>}</div>)}
     {!data.assets.length&&<p className="muted">{t('no_records')}</p>}
    </section></div>
   <Modal open={!!action} onClose={()=>setAction(null)} title={action?.type==='submit'?t('submit_for_quality_review'):action?.type==='approve'?t('approve_delivery'):t('request_revision')} description={action?.item?local(action.item.name):''}>
