@@ -79,6 +79,7 @@ jobs:
           tests/test_loyalty_models.py
           tests/test_file_reservation_ledger.py
           tests/test_file_revision_policy.py
+          tests/test_free_file_revisions.py
           tests/test_file_retention_admin.py
           tests/test_file_service_fields.py
           tests/test_file_read_methods.py
