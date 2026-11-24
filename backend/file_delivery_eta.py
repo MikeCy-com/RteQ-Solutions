@@ -10,6 +10,8 @@ from math import ceil
 COMPLETE={'fulfilled','cancelled'}
 MIN_TECH_SAMPLES=8
 MIN_SERVICE_SAMPLES=16
+MIN_MATCH_TECH_SAMPLES=8
+MIN_MATCH_SERVICE_SAMPLES=12
 MAX_HISTORY=220
 LOOKBACK_DAYS=365
 MIN_HOURS=36
@@ -43,25 +45,27 @@ def percentile_90(values):
     return ordered[ceil(len(ordered)*PERCENTILE)-1]
 
 
-def estimate_item_hours(service_id,technician_id,history,clock):
+def estimate_item_hours(service_id,technician_id,history,clock,match_pairs=None,matched_only=False):
     tech_samples=[]
     service_samples=[]
     for order in history:
         for item in order.get('items',[]):
             if item.get('service_id')!=service_id or item.get('state')!='fulfilled':continue
+            if matched_only and (order.get('id'),item.get('id')) not in (match_pairs or set()):
+                continue
             hours=completed_hours(order,item,clock)
             if hours is None:continue
             service_samples.append(hours)
             if technician_id and order.get('assigned_user_id')==technician_id:
                 tech_samples.append(hours)
-    if len(tech_samples)>=MIN_TECH_SAMPLES:
+    if len(tech_samples)>=(MIN_MATCH_TECH_SAMPLES if matched_only else MIN_TECH_SAMPLES):
         return percentile_90(tech_samples),len(tech_samples),'technician'
-    if len(service_samples)>=MIN_SERVICE_SAMPLES:
+    if len(service_samples)>=(MIN_MATCH_SERVICE_SAMPLES if matched_only else MIN_SERVICE_SAMPLES):
         return percentile_90(service_samples),len(service_samples),'service'
     return None,0,'insufficient_data'
 
 
-def estimate_delivery(order,history,at=None):
+def estimate_delivery(order,history,at=None,verified_items=None,history_verified=None):
     clock=at or datetime.now(timezone.utc)
     if order.get('status') in ('fulfilled','cancelled'):
         return {'status':'completed','estimated_from':None,'estimated_by':None}
@@ -80,11 +84,23 @@ def estimate_delivery(order,history,at=None):
     for item in active:
         p90,count,source=estimate_item_hours(item.get('service_id'),
             order.get('assigned_user_id'),history,clock)
-        if p90 is None:
+        # A possible WinOLS similarity is NEVER enough. Only an independently
+        # staff-verified match plus enough completed matched jobs can use a
+        # shorter observed historical distribution.
+        confirmed=bool(item.get('id') and item['id'] in (verified_items or set()))
+        matched_p90=None
+        if confirmed:
+            matched_p90,_,_=estimate_item_hours(item.get('service_id'),
+                order.get('assigned_user_id'),history,clock,
+                match_pairs=history_verified,matched_only=True)
+        if p90 is None and matched_p90 is None:
             return {'status':'being_confirmed','estimated_from':None,'estimated_by':None}
-        # A statistically conservative estimate with a QA/revision buffer.
-        # Multiple unfinished services are added, not optimistically overlapped.
-        total+=max(MIN_HOURS,p90*1.35+QA_BUFFER_HOURS)
+        regular=max(MIN_HOURS,p90*1.35+QA_BUFFER_HOURS) if p90 is not None else None
+        accelerated=max(24,matched_p90*1.35+QA_BUFFER_HOURS) if matched_p90 is not None else None
+        if accelerated is not None and (regular is None or accelerated<regular):
+            total+=accelerated
+        elif regular is not None:
+            total+=regular
         bases.append(source)
     total=ceil(total/6)*6
     due=submitted+timedelta(hours=total)
@@ -129,10 +145,32 @@ async def customer_progress(order,assets,database):
                 'submitted_at':{'$exists':True},
                 **({'organization_id':order['organization_id']}
                     if order.get('organization_id') else {}),
-            },{'_id':0,'status':1,'submitted_at':1,'assigned_user_id':1,
-               'items.service_id':1,'items.fulfilled_at':1,'items.state':1}
+            },{'_id':0,'id':1,'status':1,'submitted_at':1,'assigned_user_id':1,
+               'items.id':1,'items.service_id':1,'items.fulfilled_at':1,'items.state':1}
             ).sort('submitted_at',-1).limit(MAX_HISTORY).to_list(MAX_HISTORY)
         else:history=[]
-        eta=estimate_delivery(order,history)
+        current_verified=set()
+        history_verified=set()
+        if history and order.get('id') and assets:
+            eligible={asset.get('id'):asset.get('sha256') for asset in assets
+                if asset.get('role')=='input' and asset.get('status')=='clean'
+                and asset.get('is_deleted') is not True}
+            if eligible:
+                current=await database.winols_search_jobs.find({
+                    'order_id':order['id'],'match_verified':True,
+                    'original_asset_id':{'$in':list(eligible)},
+                },{'_id':0,'item_id':1,'original_asset_id':1,'original_sha256':1}
+                ).limit(100).to_list(100)
+                current_verified={row['item_id'] for row in current if row.get('item_id')
+                    and eligible.get(row.get('original_asset_id'))==row.get('original_sha256')}
+            if current_verified:
+                historical_ids=[entry['id'] for entry in history if entry.get('id')]
+                matched=await database.winols_search_jobs.find({
+                    'match_verified':True,'order_id':{'$in':historical_ids},
+                },{'_id':0,'order_id':1,'item_id':1}).limit(MAX_HISTORY*4).to_list(MAX_HISTORY*4)
+                history_verified={(row['order_id'],row['item_id']) for row in matched
+                    if row.get('order_id') and row.get('item_id')}
+        eta=estimate_delivery(order,history,verified_items=current_verified,
+                              history_verified=history_verified)
     # No WinOLS, provider identity, agent state, source project or unverified claims.
     return {'stage':stage,'delivery':eta}
