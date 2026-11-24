@@ -1,6 +1,6 @@
 """Event registration and pre-customer CRM. Public forms never expose contact data."""
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from typing import Literal
 from fastapi import APIRouter, Depends, Request, Query
 from pydantic import EmailStr, Field
@@ -32,8 +32,31 @@ def event_sessions(publication):
         'location': primary,
         'capacity': 0,
     }
+    # Old published records have a single event window instead of the hourly
+    # slots now saved by the CMS. Derive stable, bookable hours without rewriting
+    # reservations. Preserve the original 'default' ID for the first hour.
+    def fallback_hours():
+        try:
+            start = datetime.fromisoformat(default['starts_at'].replace('Z', '+00:00'))
+            end = datetime.fromisoformat(default['ends_at'].replace('Z', '+00:00'))
+            if start.tzinfo is None or end.tzinfo is None or end <= start:
+                return [default]
+            cursor = start.replace(minute=0, second=0, microsecond=0)
+            if cursor < start:
+                cursor += timedelta(hours=1)
+            slots = []
+            while cursor + timedelta(hours=1) <= end and len(slots) < 30:
+                slots.append({**default,
+                    'id': 'default' if not slots else f'default-hour-{len(slots)}',
+                    'starts_at': cursor.isoformat(),
+                    'ends_at': (cursor + timedelta(hours=1)).isoformat()})
+                cursor += timedelta(hours=1)
+            return slots or [default]
+        except (ValueError, TypeError, AttributeError):
+            return [default]
+
     if not configured:
-        return [default]
+        return fallback_hours()
     if not any(str(primary.get(lang) or '').strip() for lang in ('en','el')):
         return configured
     def same_venue(candidate):
@@ -43,7 +66,7 @@ def event_sessions(publication):
                    for lang in ('en','el') if str(primary.get(lang) or '').strip())
     if any(same_venue(session) for session in configured):
         return configured
-    return [default, *configured]
+    return [*fallback_hours(), *configured]
 
 
 async def published_event(slug):
