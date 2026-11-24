@@ -20,6 +20,22 @@ def storage_backend():
         raise requests.RequestException('Unsupported storage backend.')
     return backend
 
+def persistent_media_root():
+    root=Path(os.environ.get('STORAGE_LOCAL_ROOT') or '/var/lib/rteq/assets').resolve()
+    if os.environ.get('STORAGE_REQUIRE_MOUNT')=='1':
+        # Docker bind mounts can share their parent device number, so
+        # os.path.ismount() is insufficient. Read Linux's authoritative mount table.
+        try:
+            escaped=str(root).replace('\\\\',r'\\134').replace(' ',r'\\040')
+            with open('/proc/self/mountinfo',encoding='utf-8') as mountinfo:
+                found=any(fields[4]==escaped for line in mountinfo
+                          if (fields:=line.split()) and len(fields)>4)
+        except OSError as exc:
+            raise requests.RequestException('Cannot verify persistent media volume.') from exc
+        if not found:
+            raise requests.RequestException('Persistent media volume is not mounted.')
+    return root
+
 def local_object_path(path):
     # No absolute paths, traversal, symlinks from an untrusted object name.
     from pathlib import PurePosixPath
@@ -28,7 +44,7 @@ def local_object_path(path):
     relative=PurePosixPath(path)
     if relative.is_absolute() or any(part in ('.','..','') for part in path.split('/')):
         raise requests.RequestException('Invalid storage object path.')
-    root=Path(os.environ.get('STORAGE_LOCAL_ROOT') or '/var/lib/rteq/assets').resolve()
+    root=persistent_media_root()
     target=(root / Path(*relative.parts)).resolve()
     if root not in target.parents:
         raise requests.RequestException('Invalid storage object path.')
@@ -95,8 +111,9 @@ def storage_readiness():
         return {'backend':'emergent','status':'credentials_available'}
     import tempfile
     try:
-        root=Path(os.environ.get('STORAGE_LOCAL_ROOT') or '/var/lib/rteq/assets').resolve()
-        root.mkdir(parents=True,exist_ok=True)
+        root=persistent_media_root()
+        if not root.is_dir():
+            return {'backend':'local','status':'unavailable'}
         # This fails if the mounted volume is read-only or incorrectly owned.
         with tempfile.NamedTemporaryFile(dir=root,prefix='.rteq-storage-check-',delete=True) as probe:
             probe.write(b'rteq-storage-ready')
