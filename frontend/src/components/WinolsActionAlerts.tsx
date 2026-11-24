@@ -11,16 +11,17 @@ export default function WinolsActionAlerts({language,onError,orderId}:Props){
  const greek=language==='el';
  const[alerts,setAlerts]=useState<Alert[]>([]);
  const[loaded,setLoaded]=useState(false);
+ const[unavailable,setUnavailable]=useState(false);
  const[busy,setBusy]=useState('');
  const[notes,setNotes]=useState<Record<string,string>>({});
  const refresh=async()=>{try{
   const rows=await api('/winols/alerts');
   setAlerts(Array.isArray(rows)?rows:[]);
-  setLoaded(true);
- }catch(error){setLoaded(true);onError(error);}};
+  setLoaded(true);setUnavailable(false);
+ }catch(error){setLoaded(true);setUnavailable(true);onError(error);}};
  useEffect(()=>{let live=true;
-  const load=()=>api('/winols/alerts').then(rows=>{if(live){setAlerts(Array.isArray(rows)?rows:[]);setLoaded(true);}})
-      .catch(error=>{if(live){setLoaded(true);onError(error);}});
+  const load=()=>api('/winols/alerts').then(rows=>{if(live){setAlerts(Array.isArray(rows)?rows:[]);setLoaded(true);setUnavailable(false);}})
+      .catch(error=>{if(live){setLoaded(true);setUnavailable(true);onError(error);}});
   void load();
   const handle=window.setInterval(()=>{if(document.visibilityState==='visible')void load();},45000);
   return()=>{live=false;window.clearInterval(handle);};
@@ -36,7 +37,8 @@ export default function WinolsActionAlerts({language,onError,orderId}:Props){
    setNotes(current=>({...current,[alert.id]:''}));
   }catch(error){onError(error);}finally{setBusy('');}
  };
- if(!visible.length)return null;
+ if(!visible.length&&!unavailable)return null;
+ if(unavailable)return <section className="winols-action-alerts" role="alert" data-testid="winols-alerts-unavailable"><header><AlertTriangle size={22}/><div><h2>{greek?'Ο έλεγχος ειδοποιήσεων δεν είναι διαθέσιμος':'File action alerts cannot be checked'}</h2><p>{greek?'Η κατάσταση των εργασιών δεν επιβεβαιώθηκε. Ελέγξτε ξανά πριν θεωρήσετε ότι δεν υπάρχουν εκκρεμότητες.':'Alert status is unverified. Please retry before assuming there are no pending manual actions.'}</p></div><Button variant="secondary small" onClick={refresh}><RefreshCcw size={15}/>{greek?'Ξανά':'Retry'}</Button></header></section>;
  return <section className="winols-action-alerts" role="region" aria-label={greek?'Αναγκαία ενέργεια αρχείων':'File action required'} data-testid="winols-action-alerts">
   <header><AlertTriangle size={22} aria-hidden="true"/><div><h2>{greek?'Απαιτείται ενέργεια από τεχνικό ή διαχειριστή':'Technician or admin action required'}</h2>
    <p>{greek?`Υπάρχουν ${visible.length} αναζητήσεις χωρίς αποτέλεσμα ή με σφάλμα. Η παραγγελία παραμένει σε επεξεργασία.`:
