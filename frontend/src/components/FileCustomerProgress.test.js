@@ -42,3 +42,11 @@ test('expired estimates are hidden and the user is told the team is updating',as
  expect(container.textContent.toLowerCase()).not.toContain('winols');
  await act(async()=>root.unmount());container.remove();
 });
+
+test('a completed order shows readiness without a future delivery promise',async()=>{
+ const{container,root}=await render({stage:'ready',delivery:{
+  status:'completed',estimated_from:null,estimated_by:null}});
+ expect(container.textContent).toContain('File ready for download');
+ expect(container.querySelector('[data-testid="file-customer-delivery-estimate"]')).toBeNull();
+ await act(async()=>root.unmount());container.remove();
+});
