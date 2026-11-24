@@ -52,6 +52,19 @@ EVENT_ROLES={
  'vehicles':('customer_support',),
  'appointment':('customer_support','technician'),
 }
+async def _queue_staff_email_notices(notification_id,recipient_ids,strict=False):
+    if not recipient_ids:return
+    import logging
+    from auth import queue_staff_event_email
+    for recipient_id in sorted(recipient_ids):
+        try:
+            await queue_staff_event_email(recipient_id,notification_id)
+        except Exception as exc:
+            logging.warning('staff_notification_email_queue_failed error_type=%s',
+                            type(exc).__name__)
+            if strict:raise
+
+
 def roles_for_event(kind):
     prefix=kind.split('.',1)[0].replace('-','_')
     return EVENT_ROLES.get(prefix,('super_admin',))
@@ -73,17 +86,26 @@ async def notify(kind,entity_id=None,assigned_user_id=None,customer_id=None,summ
     if kind.startswith('website_chat') or kind.startswith('key_quote'):role_names.add('admin')
     recipient_projection={'_id':0,'id':1,'roles':1,'grants':1,'denials':1,
                           '_role_capability_overrides':1,'notification_preferences':1,
-                          'staff_notification_categories':1,'status':1}
+                          'staff_notification_categories':1,'status':1,'email':1,
+                          'email_verified':1}
     users=await db.users.find({'status':'active','roles':{'$in':list(role_names)}},
                               recipient_projection).limit(500).to_list(500)
-    ids={u['id'] for u in users if can_receive_staff_event(
-        u,kind,role_names,require_session_mfa=False)}
     if assigned_user_id:
         assigned=await db.users.find_one({'id':assigned_user_id,'status':'active'},
             recipient_projection)
-        if assigned and can_receive_staff_event(
-            assigned,kind,role_names,assigned_user_id=assigned_user_id,
-            require_session_mfa=False):ids.add(assigned_user_id)
+        if assigned and assigned['id'] not in {candidate['id'] for candidate in users}:
+            users.append(assigned)
+    ids=set()
+    email_ids=set()
+    for recipient in users:
+        assigned=assigned_user_id if recipient['id']==assigned_user_id else None
+        if can_receive_staff_event(recipient,kind,role_names,assigned_user_id=assigned,
+                                   require_session_mfa=False):
+            ids.add(recipient['id'])
+        if can_receive_staff_event(recipient,kind,role_names,assigned_user_id=assigned,
+                                   require_session_mfa=False,channel='email'):
+            ids.add(recipient['id'])
+            email_ids.add(recipient['id'])
     if not ids:return None
     alert=document(kind=kind,entity_id=entity_id,customer_id=customer_id,
         assigned_user_id=assigned_user_id,recipient_roles=sorted(role_names),
@@ -98,9 +120,38 @@ async def notify(kind,entity_id=None,assigned_user_id=None,customer_id=None,summ
         except DuplicateKeyError:
             pass  # Another dispatcher already persisted this source event.
         saved=await db.staff_event_notifications.find_one({'source_event_id':source_event_id},{'_id':0,'id':1})
-        return saved['id'] if saved else alert['id']
+        resolved_id=saved['id'] if saved else alert['id']
+        # Idempotent outbox keys allow the source consumer to safely retry when
+        # queueing an optional email fails after the in-app record was saved.
+        await _queue_staff_email_notices(resolved_id,email_ids,strict=True)
+        return resolved_id
     await db.staff_event_notifications.insert_one(alert.copy())
+    await _queue_staff_email_notices(alert['id'],email_ids)
     return alert['id']
+
+async def staff_event_email_context(job):
+    """Recheck opt-in and live access before releasing a queued generic email."""
+    recipient=await db.users.find_one(
+        {'id':job['user_id'],'status':'active','email_verified':True},
+        {'_id':0,'id':1,'roles':1,'status':1,'name':1,'language':1,'email':1,
+         'email_verified':1,'grants':1,'denials':1,'customer_ids':1,
+         'organization_id':1,'_role_capability_overrides':1,
+         'notification_preferences':1,'staff_notification_categories':1})
+    if not recipient:return None
+    notice=await db.staff_event_notifications.find_one(
+        {'id':job['notification_id'],'recipient_user_ids':recipient['id']},
+        {'_id':0})
+    if not notice or recipient['id'] in notice.get('read_by',[]):
+        return None
+    if not can_receive_staff_event(
+        recipient,notice.get('kind',''),
+        notice.get('recipient_roles') or roles_for_event(notice.get('kind','')),
+        notice.get('assigned_user_id'),require_session_mfa=False,channel='email'):
+        return None
+    if not await _resource_currently_accessible(recipient,notice):
+        return None
+    return recipient
+
 
 async def _resource_currently_accessible(user,row):
     """Re-check current assignment and customer scope after role changes."""
