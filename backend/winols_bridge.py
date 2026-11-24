@@ -23,7 +23,7 @@ from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
 from auth import current_user
-from core import Input, Result, audit, db, document, fail, now, require, scoped_rows
+from core import Input, Result, audit, db, document, fail, now, require, scoped_rows, permissions, staff
 
 router = APIRouter()
 MAX_ATTEMPTS = 3
@@ -92,6 +92,7 @@ def public_job(row):
     return {key: row.get(key) for key in (
         'id', 'order_id', 'item_id', 'status', 'attempts', 'created_at',
         'updated_at', 'completed_at', 'candidates', 'message', 'original_sha256',
+        'action_required', 'action_status', 'action_updated_at',
     )}
 
 
@@ -242,6 +243,80 @@ async def list_winols_matches(order_id: str, user=Depends(current_user)):
     return [public_job(row) for row in rows]
 
 
+def can_act_on_winols_alert(user,order):
+    grants=permissions(user)
+    return 'tuning.orders.manage' in grants or (
+        'tuning.files.work' in grants and order.get('assigned_user_id')==user.get('id'))
+
+
+def staff_alert_view(job,order):
+    return {
+        'id':job['id'],'order_id':job['order_id'],'item_id':job['item_id'],
+        'order_no':order.get('order_no') or job['order_id'],
+        'customer_id':order.get('customer_id'),
+        'status':job.get('status'),'action_status':job.get('action_status','open'),
+        'created_at':job.get('created_at'),'completed_at':job.get('completed_at'),
+        'assigned_user_id':order.get('assigned_user_id'),
+        # No external-provider details should be included in customer endpoints.
+        'action_title':'No matching project found' if job.get('status')=='no_match'
+            else 'Automated search failed',
+        'next_action':'Review the original file and process manually or select a verified alternative.',
+    }
+
+
+@router.get('/winols/alerts',response_model=list[Result])
+async def winols_action_alerts(user=Depends(current_user)):
+    if not staff(user):
+        fail(403,'STAFF_ONLY','File matching alerts are internal.')
+    await require(user,'tuning.orders.read')
+    orders=await scoped_rows(user,'file_orders','file.read',limit=350)
+    allowed={order['id']:order for order in orders
+             if can_act_on_winols_alert(user,order)}
+    if not allowed:return []
+    jobs=await db.winols_search_jobs.find({
+        'order_id':{'$in':list(allowed)},
+        'status':{'$in':['no_match','failed']},
+        'action_status':{'$ne':'resolved'},
+    },{'_id':0}).sort([('completed_at',-1),('id',-1)]).limit(100).to_list(100)
+    return [staff_alert_view(job,allowed[job['order_id']]) for job in jobs]
+
+
+class WinolsAlertAction(Input):
+    action:Literal['acknowledge','resolve']
+    reason:str=Field(min_length=10,max_length=1000)
+
+
+@router.post('/winols/alerts/{job_id}/action',response_model=Result)
+async def winols_alert_action(job_id:str,body:WinolsAlertAction,
+    user=Depends(current_user)):
+    if not staff(user):fail(403,'STAFF_ONLY','Only staff may handle matching alerts.')
+    await require(user,'tuning.orders.read')
+    job=await db.winols_search_jobs.find_one({'id':job_id,
+        'status':{'$in':['no_match','failed']}},{'_id':0})
+    if not job:fail(404,'NOT_FOUND','Matching alert not found.')
+    scoped=await scoped_rows(user,'file_orders','file.read',
+                             {'id':job['order_id']},1)
+    if not scoped or not can_act_on_winols_alert(user,scoped[0]):
+        fail(404,'NOT_FOUND','Matching alert not found.')
+    if job.get('action_status')=='resolved':
+        fail(409,'ALREADY_RESOLVED','This alert has already been resolved.')
+    state='in_progress' if body.action=='acknowledge' else 'resolved'
+    # A resolved alert means staff addressed the manual work; it does not
+    # approve or deliver a calibration file.
+    result=await db.winols_search_jobs.update_one({
+        'id':job_id,'status':{'$in':['no_match','failed']},
+        'action_status':{'$ne':'resolved'},
+    },{'$set':{'action_status':state,'action_updated_at':now(),
+              'action_by_user_id':user['id'],
+              'action_note':body.reason,
+              'action_required':body.action!='resolve'}})
+    if not result.modified_count:
+        fail(409,'VERSION_CONFLICT','The alert changed. Refresh and retry.')
+    await audit(user,'winols.alert_'+body.action,'file_order',job['order_id'],
+        after={'job_id':job_id,'item_id':job['item_id'],'status':state})
+    return {'ok':True,'action_status':state}
+
+
 @router.post('/winols/jobs/{job_id}/retry', response_model=Result)
 async def retry_winols_search(job_id: str, user=Depends(current_user)):
     await require(user, 'tuning.orders.manage')
@@ -269,7 +344,8 @@ async def retry_winols_search(job_id: str, user=Depends(current_user)):
     updated = await db.winols_search_jobs.update_one(
         {'id': job_id, 'status': job['status']},
         {'$set': {'status': 'queued', 'attempts': 0, 'candidates': [],
-                  'message': '', 'updated_at': now()},
+                  'message': '', 'updated_at': now(),
+                  'action_status':'none','action_required':False},
          '$unset': {'completed_at': '', 'lease_digest': '', 'lease_expires_at': ''}})
     if not updated.modified_count:
         fail(409, 'VERSION_CONFLICT', 'The search state changed during retry.')
@@ -395,6 +471,8 @@ async def submit_winols_result(job_id: str, body: WinolsMatchResult,
     }, {'$set': {
         'status': next_state, 'candidates': candidates,
         'message': body.message, 'completed_at': now(), 'updated_at': now(),
+        'action_required':next_state in ('no_match','failed'),
+        'action_status':'open' if next_state in ('no_match','failed') else 'none',
     }, '$unset': {'lease_digest': '', 'lease_expires_at': ''}})
     if not updated.modified_count:
         fail(409, 'WINOLS_LEASE_EXPIRED', 'Another agent already finished this job.')
