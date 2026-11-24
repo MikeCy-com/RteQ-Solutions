@@ -4,16 +4,17 @@ import '../file-processing-visual.css';
 
 type Stage='awaiting_upload'|'upload_received'|'received'|'received_by_technician'|
  'processing'|'revision_processing'|'quality_check'|'additional_review'|'ready'|'cancelled';
-type Props={stage:Stage|string;language:string;orderNo?:string};
+type Props={stage:Stage|string;language:string;orderNo?:string;stale?:boolean};
 
-export default function FileProcessingVisual({stage,language,orderNo}:Props){
+export default function FileProcessingVisual({stage,language,orderNo,stale=false}:Props){
  const greek=language==='el';
- const paused=['awaiting_upload','upload_received','cancelled','additional_review'].includes(stage);
+ const paused=stale||['awaiting_upload','upload_received','cancelled','additional_review'].includes(stage);
  const done=stage==='ready';
  const active=stage==='quality_check'?2:done?3:['processing','revision_processing'].includes(stage)?1:0;
  const labels=greek?['ΠΑΡΑΛΑΒΗ','ΤΕΧΝΙΚΗ ΕΠΕΞΕΡΓΑΣΙΑ','ΠΟΙΟΤΙΚΟΣ ΕΛΕΓΧΟΣ','ΟΛΟΚΛΗΡΩΣΗ']:
   ['RECEIVED','TECHNICAL PROCESSING','QUALITY CONTROL','COMPLETE'];
- const message=stage==='awaiting_upload'?(greek?'Αναμονή αρχείου':'Awaiting your file'):
+ const message=stale?(greek?'Η τρέχουσα κατάσταση δεν είναι διαθέσιμη. Δοκιμάστε ξανά.':'Live status temporarily unavailable. Please try again.'):
+  stage==='awaiting_upload'?(greek?'Αναμονή αρχείου':'Awaiting your file'):
   stage==='upload_received'?(greek?'Το αρχείο ανέβηκε. Αναμένεται υποβολή.':'File uploaded. Submission is pending.'):
   stage==='received'?(greek?'Το αίτημα παραλήφθηκε':'Request received'):
   stage==='received_by_technician'?(greek?'Το αρχείο ανατέθηκε σε τεχνικό':'File assigned to technician'):
@@ -26,13 +27,13 @@ export default function FileProcessingVisual({stage,language,orderNo}:Props){
   (greek?'Η επεξεργασία συνεχίζεται':'File processing continues');
  const nodes=[{label:labels[0],icon:FileCode2},{label:labels[1],icon:Cpu},
   {label:labels[2],icon:ScanLine},{label:labels[3],icon:done?CheckCheck:ShieldCheck}];
- return <section className={'rteq-file-engine'+(paused?' is-paused':'')+(done?' is-done':'')}
+ return <section className={'rteq-file-engine'+(paused?' is-paused':'')+(done?' is-done':'')+(stale?' is-stale':'')}
    data-testid="rteq-file-engine" data-stage={stage}
    aria-label={greek?'Κατάσταση επεξεργασίας αρχείου':'File processing status'}>
   <div className="rteq-file-engine-topline">
    <span className="rteq-file-engine-signal" aria-hidden="true"/>
    <span>RTEQ · {greek?'ΤΕΧΝΟΛΟΓΙΑ ΕΠΕΞΕΡΓΑΣΙΑΣ ΑΡΧΕΙΩΝ':'FILE PROCESSING ENGINE'}</span>
-   <span className="rteq-file-engine-live">{done?'COMPLETE':paused?'STANDBY':'ACTIVE'}</span>
+   <span className="rteq-file-engine-live">{stale?'OFFLINE':done?'COMPLETE':paused?'STANDBY':'ACTIVE'}</span>
   </div>
   <div className="rteq-file-engine-core" aria-hidden="true">
    {nodes.map((node,index)=>{const Icon=node.icon;return <React.Fragment key={node.label}>
