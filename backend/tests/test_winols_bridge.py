@@ -369,3 +369,35 @@ def test_verified_match_requires_every_independent_check_and_never_delivers(monk
     assert jobs.changes['$set']['match_verified'] is True
     assert 'delivery_asset_id' not in str(jobs.changes)
     assert 'wallet' not in str(jobs.changes)
+
+
+def test_no_match_action_queue_finds_old_unresolved_orders_but_enforces_scope(monkeypatch):
+    async def allowed(*args,**kwargs):return None
+    async def scoped(user,collection,permission,extra=None,limit=0):
+        assert collection=='file_orders'
+        assert permission=='file.read'
+        assert set(extra['id']['$in'])=={'old-allowed','another-customer'}
+        return [{'id':'old-allowed','order_no':'FS-OLD','customer_id':'c1',
+                 'assigned_user_id':'staff-1'}]
+    monkeypatch.setattr(wb,'require',allowed)
+    monkeypatch.setattr(wb,'scoped_rows',scoped)
+    class Cursor:
+        def sort(self,*args):return self
+        def limit(self,*args):return self
+        async def to_list(self,*args):return [
+            {'id':'a','order_id':'old-allowed','item_id':'i',
+             'status':'no_match','action_status':'open'},
+            {'id':'b','order_id':'another-customer','item_id':'i',
+             'status':'no_match','action_status':'open'}
+        ]
+    class Jobs:
+        def find(self,query,projection):
+            assert query['action_status']=={'$ne':'resolved'}
+            return Cursor()
+    monkeypatch.setattr(wb,'db',SimpleNamespace(winols_search_jobs=Jobs()))
+    result=asyncio.run(wb.winols_action_alerts({
+        'id':'staff-1','roles':['technician'],
+        'grants':['tuning.orders.read','tuning.files.work']}))
+    assert len(result)==1
+    assert result[0]['order_id']=='old-allowed'
+    assert result[0]['action_title']=='No matching project found'
