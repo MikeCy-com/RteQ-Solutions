@@ -13,7 +13,7 @@ jest.mock('react-router-dom',()=>{
  };
 });
 jest.mock('../context',()=>({useApp:()=>({
- t:key=>key,error:jest.fn(),user:{id:'user-1',customer_ids:[],permissions:[]},
+ t:key=>key,error:jest.fn(),user:{id:'user-1',customer_ids:[],permissions:globalThis.__fileServicesPermissions||[]},
  local:value=>typeof value==='string'?value:value?.en||'',language:'en',
 })}));
 jest.mock('../components/Elements',()=>{
@@ -43,9 +43,9 @@ jest.mock('../components/FileOrderTechnicalIntake',()=>({
 
 globalThis.IS_REACT_ACT_ENVIRONMENT=true;
 
-async function renderAt(path){
- globalThis.__fileServicesPath=path;
- api.mockImplementation(request=>request==='/file-services'?Promise.resolve([]):
+async function renderAt(path,services=[],permissions=[]){
+ globalThis.__fileServicesPath=path;globalThis.__fileServicesPermissions=permissions;
+ api.mockImplementation(request=>request==='/file-services'?Promise.resolve(services):
   request.startsWith('/file-orders/page')?Promise.resolve({items:[],next_cursor:null}):Promise.resolve([]));
  const container=document.createElement('div'),root=createRoot(container);
  await act(async()=>{
@@ -69,4 +69,32 @@ test('portal customers can request a file service from their account',async()=>{
  await act(async()=>request.click());
  expect(container.querySelector('[data-testid="file-service-request-modal"]')).not.toBeNull();
  await act(async()=>root.unmount());
+});
+
+const exampleService={
+ id:'svc1',name:{en:'ECU Stage 1',el:'ECU Stage 1'},description:{en:'ECU calibration review',el:'Έλεγχος ECU'},
+ category:'ECU',token_price:120,status:'active',requires_file:true,fields:[],technician_skills:[]
+};
+
+test('customers can browse a separate live service price list and preselect a service',async()=>{
+ const{container,root}=await renderAt('/portal/files/services',[exampleService]);
+ const list=container.querySelector('[data-testid="file-service-price-list"]');
+ expect(list).not.toBeNull();
+ expect(list.textContent).toContain('120');
+ expect(list.textContent).toContain('ECU Stage 1');
+ await act(async()=>container.querySelector('[data-testid="request-service-svc1"]').click());
+ expect(container.querySelector('[data-testid="file-service-request-modal"]')).not.toBeNull();
+ expect(container.querySelector('[data-testid="file-order-total-credits"]').textContent).toContain('120');
+ await act(async()=>root.unmount());container.remove();
+});
+
+test('catalogue staff can reach create and removal actions, and read-method settings',async()=>{
+ const{container,root}=await renderAt('/workspace/files/services',[exampleService],['catalog.write']);
+ expect(container.querySelector('[data-testid="add-file-service"]')).not.toBeNull();
+ expect(container.querySelector('[data-testid="remove-service-svc1"]')).not.toBeNull();
+ expect(container.querySelector('[data-testid="tab-read_methods"]')).not.toBeNull();
+ await act(async()=>container.querySelector('[data-testid="tab-read_methods"]').click());
+ expect(container.querySelector('[data-testid="file-read-methods"]')).not.toBeNull();
+ expect(container.querySelector('[data-testid="add-file-read-method"]')).not.toBeNull();
+ await act(async()=>root.unmount());container.remove();
 });
