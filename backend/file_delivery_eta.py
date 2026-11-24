@@ -132,8 +132,8 @@ def progress_stage(order,assets):
     if status=='fulfilled':return 'ready'
     if status in ('quality_review','partially_fulfilled'):
         return 'quality_check'
-    if status in ('on_hold','revision_requested'):
-        return 'additional_review'
+    if status=='on_hold':return 'additional_review'
+    if status=='revision_requested':return 'revision_processing'
     if status=='working':return 'processing'
     if status=='submitted':
         return 'received_by_technician' if order.get('assigned_user_id') else 'received'
