@@ -131,7 +131,22 @@ def scanner_executable():
     configured=(os.environ.get('MALWARE_SCANNER') or '').strip()
     return shutil.which(configured) if configured else None
 
+def clamd_target():
+    host=(os.environ.get('CLAMAV_HOST') or '').strip()
+    if not host:return None
+    try:
+        port=int(os.environ.get('CLAMAV_PORT') or '3310')
+        if not 1<=port<=65535:raise ValueError()
+    except ValueError as exc:
+        raise RuntimeError('Invalid ClamAV daemon connection settings.') from exc
+    return host,port
+
 def scanner_configured():
+    try:target=clamd_target()
+    except RuntimeError:return False
+    if target:
+        from clamav_client import daemon_ready
+        return daemon_ready(*target)
     return scanner_executable() is not None
 
 def scan_status_for_return_code(return_code):
@@ -161,6 +176,10 @@ def validated_content_type(ext,data):
     return content_type
 
 def scan(data):
+    target=clamd_target()
+    if target:
+        from clamav_client import scan_stream
+        return scan_stream(data,*target)
     scanner=scanner_executable()
     if not scanner:raise RuntimeError('Malware scanner is not configured.')
     with tempfile.NamedTemporaryFile() as f:
