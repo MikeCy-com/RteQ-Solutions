@@ -104,7 +104,7 @@ def staff_category_preferences(user):
     return {category:saved.get(category) is not False for category in CATEGORIES}
 
 
-def can_receive_staff_event(user,kind,recipient_roles=(),assigned_user_id=None,require_session_mfa=True):
+def can_receive_staff_event(user,kind,recipient_roles=(),assigned_user_id=None,require_session_mfa=True,channel='in_app'):
     if not staff(user) or user.get('status') not in (None,'active'):
         return False
     effective=permissions(user)
@@ -112,6 +112,11 @@ def can_receive_staff_event(user,kind,recipient_roles=(),assigned_user_id=None,r
     if isinstance(required,str):required=(required,)
     if not any(permission in effective for permission in required):
         return False
+    if channel not in ('in_app','email'):return False
+    if channel=='email':
+        if not (notification_preferences(user)['email'] and
+                user.get('email_verified') is True and user.get('email')):
+            return False
     if category_for_event(kind)=='critical':
         if event_prefix(kind)=='security' and 'super_admin' not in user.get('roles',[]):
             return False
@@ -124,7 +129,7 @@ def can_receive_staff_event(user,kind,recipient_roles=(),assigned_user_id=None,r
             # staff session even if the recipient ID was persisted previously.
             return False
         return True
-    if not notification_preferences(user)['in_app']:
+    if channel=='in_app' and not notification_preferences(user)['in_app']:
         return False
     if not staff_category_preferences(user)[category_for_event(kind)]:
         return False
