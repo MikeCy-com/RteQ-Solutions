@@ -730,6 +730,7 @@ class QualityDecision(Input):
 
 class CustomerRevisionRequest(Input):
     reason:str=Field(min_length=5,max_length=2000)
+    issue_type:Literal['performance','read_write','vehicle_fault','other']='other'
 
     @field_validator('reason')
     @classmethod
@@ -805,7 +806,7 @@ async def request_customer_revision(id:str,item_id:str,body:CustomerRevisionRequ
     try:revision_number=max(0,int(item.get('revision_count',0) or 0))+1
     except (TypeError,ValueError):revision_number=1
     request=document(status='approved',kind='delivered_file_problem',
-        reason=body.reason.strip(),requested_by=user['id'],requested_at=now(),
+        reason=body.reason.strip(),issue_type=body.issue_type,requested_by=user['id'],requested_at=now(),
         output_asset_id=asset['id'],output_version_no=asset.get('version_no'),
         included=True,billing_status='included',additional_charge_tokens=0,
         revision_number=revision_number)
