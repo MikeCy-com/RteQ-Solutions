@@ -102,3 +102,10 @@ def test_custom_staff_scope_profile_receives_only_its_effective_permissions():
     assert not can_receive_staff_event(sales,'payment.succeeded',('finance',))
     stripped={**sales,'_role_capability_overrides':{'regional_sales_coordinator':set()}}
     assert not can_receive_staff_event(stripped,'sales.opportunity.assigned',('sales_rep',))
+
+
+def test_tuning_wallet_manager_can_see_funding_but_not_finance_payments():
+    manager=principal('tuning_manager')
+    assert can_receive_staff_event(manager,'wallet.credit_requested',('tuning_manager',))
+    assert not can_receive_staff_event(manager,'payment.review_requested',('finance_manager',))
+    assert 'finance' in available_staff_categories(manager)
