@@ -578,7 +578,7 @@ async def media_storage_status(user=Depends(current_user)):
     await require(user,'cms.write')
     from storage import storage_readiness, scanner_configured
     result=await asyncio.to_thread(storage_readiness)
-    return {**result,'attachment_scanner_ready':scanner_configured()}
+    return {**result,'attachment_scanner_ready':await asyncio.to_thread(scanner_configured)}
 
 @router.get('/cms/media',response_model=list[Result])
 async def media_list(user=Depends(current_user)):
