@@ -2,6 +2,7 @@ import React,{useLayoutEffect,useRef,useState} from 'react';
 import {ImagePlus,Images,Link2,X} from 'lucide-react';
 import {toast} from 'sonner';
 import {api,uploadFile} from '../api';
+import {supportedImageFile} from '../image-upload';
 import {useApp} from '../context';
 import {useResourceEffect} from '../hooks';
 import '../cms-managed-images.css';
@@ -35,7 +36,7 @@ export default function CmsImagePicker({value,onChange,id,label}:Props){
  },[showLibrary]);
  const upload=async(file?:File)=>{
   if(!file)return;
-  if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>10*1024*1024||!file.size){
+  if(!supportedImageFile(file)){
    toast.error(el?'Επιλέξτε εικόνα JPEG, PNG ή WebP έως 10 MB.':'Choose a JPEG, PNG or WebP image up to 10 MB.');
    return;
   }
