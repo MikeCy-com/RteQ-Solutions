@@ -83,6 +83,7 @@ async def gather_metrics(moment=None):
         'api_errors': sum(int(row.get('count') or 0) for row in buckets),
         'auth_failures': auth_failures,
         'failed_payments': await db.payment_events.count_documents({'status': 'failed'}),
+        'failed_file_scans': await db.file_scan_jobs.count_documents({'state':'failed'}),
         'event_contact_required': await db.event_registrations.count_documents({'status':'registered','contact_required':True}),
         'event_delivery_review': await db.event_automation_jobs.count_documents({'status':'needs_review'}),
         'event_schedule_offer_review': await db.event_registrations.count_documents({
