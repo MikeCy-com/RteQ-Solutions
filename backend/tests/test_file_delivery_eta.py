@@ -81,8 +81,16 @@ def test_customer_progress_has_no_search_or_vendor_fields():
             assert 'winols_search_jobs' not in query
             assert projection.get('customer_name') is None
             return FakeCursor()
+    class FakeJobs:
+        def find(self,query,projection):
+            assert query['status']=={'$in':['no_match','failed']}
+            return FakeCursorEmpty()
+    class FakeCursorEmpty:
+        def limit(self,*args):return self
+        async def to_list(self,*args):return []
     row=active()
-    progress=asyncio.run(eta.customer_progress(row,[],SimpleNamespace(file_orders=FakeCollection())))
+    progress=asyncio.run(eta.customer_progress(row,[],SimpleNamespace(
+        file_orders=FakeCollection(),winols_search_jobs=FakeJobs())))
     assert progress['stage']=='processing'
     assert progress['delivery']['status']=='estimated'
     assert 'winols' not in str(progress).lower()
@@ -122,3 +130,30 @@ def test_verified_match_needs_completed_matched_history_to_shorten_eta():
     assert shorter['status']=='estimated'
     assert eta.parse_timestamp(shorter['estimated_by']) < eta.parse_timestamp(baseline['estimated_by'])
     assert eta.parse_timestamp(shorter['estimated_by']) >= NOW+timedelta(hours=22)
+
+
+def test_no_match_hides_optimistic_window_but_never_reveals_provider():
+    class Past:
+        def sort(self,*args):return self
+        def limit(self,*args):return self
+        async def to_list(self,*args):return [sample(days_ago=i+1) for i in range(17)]
+    class CurrentJobs:
+        def __init__(self):self.query={}
+        def find(self,query,projection):
+            self.query=query
+            return self
+        def limit(self,*args):return self
+        async def to_list(self,*args):
+            return [{'action_status':'open'}]
+    class PastOrders:
+        def find(self,*args):return Past()
+    jobs=CurrentJobs()
+    row=active()
+    progress=asyncio.run(eta.customer_progress(row,[],SimpleNamespace(
+        file_orders=PastOrders(),winols_search_jobs=jobs)))
+    assert progress['stage']=='processing'
+    assert progress['delivery']['status']=='being_reviewed'
+    assert progress['delivery']['estimated_by'] is None
+    assert 'winols' not in str(progress).lower()
+    assert 'no_match' not in str(progress).lower()
+    assert jobs.query['status']=={'$in':['no_match','failed']}
