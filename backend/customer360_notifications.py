@@ -214,6 +214,23 @@ async def portal_notifications(user=Depends(current_user)):
     return await db.notifications.find({'customer_id':{'$in':customer_ids},'channel':'in_app','kind':{'$in':['file_order_status','file_order_question','license_expiry','shop_shipment_update','support_ticket_reply']}},
         {'_id':0,'dedupe_key':0}).sort('created_at',-1).limit(100).to_list(100)
 
+@router.post('/portal/notifications/read-all',response_model=Result)
+async def portal_mark_all_notifications_read(user=Depends(current_user)):
+    if staff(user):fail(403,'PORTAL_ONLY','Portal notifications are available to customer accounts only.')
+    if not notification_preferences(user)['in_app']:
+        return {'ok':True,'marked':0}
+    scope=await customer_scope(user,'message.read')
+    customer_ids=await db.customers.distinct('id',{'$and':[scope,{'status':'active'}]})
+    if not customer_ids:return {'ok':True,'marked':0}
+    result=await db.notifications.update_many({
+        'customer_id':{'$in':customer_ids},'channel':'in_app',
+        'kind':{'$in':['file_order_status','file_order_question','license_expiry',
+                       'shop_shipment_update','support_ticket_reply']},
+        'read_by':{'$ne':user['id']},
+    },{'$addToSet':{'read_by':user['id']}})
+    return {'ok':True,'marked':result.modified_count}
+
+
 @router.post('/customers/{cid}/360/notifications/{id}/read',response_model=Result)
 async def mark_read(cid:str,id:str,user=Depends(current_user)):
     await authorize(user,cid,'message.read')
