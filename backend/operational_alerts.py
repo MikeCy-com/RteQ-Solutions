@@ -95,6 +95,24 @@ async def gather_metrics(moment=None):
     }
 
 
+def queue_needs_attention(metric,moment=None):
+    """Evaluate queue age in UTC, even when timestamps use different offsets."""
+    moment=moment or _now_dt()
+    if int(metric.get('count') or 0)>=QUEUE_BACKLOG_THRESHOLD:
+        return True
+    oldest=metric.get('oldest_at')
+    if not isinstance(oldest,str):
+        return False
+    try:
+        parsed=datetime.fromisoformat(oldest.replace('Z','+00:00'))
+        if parsed.tzinfo is None:
+            parsed=parsed.replace(tzinfo=timezone.utc)
+        return parsed.astimezone(timezone.utc)<=(
+            moment.astimezone(timezone.utc)-timedelta(minutes=QUEUE_AGE_MINUTES))
+    except (ValueError,OverflowError):
+        return False
+
+
 def active_alerts(metrics, moment=None):
     """Return currently actionable alert definitions without user or request data."""
     moment = moment or _now_dt()
@@ -165,12 +183,10 @@ def active_alerts(metrics, moment=None):
         'report_exports': ('Report export queue is backing up', '/workspace/reports'),
         'payment_webhooks': ('Payment webhook queue is backing up', '/workspace/payments'),
     }
-    stale_before = (moment - timedelta(minutes=QUEUE_AGE_MINUTES)).isoformat()
     for queue_key, metric in (metrics.get('queues') or {}).items():
         count = int(metric.get('count') or 0)
         oldest_at = metric.get('oldest_at')
-        stale = isinstance(oldest_at, str) and oldest_at <= stale_before
-        if count < QUEUE_BACKLOG_THRESHOLD and not stale:
+        if not queue_needs_attention(metric,moment):
             continue
         if queue_key not in queue_destinations:
             continue
@@ -311,13 +327,15 @@ async def dependency_readiness():
 def summarize_operational_health(metrics,dependencies,generated_at):
     """Expose strictly aggregated reliability counters; no names or secrets."""
     allowed_queues=('email','ai','file_scans','report_exports','payment_webhooks')
-    queues={
-        name:{
-            'count':max(0,int((metrics.get('queues') or {}).get(name,{}).get('count') or 0)),
-            'oldest_at':(metrics.get('queues') or {}).get(name,{}).get('oldest_at'),
+    created=datetime.fromisoformat(generated_at.replace('Z','+00:00'))
+    queues={}
+    for name in allowed_queues:
+        metric=(metrics.get('queues') or {}).get(name,{})
+        queues[name]={
+            'count':max(0,int(metric.get('count') or 0)),
+            'oldest_at':metric.get('oldest_at'),
+            'status':'attention' if queue_needs_attention(metric,created) else 'normal',
         }
-        for name in allowed_queues
-    }
     return {
         'generated_at':generated_at,
         'services':dependencies,
