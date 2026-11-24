@@ -67,7 +67,7 @@ def staff_category_preferences(user):
     return {category:saved.get(category) is not False for category in CATEGORIES}
 
 
-def can_receive_staff_event(user,kind,recipient_roles=(),assigned_user_id=None):
+def can_receive_staff_event(user,kind,recipient_roles=(),assigned_user_id=None,require_session_mfa=True):
     if not staff(user) or user.get('status') not in (None,'active'):
         return False
     effective=permissions(user)
@@ -78,7 +78,7 @@ def can_receive_staff_event(user,kind,recipient_roles=(),assigned_user_id=None):
             return False
         if event_prefix(kind)=='operations' and not set(user.get('roles',[]))&{'admin','super_admin'}:
             return False
-        if not user.get('_session',{}).get('mfa_verified',False):
+        if require_session_mfa and not user.get('_session',{}).get('mfa_verified',False):
             # Security/operations notices must never appear in an unverified
             # staff session even if the recipient ID was persisted previously.
             return False
