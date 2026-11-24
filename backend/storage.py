@@ -132,7 +132,7 @@ async def download_file(file_id:str,user=Depends(current_user)):
     order=await order_detail(meta['order_id'],user)
     if meta['status']!='clean':fail(403,'FILE_QUARANTINED','This file is not cleared for download.')
     if meta['role']=='output':
-        is_customer_delivery=is_return_file_asset(meta) and any(i.get('state')=='fulfilled' and i.get('delivery_asset_id')==file_id for i in order['items'])
+        is_customer_delivery=is_return_file_asset(meta) and any(i.get('delivery_asset_id')==file_id for i in order['items'])
         if not is_customer_delivery and not can_access_internal_file_assets(user):fail(404,'NOT_FOUND','File not found.')
     try:data=await asyncio.to_thread(get_object,meta['storage_path'])
     except requests.RequestException:fail(503,'STORAGE_UNAVAILABLE','File download is temporarily unavailable.')
