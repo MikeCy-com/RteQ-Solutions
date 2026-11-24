@@ -19,6 +19,7 @@ QA_BUFFER_HOURS=12
 PERCENTILE=0.90
 MAX_BACKLOG_JOBS=20
 BACKLOG_HOURS_PER_JOB=12
+MIN_REMAINING_HOURS=12
 
 
 def parse_timestamp(value):
@@ -112,6 +113,10 @@ def estimate_delivery(order,history,at=None,verified_items=None,history_verified
     due=submitted+timedelta(hours=total)
     if due<=clock:
         # Never silently move a promised deadline on each page refresh.
+        return {'status':'needs_update','estimated_from':None,'estimated_by':None}
+    if due-clock<timedelta(hours=MIN_REMAINING_HOURS):
+        # A late stage in a long-running order must not display an overly
+        # precise "delivery in one hour" promise without human confirmation.
         return {'status':'needs_update','estimated_from':None,'estimated_by':None}
     start=due-timedelta(hours=12)
     if start<=clock:start=clock
