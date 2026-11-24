@@ -14,7 +14,7 @@ from support_attachments import (
 
 
 def test_support_attachment_upload_types_are_documents_images_and_logs_only():
-    assert ALLOWED_EXTENSIONS == {'.pdf', '.png', '.jpg', '.jpeg', '.txt', '.log', '.csv'}
+    assert ALLOWED_EXTENSIONS == {'.pdf', '.png', '.jpg', '.jpeg', '.webp', '.txt', '.log', '.csv'}
     assert '.bin' not in ALLOWED_EXTENSIONS
     assert '.exe' not in ALLOWED_EXTENSIONS
 
@@ -42,5 +42,6 @@ def test_support_attachment_views_do_not_expose_private_storage_or_retention_fie
 def test_scan_queue_routes_only_supported_asset_kinds():
     assert scan_collection_for_kind('file_asset') == 'file_assets'
     assert scan_collection_for_kind('ticket_attachment') == 'ticket_attachments'
+    assert scan_collection_for_kind('customer_document') == 'customer_documents'
     with pytest.raises(ValueError):
-        scan_collection_for_kind('customer_document')
+        scan_collection_for_kind('invalid_asset')
