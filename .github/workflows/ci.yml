@@ -138,6 +138,7 @@ jobs:
           tests/test_editorial_page_sections.py
           tests/test_image_processing.py
           tests/test_storage_local.py
+          tests/test_media_migration.py
           tests/test_media_upload_routes.py
           tests/test_customer360_vehicle_documents.py
           tests/test_support_attachments.py
