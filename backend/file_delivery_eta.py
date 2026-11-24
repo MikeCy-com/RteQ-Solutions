@@ -17,6 +17,8 @@ LOOKBACK_DAYS=365
 MIN_HOURS=36
 QA_BUFFER_HOURS=12
 PERCENTILE=0.90
+MAX_BACKLOG_JOBS=20
+BACKLOG_HOURS_PER_JOB=12
 
 
 def parse_timestamp(value):
@@ -65,7 +67,7 @@ def estimate_item_hours(service_id,technician_id,history,clock,match_pairs=None,
     return None,0,'insufficient_data'
 
 
-def estimate_delivery(order,history,at=None,verified_items=None,history_verified=None):
+def estimate_delivery(order,history,at=None,verified_items=None,history_verified=None,backlog_count=0):
     clock=at or datetime.now(timezone.utc)
     if order.get('status') in ('fulfilled','cancelled'):
         return {'status':'completed','estimated_from':None,'estimated_by':None}
@@ -74,7 +76,8 @@ def estimate_delivery(order,history,at=None,verified_items=None,history_verified
     if order.get('status') in ('on_hold','revision_requested'):
         return {'status':'being_reviewed','estimated_from':None,'estimated_by':None}
     submitted=parse_timestamp(order.get('submitted_at'))
-    if not submitted:return {'status':'being_confirmed','estimated_from':None,'estimated_by':None}
+    if not submitted or not order.get('assigned_user_id'):
+        return {'status':'being_confirmed','estimated_from':None,'estimated_by':None}
     active=[item for item in order.get('items',[])
             if item.get('state') not in COMPLETE]
     if not active:
@@ -102,6 +105,9 @@ def estimate_delivery(order,history,at=None,verified_items=None,history_verified
         elif regular is not None:
             total+=regular
         bases.append(source)
+    # Guard against optimistic estimates for an already-busy technician.
+    # Only count submitted jobs actually ahead in that technician's queue.
+    total+=min(MAX_BACKLOG_JOBS,max(0,int(backlog_count)))*BACKLOG_HOURS_PER_JOB
     total=ceil(total/6)*6
     due=submitted+timedelta(hours=total)
     if due<=clock:
@@ -170,8 +176,27 @@ async def customer_progress(order,assets,database):
                 },{'_id':0,'order_id':1,'item_id':1}).limit(MAX_HISTORY*4).to_list(MAX_HISTORY*4)
                 history_verified={(row['order_id'],row['item_id']) for row in matched
                     if row.get('order_id') and row.get('item_id')}
+        backlog=0
+        assigned=order.get('assigned_user_id')
+        submitted=order.get('submitted_at')
+        # If backlog cannot be measured, decline an exact-looking customer
+        # estimate rather than assume the technician has no other work.
+        backlog_unavailable=False
+        if assigned and submitted and history and hasattr(database.file_orders,'count_documents'):
+            try:
+                backlog=await database.file_orders.count_documents({
+                    'assigned_user_id':assigned,
+                    'id':{'$ne':order.get('id')},
+                    'submitted_at':{'$lt':submitted},
+                    'status':{'$in':['submitted','working','quality_review',
+                                      'revision_requested','partially_fulfilled','on_hold']},
+                })
+            except Exception:
+                backlog_unavailable=True
         eta=estimate_delivery(order,history,verified_items=current_verified,
-                              history_verified=history_verified)
+                              history_verified=history_verified,backlog_count=backlog)
+        if backlog_unavailable and eta.get('status')=='estimated':
+            eta={'status':'being_confirmed','estimated_from':None,'estimated_by':None}
         if order.get('id') and order.get('status') in (
                 'submitted','working','quality_review','partially_fulfilled'):
             # An unsuccessful internal lookup changes the expected manual
