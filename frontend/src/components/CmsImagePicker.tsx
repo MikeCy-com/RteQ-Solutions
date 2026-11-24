@@ -18,6 +18,8 @@ export default function CmsImagePicker({value,onChange,id,label}:Props){
  const {language,error}=useApp();
  const el=language==='el';
  const [busy,setBusy]=useState(false);
+ const [progress,setProgress]=useState(0);
+ const uploadLock=useRef(false);
  const [showLibrary,setShowLibrary]=useState(false);
  const [library,setLibrary]=useState<MediaAsset[]>([]);
  const [loading,setLoading]=useState(false);
@@ -35,25 +37,28 @@ export default function CmsImagePicker({value,onChange,id,label}:Props){
   return ()=>{active=false;};
  },[showLibrary]);
  const upload=async(file?:File)=>{
-  if(!file)return;
+  if(!file||uploadLock.current)return;
   if(!supportedImageFile(file)){
    toast.error(el?'Επιλέξτε εικόνα JPEG, PNG ή WebP έως 10 MB.':'Choose a JPEG, PNG or WebP image up to 10 MB.');
    return;
   }
+  uploadLock.current=true;
   setBusy(true);
+  setProgress(0);
   try{
-   const asset:MediaAsset=await uploadFile('/cms/media',file);
+   const asset:MediaAsset=await uploadFile('/cms/media',file,undefined,{},
+    {onProgress:percent=>{if(mounted.current)setProgress(percent);}});
    if(!mounted.current)return;
    currentChange.current(asset.url);
    setLibrary(rows=>[asset,...rows.filter(r=>r.id!==asset.id)]);
    toast.success(el?'Η εικόνα αποθηκεύτηκε στη βιβλιοθήκη.':'Image saved to the media library.');
-  }catch(e){if(mounted.current)error(e);}finally{if(mounted.current)setBusy(false);}
+  }catch(e){if(mounted.current)error(e);}finally{uploadLock.current=false;if(mounted.current){setBusy(false);setProgress(0);}}
  };
  return <div className="cms-managed-image-picker" data-testid={id?undefined:'cms-image-picker'}>
   {label&&<span className="cms-managed-image-label">{label}</span>}
   <div className="cms-managed-image-actions">
    <label className="btn secondary small">
-    <ImagePlus size={15}/>{busy?(el?'Μεταφόρτωση…':'Uploading…'):(el?'Μεταφόρτωση εικόνας':'Upload image')}
+    <ImagePlus size={15}/>{busy?`${el?'Μεταφόρτωση':'Uploading'} ${progress}%`:(el?'Μεταφόρτωση εικόνας':'Upload image')}
     <input type="file" accept="image/jpeg,image/png,image/webp" disabled={busy} data-testid={id? id+'-upload':undefined}
      style={{display:'none'}} onChange={e=>{void upload(e.target.files?.[0]);e.target.value='';}}/>
    </label>
@@ -68,6 +73,7 @@ export default function CmsImagePicker({value,onChange,id,label}:Props){
      <img src={asset.url} alt={asset.name} loading="lazy"/><span>{asset.name}</span></button>)}</div>
     :<p>{el?'Δεν υπάρχουν ακόμη εικόνες.':'No uploaded images yet.'}</p>}
   </div>}
+  {busy&&<output role="status" aria-live="polite" data-testid={id?id+'-progress':'cms-image-upload-progress'}>{progress}%</output>}
   <div className="cms-managed-image-link"><Link2 size={15}/>
    <input id={id} data-testid={id} aria-label={el?'Σύνδεσμος εικόνας':'Image URL'}
     value={value||''} disabled={busy} onChange={e=>onChange(e.target.value)}
