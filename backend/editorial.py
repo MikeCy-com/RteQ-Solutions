@@ -1,9 +1,9 @@
 """Drafts are never public. Publication is an explicit, audited, revision-checked action."""
-import re, copy, io, asyncio
+import re, copy, io, asyncio, hashlib
 from datetime import datetime
 from typing import Literal
 from urllib.parse import urlsplit
-from fastapi import APIRouter, Depends, Query, UploadFile, File, Response
+from fastapi import APIRouter, Depends, Query, UploadFile, File, Response, Request
 from pydantic import Field, EmailStr
 from PIL import Image, UnidentifiedImageError
 from auth import current_user
@@ -595,7 +595,7 @@ async def upload_media(file:UploadFile=File(...),user=Depends(current_user)):
     except ImageUploadError:fail(422,'INVALID_IMAGE','Upload a valid JPEG, PNG or WebP image up to 30 megapixels.')
     from storage import put_object
     import os
-    row=document(name=(file.filename or 'image')[:180],alt={'en':'','el':''},size=len(clean),width=width,height=height,archived=False,created_by=user['id'])
+    row=document(name=(file.filename or 'image')[:180],alt={'en':'','el':''},size=len(clean),sha256=hashlib.sha256(clean).hexdigest(),width=width,height=height,archived=False,created_by=user['id'])
     try:stored=await asyncio.to_thread(put_object,f"{os.environ['STORAGE_APP_NAME']}/cms/{row['id']}.webp",clean,'image/webp')
     except Exception:fail(503,'STORAGE_UNAVAILABLE','Media storage is temporarily unavailable.')
     row['storage_path']=stored['path'];row['url']='/api/v1/media/'+row['id']
@@ -603,13 +603,24 @@ async def upload_media(file:UploadFile=File(...),user=Depends(current_user)):
     return {k:v for k,v in row.items() if k!='storage_path'}
 
 @router.get('/media/{media_id}')
-async def media_get(media_id:str):
+async def media_get(media_id:str,request:Request):
     from storage import get_object
     row=await db.media_assets.find_one({'id':media_id,'archived':False},{'_id':0})
     if not row:fail(404,'NOT_FOUND','Image not found.')
     try:data=await asyncio.to_thread(get_object,row['storage_path'])
     except Exception:fail(503,'STORAGE_UNAVAILABLE','Image unavailable.')
-    return Response(data,media_type='image/webp',headers={'Cache-Control':'public, max-age=3600'})
+    # Old assets have no SHA field, so verify their actual bytes on read as
+    # well. Never send a 304 for missing/corrupted storage content.
+    digest=hashlib.sha256(data).hexdigest()
+    if (row.get('sha256') and row['sha256']!=digest) or (
+        row.get('size') is not None and len(data)!=row['size']):
+        fail(503,'INTEGRITY_FAILED','Image integrity check failed.')
+    etag='"'+digest+'"'
+    headers={'Cache-Control':'public, max-age=3600','ETag':etag,'X-Content-Type-Options':'nosniff'}
+    tokens=[value.strip() for value in request.headers.get('if-none-match','').split(',')]
+    if etag in tokens:
+        return Response(status_code=304,headers=headers)
+    return Response(data,media_type='image/webp',headers=headers)
 
 class MediaEdit(Input):
     name:str=Field(min_length=1,max_length=180)
