@@ -48,3 +48,15 @@ test('on-hold orders do not simulate continuous processing',async()=>{
  expect(view.container.querySelector('[data-testid="rteq-file-engine"]').classList.contains('is-paused')).toBe(true);
  await dispose(view);
 });
+
+test('a stale network status never animates a false active processing stage',async()=>{
+ const container=document.createElement('div');document.body.appendChild(container);
+ const root=createRoot(container);
+ await act(async()=>root.render(<FileProcessingVisual stage="processing" stale orderNo="FS-041" language="en"/>));
+ const engine=container.querySelector('[data-testid="rteq-file-engine"]');
+ expect(engine.classList.contains('is-paused')).toBe(true);
+ expect(engine.classList.contains('is-stale')).toBe(true);
+ expect(container.textContent).toContain('Live status temporarily unavailable');
+ expect(container.textContent).toContain('OFFLINE');
+ await act(async()=>root.unmount());container.remove();
+});
