@@ -73,3 +73,36 @@ test('cancelled revision quote state is localized in Greek',async()=>{
  expect(container.textContent).not.toContain('cancelled');
  await act(async()=>root.unmount());
 });
+
+
+test('delivered file problem can reopen through a no-charge form with a problem category',async()=>{
+ const{container,root}=await render({id:'item-1',state:'fulfilled',delivery_asset_id:'approved-output',
+  customer_revision_requests:[]});
+ const button=container.querySelector('[data-testid="request-customer-revision-item-1"]');
+ expect(button).not.toBeNull();
+ expect(button.textContent).toContain('Δωρεάν διόρθωση');
+ await act(async()=>button.click());
+ const promise=container.querySelector('[data-testid="file-free-revision-promise"]');
+ expect(promise.textContent).toContain('χωρίς πρόσθετη χρέωση');
+ expect(promise.textContent).toContain('tokens');
+ const category=container.querySelector('[data-testid="revision-problem-type-item-1"]');
+ expect([...category.options].map(o=>o.value)).toEqual([
+  'performance','read_write','vehicle_fault','other']);
+ const description=container.querySelector('[data-testid="customer-revision-reason-item-1"]');
+ expect(description.required).toBe(true);
+ expect(description.minLength).toBe(15);
+ expect(container.textContent).not.toContain('Αποδοχή προσφοράς');
+ await act(async()=>root.unmount());container.remove();
+});
+
+test('an active free correction is shown as ongoing rather than a paid quote',async()=>{
+ const{container,root}=await render({id:'item-1',state:'revision_requested',
+  customer_revision_requests:[{
+   id:'request-1',kind:'delivered_file_problem',status:'approved',
+   included:true,billing_status:'included',reason:'The file has a drivability fault'
+  }]});
+ expect(container.textContent).toContain('Δωρεάν διόρθωση σε εξέλιξη');
+ expect(container.textContent).toContain('Δεν υπάρχει πρόσθετη χρέωση');
+ expect(container.querySelector('[data-testid="request-customer-revision-item-1"]')).toBeNull();
+ await act(async()=>root.unmount());container.remove();
+});
