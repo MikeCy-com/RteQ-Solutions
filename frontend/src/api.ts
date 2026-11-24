@@ -51,14 +51,60 @@ export async function download(path:string, filename:string) {
   if(!r.ok){if(r.status===401)invalidateSession();throw new ApiError('Download unavailable.','DOWNLOAD_FAILED',r.status);}
   const url=URL.createObjectURL(await r.blob());const a=document.createElement('a');a.href=url;a.download=filename;a.click();URL.revokeObjectURL(url);
 }
-export async function uploadFile(path:string,file:File,role?:string,metadata:Record<string,string>={}) {
+export type UploadOptions={onProgress?:(percent:number)=>void;signal?:AbortSignal};
+export async function uploadFile(path:string,file:File,role?:string,metadata:Record<string,string>={},options:UploadOptions={}) {
  const form=new FormData();form.append('file',file);if(role!==undefined||path.includes('file-orders'))form.append('role',role||'input');
  Object.entries(metadata).forEach(([key,value])=>form.append(key,value));
+ if(options.onProgress&&typeof XMLHttpRequest!=='undefined'){
+  // fetch does not expose upload progress. Use XHR only when progress was
+  // requested, keeping the existing fetch path intact for other consumers.
+  return await new Promise<any>((resolve,reject)=>{
+   if(options.signal?.aborted){reject(new ApiError('Upload cancelled.','UPLOAD_CANCELLED',0));return;}
+   const xhr=new XMLHttpRequest();
+   const cancelled=()=>xhr.abort();
+   const clean=()=>options.signal?.removeEventListener('abort',cancelled);
+   xhr.open('POST',`${API}${path}`,true);
+   xhr.withCredentials=true;
+   xhr.setRequestHeader('X-CSRF-Token',csrf);
+   xhr.upload.onprogress=event=>{
+    if(event.lengthComputable&&event.total>0){
+     // 100% must mean that the API accepted and saved the file, not merely
+     // that the browser finished sending bytes.
+     options.onProgress?.(Math.min(99,Math.round(event.loaded/event.total*100)));
+    }
+   };
+   xhr.onerror=()=>{clean();reject(new ApiError('Upload could not reach the server. Check your connection and retry.','UPLOAD_NETWORK',0));};
+   xhr.onabort=()=>{clean();reject(new ApiError('Upload cancelled.','UPLOAD_CANCELLED',0));};
+   xhr.onload=()=>{
+    clean();
+    if(xhr.status===413){
+     reject(new ApiError('File exceeds the server upload limit. Choose a smaller file.','UPLOAD_TOO_LARGE',413));
+     return;
+    }
+    let data:any;
+    try{data=JSON.parse(xhr.responseText);}
+    catch{
+     reject(new ApiError(`The server returned an invalid response for ${path} (HTTP ${xhr.status}). Please refresh and try again.`,'INVALID_RESPONSE',xhr.status));
+     return;
+    }
+    if(xhr.status<200||xhr.status>=300){reject(responseError(data,xhr.status));return;}
+    options.onProgress?.(100);
+    resolve(data);
+   };
+   options.signal?.addEventListener('abort',cancelled,{once:true});
+   xhr.send(form);
+  });
+ }
  let r:Response;
- try{r=await fetch(`${API}${path}`,{method:'POST',credentials:'include',headers:{'X-CSRF-Token':csrf},body:form});}
- catch{throw new ApiError('Upload could not reach the server. Check your connection and retry.','UPLOAD_NETWORK',0);}
+ try{r=await fetch(`${API}${path}`,{method:'POST',credentials:'include',headers:{'X-CSRF-Token':csrf},body:form,signal:options.signal});}
+ catch(e){
+  if(options.signal?.aborted)throw new ApiError('Upload cancelled.','UPLOAD_CANCELLED',0);
+  throw new ApiError('Upload could not reach the server. Check your connection and retry.','UPLOAD_NETWORK',0);
+ }
+ if(r.status===413)throw new ApiError('File exceeds the server upload limit. Choose a smaller file.','UPLOAD_TOO_LARGE',413);
  const data=await readJson(r,path);
  if(!r.ok)throw responseError(data,r.status);
+ options.onProgress?.(100);
  return data;
 }
 export async function streamApi(path:string,body:unknown,onEvent:(type:string,data:any)=>void,signal?:AbortSignal){
