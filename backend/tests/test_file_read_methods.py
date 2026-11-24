@@ -93,3 +93,21 @@ def test_other_tool_requires_description_and_rejects_stale_freeform_data():
     assert unexpected.value.detail['code']=='READ_TOOL_NAME_UNEXPECTED'
     assert validate_other_read_tool({'code':'other-tool'},'My programmer') is None
     assert validate_other_read_tool({'code':'alientech'},'') is None
+
+
+def test_customer_order_projection_hides_internal_sla_targets():
+    original={'id':'order-1','status':'working','items':[{
+        'id':'item-1','service_id':'service-1','state':'working',
+        'sla_due_at':'2026-11-24T20:00:00+00:00',
+        'turnaround_target_hours':4,'token_price':120}],
+        'status_history':[]}
+    portal=finance_files.visible_file_order(original,{'roles':['customer'],'permissions':[]})
+    item=portal['items'][0]
+    assert 'sla_due_at' not in item
+    assert 'turnaround_target_hours' not in item
+    assert item['token_price']==120
+    # Never mutate the underlying order when producing a customer view.
+    assert 'sla_due_at' in original['items'][0]
+    staff_view=finance_files.visible_file_order(original,{
+        'roles':['tuning_manager'],'permissions':['tuning.orders.manage']})
+    assert staff_view['items'][0]['sla_due_at']==original['items'][0]['sla_due_at']
