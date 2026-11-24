@@ -170,7 +170,7 @@ def test_operational_health_omits_customer_and_private_storage_metadata():
     assert snapshot['counters']=={
         'api_errors_5m':4,'auth_failures_10m':7,'failed_payment_events':1,
         'failed_file_scans':2}
-    assert snapshot['queues']['file_scans']=={'count':8,'oldest_at':None}
+    assert snapshot['queues']['file_scans']=={'count':8,'oldest_at':None,'status':'normal'}
     assert snapshot['queues']['email']['count']==3
     assert 'untrusted' not in snapshot['queues']
     assert not any(term in str(snapshot) for term in
@@ -241,3 +241,19 @@ def test_external_credentials_are_never_reported_as_verified_storage(monkeypatch
     assert result['storage']=={'status':'unverified','backend':'emergent'}
     assert result['scanner']=={'status':'unavailable'}
     assert result['email']=={'status':'configured'}
+
+
+def test_queue_backlog_age_respects_timezone_offsets_and_count_thresholds():
+    moment=datetime(2026,11,24,12,0,tzinfo=timezone.utc)
+    assert operational_alerts.queue_needs_attention({
+        'count':1,'oldest_at':'2026-11-24T13:54:00+02:00'},moment)
+    assert not operational_alerts.queue_needs_attention({
+        'count':1,'oldest_at':'2026-11-24T13:58:00+02:00'},moment)
+    assert operational_alerts.queue_needs_attention({
+        'count':25,'oldest_at':None},moment)
+    assert not operational_alerts.queue_needs_attention({
+        'count':2,'oldest_at':'invalid'},moment)
+    snapshot=operational_alerts.summarize_operational_health(
+        {'queues':{'file_scans':{'count':1,'oldest_at':'2026-11-24T13:54:00+02:00'}}},
+        {},moment.isoformat())
+    assert snapshot['queues']['file_scans']['status']=='attention'
