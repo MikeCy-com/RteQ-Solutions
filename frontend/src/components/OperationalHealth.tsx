@@ -7,7 +7,7 @@ import {Button} from './Elements';
 import './operational-health.css';
 
 type Service={status:string;backend?:string};
-type Queue={count:number;oldest_at?:string|null};
+type Queue={count:number;oldest_at?:string|null;status?:'attention'|'normal'};
 export type OperationalSnapshot={
  generated_at:string;
  services:{storage:Service;scanner:Service;email:Service};
@@ -114,7 +114,9 @@ export default function OperationalHealth(){
    <div className="table-wrap"><table><thead><tr><th>{label('Queue','Ουρά')}</th><th>{label('Waiting / active','Σε αναμονή / ενεργά')}</th><th>{label('Oldest job','Παλαιότερη εργασία')}</th></tr></thead>
     <tbody>{QUEUES.map(q=><tr key={q.key} data-testid={'operational-health-queue-'+q.key}>
      <td><Link to={q.path} className="text-link">{el?q.el:q.en}</Link></td>
-     <td className="mono">{status.queues[q.key]?.count??0}</td>
+     <td className="mono">{status.queues[q.key]?.count??0}
+      {status.queues[q.key]?.status==='attention'&&<span className="operational-health-queue-attention" data-testid={'operational-health-attention-'+q.key}>{label('Needs review','Χρειάζεται έλεγχο')}</span>}
+     </td>
      <td>{formatTime(status.queues[q.key]?.oldest_at,language)}</td>
     </tr>)}</tbody></table></div>
    <p className="operational-health-updated">
