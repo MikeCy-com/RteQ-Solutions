@@ -20,9 +20,18 @@ export const WorkspaceLayout=()=>{
  if(!user)return <Navigate to="/login" replace state={{from:location.pathname}}/>;
  // New public registrations (including individual shop buyers) cannot use
  // customer services until an administrator makes an explicit decision.
- if(portal&&['pending','rejected'].includes(user.registration_review_state)&&
-    location.pathname!=='/portal/registration/pending')
-  return <Navigate to="/portal/registration/pending" replace/>;
+ if(portal&&['pending','rejected'].includes(user.registration_review_state)){
+  if(location.pathname!=='/portal/registration/pending')
+   return <Navigate to="/portal/registration/pending" replace/>;
+  // No blocked Shop, Support, File or Remote links on a pending account.
+  // Still allow language switching and signing out.
+  return <div className="registration-review-layout" data-testid="pending-registration-layout">
+   <header><Branding/><div className="registration-review-account-actions">
+    <LanguageSwitch/><button type="button" data-testid="registration-pending-logout"
+     onClick={()=>signOut().catch(error)}><LogOut size={16}/>{t('logout')}</button></div>
+   </header><Outlet/>
+  </div>;
+ }
  const isStaff=user.roles.some((r:string)=>!['customer','dealer'].includes(r));
  if(!portal&&!isStaff)return <Navigate to="/portal" replace/>;
  // Personal accounts are shopping-only. Business management requires recorded approval.
