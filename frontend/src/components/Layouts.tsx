@@ -18,6 +18,11 @@ export const WorkspaceLayout=()=>{
  const{config,user,loading,t,signOut,error,language}=useApp();const[open,setOpen]=useState(false);const location=useLocation();const portal=location.pathname.startsWith('/portal');
  if(loading)return <div className="boot-screen"><span className="loader"/></div>;
  if(!user)return <Navigate to="/login" replace state={{from:location.pathname}}/>;
+ // New public registrations (including individual shop buyers) cannot use
+ // customer services until an administrator makes an explicit decision.
+ if(portal&&['pending','rejected'].includes(user.registration_review_state)&&
+    location.pathname!=='/portal/registration/pending')
+  return <Navigate to="/portal/registration/pending" replace/>;
  const isStaff=user.roles.some((r:string)=>!['customer','dealer'].includes(r));
  if(!portal&&!isStaff)return <Navigate to="/portal" replace/>;
  // Personal accounts are shopping-only. Business management requires recorded approval.
