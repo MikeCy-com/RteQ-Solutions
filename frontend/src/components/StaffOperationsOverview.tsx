@@ -54,7 +54,7 @@ export default function StaffOperationsOverview({
   has('customer.write')&&has('customer.settings.write')&&has('customer.read');
  const cards=[
   {id:'registration',label:tr('Registrations to approve','Εγγραφές προς έγκριση'),
-   detail:tr('Admin decision required','Απαιτείται απόφαση'),value:availableCount(d?.pending_registrations,current),
+   detail:tr('New accounts and existing CRM matches','Νέοι λογαριασμοί και αντιστοιχίσεις CRM'),value:availableCount(d?.pending_registrations,current),
    path:'/workspace/registrations',show:!!reviewer},
   {id:'shop',label:tr('Paid orders to prepare','Πληρωμένες παραγγελίες'),
    detail:tr('Prepare and dispatch','Προετοιμασία και αποστολή'),value:availableCount(d?.shop_orders_ready,current),
