@@ -78,3 +78,15 @@ def test_parallel_uploads_cannot_replace_an_existing_asset(monkeypatch,tmp_path)
     successful=[n for n in results if n is not None]
     assert len(successful)==1
     assert get_media_object('media-local-v1/shop/parallel.webp')==f'image-{successful[0]}'.encode()
+
+
+def test_required_mount_rejects_existing_ephemeral_directory(monkeypatch,tmp_path):
+    monkeypatch.setenv('STORAGE_REQUIRE_MOUNT','1')
+    monkeypatch.setenv('MEDIA_STORAGE_ROOT',str(tmp_path))
+    monkeypatch.setenv('PRIVATE_FILE_STORAGE_ROOT',str(tmp_path))
+    from private_file_storage import save_private_file, PrivateFileStorageUnavailable
+    with pytest.raises(MediaStorageUnavailable):
+        put_media_object('cms','unmounted',b'data')
+    with pytest.raises(PrivateFileStorageUnavailable):
+        save_private_file(b'data','.pdf')
+    assert not list(tmp_path.iterdir())
