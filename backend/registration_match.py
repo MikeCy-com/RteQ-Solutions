@@ -24,26 +24,25 @@ async def find_crm_matches(email,vat_number=''):
     email_query={'$regex':'^'+re.escape(email)+'$','$options':'i'} if email else None
     conditions=([{'email':email_query}] if email_query else [])
     if vat_number:conditions.append({'vat_number':vat_number})
-    if not conditions:return []
-    customer_rows=await db.customers.find({'$or':conditions,
-        'onboarding_state':{'$ne':'pending'},
-        'registration_review_state':{'$nin':['pending','rejected','linked']}},
-        {'_id':0,'id':1,'email':1,'vat_number':1}).limit(25).to_list(25)
     contact_rows=(await db.customer_contacts.find({'email':email_query},
         {'_id':0,'customer_id':1}).limit(25).to_list(25)) if email else []
+    contact_ids={row.get('customer_id') for row in contact_rows if row.get('customer_id')}
+    # Contact email is a clue, not proof of permission to use a customer.
+    # Restrict candidate IDs to still-active, non-pending customer profiles.
+    if contact_ids:conditions.append({'id':{'$in':sorted(contact_ids)}})
+    if not conditions:return []
+    customer_rows=await db.customers.find({'$or':conditions,
+        'status':'active',
+        'onboarding_state':{'$ne':'pending'},
+        'registration_review_state':{'$nin':['pending','rejected','linked']}},
+        {'_id':0,'id':1,'email':1,'vat_number':1}).limit(30).to_list(30)
     candidates={}
     for row in customer_rows:
         cid=row.get('id')
         if not cid:continue
         candidates[cid]={'customer_id':cid,
-                         'email_match':normalize_signup_email(row.get('email'))==email,
+                         'email_match':normalize_signup_email(row.get('email'))==email or cid in contact_ids,
                          'vat_match':bool(vat_number and row.get('vat_number')==vat_number)}
-    for row in contact_rows:
-        cid=row.get('customer_id')
-        if cid:
-            if cid not in candidates:
-                candidates[cid]={'customer_id':cid,'email_match':False,'vat_match':False}
-            candidates[cid]['email_match']=True
     return list(candidates.values())[:30]
 
 async def _reviewer(user):
