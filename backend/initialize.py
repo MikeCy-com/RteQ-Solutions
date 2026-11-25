@@ -137,6 +137,7 @@ async def initialize():
     await db.ticket_attachments.create_index([('retention_review_status',1),('created_at',1),('id',1)],name='support_attachment_retention_review_cursor')
     await db.customers.create_index([('owner_org_id',1),('status',1)])
     await db.customers.create_index([('created_at',-1),('id',-1)])
+    await db.customers.create_index([('source',1),('registration_review_state',1),('created_at',-1)],name='registration_review_pending_queue')
     for field in ('email','vat_number','phone_normalized','secondary_phone_normalized','assigned_technician_id'):
         await db.customers.create_index(field)
     await db.customer_tools.create_index('serial_number')
