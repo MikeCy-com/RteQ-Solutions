@@ -11,7 +11,7 @@ from pymongo.errors import DuplicateKeyError
 from core import db,client,ORIGIN,ALLOWED_ORIGINS,Result
 from initialize import initialize
 import customer_invites,registration_review
-import auth,cms,crm,support,support_attachments,finance_files,accounting,storage,admin,editorial,seo,payments,remote_workflow,file_workflow,vies,profile,ai_data,ai_settings,ai_knowledge,ai_gateway
+import auth,cms,crm,support,support_attachments,finance_files,accounting,storage,admin,editorial,seo,payments,remote_workflow,file_workflow,vies,profile,ai_data,ai_settings,ai_knowledge,ai_gateway,winols_bridge
 import customer360,customer360_records,customer360_finance,customer360_documents
 import customer360_notifications
 import customer360_review
@@ -116,7 +116,7 @@ api.include_router(customer360_notifications.router)
 api.include_router(mobile_push.router)
 api.include_router(customer360_review.router)
 api.include_router(customer360_mobile.router)
-for module in (shop_catalog,shop_taxonomy,shop_presentation,shop_pricing,shop_promotions,shop_management,shop_inventory,shop_returns,shop_fulfilment,shop_licenses,shop_suppliers,shop_favorites,shop_media,shop_specifications,shop_catalogue_import,shop_product_deletion,operations):api.include_router(module.router)
+for module in (shop_catalog,shop_taxonomy,shop_presentation,shop_pricing,shop_promotions,shop_management,shop_inventory,shop_returns,shop_fulfilment,shop_licenses,shop_suppliers,shop_favorites,shop_media,shop_specifications,shop_catalogue_import,shop_product_deletion,operations,winols_bridge):api.include_router(module.router)
 api.include_router(shop_fulfilment.customer_router)
 api.include_router(sales.router)
 api.include_router(sales_quotes.router)

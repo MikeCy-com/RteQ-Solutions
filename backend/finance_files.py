@@ -7,6 +7,7 @@ import os
 import re
 from datetime import date,datetime,timedelta,timezone
 from typing import Literal
+from pymongo.errors import DuplicateKeyError
 from fastapi import APIRouter,Depends,Header,Query
 from pydantic import Field, field_validator, model_validator
 from core import db,Input,Result,document,now,uid,fail,audit,event,require,customer_record,customer_scope,scoped_rows,staff,transaction
@@ -279,7 +280,7 @@ def visible_order_status_history(history,include_internal=False):
 def visible_item_quality_reviews(items,include_internal=False):
     rows=[]
     visible_fields={'technician_note','revision_number','decision','submitted_at','action','reason','checklist','reviewed_at','output_version_no','additional_charge_tokens','billing_status'}
-    customer_revision_fields={'id','status','reason','requested_at','output_version_no','included','billing_status',
+    customer_revision_fields={'id','status','kind','issue_type','reason','requested_at','output_version_no','included','billing_status',
         'additional_charge_tokens','revision_number','completed_at','completed_output_version_no','quote_version',
         'quote_amount_tokens','quote_reason','quote_issued_at','accepted_at','declined_at'}
     for source in items or []:
@@ -312,7 +313,14 @@ def visible_file_order(row,user):
                 'escalated_at','escalation_history','escalation_resolution','escalation_resolved_by','escalation_resolved_at'):
             view.pop(key,None)
         if not staff(user):view.pop('escalation_status',None)
-    if not staff(user):view.pop('cancel_reason',None)
+    if not staff(user):
+        view.pop('cancel_reason',None)
+        # Service-level targets are internal SLAs, not a customer ETA.
+        # The portal receives only the separately calculated conservative
+        # customer_progress.delivery window.
+        for item in view.get('items',[]):
+            item.pop('sla_due_at',None)
+            item.pop('turnaround_target_hours',None)
     return view
 
 
@@ -364,14 +372,99 @@ def can_access_internal_file_assets(user):
 RETENTION_PRIVATE_FIELDS={'retention_policy','retention_review_status','retention_review_decision','retention_reviewed_at','retention_reviewed_by','retention_review_reason'}
 
 
+def customer_approved_delivery_ids(order):
+    """Only files that are or were recorded as delivered after independent QA.
+
+    Never expose intermediate technician outputs or review candidates to the
+    customer. The storage download route checks this same allowlist.
+    """
+    approved=set()
+    for item in order.get('items',[]) or []:
+        if item.get('delivery_asset_id'):approved.add(item['delivery_asset_id'])
+        for request in item.get('customer_revision_requests',[]) or []:
+            if not isinstance(request,dict):continue
+            # A revision starts from a previously approved delivered file.
+            for key in ('output_asset_id','completed_asset_id'):
+                if request.get(key):approved.add(request[key])
+    return approved
+
+
 def visible_file_assets(assets,order,user):
     for asset in assets or []:
         for field in RETENTION_PRIVATE_FIELDS:asset.pop(field,None)
     if can_access_internal_file_assets(user):return assets
-    delivered_ids={item.get('delivery_asset_id') for item in order.get('items',[])
-        if item.get('state')=='fulfilled' and item.get('delivery_asset_id')}
+    # A reopened free revision must not erase the previously QA-approved
+    # delivery from the customer's history. Only the recorded approved
+    # delivery_asset_id is visible, never the new unreviewed technician file.
+    delivered_ids=customer_approved_delivery_ids(order)
     return [asset for asset in assets if asset.get('role')!='output'
         or asset.get('id') in delivered_ids and is_return_file_asset(asset)]
+
+def validate_other_read_tool(method, name):
+    """Never accept a freeform tool label unless Other tool is selected."""
+    selected_other=bool(method and method.get('code')=='other-tool')
+    if selected_other and not name.strip():
+        fail(422,'READ_TOOL_NAME_REQUIRED','Enter the name of the other read tool.')
+    if not selected_other and name.strip():
+        fail(422,'READ_TOOL_NAME_UNEXPECTED','Select Other tool before providing a custom name.')
+
+
+async def resolve_file_order_read_method(method_id):
+    if not method_id:return None
+    row=await db.file_read_methods.find_one({'id':method_id,'status':'active'},
+        {'_id':0,'id':1,'code':1,'name':1})
+    if not row:fail(422,'INVALID_READ_METHOD','Select an active read method.')
+    return row
+
+
+class FileReadMethod(Input):
+    code:str=Field(min_length=2,max_length=48,pattern=r'^[a-z][a-z0-9_-]*$')
+    name:dict[str,str]
+    status:Literal['active','inactive']='active'
+    sort_order:int=Field(default=0,ge=0,le=10000)
+
+    @model_validator(mode='after')
+    def check_languages(self):
+        if set(self.name)!={'en','el'} or any(not isinstance(self.name.get(lang),str) or
+            not self.name[lang].strip() or len(self.name[lang])>100 for lang in ('en','el')):
+            raise ValueError('Provide an English and Greek read-method name (1–100 characters each).')
+        self.name={key:value.strip() for key,value in self.name.items()}
+        return self
+
+
+@router.get('/file-read-methods',response_model=list[Result])
+async def list_file_read_methods(user=Depends(current_user)):
+    from core import permissions
+    manager='catalog.write' in permissions(user)
+    query={} if manager else {'status':'active'}
+    rows=await db.file_read_methods.find(query,{'_id':0}).sort([('sort_order',1),('code',1)]).to_list(200)
+    if manager:return rows
+    return [{key:row.get(key) for key in ('id','code','name','status','sort_order')} for row in rows]
+
+
+@router.post('/file-read-methods',response_model=Result)
+async def create_file_read_method(body:FileReadMethod,user=Depends(current_user)):
+    await require(user,'catalog.write')
+    row=document(**body.model_dump(),created_by=user['id'])
+    try:await db.file_read_methods.insert_one(row.copy())
+    except DuplicateKeyError:fail(409,'READ_METHOD_EXISTS','A read method with this code already exists.')
+    await audit(user,'file_read_method.created','file_read_method',row['id'])
+    return row
+
+
+@router.put('/file-read-methods/{method_id}',response_model=Result)
+async def update_file_read_method(method_id:str,body:FileReadMethod,user=Depends(current_user)):
+    await require(user,'catalog.write')
+    old=await db.file_read_methods.find_one({'id':method_id},{'_id':0})
+    if not old:fail(404,'NOT_FOUND','Read method not found.')
+    if old['code']!=body.code:fail(409,'READ_METHOD_CODE_IMMUTABLE','The code cannot change. Rename or deactivate this method.')
+    result=await db.file_read_methods.update_one({'id':method_id},
+        {'$set':{**body.model_dump(),'updated_at':now()},'$inc':{'record_version':1}})
+    if not result.matched_count:fail(404,'NOT_FOUND','Read method not found.')
+    await audit(user,'file_read_method.updated','file_read_method',method_id,
+        after={'status':body.status})
+    return await db.file_read_methods.find_one({'id':method_id},{'_id':0})
+
 
 @router.get('/file-services',response_model=list[Result])
 async def services(user=Depends(current_user)):
@@ -465,6 +558,12 @@ class ReportedVehicleIntake(Input):
     mileage_km:int|None=Field(default=None,ge=0,le=2000000)
     modifications:str=Field(default='',max_length=2000)
     technical_notes:str=Field(default='',max_length=2000)
+    hardware_number:str=Field(default='',max_length=160)
+    software_number:str=Field(default='',max_length=160)
+    ecu_type:str=Field(default='',max_length=120)
+    license_plate:str=Field(default='',max_length=32)
+    read_method_id:str=Field(default='',max_length=120)
+    other_read_tool_name:str=Field(default='',max_length=120)
 
 
 class CustomerReportedTechnicalIntake(Input):
@@ -606,6 +705,9 @@ async def order_create(body:FileOrder,user=Depends(current_user)):
     else:
         fitment_by_service={service_id:{'state':'needs_review','verified_on':None,'confidence':None,'final_price_available':False,
             'message':'A verified catalogue vehicle fitment has not been selected.'} for service_id in body.service_ids}
+    # Freeze the selected method at draft creation; later catalogue edits do not alter orders.
+    read_method=await resolve_file_order_read_method(body.technical_intake.vehicle.read_method_id)
+    validate_other_read_tool(read_method,body.technical_intake.vehicle.other_read_tool_name)
     answers=validate_file_answers(services,body.answers)
     items=[{'id':document()['id'],'service_id':s['id'],'name':s['name'],'token_price':s['token_price'],'schema_version':s['record_version'],
         'turnaround_target_hours':s.get('turnaround_target_hours'),
@@ -628,6 +730,7 @@ async def order_create(body:FileOrder,user=Depends(current_user)):
     row['control_units']=control_units
     row['technical_intake']={'vehicle':customer_vehicle_technical_snapshot(customer_vehicle),
         'customer_report':body.technical_intake.model_dump(exclude_none=True),
+        'read_method':read_method,
         'control_units':control_units,'catalog_variant_id':body.catalog_variant_id}
     row['fitment_by_service']=fitment_by_service
     await db.file_orders.insert_one(row.copy());await audit(user,'file_order.draft_created','file_order',row['id']);return row
@@ -639,6 +742,10 @@ async def order_detail(order_id:str,user=Depends(current_user)):
     row=visible_file_order(rows[0],user)
     assets=await db.file_assets.find({'order_id':order_id,'customer_id':rows[0]['customer_id'],'is_deleted':{'$ne':True}},{'_id':0,'storage_path':0}).sort([('created_at',1),('id',1)]).to_list(1000)
     assets=visible_file_assets(assets,rows[0],user)
+    if not staff(user):
+        from file_delivery_eta import customer_progress
+        progress=await customer_progress(rows[0],assets,db)
+        return {**row,'assets':assets,'customer_progress':progress}
     return {**row,'assets':assets}
 
 @router.post('/file-orders/{order_id}/submit',response_model=Result)
