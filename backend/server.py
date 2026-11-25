@@ -34,6 +34,7 @@ import partner_locations
 import operational_alerts
 import inbound_support
 import mobile_push
+import registration_review
 import website_chat,notification_center,event_registration,event_automations,event_schedule_acceptance,delivery_settings,marketing_consent,marketing_readiness
 
 @asynccontextmanager
@@ -121,6 +122,7 @@ api.include_router(pos.router)
 api.include_router(partner_locations.router)
 api.include_router(website_chat.router)
 api.include_router(notification_center.router)
+api.include_router(registration_review.router)
 app.include_router(api)
 app.include_router(payments.webhook_router)
 app.include_router(inbound_support.webhook_router)
