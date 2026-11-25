@@ -9,6 +9,7 @@ import re
 import secrets
 import stat
 from pathlib import Path
+from persistent_mount import is_persistent_mount
 
 PREFIX='private-local-v1/'
 EXTENSIONS=frozenset({'.bin','.ori','.mod','.txt','.csv','.log','.pdf','.png','.jpg','.jpeg'})
@@ -27,6 +28,8 @@ def storage_root():
     root=Path(configured)
     if root.is_symlink() or not root.is_absolute() or not root.is_dir():
         raise PrivateFileStorageUnavailable('Private file storage volume is unavailable.')
+    if os.environ.get('STORAGE_REQUIRE_MOUNT')=='1' and not is_persistent_mount(root):
+        raise PrivateFileStorageUnavailable('Private file storage volume is not mounted.')
     return root
 
 
