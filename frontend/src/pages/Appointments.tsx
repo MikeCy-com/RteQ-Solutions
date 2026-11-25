@@ -1,5 +1,5 @@
 import React,{useState} from 'react';
-import {Link} from 'react-router-dom';
+import {Link,useSearchParams} from 'react-router-dom';
 import {Plus,ArrowUpRight} from 'lucide-react';
 import {toast} from 'sonner';
 import {useResourceEffect} from '../hooks';
@@ -17,15 +17,18 @@ type EventRegistration={
 
 export default function Appointments(){
  const{t,error,user,language}=useApp();
- const[status,setStatus]=useState('scheduled'),[rows,setRows]=useState<any[]>([]),[busyId,setBusyId]=useState('');
+ const[params,setParams]=useSearchParams();
+ const target=params.get('registration')||'';
+ const[status,setStatus]=useState(target&&user.permissions?.includes('cms.write')?'event_registrations':'scheduled'),[rows,setRows]=useState<any[]>([]),[busyId,setBusyId]=useState('');
  const[eventRows,setEventRows]=useState<EventRegistration[]>([]),[opened,setOpened]=useState(''),[eventBusy,setEventBusy]=useState('');
  const greek=language==='el';
  const canViewEvents=user.permissions?.includes('cms.write');
  const formatStart=(row:any)=>new Intl.DateTimeFormat(greek?'el-GR':'en-GB',{dateStyle:'medium',timeStyle:'short',timeZone:row.timezone||user.timezone||undefined}).format(new Date(row.starts_at));
  const formatEventDate=(value?:string)=>value&&!Number.isNaN(Date.parse(value))?new Intl.DateTimeFormat(greek?'el-CY':'en-GB',{dateStyle:'medium',timeStyle:'short',timeZone:'Europe/Nicosia'}).format(new Date(value)):'—';
  const load=()=>api(`/operations/appointments?status=${status}`).then(setRows).catch(error);
- const loadEvents=()=>api<EventRegistration[]>('/crm/event-registrations').then(setEventRows).catch(error);
- useResourceEffect(()=>{if(status==='event_registrations'){if(canViewEvents)void loadEvents();}else void load();},[status,canViewEvents]);
+ const loadEvents=()=>api<EventRegistration[]>('/crm/event-registrations'+(target?'?registration_id='+encodeURIComponent(target):'')).then(items=>{setEventRows(items);if(target)setOpened(items.some(item=>item.id===target)?target:'');}).catch(error);
+ useResourceEffect(()=>{if(status==='event_registrations'){if(canViewEvents)void loadEvents();}else void load();},[status,canViewEvents,target]);
+ useResourceEffect(()=>{if(target&&canViewEvents)setStatus('event_registrations');},[target,canViewEvents]);
  const change=async(row:any,next:'completed'|'cancelled')=>{
   setBusyId(row.id);
   try{await api(`/operations/appointments/${row.id}`,'PATCH',{status:next,record_version:row.record_version});await load();toast.success(t('saved'));}
@@ -43,9 +46,10 @@ export default function Appointments(){
  const tabs=[...['scheduled','completed','cancelled'].map(key=>({id:key,label:t(key)})),...(canViewEvents?[{id:'event_registrations',label:greek?'Ραντεβού εκδηλώσεων':'Event appointments'}]:[])];
  return <>
   <PageHeading title={t('appointments')} subtitle={t('appointment_list_subtitle')} action={user.permissions.includes('support.write')?<Link className="btn" data-testid="appointments-schedule" to="/workspace?schedule_appointment=1#today-appointments"><Plus size={16}/>{t('schedule_appointment')}</Link>:undefined}/>
-  <Tabs items={tabs} value={status} onChange={setStatus}/>
+  <Tabs items={tabs} value={status} onChange={next=>{setStatus(next);if(target)setParams({}, {replace:true});}}/>
   {status==='event_registrations'?<section className="event-appointment-inbox" data-testid="event-appointments-inbox">
     <header><h2>{greek?'Εγγραφές και ραντεβού εκδηλώσεων':'Event registrations & appointments'}</h2><p>{greek?'Οι νέες εγγραφές επισημαίνονται μέχρι να τις ανοίξετε.':'New registrations remain highlighted until you open them.'}</p>
+    {target&&<button type="button" className="btn secondary small" onClick={()=>setParams({}, {replace:true})}>{greek?'Όλα τα ραντεβού':'All appointments'}</button>}
     <button type="button" className="btn secondary small" onClick={loadEvents}>{greek?'Ανανέωση':'Refresh'}</button></header>
     {canViewEvents&&eventRows.length?eventRows.map(row=><article key={row.id} className={'event-appointment-card'+(row.unread?' unread':'')} data-testid={'event-registration-'+row.id}>
        <button type="button" className="event-appointment-summary" aria-expanded={opened===row.id} disabled={eventBusy===row.id} onClick={()=>void openEvent(row)}>
