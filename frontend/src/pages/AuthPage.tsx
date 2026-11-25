@@ -2,7 +2,6 @@ import React,{useState} from 'react';
 import {Link,useNavigate,useSearchParams} from 'react-router-dom';
 import {ArrowRight,ArrowLeft,ShieldCheck,Eye,EyeOff,LockKeyhole} from 'lucide-react';
 import {QRCodeSVG} from 'qrcode.react';
-import {toast} from 'sonner';
 import {useApp} from '../context';
 import {api} from '../api';
 import {Field,Button} from '../components/Elements';
@@ -22,11 +21,11 @@ export default function AuthPage({mode='login'}:{mode?:'login'|'register'|'setup
  const submit=async(e:React.FormEvent)=>{e.preventDefault();if(!transportAvailable)return;setBusy(true);try{let d;
  if(challenge)d=await api('/auth/mfa','POST',{challenge:challenge.challenge,code,remember_device_days:challenge.remember_device_allowed&&!recoveryMode&&rememberDays?Number(rememberDays):null});
  else if(mode==='setup')d=await api('/auth/setup','POST',{token:params.get('key')||'',name:form.name,password:form.password});
- else if(mode==='register'){const {password,...details}=form;d=await api('/auth/register','POST',{...details,language});if(d.registration_pending){setRegistrationPending(true);return;}}
+ else if(mode==='register'){const {name,email,account_type,business_name,country_code,vat_number}=form;d=await api('/auth/register','POST',{name,email,account_type,business_name,country_code,vat_number,language});if(d.registration_pending){setRegistrationPending(true);return;}}
  else d=await api('/auth/login','POST',{email:form.email,password:form.password});
  if(d.mfa_required){setChallenge(d);setCode('');setRecoveryMode(false);setRememberDays('');}
  else if(d.recovery_codes?.length){setCompletedAuth(d);setRecoveryCodes(d.recovery_codes);setCodesSaved(false);}
- else {if(mode==='register'&&!d.user.email_verified){if(d.email_verification_queued)toast.success(t('email_verification_queued'));else toast.error(t(d.email_verification_available?'email_delivery_failed':'email_verification_unavailable'));}await finishSignIn(d);}
+ else {if(mode==='register')throw new Error('Registration acknowledgement missing.');await finishSignIn(d);}
  }catch(e){error(e);}finally{setBusy(false);}};
  const acknowledgeCodes=async()=>{if(!codesSaved||!completedAuth||busy)return;setBusy(true);try{await finishSignIn(completedAuth);setCompletedAuth(null);setRecoveryCodes([]);}catch(e){error(e);}finally{setBusy(false);}};
  if(!transportAvailable)return <main className="boot-screen"><section className="auth-form-wrap"><Link to="/" aria-label={config.brand.name}><img src="/brand/rteq-logo-light.svg" alt={config.brand.name} style={{height:52,maxWidth:'100%',objectFit:'contain',marginBottom:24}}/></Link><SecureAccessRequired/><Link className="btn secondary" to="/">{t('back_to_site')}</Link></section></main>;
