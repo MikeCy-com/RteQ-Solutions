@@ -145,8 +145,8 @@ async def current_user(request: Request):
     await attach_role_capability_overrides(user)
     privileged = any(r not in ('customer','dealer') for r in user['roles'])
     if not privileged and user.get('customer_ids'):
-        disabled=await db.customer_contacts.distinct('customer_id',{'portal_user_id':user['id'],'portal_enabled':False})
-        accessible=await db.customers.find_one({'id':{'$in':[cid for cid in user['customer_ids'] if cid not in disabled]},'portal_enabled':{'$ne':False}}, {'_id':0,'id':1})
+        disabled=await db.customer_contacts.distinct('customer_id',{'portal_user_id':user['id'],'portal_enabled':{'$ne':True}})
+        accessible=await db.customers.find_one({'id':{'$in':[cid for cid in user['customer_ids'] if cid not in disabled]},'portal_enabled':{'$ne':False},'onboarding_state':{'$ne':'pending'},'status':{'$nin':['blocked','suspended','archived']}}, {'_id':0,'id':1})
         if not accessible:fail(403,'PORTAL_DISABLED','Portal access is disabled for this customer account.')
     idle_limit = timedelta(minutes=MOBILE_IDLE_MINUTES if is_mobile else (30 if privileged else 120))
     last_active = datetime.fromisoformat(session.get('last_active', session['created_at']))

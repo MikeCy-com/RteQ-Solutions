@@ -23,7 +23,8 @@ module.exports=function createSeoMiddleware(readTemplate){
    try{const r=await fetch(backend+'/api/v1/seo/'+path.slice(1),{signal:AbortSignal.timeout(6000)});res.status(r.status).type(path.endsWith('xml')?'application/xml':'text/plain').send(await r.text());}catch{res.status(503).type('text/plain').send('SEO service temporarily unavailable');}return;
   }
   if(path.startsWith('/__emergent_overlay__'))return next();
-  if(/^\/(workspace|portal|login|register|setup|payment)(\/|$)/.test(path)){
+  const bookingForm=/^\/(?:(?:el|en)\/)?(?:events\/[^/]+\/register|appointments\/request)\/?$/.test(path);
+  if(bookingForm||/^\/(workspace|portal|login|register|setup|payment)(\/|$)/.test(path)){
    if(req.headers.accept&&!req.headers.accept.includes('text/html')&&!req.headers.accept.includes('*/*'))return next();
    try{return res.set('X-Robots-Tag','noindex').type('html').send(secureHTML(await readTemplate(),res));}catch{return next();}
   }

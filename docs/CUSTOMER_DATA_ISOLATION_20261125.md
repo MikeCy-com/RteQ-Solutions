@@ -1,0 +1,18 @@
+# Customer data isolation review — 25 November 2026
+
+## Findings and changes
+- Central customer scope previously filtered direct memberships for contact permission, but did not exclude pending/blocked/suspended/archived records consistently, truncated contact restrictions, and did not recheck delegated customer lifecycle. Apply live lifecycle and contact restrictions to portal scope, require a dealer organization ID for delegated grants, and prevent a caller's extra row filters from replacing owner or technician restrictions.
+- Shop order lists, direct sales and returns previously used raw customer membership IDs in some paths. Use current scoped ownership and the finance domain (read for orders and write for returns) in addition to Shop permission. Dealer orders retain their organization restriction and own-account membership. Existing contacts without finance permission will no longer see financial order data; administrators must review appropriate finance permissions rather than automatically grant them.
+- Legacy checkout order list now applies the same Shop scope and customer projection. Remove internal item pricing/cost metadata and omit provider session IDs and checkout links from customer lists. This does not change provider checkout creation or webhook processing.
+- File uploads require scoped file.write before accepting file contents, and customer uploads require active/enabled file service access. File metadata must match the order customer as well as the order ID. Existing quarantine and QA rules remain.
+- Prevent editing a linked contact to remove or replace its portal identity while leaving user.customer_ids unchanged. Disable access instead. A deliberate transactional unlink/revocation workflow remains needed.
+- Existing staff scope and customer-owned finance authorization retained. Customer records pending onboarding excluded from common row lists.
+
+## Verification
+Source read-back assertions passed. New offline regression tests cover customer scope, conflicting filter composition, Shop read/write scope, safe projection, read-only upload denial and mismatched file metadata denial. Existing Shop return and quote tests updated and CI command includes new test module. Tests not executed in this session; repository Actions issue #38 remains an outstanding release blocker. Validate on actual MongoDB and run the full backend/frontend suites.
+
+## Integration and staging
+- Review conflicts with #35/#43 (auth/invitations), #36/#37 (storage), #39 (file intake), #41 (dashboard) and #42 (network hardening) rather than blindly merging overlapping files.
+- Verify legacy customer and invited-contact permissions, both web and mobile, disabled contact, multi-customer users, dealer contract/grant expiry, direct/Shop sales orders and returns, invoices/wallet/licences, document access, file upload/download and staff assigned-record access using two independent test customer accounts. Ensure read-only roles cannot write and no raw provider credentials are returned. Verify older file rows contain customer_id; quarantine inconsistent records for staff review rather than bypass the check.
+- Test explicit role/permission combinations, reauthorization on access changes, missing links and direct API requests; then repeat with staging databases, private storage and MFA. A complete endpoint-by-endpoint audit, transaction-time revocation/race review, dedicated membership revocation workflow, and live VPS verification are still required.
+- No production deployment, database mutation, external port scan, or real customer email. No claim of complete system security.

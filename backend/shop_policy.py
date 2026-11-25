@@ -32,9 +32,18 @@ async def order_scope(user,permission='shop.orders.view'):
             ids=await db.fulfilment_tasks.distinct('order_id',{'assigned_user_id':user['id']})
             return {'$or':[{'assigned_user_id':user['id']},{'id':{'$in':ids}}]}
         return {}
+    # Orders contain financial and delivery information. Require the live
+    # customer/contact financial domain scope, not just stale membership IDs.
+    domain='finance.write' if permission=='shop.returns.create' else 'finance.read'
+    allowed=await customer_scope(user,domain)
+    ids=await db.customers.distinct('id',{'$and':[allowed,
+        {'id':{'$in':user.get('customer_ids',[])},'onboarding_state':{'$ne':'pending'},
+         'portal_enabled':{'$ne':False},'status':{'$nin':['blocked','suspended','archived']}}]})
     if 'dealer' in user['roles']:
-        return {'dealer_org_id':user.get('organization_id'),'$or':[{'buyer_customer_id':{'$in':user.get('customer_ids',[])}},{'customer_id':{'$in':user.get('customer_ids',[])}}]}
-    return {'customer_id':{'$in':user.get('customer_ids',[])},'dealer_org_id':None}
+        org=user.get('organization_id')
+        if not org:return {'id':{'$in':[]}}
+        return {'dealer_org_id':org,'$or':[{'buyer_customer_id':{'$in':ids}},{'customer_id':{'$in':ids}}]}
+    return {'customer_id':{'$in':ids},'dealer_org_id':None}
 
 async def order_record(user,id,permission='shop.orders.view'):
     scope=await order_scope(user,permission)
@@ -75,6 +84,10 @@ def order_projection(row,user):
     if 'shop.promotions.manage' not in permissions(user):
         out.pop('promotion_snapshot',None)
     if not staff(user):
+        # Do not expose internal pricing decisions or cost metadata inside items.
+        private_item_fields={'price_rule_id','price_source','pricing_trace','cost_price_minor','cost_minor','internal_supplier_notes'}
+        out['items']=[{k:v for k,v in item.items() if k not in private_item_fields}
+                      for item in row.get('items',[])]
         out.pop('internal_note',None);out.pop('note_revision',None)
         out.pop('fulfilment_revision',None);out.pop('verified_source',None)
         out.pop('shipping_address_verified',None);out.pop('shipping_address_issue',None)

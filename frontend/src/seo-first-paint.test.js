@@ -1,6 +1,19 @@
 // Ensure the SEO server response never flashes an unstyled content dump.
 const createMiddleware=require('../seo-middleware.cjs');
 
+test.each(['/events/crete/register','/el/events/crete/register?session=one','/appointments/request'])('booking link %s serves the application without a false SEO 404',async path=>{
+ const oldFetch=global.fetch,oldBackend=process.env.REACT_APP_BACKEND_URL;
+ process.env.REACT_APP_BACKEND_URL='https://example.invalid';global.fetch=jest.fn();
+ const res={set:jest.fn().mockReturnThis(),status:jest.fn().mockReturnThis(),type:jest.fn().mockReturnThis(),send:jest.fn().mockReturnThis()};
+ const next=jest.fn();
+ try{
+  await createMiddleware(async()=>'<html><head></head><body><div id="root"></div></body></html>')({method:'GET',originalUrl:path,headers:{accept:'text/html'}},res,next);
+  expect(res.send).toHaveBeenCalledWith(expect.stringContaining('id="root"'));
+  expect(res.set).toHaveBeenCalledWith('X-Robots-Tag','noindex');
+  expect(res.status).not.toHaveBeenCalledWith(404);expect(next).not.toHaveBeenCalled();expect(global.fetch).not.toHaveBeenCalled();
+ }finally{global.fetch=oldFetch;process.env.REACT_APP_BACKEND_URL=oldBackend;}
+});
+
 test('first visit includes a styled RTEQ loading screen and the SEO fallback',async()=>{
  const oldFetch=global.fetch,oldBackend=process.env.REACT_APP_BACKEND_URL;
  const oldTimeout=AbortSignal.timeout;
