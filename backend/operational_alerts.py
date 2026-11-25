@@ -83,6 +83,7 @@ async def gather_metrics(moment=None):
         'api_errors': sum(int(row.get('count') or 0) for row in buckets),
         'auth_failures': auth_failures,
         'failed_payments': await db.payment_events.count_documents({'status': 'failed'}),
+        'event_reconciliation_pending': await db.events.count_documents({'reconciliation_pending.revision':{'$exists':True}}),
         'event_contact_required': await db.event_registrations.count_documents({'status':'registered','contact_required':True}),
         'event_delivery_review': await db.event_automation_jobs.count_documents({'status':'needs_review'}),
         'event_schedule_offer_review': await db.event_registrations.count_documents({
@@ -118,6 +119,14 @@ def active_alerts(metrics, moment=None):
             'summary': f"{metrics['failed_payments']} payment webhook event(s) currently need review.",
             'observed_value': metrics['failed_payments'], 'threshold': 0,
             'window_minutes': None, 'action_path': '/workspace/payments',
+        })
+    if metrics.get('event_reconciliation_pending',0):
+        results.append({
+            'alert_key':'event_publication_reconciliation_pending',
+            'title':'Event publication follow-up is awaiting reconciliation',
+            'summary':f"{metrics['event_reconciliation_pending']} event publication change(s) have pending registration follow-up reconciliation.",
+            'observed_value':metrics['event_reconciliation_pending'],'threshold':0,
+            'window_minutes':None,'action_path':'/workspace/website',
         })
     if metrics.get('event_contact_required',0):
         results.append({

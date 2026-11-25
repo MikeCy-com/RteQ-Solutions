@@ -81,6 +81,17 @@ services:
     networks:
       - database
 
+  media-init:
+    image: alpine:3.20
+    user: "0:0"
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - 'mkdir -p /var/lib/rteq/media && chown 10001:10001 /var/lib/rteq/media && chmod 0750 /var/lib/rteq/media'
+    restart: "no"
+    volumes:
+      - media_data:/var/lib/rteq/media
+    network_mode: "none"
+
   api:
     image: python:3.11-slim
     user: "10001:10001"
@@ -88,10 +99,12 @@ services:
     entrypoint: ["/bin/sh", "-ec"]
     command:
       - |
-        mkdir -p /tmp/rteq-python-libs /tmp/rteq-pip-cache /tmp/rteq-home
-        if [ ! -f /tmp/rteq-python-libs/.requirements-installed ]; then
+        mkdir -p /tmp/rteq-pip-cache /tmp/rteq-home
+        if [ ! -f /tmp/rteq-python-libs/.requirements-applied ] || ! cmp -s /src/backend/requirements.txt /tmp/rteq-python-libs/.requirements-applied; then
+          rm -rf /tmp/rteq-python-libs
+          mkdir -p /tmp/rteq-python-libs
           PIP_CACHE_DIR=/tmp/rteq-pip-cache python -m pip install --quiet --upgrade --disable-pip-version-check --no-cache-dir --target /tmp/rteq-python-libs -r /src/backend/requirements.txt
-          touch /tmp/rteq-python-libs/.requirements-installed
+          cp /src/backend/requirements.txt /tmp/rteq-python-libs/.requirements-applied
         fi
         export HOME=/tmp/rteq-home PYTHONPATH=/tmp/rteq-python-libs PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
         exec python -m uvicorn server:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips 172.16.0.0/12,127.0.0.1
@@ -100,6 +113,8 @@ services:
       source:
         condition: service_completed_successfully
       mongo-init:
+        condition: service_completed_successfully
+      media-init:
         condition: service_completed_successfully
     environment:
       MONGO_URL: mongodb://${MONGO_APP_USERNAME:?Set MONGO_APP_USERNAME}:${MONGO_APP_PASSWORD:?Set MONGO_APP_PASSWORD}@mongo:27017/${DB_NAME:-rteq}?authSource=${DB_NAME:-rteq}&replicaSet=rs0
@@ -130,8 +145,10 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       REACT_APP_GOOGLE_MAPS_API_KEY: ${REACT_APP_GOOGLE_MAPS_API_KEY:-}
+      MEDIA_STORAGE_ROOT: /var/lib/rteq/media
     volumes:
       - source_data:/src:ro
+      - media_data:/var/lib/rteq/media
     networks:
       - proxy
       - database
@@ -210,6 +227,8 @@ services:
       - "traefik.http.services.rteq-web.loadbalancer.server.port=3000"
 
 volumes:
+  media_data:
+    name: rteq_media_data
   mongo_data:
     name: rteq_mongo_data
   source_data:
