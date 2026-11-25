@@ -59,7 +59,20 @@ async def wallet(customer_id:str,user=Depends(current_user)):
     if not row:fail(404,'NOT_FOUND','Wallet not found.')
     entries=await db.wallet_entries.find({'customer_id':customer_id},{'_id':0}).sort('created_at',-1).to_list(200)
     funding=await db.funding_requests.find({'customer_id':customer_id},{'_id':0}).sort('created_at',-1).to_list(200)
-    return {**row,'entries':entries,'funding_requests':funding}
+    refunds=await db.refund_requests.find(
+        {'customer_id':customer_id},
+        {'_id':0,'id':1,'order_id':1,'item_id':1,'amount_tokens':1,'status':1,'created_at':1,'reviewed_at':1}
+    ).sort('created_at',-1).limit(200).to_list(200)
+    refund_public_fields={'id','order_id','item_id','amount_tokens','status','created_at','reviewed_at'}
+    refunds=[{k:v for k,v in refund.items() if k in refund_public_fields} for refund in refunds]
+    if not staff(user):
+        # Customers can reconcile their own tokens but must not receive
+        # private finance verification notes or reviewers' identifiers.
+        entries=[{k:v for k,v in entry.items() if k in
+            ('id','type','amount_tokens','reference_id','item_id','created_at')} for entry in entries]
+        funding=[{k:v for k,v in request.items() if k in
+            ('id','amount_tokens','method','reference','status','created_at')} for request in funding]
+    return {**row,'entries':entries,'funding_requests':funding,'refund_requests':refunds}
 
 @router.get('/mobile/wallet-accounts',response_model=list[Result])
 async def mobile_wallet_accounts(user=Depends(current_user)):
@@ -102,7 +115,10 @@ async def approve(funding_id:str,body:Approval,user=Depends(current_user)):
         if current['status']=='approved':return {'ok':True,'id':funding_id,'status':'approved'}
         if current['status']!='pending':fail(409,'INVALID_STATE','This request is not pending.')
         amount=current['amount_tokens'];cid=current['customer_id']
-        await db.wallets.update_one({'customer_id':cid},{'$inc':{'available':amount,'record_version':1}},session=session)
+        wallet_updated=await db.wallets.update_one(
+            {'customer_id':cid},{'$inc':{'available':amount,'record_version':1}},session=session)
+        if not wallet_updated.matched_count:
+            fail(409,'WALLET_MISSING','Customer wallet must exist before credit is approved.')
         await db.wallet_entries.insert_one(document(customer_id=cid,type='credit',amount_tokens=amount,reference_id=funding_id,
             idempotency_key='funding:'+funding_id,created_by=user['id'],reason=body.reference),session=session)
         await db.funding_requests.update_one({'id':funding_id,'status':'pending'},{'$set':{'status':'approved','verified_by':user['id'],'receipt_reference':body.reference}},session=session)
@@ -355,9 +371,18 @@ def file_asset_category(asset):
 
 
 def has_clean_original_upload(assets):
-    return any(asset.get('role')=='input' and asset.get('status')=='clean'
-        and asset.get('is_deleted') is not True and file_asset_category(asset)=='original'
-        for asset in assets or [])
+    """The most recently uploaded original must pass scanning before submission.
+
+    A previous clean version cannot accidentally unlock an order after a
+    replacement original has been rejected or is still quarantined.
+    """
+    originals=[asset for asset in assets or []
+        if asset.get('role')=='input' and asset.get('is_deleted') is not True
+        and file_asset_category(asset)=='original']
+    if not originals:return False
+    latest=max(originals,key=lambda row:(
+        row.get('version_no') or 0,row.get('created_at') or '',row.get('id') or ''))
+    return latest.get('status')=='clean'
 
 
 def is_return_file_asset(asset):

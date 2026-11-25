@@ -120,3 +120,17 @@ test('customer history distinguishes reopened free revisions from closed orders'
  expect(container.querySelector('[data-testid="closed-file-order-order-reopened-1"]')).toBeNull();
  await act(async()=>root.unmount());container.remove();
 });
+
+test('portal file orders use customer-friendly cards and open the original order',async()=>{
+ const orders=[{id:'order-42',order_no:'FS-2026-0042',status:'draft',
+  customer_name:'Garage',vehicle:'BMW 320d',token_total:12,
+  items:[{name:{en:'Original calibration review',el:'Έλεγχος αρχείου'}}]}];
+ const{container,root}=await renderAt('/portal/files',[],[],orders);
+ expect(container.querySelector('[data-testid="customer-file-order-cards"]')).not.toBeNull();
+ expect(container.textContent).toMatch(/your original file. in the right hands/i);
+ expect(container.textContent).toMatch(/BMW 320d/);
+ expect(container.textContent).toMatch(/continue request/i);
+ expect(container.querySelector('[data-testid="open-file-order-order-42"]').getAttribute('href'))
+  .toBe('/portal/files/order-42');
+ await act(async()=>root.unmount());
+});

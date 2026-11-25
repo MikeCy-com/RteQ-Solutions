@@ -11,6 +11,27 @@ permissions:
   contents: read
 
 jobs:
+  deployment-contract:
+    runs-on: ubuntu-latest
+    env:
+      MONGO_ROOT_USERNAME: ci
+      MONGO_ROOT_PASSWORD: ci-not-real
+      MONGO_REPLICA_KEY: ci-not-real
+      MONGO_APP_USERNAME: ci
+      MONGO_APP_PASSWORD: ci-not-real
+      PUBLIC_APP_URL: https://staging.example.test
+      APP_HOST: staging.example.test
+      ENCRYPTION_KEY: ci-not-real
+      BOOTSTRAP_TOKEN: ci-not-real
+      OWNER_EMAIL: ci@example.test
+      RTEQ_TRUSTED_PROXY_IPS: 192.0.2.10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate standard and Hostinger Compose
+        run: |
+          docker compose -f docker-compose.yml config --quiet
+          docker compose -f docker-compose.hostinger.yml config --quiet
+
   mobile-auth:
     runs-on: ubuntu-latest
     steps:
@@ -92,6 +113,11 @@ jobs:
           tests/test_file_delivery_eta.py
           tests/test_file_scan_admin.py
           tests/test_file_scan_worker.py
+          tests/test_private_file_storage.py
+          tests/test_remote_claim_policy.py
+          tests/test_wallet_customer_visibility.py
+          tests/test_wallet_approval_gates.py
+          tests/test_tuning_order_access.py
           tests/test_audit_index_policy.py
           tests/test_clamav_runtime.py
           tests/test_request_body_guard.py

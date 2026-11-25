@@ -1,6 +1,6 @@
 import React,{useState} from 'react';
 import {Link,useLocation,useParams} from 'react-router-dom';
-import {ArrowLeft,Clock3,Download,FileText,Headphones,LockKeyhole,Monitor,Paperclip,Send} from 'lucide-react';
+import {ArrowLeft,Clock3,Download,FileText,Headphones,LockKeyhole,Monitor,Paperclip,Send,ShieldCheck} from 'lucide-react';
 import {toast} from 'sonner';
 import {api,download,uploadFile} from '../api';
 import {useApp} from '../context';
@@ -8,6 +8,7 @@ import {useResourceEffect} from '../hooks';
 import {Badge,Button,DateText,Field,FormActions,Notice,PageHeading} from '../components/Elements';
 import '../support-attachments.css';
 import '../components/support-sla.css';
+import '../support-remote-shortcut.css';
 
 export default function SupportTicketDetail(){
  const{id}=useParams();
@@ -25,6 +26,12 @@ export default function SupportTicketDetail(){
  const addAttachments=async(files:FileList|null)=>{if(!files?.length)return;setAttachmentBusy(true);let failures=0;try{for(const file of Array.from(files)){try{await uploadFile(`/support/tickets/${id}/attachments`,file);}catch{failures++;}}await load();if(failures)toast.error(language==='el'?`Αποτυχία μεταφόρτωσης ${failures} συνημμένων.`:`${failures} attachment${failures===1?'':'s'} could not be uploaded.`);else toast.success(language==='el'?'Τα συνημμένα μεταφορτώθηκαν':'Attachments uploaded');}finally{setAttachmentBusy(false);}}; return <>
   <Link className="back-link" data-testid="ticket-back" to={`${portal?'/portal':'/workspace'}/support`}><ArrowLeft size={16}/>{t('support')}</Link>
   <PageHeading title={d.subject} subtitle={`${d.ticket_no} · ${d.customer_name}`} action={<Badge value={d.status}/>}/>
+  {portal&&!['resolved','closed'].includes(d.status)&&<section className="support-remote-shortcut" data-testid="support-remote-shortcut">
+   <div className="support-remote-visual" aria-hidden="true"><Monitor size={22}/><span/><ShieldCheck size={22}/></div>
+   <div><h2>{language==='el'?'Χρειάζεστε απομακρυσμένη βοήθεια;':'Need remote assistance?'}</h2>
+    <p>{language==='el'?'Συνδέστε το αίτημα με τη συσκευή σας. Θα ελέγξετε την πρόσβαση και θα δώσετε ξεχωριστή συγκατάθεση πριν από οποιαδήποτε σύνδεση.':'Link this ticket to a registered remote device. You review the access scope and give separate consent before any connection.'}</p></div>
+   <Link className="btn secondary" data-testid="support-start-remote" to={`/portal/remote?ticket_id=${encodeURIComponent(d.id)}`}>{language==='el'?'Αίτημα remote support':'Request remote support'}</Link>
+  </section>}
   <div className="ticket-workspace">
    <section className="ticket-conversation">
     <div className="ticket-original"><span className="eyebrow">{t(d.category)}</span><p data-testid="ticket-description-text">{d.description}</p><small><DateText value={d.created_at}/></small></div>

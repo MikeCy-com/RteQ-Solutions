@@ -1,5 +1,7 @@
 import os,asyncio,requests,secrets,hashlib
 from pathlib import Path
+from private_file_storage import save_private_file,read_private_file,PrivateFileStorageUnavailable,PREFIX as PRIVATE_PREFIX
+from tuning_order_access import can_work_on_file_order,admin_file_override
 from clamav_client import endpoint,check_health,scan_remote,ScannerUnavailable
 from fastapi import APIRouter,Depends,UploadFile,File,Form,Response
 from pymongo import ReturnDocument
@@ -26,6 +28,13 @@ def put_object(path,data,content_type):
 def get_object(path):
     r=requests.get(STORAGE_URL+'/objects/'+path,headers={'X-Storage-Key':init_storage()},timeout=60)
     r.raise_for_status();return r.content
+
+def get_tuning_file_object(path):
+    """Both scanner and authenticated downloads must use the same adapter."""
+    if path.startswith(PRIVATE_PREFIX):
+        return read_private_file(path)
+    return get_object(path)
+
 
 def scanner_configured():
     try:
@@ -96,7 +105,8 @@ async def upload(order_id:str,file:UploadFile=File(...),role:str=Form('input'),c
     if role=='output':
         await require(user,'tuning.files.work')
         if not item_id:fail(422,'ORDER_ITEM_REQUIRED','Select the service item for this output file.')
-        if order.get('assigned_user_id')!=user['id']:fail(403,'ASSIGNMENT_REQUIRED','Only the assigned technician can upload an output file.')
+        if not can_work_on_file_order(order,user):
+            fail(403,'ASSIGNMENT_REQUIRED','Only the assigned technician or an MFA-verified authorized administrator can upload a modified file.')
         if item.get('state') not in ('draft','working','revision_requested'):
             fail(409,'INVALID_STATE','Output files can only be added while the service item is in progress or revision.')
     if order['status'] not in ('draft','submitted','working','partially_fulfilled','revision_requested'):fail(409,'INVALID_STATE','Files cannot be uploaded to this order.')
@@ -112,18 +122,29 @@ async def upload(order_id:str,file:UploadFile=File(...),role:str=Form('input'),c
     magic={'.pdf':b'%PDF-','.png':b'\x89PNG\r\n\x1a\n','.jpg':b'\xff\xd8','.jpeg':b'\xff\xd8'}
     if ext in magic and not data.startswith(magic[ext]):fail(422,'FILE_TYPE_REJECTED','File contents do not match the extension.')
     content_type=validated_content_type(ext,data)
-    path=f"{os.environ['STORAGE_APP_NAME']}/private/{order['customer_id']}/{secrets.token_hex(24)}{ext}"
-    try:stored=await asyncio.to_thread(put_object,path,data,'application/octet-stream')
-    except requests.RequestException:fail(503,'STORAGE_UNAVAILABLE','Private storage is temporarily unavailable.')
+    if (os.environ.get('PRIVATE_FILE_STORAGE_ROOT') or '').strip():
+        try:
+            storage_path=await asyncio.to_thread(save_private_file,data,ext)
+        except PrivateFileStorageUnavailable:
+            fail(503,'STORAGE_UNAVAILABLE','Private file storage is temporarily unavailable.')
+    else:
+        # Legacy deployments may retain their existing remote storage.
+        if not os.environ.get('STORAGE_APP_NAME') or not os.environ.get('EMERGENT_LLM_KEY'):
+            fail(503,'STORAGE_UNAVAILABLE','Private file storage has not been configured.')
+        path=f"{os.environ['STORAGE_APP_NAME']}/private/{order['customer_id']}/{secrets.token_hex(24)}{ext}"
+        try:stored=await asyncio.to_thread(put_object,path,data,'application/octet-stream')
+        except (requests.RequestException,KeyError):
+            fail(503,'STORAGE_UNAVAILABLE','Private storage is temporarily unavailable.')
+        storage_path=stored['path']
     retention=retention_metadata_for_file_asset(role,category)
     row=document(customer_id=order['customer_id'],order_id=order_id,item_id=item_id,role=role,category=category,**retention,
-        content_type=content_type,original_filename=filename,storage_path=stored['path'],
+        content_type=content_type,original_filename=filename,storage_path=storage_path,
         sha256=hashlib.sha256(data).hexdigest(),size=len(data),status='quarantined',
         version_no=await next_asset_version(order_id,role,item_id),created_by=user['id'],is_deleted=False)
     await db.file_assets.insert_one(row.copy())
     from file_scan_worker import enqueue_asset_scan
     await enqueue_asset_scan(row['id'])
-    await audit(user,'file.uploaded','file_asset',row['id'],after={'status':'quarantined','size':len(data),'category':category})
+    await audit(user,'file.uploaded','file_asset',row['id'],after={'status':'quarantined','size':len(data),'category':category,'order_id':order_id,'item_id':item_id,'admin_override':bool(role=='output' and order.get('assigned_user_id')!=user['id'] and admin_file_override(user))})
     private_fields={'storage_path','retention_policy','retention_review_status','retention_review_decision','retention_reviewed_at','retention_reviewed_by','retention_review_reason'}
     return {k:v for k,v in row.items() if k not in private_fields}
 
@@ -137,8 +158,8 @@ async def download_file(file_id:str,user=Depends(current_user)):
     if meta['role']=='output':
         is_customer_delivery=is_return_file_asset(meta) and any(a.get('id')==file_id for a in order.get('assets',[]))
         if not is_customer_delivery and not can_access_internal_file_assets(user):fail(404,'NOT_FOUND','File not found.')
-    try:data=await asyncio.to_thread(get_object,meta['storage_path'])
-    except requests.RequestException:fail(503,'STORAGE_UNAVAILABLE','File download is temporarily unavailable.')
+    try:data=await asyncio.to_thread(get_tuning_file_object,meta['storage_path'])
+    except (requests.RequestException,PrivateFileStorageUnavailable,KeyError):fail(503,'STORAGE_UNAVAILABLE','File download is temporarily unavailable.')
     if hashlib.sha256(data).hexdigest()!=meta['sha256']:fail(503,'INTEGRITY_FAILED','File integrity verification failed.')
     await audit(user,'file.download','file_asset',file_id)
     from urllib.parse import quote

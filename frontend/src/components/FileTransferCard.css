@@ -1,0 +1,33 @@
+/* ECU file transfer: reuse global design tokens without a hardcoded page theme. */
+.file-transfer-card{--transfer-line:var(--line,#dce2e7);--transfer-ink:var(--ink,#202a36);--transfer-muted:var(--muted,#637083);--transfer-accent:var(--accent,#e3a62a);border:1px solid var(--transfer-line);background:var(--surface,#fff);border-radius:16px;padding:22px;margin:14px 0;display:grid;gap:15px;min-width:0}
+.file-transfer-scene{display:flex;justify-content:center;align-items:center;height:104px;gap:9px;overflow:hidden}
+.file-transfer-device,.file-transfer-cloud{width:72px;height:72px;display:grid;place-items:center;border-radius:20px;border:1px solid var(--transfer-line);background:var(--surface-soft,#f6f8fa);color:var(--transfer-ink);flex-shrink:0;box-shadow:0 8px 24px rgba(12,29,43,.05)}
+.file-transfer-cloud{color:var(--transfer-accent)}
+.file-transfer-line{position:relative;display:flex;align-items:center;gap:7px;width:110px;height:3px;background:repeating-linear-gradient(90deg,var(--transfer-line) 0 9px,transparent 9px 15px)}
+.file-transfer-line i{width:7px;height:7px;border-radius:50%;background:var(--transfer-accent);opacity:0;animation:transfer-pulse 2.4s ease-in-out infinite}
+.file-transfer-line i:nth-child(2){animation-delay:.45s}.file-transfer-line i:nth-child(3){animation-delay:.9s}
+.file-transfer-card.is-offline .file-transfer-line{background:repeating-linear-gradient(90deg,#b76a61 0 7px,transparent 7px 15px)}
+.file-transfer-card.is-offline .file-transfer-line i{animation:none;opacity:0}
+.file-transfer-card.is-offline .file-transfer-cloud{color:#b76a61;animation:transfer-disconnect 1.8s ease-in-out infinite}
+.file-transfer-copy{text-align:center;max-width:540px;margin:0 auto}
+.file-transfer-copy h3{margin:0 0 7px;color:var(--transfer-ink);font-size:var(--fs-base,1rem);font-weight:750}
+.file-transfer-copy p{margin:0;color:var(--transfer-muted);font-size:var(--fs-sm,.875rem);line-height:1.6}
+.file-transfer-drop{display:flex;flex-direction:column;gap:5px;align-items:center;padding:20px 12px;border:2px dashed var(--transfer-line);border-radius:12px;text-align:center;cursor:pointer;position:relative;transition:border-color .18s ease,background .18s ease}
+.file-transfer-drop:hover,.file-transfer-card.is-dragging .file-transfer-drop{border-color:var(--transfer-accent);background:var(--surface-soft,#f5f7fa)}
+.file-transfer-drop span{color:var(--transfer-ink);font-size:var(--fs-sm,.875rem);font-weight:700}
+.file-transfer-drop small{color:var(--transfer-muted);font-size:var(--fs-xs,.75rem);line-height:1.5}
+.file-transfer-drop input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.file-transfer-drop:focus-within{outline:3px solid var(--transfer-accent);outline-offset:3px}
+.file-transfer-drop.is-disabled{opacity:.5;cursor:not-allowed}
+.file-transfer-progress{display:grid;gap:7px;min-width:0}
+.file-transfer-progress-label{display:flex;justify-content:space-between;gap:12px;font-size:var(--fs-xs,.75rem)}
+.file-transfer-progress-label span{overflow-wrap:anywhere}
+.file-transfer-progress progress{height:9px;width:100%;accent-color:var(--transfer-accent)}
+.file-transfer-warning{margin:0;padding:10px;border:1px solid #bb716b;border-radius:8px;color:var(--transfer-ink);font-size:var(--fs-sm,.875rem)}
+.file-transfer-scan{display:flex;align-items:center;justify-content:center;gap:6px;font-size:var(--fs-sm,.875rem);color:var(--transfer-ink)}
+.file-transfer-retry{border:1px solid var(--transfer-line);border-radius:9px;padding:11px;background:var(--surface-soft,#f6f8fa);color:var(--transfer-ink);display:inline-flex;justify-content:center;align-items:center;gap:8px;cursor:pointer;font-size:var(--fs-sm,.875rem);overflow-wrap:anywhere}
+.file-transfer-retry:disabled{opacity:.5;cursor:not-allowed}
+@keyframes transfer-pulse{0%,100%{opacity:0;transform:translateX(-6px)}40%{opacity:1}75%{opacity:0;transform:translateX(10px)}}
+@keyframes transfer-disconnect{0%,100%{transform:translateY(0)}50%{transform:translateY(-4px)}}
+@media(max-width:560px){.file-transfer-card{padding:15px}.file-transfer-device,.file-transfer-cloud{width:58px;height:58px;border-radius:15px}.file-transfer-line{width:76px}.file-transfer-scene{height:82px}}
+@media(prefers-reduced-motion:reduce){.file-transfer-card *{animation:none!important;transition:none!important}.file-transfer-line i{opacity:1}}
