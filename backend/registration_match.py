@@ -27,14 +27,12 @@ async def find_crm_matches(email,vat_number=''):
     contact_rows=(await db.customer_contacts.find({'email':email_query},
         {'_id':0,'customer_id':1}).limit(25).to_list(25)) if email else []
     contact_ids={row.get('customer_id') for row in contact_rows if row.get('customer_id')}
-    # Contact email is a clue, not proof of permission to use a customer.
-    # Keep inactive profiles in the duplicate-detection set: staff can review
-    # or reactivate them, but approval/linking still rejects inactive targets.
+    # Contact email is a clue, not proof of ownership. Detect even inactive,
+    # pending, rejected or provisional CRM collisions: they must not silently
+    # become second customer records. Link approval separately checks status.
     if contact_ids:conditions.append({'id':{'$in':sorted(contact_ids)}})
     if not conditions:return []
-    customer_rows=await db.customers.find({'$or':conditions,
-        'onboarding_state':{'$ne':'pending'},
-        'registration_review_state':{'$nin':['pending','rejected','linked']}},
+    customer_rows=await db.customers.find({'$or':conditions},
         {'_id':0,'id':1,'email':1,'vat_number':1}).limit(30).to_list(30)
     candidates={}
     for row in customer_rows:
@@ -170,7 +168,8 @@ async def match_detail(request_id:str,user=Depends(current_user)):
     ids=row.get('candidate_customer_ids') or []
     matches=await db.customers.find({'id':{'$in':ids}},{
         '_id':0,'id':1,'business_name':1,'email':1,'vat_number':1,
-        'customer_type':1,'business_approval_state':1,'status':1
+        'customer_type':1,'business_approval_state':1,'status':1,
+        'onboarding_state':1,'registration_review_state':1
     }).limit(30).to_list(30)
     row.pop('email_verification',None)
     return {'request':row,'candidates':matches}
