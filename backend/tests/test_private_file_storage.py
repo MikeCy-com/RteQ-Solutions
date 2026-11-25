@@ -91,7 +91,8 @@ def test_both_compose_profiles_mount_private_non_public_volume():
 
 
 
-def test_scan_worker_reads_private_volume_and_marks_clean_after_scanner_clearance(tmp_path,monkeypatch):
+@pytest.mark.parametrize('kind,collection',[('file_asset','file_assets'),('ticket_attachment','ticket_attachments'),('customer_document','customer_documents')])
+def test_scan_worker_reads_private_volume_and_marks_clean_after_scanner_clearance(tmp_path,monkeypatch,kind,collection):
     import asyncio
     import hashlib
     from types import SimpleNamespace
@@ -122,13 +123,13 @@ def test_scan_worker_reads_private_volume_and_marks_clean_after_scanner_clearanc
         file_scan_jobs=jobs
         audit_events=events
         def __getitem__(self,key):
-            assert key=='file_assets'
+            assert key==collection
             return self.file_assets
     monkeypatch.setattr(worker,'db',FakeDB())
     # Simulate a configured trusted scanner returning clean after examining bytes.
     monkeypatch.setattr(worker,'scan',lambda raw:'clean' if raw==original else 'rejected')
     asyncio.run(worker.process_claimed_scan_job({
-        'id':'scan-1','asset_id':'asset-1','asset_kind':'file_asset','attempts':1}))
+        'id':'scan-1','asset_id':'asset-1','asset_kind':kind,'attempts':1}))
     assert asset['status']=='clean'
     assert any(row[1].get('$set',{}).get('state')=='processed' for row in jobs.rows)
     assert events.rows

@@ -90,13 +90,16 @@ def test_vehicle_document_cannot_link_to_another_customers_vehicle(monkeypatch):
     assert queries == [{'id': 'vehicle-b', 'customer_id': 'customer-a'}]
 
 
-def test_document_upload_remains_quarantined_until_durable_worker_scans(monkeypatch):
+@pytest.mark.parametrize('local',[False,True])
+def test_document_upload_remains_quarantined_until_durable_worker_scans(monkeypatch,tmp_path,local):
     from unittest.mock import AsyncMock
     import file_scan_worker
     payload=b'%PDF-1.7\nexample'
     inserts=AsyncMock()
     queue=AsyncMock()
     monkeypatch.setenv('STORAGE_APP_NAME','test')
+    if local:monkeypatch.setenv('PRIVATE_FILE_STORAGE_ROOT',str(tmp_path))
+    else:monkeypatch.delenv('PRIVATE_FILE_STORAGE_ROOT',raising=False)
     monkeypatch.setattr(customer360_documents,'authorize',AsyncMock())
     monkeypatch.setattr(customer360_documents,'staff',lambda user:True)
     monkeypatch.setattr(customer360_documents,'rate_limit',AsyncMock())
@@ -112,3 +115,6 @@ def test_document_upload_remains_quarantined_until_durable_worker_scans(monkeypa
     assert 'storage_path' not in result and 'sha256' not in result
     assert inserts.await_args.args[0]['status']=='quarantined'
     queue.assert_awaited_once_with(result['id'],asset_kind='customer_document')
+    if local:
+        from private_file_storage import read_private_file
+        assert read_private_file(inserts.await_args.args[0]['storage_path'])==payload
