@@ -19,6 +19,8 @@ export default function RegistrationMatchReviews(){
   [action,setAction]=useState<'approve'|'reject'>('approve'),
   [target,setTarget]=useState(''),[confirmed,setConfirmed]=useState(false),
   [reason,setReason]=useState(''),[busy,setBusy]=useState(false);
+ const eligibleTarget=(c:any)=>c.status==='active'&&c.onboarding_state!=='pending'&&
+  !['pending','rejected','linked'].includes(c.registration_review_state);
  const allowed=user.roles?.some((r:string)=>['admin','super_admin'].includes(r))&&
   ['customer.read','customer.write','customer.settings.write']
    .every(p=>user.permissions?.includes(p));
@@ -103,12 +105,12 @@ export default function RegistrationMatchReviews(){
        <div className="rteq-registration-targets">
         {(data.candidates||[]).map((c:any)=><label key={c.id}>
          <input type="radio" name="matched-customer" checked={target===c.id}
-          disabled={c.status!=='active'} onChange={()=>setTarget(c.id)}/>
+          disabled={!eligibleTarget(c)} onChange={()=>setTarget(c.id)}/>
          <span><strong>{c.business_name||c.id}</strong>
           <small>{c.email||'—'} · {c.vat_number||'—'}</small>
-          {c.status!=='active'&&<small className="rteq-registration-inactive">
-           {L('Inactive customer · reactivate in CRM before approval',
-              'Ανενεργός πελάτης · απαιτείται επανενεργοποίηση στο CRM')}
+          {!eligibleTarget(c)&&<small className="rteq-registration-inactive">
+           {L('This customer is inactive or still under review. Resolve its status in CRM before linking.',
+              'Ο πελάτης είναι ανενεργός ή σε εκκρεμή έλεγχο. Πρώτα διευθετήστε την κατάσταση στο CRM.')}
           </small>}</span>
          <Link to={'/workspace/customers/'+encodeURIComponent(c.id)}
           target="_blank" onClick={e=>e.stopPropagation()}><ArrowUpRight size={15}/></Link>
