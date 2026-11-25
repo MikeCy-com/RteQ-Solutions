@@ -56,3 +56,12 @@
 .rteq-registration-email svg{flex-shrink:0}
 .rteq-registration-pending .btn{display:inline-flex;margin-top:12px}
 @media(max-width:650px){.rteq-registration-review-header{padding:22px}.rteq-registration-review-header>svg{display:none}.rteq-registration-detail{padding:22px}.rteq-registration-list-row{padding:13px}.rteq-registration-list-row time{display:none}.rteq-registration-pending{margin:30px 0;padding:26px 19px}}
+
+.registration-review-layout{min-height:100vh;background:var(--paper,#f6f7f8);display:flex;flex-direction:column}
+.registration-review-layout>header{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:78px;background:#202328;padding:10px 30px}
+.registration-review-layout .brand{margin:0;padding:0}
+.registration-review-layout .brand img{height:45px;max-width:165px;object-fit:contain}
+.registration-review-account-actions{display:flex;align-items:center;gap:20px;color:#fff}
+.registration-review-account-actions>button{display:flex;gap:8px;align-items:center;font-size:var(--fs-sm);color:#e5e8eb}
+.registration-review-layout>main{flex:1}
+@media(max-width:620px){.registration-review-layout>header{padding:12px 18px}.registration-review-layout .brand img{max-width:115px;height:36px}.registration-review-account-actions{gap:11px}}
