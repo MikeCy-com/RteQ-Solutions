@@ -38,12 +38,15 @@ export default function AuthPage({mode='login'}:{mode?:'login'|'register'|'setup
    data-testid="registration-existing-customer" role="status">
    <h2>{language==='el'?'Υπάρχει πιθανώς ήδη προφίλ πελάτη':'An existing customer profile may already be registered'}</h2>
    <p>{language==='el'
-    ?'Δεν δημιουργήσαμε δεύτερο προφίλ. Ελέγξτε το email σας για οδηγίες ή επικοινωνήστε με την RTEQ για έγκριση σύνδεσης με υπάρχοντα πελάτη.'
-    :'We did not create a duplicate customer. Check your email for instructions, or contact RTEQ if an administrator needs to verify access to an existing profile.'}</p>
+    ?'Δεν δημιουργήθηκε δεύτερο προφίλ. Αν είναι η πρώτη σας σύνδεση, θα λάβετε ασφαλή πρόσκληση στο δηλωμένο email όταν ο λογαριασμός έχει εγκριθεί. Αν υπάρχει μόνο προφίλ πελάτη στο CRM, επιβεβαιώστε το email σας και η RTEQ θα ελέγξει τη σύνδεση.'
+    :'No duplicate profile was created. If your account is already approved but not yet activated, a secure first-login invitation can be sent to its registered email. If only a CRM customer profile exists, verify your email and RTEQ will review the proposed link.'}</p>
    <div className="auth-existing-actions">
     <Link to="/login" className="btn secondary">{language==='el'?'Έχω λογαριασμό · Σύνδεση':'Already have a login · Sign in'}</Link>
     <Link to="/password-reset" className="btn secondary">{language==='el'?'Ανάκτηση πρόσβασης':'Recover account access'}</Link>
     <Link to="/first-login" className="btn secondary">{language==='el'?'Πρώτη σύνδεση · Σύνδεσμος πρόσκλησης':'First login · Invitation link'}</Link>
+    <Link to="/registration-match/verify-email" className="auth-existing-verification-link">
+     {language==='el'?'Επαναποστολή επιβεβαίωσης για υπάρχον προφίλ':'Resend verification for an existing CRM profile'}
+    </Link>
    </div>
   </section>}
  {!existingMatch&&<form onSubmit={submit} data-testid="auth-form">{challenge?<>{challenge.enrollment&&<div className="mfa-enrollment" data-testid="mfa-enrollment"><QRCodeSVG value={challenge.provisioning_uri} size={170}/><code data-testid="mfa-setup-secret">{challenge.secret}</code></div>}<Field label={t(recoveryMode?'recovery_code':'mfa_code')}><input data-testid="mfa-code" value={code} onChange={e=>setCode(recoveryMode?e.target.value.slice(0,64):e.target.value.replace(/\D/g,'').slice(0,6))} pattern={recoveryMode?undefined:'[0-9]{6}'} maxLength={recoveryMode?64:6} inputMode={recoveryMode?'text':'numeric'} autoComplete="one-time-code" required autoFocus/></Field>{challenge.recovery_available&&!challenge.enrollment&&<button type="button" className="security-text-action" data-testid="mfa-recovery-toggle" onClick={()=>{setRecoveryMode(!recoveryMode);setCode('');}}>{t(recoveryMode?'mfa_use_authenticator':'mfa_use_recovery')}</button>}{challenge.remember_device_allowed&&!recoveryMode&&<Field label={t('remember_device')}><select data-testid="auth-remember-device" value={rememberDays} onChange={e=>setRememberDays(e.target.value)}><option value="">{t('do_not_remember')}</option>{[30,60,90].map(days=><option key={days} value={days}>{days} {t('days')}</option>)}</select></Field>}</>:<>
