@@ -47,3 +47,41 @@ Role/relationship rules:
 7. Do not merge/deploy until executable checks and an authorised staging browser smoke pass.
 
 Related independent drafts: #39 File Services workflow; #40 Customer 360 licence simplification. This branch does not bypass their release gates.
+
+
+## New registrations and Shop orders — 25 November addendum
+
+This draft now implements two administrator-first action queues, without replacing the existing CRM, account/VIES, Shop payments or fulfilment modules.
+
+### Registration approval
+
+**All newly created public website signups, including individual Shop accounts, start with `registration_review_state=pending`.** The provisional website customer record is created with `source=website`, `record_version=1` and a pending state; its new portal user also has `registration_source=website`. Existing customers with no review marker are not retroactively blocked. Server authentication denies protected Shop, customer inbox, service, remote and account APIs for a pending/rejected signup. Only own session/status inspection and logout remain available. The portal redirects to a bilingual pending-approval status page that also prompts email verification.
+
+The **Registration Reviews** page at `/workspace/registrations` is a staff-admin-only queue requiring `customer.read`, `customer.write`, `customer.settings.write` and an administrator/super-administrator role. Each entry has a stable, directly addressable review URL `/workspace/registrations?review={provisional_customer_id}`.
+
+- **Approve:** requires the registered user to have verified their email; business registrations additionally call the existing live-VIES/verified-email business approval endpoint, then records the general registration approval. A security-version increment revokes previous sessions, requiring new login.
+- **Reject:** reasoned, version-checked decision; the signup remains blocked.
+- **Link existing customer:** requires email verification, positive administrative identity attestation and an audit reason; admin searches the existing CRM by business name, email or VAT. The provisional account must have **zero wallet balance and no existing financial, file, order, ticket, licence or tool history**. Linking requires a transaction-capable MongoDB installation and updates the provisional record plus portal-user customer association atomically; no wallets or financial histories are merged. The provisional customer stays as an inactive, linked audit reference. Existing target permissions and any outstanding business/VIES approval still apply.
+
+A notification `customer.registration_requested` is generated on signup, with a specific review target. The dashboard shows counts and recent pending records for approved administrators; unreviewed signups are excluded from normal active-customer KPIs and CRM search.
+
+### Paid Shop orders to prepare
+
+The **Paid orders to prepare** dashboard card is calculated from the existing `checkout_orders` collection through `shop_policy.order_scope`. An order only enters this queue when **`payment_status=paid` AND `verified_source=provider_api`**, its fulfilment state remains not started/pending/processing/partially fulfilled, and it is not cancelled/expired/review-required. Thus clicking a redirect or creating an unpaid checkout cannot fake readiness.
+
+When the verified payment transitions an order from pending to paid, an idempotent `shop.order_paid` staff notification targets the **specific order**, notifying Shop managers and administrators. The action route `/workspace/shop/orders?order={order_id}` fetches the exact order with the existing Shop order-scope checks, even when it is not on the first table page. The existing `ShipmentPanel` remains the only preparation/dispatch/shipment-tracking workflow, with provider and finance launch approvals still enforced.
+
+The dashboard and last-visit briefing share `operations_dashboard_policy.shop_orders_to_prepare_query`; the same applies to registration review counts. Recent paid orders and pending signups appear in the short actionable feed with exact deep links.
+
+### Event-linked notification safety
+
+The staff bell now opens exact registration, paid Shop order, support ticket, file order, website chat, customer note, customer profile and related supported record routes. A notification kind without a supported entity detail route **never redirects to the Dashboard**. Instead, it opens `/workspace/notifications?event={notification_id}`, which fetches only that staff recipient's event metadata via the scoped `GET /staff/event-notifications/{id}` endpoint. Cross-recipient or customer reads fail. No private message bodies or files are returned on the fallback page.
+
+### Expanded staging gates
+
+1. Test both individual and business registration, verification email, admin queue, approval/rejection, login after approval and API access denied before approval (including mobile).
+2. Business approval must still fail without current valid VIES verification and a verified email. Linking must fail without an explicit attestation, with non-zero wallet/history, on stale customer versions, or on standalone MongoDB. After successful transactional link, verify only the confirmed existing profile is accessible.
+3. Confirm new signup and first verified-paid Shop order notifications are persistent and lead to the exact record; no duplicate event on webhook replay. Test the safe exact-event fallback for other notification types.
+4. Verify Shop counts **do not** include pending/failed/unverified/refunded/completed orders. Check partial shipments and fulfilment gates against approved test orders; no unauthorised shipping.
+5. Reconcile Customer 360 PR #40's licence/profile relationships and File Services PR #39 after both have passed their independent release gates. Do not merge these drafts simply because source-level checks pass.
+6. Repair GitHub Actions startup failure (issue #38), then execute Python compilation/tests, frontend build/Jest and staging browser/role checks. No production change has been made.
