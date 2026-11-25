@@ -97,6 +97,7 @@ jobs:
           tests/test_registration_review.py
           tests/test_registration_match.py
           tests/test_auth_registration_existing_match.py
+          tests/test_existing_customer_first_login_retry.py
           tests/test_first_login_invitation.py
           tests/test_registration_invitation_email.py
           tests/test_notification_event_details.py
