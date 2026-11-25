@@ -196,7 +196,8 @@ jobs:
             -e MONGO_INITDB_ROOT_PASSWORD="$password" \
             -e RTEQ_DISPOSABLE_DB_TEST=1 mongo:7.0
           for attempt in $(seq 1 60); do
-            if docker exec "$container" mongosh --quiet --username fixture_admin --password "$password" \
+            if docker exec "$container" sh -c 'test "$(cat /proc/1/comm)" = mongod' && \
+              docker exec "$container" mongosh --quiet --username fixture_admin --password "$password" \
               --authenticationDatabase admin --eval 'quit(db.adminCommand({ping:1}).ok===1?0:1)' >/dev/null 2>&1; then break; fi
             if [ "$attempt" -eq 60 ]; then exit 1; fi
             sleep 2
