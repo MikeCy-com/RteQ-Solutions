@@ -21,8 +21,14 @@ export default function EmailAccountPage({mode}:{mode:'verify'|'reset'|'invite'|
  const submit=async(e:React.FormEvent)=>{
   e.preventDefault();if(!transportAvailable)return;setBusy(true);
   try{
-   if(verify){await publicApi(mode==='match'?'/auth/registration-match/verify-email':'/auth/verify-email',
-    'POST',{token});setComplete(true);setToken('');return;}
+   if(verify){
+    if(mode==='match'&&!token){
+     await publicApi('/auth/registration-match/resend-verification','POST',{email});
+     setSent(true);return;
+    }
+    await publicApi(mode==='match'?'/auth/registration-match/verify-email':'/auth/verify-email',
+     'POST',{token});setComplete(true);setToken('');return;
+   }
    if(!token){const result=await publicApi(invited?'/auth/first-login/resend':'/auth/password-reset',
     'POST',{email});setDeliveryAvailable(result.delivery_available!==false);setSent(true);return;}
    if(password!==confirmation){error({code:'PASSWORD_MISMATCH',message:t('error.PASSWORD_MISMATCH')});return;}
@@ -44,7 +50,17 @@ export default function EmailAccountPage({mode}:{mode:'verify'|'reset'|'invite'|
   {complete?<div className="auth-action-result" role="status" data-testid="email-action-success"><p>{mode==='match'?(language==='el'?'Το email επαληθεύτηκε. Η αίτηση αναμένει έγκριση διαχειριστή.':'Your email is verified. The request is awaiting administrator approval.'):
    invited?(language==='el'?'Ο κωδικός δημιουργήθηκε. Μπορείτε να συνδεθείτε.':'Password created. You can now sign in.'):
    t(verify?'email_verified_success':'password_reset_success')}</p><Button onClick={()=>navigate('/login')}>{t('back_to_login')}<ArrowRight size={16}/></Button></div>
-   :verify?<form onSubmit={submit} data-testid="email-verification-form">{token?<Button data-testid="verify-email-submit" disabled={busy}>{t(busy?'loading':'verify_email_action')}<ArrowRight size={16}/></Button>:<p role="alert" data-testid="email-action-invalid">{t('invalid_email_action')}</p>}</form>
+   :verify?<form onSubmit={submit} data-testid="email-verification-form">
+    {token?<Button data-testid="verify-email-submit" disabled={busy}>{t(busy?'loading':'verify_email_action')}<ArrowRight size={16}/></Button>
+    :mode==='match'?(sent?<p role="status" data-testid="registration-match-resend-sent">
+      {language==='el'?'Αν υπάρχει εκκρεμές αίτημα, θα σταλεί νέος σύνδεσμος στο email σας.':'If a request is pending, a new verification link will be emailed.'}</p>
+     :<><Field label={t('email')}><input data-testid="registration-match-resend-email" type="email"
+      autoComplete="email" required value={email} onChange={e=>setEmail(e.target.value)}/></Field>
+      <Button disabled={busy} data-testid="registration-match-resend-submit">
+       {language==='el'?'Αποστολή νέου συνδέσμου':'Send a new verification link'}<ArrowRight size={16}/>
+      </Button></>)
+     :<p role="alert" data-testid="email-action-invalid">{t('invalid_email_action')}</p>}
+   </form>
    :token?<form onSubmit={submit} data-testid="password-reset-complete-form"><Field label={t('new_password')} hint={t('password_hint')}><input data-testid="password-reset-new" type="password" autoComplete="new-password" minLength={12} maxLength={256} required value={password} onChange={e=>setPassword(e.target.value)}/></Field><Field label={t('confirm_password')}><input data-testid="password-reset-confirm" type="password" autoComplete="new-password" minLength={12} maxLength={256} required value={confirmation} onChange={e=>setConfirmation(e.target.value)}/></Field><Button data-testid="password-reset-submit" disabled={busy}>{t(busy?'loading':'password_reset_confirm')}<ArrowRight size={16}/></Button>{failed&&<p role="alert">{t('invalid_email_action')}</p>}</form>
    :sent?<p role="status" data-testid="password-reset-request-sent">{t(deliveryAvailable?'password_reset_request_sent':'email_verification_unavailable')}</p>
    :<form onSubmit={submit} data-testid="password-reset-request-form"><Field label={t('email')}><input data-testid="password-reset-email" type="email" autoComplete="email" required value={email} onChange={e=>setEmail(e.target.value)}/></Field><Button data-testid="password-reset-request-submit" disabled={busy}>{t(busy?'loading':'send_reset_link')}<ArrowRight size={16}/></Button></form>}
