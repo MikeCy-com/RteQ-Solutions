@@ -72,7 +72,7 @@ async function renderCustomer360(query,perms=['customer.write','tools.read','lic
   if(path==='/customers/customer-1/360')return Promise.resolve({...summary,domains:globalThis.__c360Domains||summary.domains});
   if(path==='/customers/customer-1/360/options')return Promise.resolve({
    tools:[{id:'tool-1',name:'Autotuner',serial_number:'AT-2026'}]});
-  if(path==='/customers/customer-1/360/records/tools')return Promise.resolve([]);
+  if(path==='/customers/customer-1/360/records/tools')return Promise.resolve([{id:'tool-1',name:'Autotuner',serial_number:'AT-2026'}]);
   if(path==='/customers/customer-1/360/documents'&&globalThis.__c360RejectDocuments)return Promise.reject(new Error('Document storage unavailable'));
   return Promise.resolve([]);
  });
