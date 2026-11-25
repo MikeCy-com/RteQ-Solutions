@@ -3,7 +3,7 @@ import {createRoot} from 'react-dom/client';
 import {api} from '../api';
 import SupportTicketDetail from './SupportTicketDetail';
 
-jest.mock('../api',()=>({api:jest.fn(),download:jest.fn(),uploadFile:jest.fn()}));
+jest.mock('../api',()=>({api:jest.fn(),download:jest.fn(),uploadFile:jest.fn(),uploadFileWithProgress:jest.fn()}));
 jest.mock('../context',()=>({useApp:()=>({t:key=>key,error:jest.fn(),language:'en',user:{id:'manager-1',roles:['customer_support'],permissions:['support.read','support.write','support.assign']}})}));
 jest.mock('../hooks',()=>({useResourceEffect:(effect,deps)=>require('react').useEffect(effect,deps)}));
 jest.mock('react-router-dom',()=>{
