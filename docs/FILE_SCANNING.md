@@ -6,31 +6,27 @@ If the scanner is missing, times out or reports an execution error, the asset st
 
 ## Deployment configuration
 
-Set `MALWARE_SCANNER` to a ClamAV `clamscan` executable available to the API process, for example `MALWARE_SCANNER=clamscan` when it is on `PATH`. The process must have current ClamAV signature databases. The worker invokes the executable with `--no-summary` and a temporary file path, without a shell. It treats exit code `0` as clean, `1` as malware found, and every other exit code as a scanner error. ClamAV documents `clamscan` as its one-time file scanner; the `clamscan` manual defines these return codes.
+Both Compose profiles provision an official ClamAV Debian 1.4 LTS service with freshclam checking for updates twelve times per day. Signature databases persist in a dedicated volume. The API connects via CLAMD_HOST=scanner and CLAMD_PORT=3310, using INSTREAM over the dedicated internal scanning network. The scanner is not attached to the proxy or database network, has no published host ports, has no application credentials, and has no customer-storage volume. A separate scanner-only egress network permits signature downloads. Do not publish port 3310 or place clamd on a shared external network: its protocol is unauthenticated and unencrypted. Verify actual host ingress/egress policies; the Docker network alone is not a complete firewall.
 
-The Administration integration status reports the scanner as available only when the configured executable resolves. Without it, uploads continue to be accepted into quarantine and remain unavailable for download. Production acceptance still requires a deployment-level clean-file, infected-file, scanner-timeout, retry-recovery and private-download test using the installed scanner and signature database.
+The client requires a successful PING and a valid loaded-signature timestamp no more than 48 hours old, then accepts only an exact clean or detected-threat response. A second health check is required before releasing a clean result. Unsupported, malformed, timed-out or unsuccessful scans remain quarantined. The local executable fallback has been removed; configurations still using MALWARE_SCANNER must migrate. Administration's scanner flag and operational alerts now use the real network and signature readiness check, not just executable presence. Signature age is necessary but does not independently establish engine integrity or complete malware detection.
 
+The scanner has a 4 GiB memory limit, two CPU cores, two scan threads and a bounded queue. It requests detection alerts for scanning limits and encrypted content, which may require administrator review of password-protected documents. Do not approve such files without inspection. The application enforces a 20 MiB individual file limit. Verify actual image configuration and supported options on the target architecture. Confirm sufficient VPS RAM for MongoDB, API, frontend, OS, signature reloads and scanner together. The scanner is not required for unrelated API health; uploads remain unavailable for download while scanning is down.
 
-## Optional ClamAV daemon service for the VPS (PR #36)
+### Staging acceptance (do not use live customer files)
 
-This release adds a second scanner adapter: set `CLAMD_HOST=clamav` and `CLAMD_PORT=3310` in the Compose environment to use **ClamAV's official daemon over INSTREAM** instead of relying on a scanner executable inside the non-root API image. The adapter streams the up-to-20-MB stored file on a private network, checks the ClamAV response, and maps only `stream: OK` to `clean`, a malware `FOUND` verdict to `rejected`. A timeout, empty response, scanner error or unreadable file leaves the asset quarantined. The worker periodically probes the daemon with PING/PONG and skips claims while it is unavailable. This also avoids exhausting retries merely because the daemon has not started.
+1. Merge and test the request-quarantine foundation (#45) and reconcile overlapping storage and network changes. Use a disposable staging deployment with no live customers or payment credentials.
+2. Pull the supported 1.4 LTS image, record the exact resolved digest and scan it for vulnerabilities. Upgrade to new security patches on a controlled schedule. The upstream support matrix currently lists August 15, 2027 as the expected LTS end-of-life date; review the successor before then.
+3. Start the scanner and verify its logs, built-in health check, configured limits, UTC clock, loaded signature date and update/reload. Confirm port 3310 is not published and the scanner cannot reach MongoDB or customer storage.
+4. Run a real benign clean-file scan and a standard harmless antivirus test-file scan in staging only, using the upstream EICAR guidance. Verify that clean becomes downloadable only after the worker commits a clean result and the test signature is rejected. Also test encrypted/over-limit samples, stale signatures, forced outage, interrupted queue operations and recovery.
+5. Observe memory under definition updates and maximum allowed file sizes. Confirm that scanner failure, invalid replies and signature age alerts never unblock quarantined data.
+6. Validate the complete CI suite, including existing document/support/ECU upload/download tests. The new client test module is part of the CI selection.
 
-**Capacity gate:** official ClamAV guidance requires at least **3 GiB RAM** and prefers **4 GiB** for the scanner, with additional resources needed for the rest of RteQ. Check real VPS memory before enabling. The scanner profile is **off by default** to avoid crashing underprovisioned servers. Do not promise that a low-memory VPS can run the scanner.
+References:
+- https://docs.clamav.net/manual/Installing/Docker.html
+- https://docs.clamav.net/manual/Usage/ClamdProtocol.html
+- https://docs.clamav.net/faq/faq-eol.html
+- https://github.com/Cisco-Talos/clamav-docker/blob/main/clamav/README-debian.md
 
-For a tested Docker Compose installation:
+### Current verification
 
-1. Back up MongoDB and the `rteq_private_file_data` volume; ensure the scanner can safely download virus signatures and has space in the new `rteq_clamav_signatures` volume.
-2. In the **deployment** `.env` configure `CLAMD_HOST=clamav` and `CLAMD_PORT=3310`. For the standard Compose deployment, start with `COMPOSE_PROFILES=file-scanning docker compose up -d`. For the image-only Hostinger profile, use `COMPOSE_PROFILES=file-scanning docker compose -f docker-compose.hostinger.yml up -d` **only if the deployment is run through Compose CLI**. Verify that the Hostinger Docker Manager actually passes the profile, or start the `clamav` service explicitly and recreate the API container with its scanner environment; never assume a UI setting is applied.
-3. Confirm `clamav` runs without ports published, joins private `rteq_scanner` plus outbound `rteq_scanner_updates` networks, and downloads/refreshes current signatures. The application API joins only the scanner's private network. The scanner does **not** join the MongoDB network; its outbound network is solely for signature retrieval.
-4. Confirm from the API container that internal DNS resolves `clamav` and port `3310` responds to `zPING\0` with `PONG`. Confirm RteQ integration settings indicate the scanner is reachable.
-5. Stage an authorized original upload and check it remains **quarantined** until the daemon reports clean. Try the safe [EICAR test file](https://www.eicar.org/download-anti-malware-testfile/) in an isolated non-production environment to prove `rejected` status, and test disconnected daemon / missing signatures / timeout, all of which must prevent download or release.
-6. Exercise the full customer-created order → scanned input → submitted order → assigned technician output → scanned output → independent MFA QA → customer approved download. Validate no scans use the public web network. Recreate the API container and verify original and modified versions are still readable and verified against their SHA-256 digests.
-
-The existing `MALWARE_SCANNER=clamscan` executable path remains supported when `CLAMD_HOST` is unset. If `CLAMD_HOST` is set but the daemon is offline, **there is no insecure CLI fallback**. Every file remains quarantined. Configuration availability alone is never accepted as a clean scan verdict.
-
-References: [official Docker deployment / resource guidance](https://docs.clamav.net/manual/Installing/Docker.html) and [official clamd wire protocol](https://docs.clamav.net/manual/Usage/ClamdProtocol.html).
-
-
-## Operator incident alert
-
-The operations monitor checks scanner reachability when there are pending file-scan jobs. If ClamAV is offline, malformed or not installed **and queued customer files exist**, it raises a deduplicated staff-only `file_scanner_unavailable` operational alert. The alert links to the scan-integration settings and reports only the outstanding job count; it contains no filenames, customer details or private file contents. The alert resolves when the queue clears or scanning readiness returns. A missing scanner without any queued work is not treated as an active incident.
+16 isolated protocol and signature freshness tests passed locally. The exact Python client and test module Git blob hashes matched the local copies. Two deployment-isolation tests were added but not run. Both Compose files were inspected using source read-back checks. Docker is unavailable in the current runtime: actual image startup, configuration validity, signature update, real scanning, VPS capacity, port reachability and full application integration are unverified. No live services or production data changed.

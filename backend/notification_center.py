@@ -24,6 +24,7 @@ EVENT_ROLES={
  'payments':('finance_manager','finance'),
  'refund':('finance_manager','finance'),
  'inventory':('shop_manager',),
+ 'registration':('admin',),
  'customer':('customer_support',),
  'customer360':('customer_support',),
  'crm':('customer_support',),
@@ -83,6 +84,8 @@ async def my_notifications(user=Depends(current_user)):
     if not staff(user):fail(403,'STAFF_ONLY','Staff only.')
     rows=await db.staff_event_notifications.find({'recipient_user_ids':user['id']},
         {'_id':0,'recipient_user_ids':0,'customer_id':0}).sort('created_at',-1).limit(60).to_list(60)
+    if not (set(user.get('roles',[])) & {'admin','super_admin'} and {'customer.read','customer.write','customer.settings.write'}.issubset(permissions(user))):
+        rows=[row for row in rows if not str(row.get('kind','')).startswith('registration.')]
     for row in rows:row['unread']=user['id'] not in row.get('read_by',[])
     # Surface existing assigned support-reply and note-reminder alerts in the
     # same header feed instead of hiding them in a separate notification area.
@@ -96,6 +99,14 @@ async def my_notifications(user=Depends(current_user)):
     rows.sort(key=lambda item:item.get('created_at') or '',reverse=True)
     rows=rows[:60]
     return {'items':rows,'unread':sum(row['unread'] for row in rows)}
+
+@router.get('/staff/event-notifications/{notification_id}')
+async def notification_detail(notification_id:str,user=Depends(current_user)):
+    # Do not widen the feed's authorization or reveal additional private fields.
+    feed=await my_notifications(user)
+    row=next((item for item in feed['items'] if item.get('id')==notification_id),None)
+    if not row:fail(404,'NOT_FOUND','Notification not found.')
+    return {key:row.get(key) for key in ('id','kind','summary','entity_id','created_at','unread')}
 
 @router.post('/staff/event-notifications/{notification_id}/read')
 async def mark_read(notification_id:str,user=Depends(current_user)):

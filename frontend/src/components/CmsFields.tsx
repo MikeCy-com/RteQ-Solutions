@@ -5,8 +5,8 @@ import {Field,Button} from './Elements';
 import {useApp} from '../context';
 import CmsImagePicker from './CmsImagePicker';
 
-export const LocaleField=({label,value,onChange,id,multiline=false}:{label:string;value:any;onChange:(v:any)=>void;id:string;multiline?:boolean})=>{
- return <div className="cms-localized-fields">{['en','el'].map(lang=><Field key={lang} label={`${label} · ${lang.toUpperCase()}`}>{multiline?<textarea data-testid={`${id}-${lang}`} rows={3} value={value?.[lang]||''} onChange={e=>onChange({...value,[lang]:e.target.value})}/>:<input data-testid={`${id}-${lang}`} value={value?.[lang]||''} onChange={e=>onChange({...value,[lang]:e.target.value})}/>}</Field>)}</div>;
+export const LocaleField=({label,value,onChange,id,multiline=false,disabled=false}:{label:string;value:any;onChange:(v:any)=>void;id:string;multiline?:boolean;disabled?:boolean})=>{
+ return <div className="cms-localized-fields">{['en','el'].map(lang=><Field key={lang} label={`${label} · ${lang.toUpperCase()}`}>{multiline?<textarea data-testid={`${id}-${lang}`} rows={3} disabled={disabled} value={value?.[lang]||''} onChange={e=>onChange({...value,[lang]:e.target.value})}/>:<input data-testid={`${id}-${lang}`} disabled={disabled} value={value?.[lang]||''} onChange={e=>onChange({...value,[lang]:e.target.value})}/>}</Field>)}</div>;
 };
 
 /** Schema-shaped editor: users edit all existing bilingual fields, links and list items without writing JSON. */

@@ -110,6 +110,9 @@ def test_scan_worker_reads_private_volume_and_marks_clean_after_scanner_clearanc
             return SimpleNamespace(modified_count=1)
     class Updates:
         def __init__(self):self.rows=[]
+        async def insert_one(self,row):
+            self.rows.append(row)
+            return SimpleNamespace(inserted_id=row['id'])
         async def update_one(self,query,update,upsert=False):
             self.rows.append((query,update))
             return SimpleNamespace(modified_count=1)

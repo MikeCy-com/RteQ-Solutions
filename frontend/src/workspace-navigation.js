@@ -2,7 +2,6 @@ const ACCOUNTING_CHILDREN = [
   { id: 'payments', label_key: 'payment_providers', path: '/workspace/payments', icon: 'receipt', permission: 'payments.events.view' },
   { id: 'reports', label_key: 'reports', path: '/workspace/reports', icon: 'chart', permission: 'report.read' },
   { id: 'sales', label_key: 'sales_management', path: '/workspace/sales', icon: 'chart', permission: 'sales.opportunities.view' },
-  { id: 'crm_leads', label_key: 'crm_leads', label: {en:'CRM Leads',el:'Επαφές CRM'}, path: '/workspace/crm/leads', icon: 'users', permission: 'sales.opportunities.view' },
   { id: 'sales_partners', label_key: 'sales_partners', path: '/workspace/sales/partners', icon: 'users', permission: 'sales.partners.view' },
   { id: 'sales_quotes', label_key: 'sales_quotes', path: '/workspace/sales/quotes', icon: 'receipt', permission: 'sales.quotes.view' },
   { id: 'sales_orders', label_key: 'sales_orders', path: '/workspace/sales/orders', icon: 'receipt', permission: 'sales.quotes.view' },
@@ -51,6 +50,14 @@ export function buildWorkspaceNavigation(configured, permissions, portal = false
     const savedIndex = source.findIndex(item => item.id === 'accounting');
     const index = savedIndex < 0 ? rootItems.length : Math.min(savedIndex, rootItems.length);
     rootItems.splice(index, 0, { ...accountingRoot, canNavigate: accountingRootAllowed });
+  }
+  // CRM is an independent customer/sales workspace, not an Accounting sub-menu.
+  const crmFallback = { id: 'crm_leads', label_key: 'crm_leads', label: {en:'CRM · Leads & Contacts',el:'CRM · Επαφές & Υποψήφιοι'}, path: '/workspace/crm/leads', icon: 'users', permission: 'sales.opportunities.view' };
+  const crmSaved=byId.get('crm_leads');
+  const crmItem={...crmFallback,...(crmSaved||{}),path:crmFallback.path};
+  if(allowed(crmItem,grants)){
+    const accountingIndex=rootItems.findIndex(item=>item.id==='accounting');
+    rootItems.splice(accountingIndex<0?0:accountingIndex+1,0,crmItem);
   }
   // A salesperson may use Social Commerce without access to campaign administration.
   // Keep the permitted child reachable under a non-clickable Marketing heading.

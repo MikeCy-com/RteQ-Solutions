@@ -19,9 +19,11 @@ const reportLabels:Record<string,[string,string]>={
  transmission:['Transmission','Κιβώτιο ταχυτήτων'],registration_country:['Registration country','Χώρα ταξινόμησης'],
  mileage_km:['Mileage (km)','Χιλιόμετρα'],modifications:['Modifications','Μετατροπές'],
  technical_notes:['Technical notes','Τεχνικές σημειώσεις'],
+ hardware_number:['Hardware number (HW)','Αριθμός υλικού (HW)'],software_number:['Software number (SW)','Αριθμός λογισμικού (SW)'],
+ ecu_type:['ECU type','Τύπος ECU'],license_plate:['Registration plate','Αριθμός εγγραφής'],
 };
 
-export default function FileOrderFitment({items=[],language='en',controlUnits=[],vehicleSnapshot=null,customerReport=null}:{items:any[];language:string;controlUnits?:any[];vehicleSnapshot?:any;customerReport?:any}){
+export default function FileOrderFitment({items=[],language='en',controlUnits=[],vehicleSnapshot=null,customerReport=null,readMethod=null}:{items:any[];language:string;controlUnits?:any[];vehicleSnapshot?:any;customerReport?:any;readMethod?:any}){
  const rows=items.filter(item=>item.fitment);
  const greek=language==='el';
  const customerDetails=vehicleSnapshot?[
@@ -51,6 +53,7 @@ export default function FileOrderFitment({items=[],language='en',controlUnits=[]
     {!!unit.calibration_ids?.length&&<small>{greek?'Βαθμονόμηση: ':'Calibration: '}{unit.calibration_ids.join(', ')}</small>}
    </article>)}
   </div>}
+  {readMethod?.name&&<p className="file-order-vehicle-snapshot" data-testid="file-order-read-method">{greek?'Μέθοδος ανάγνωσης: ':'Read method: '}{readMethod.name?.[language]||readMethod.name?.en||readMethod.code}</p>}
   {!!reportedVehicleDetails.length&&<div className="file-order-customer-details" data-testid="file-order-reported-vehicle">
    <h4>{greek?'Πρόσθετα στοιχεία που δήλωσε ο πελάτης':'Additional customer-reported details'}</h4>
    <dl>{reportedVehicleDetails.map(([key,value])=><div key={key}><dt>{reportLabels[key][greek?1:0]}</dt><dd>{String(value)}</dd></div>)}</dl>

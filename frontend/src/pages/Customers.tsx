@@ -15,7 +15,7 @@ export {CustomerForm} from '../components/CustomerOnboarding';
 export {default as CustomerDetail} from './Customer360';
 
 export default function Customers(){
- const{t,error,user}=useApp();
+ const{t,error,user,language}=useApp();
  const location=useLocation();
  const[rows,setRows]=useState<any[]>([]),[search,setSearch]=useState(''),[open,setOpen]=useState(false),[nextCursor,setNextCursor]=useState<string|null>(null),[loadingMore,setLoadingMore]=useState(false);
  const requestVersion=useRef(0);
@@ -53,6 +53,7 @@ export default function Customers(){
   api('/crm/search-options').then(setOptions).catch(error);
  };
  return <><PageHeading title={t('crm')} subtitle={t('crm_subtitle')} action={user.permissions.includes('customer.write')&&<Button data-testid="new-customer-button" onClick={()=>setOpen(true)}><Plus size={17}/>{t('new_customer')}</Button>}/>
+ {user.roles?.some((r:string)=>['admin','super_admin'].includes(r))&&['customer.read','customer.write','customer.settings.write'].every(p=>user.permissions?.includes(p))&&<p><Link className="btn secondary" to="/workspace/registrations">{language==='el'?'Αιτήσεις εγγραφής':'Registration requests'}</Link></p>}
  <div className="table-toolbar crm-search-toolbar"><SearchInput value={search} onChange={setSearch} placeholder={t('crm_search')}/><span data-testid="customer-count">{rows.length} {t('crm').toLowerCase()}</span></div>
  <div className="crm-search-filters">
   <label className="crm-search-filter"><span>{t('status')}</span><select data-testid="crm-filter-status" value={filters.status} onChange={e=>updateFilter('status',e.target.value)}><option value="">{t('all')}</option>{['lead','prospect','active','inactive','suspended','blocked','archived'].map(v=><option key={v} value={v}>{t('crm_status_'+v)}</option>)}</select></label>
@@ -70,5 +71,5 @@ export const PortalRecords=({kind}:{kind:string})=>{
  const{user,language}=useApp();const cid=user.customer_ids?.[0];const[tab,setTab]=useState(kind),[version,setVersion]=useState(0),[editor,setEditor]=useState<any>(null);
  if(kind==='devices')return <Navigate to="/portal/tools" replace/>;
  if(!cid)return <Empty/>;
- return <div className="customer360"><PageHeading title={cLabel(kind,language)}/>{kind==='tools'&&<div className="c360-subnav">{['tools','updates','support-licenses','subscriptions'].map(k=><button data-testid={`portal-asset-tab-${k}`} className={tab===k?'active':''} key={k} onClick={()=>setTab(k)}>{cLabel(k,language)}</button>)}</div>}<RecordsPanel cid={cid} kind={kind==='vehicles'?'vehicles':tab} version={version} canWrite={kind==='vehicles'} onEdit={(k,r)=>setEditor({kind:k,initial:r})} refresh={()=>setVersion(v=>v+1)}/>{editor&&<RecordForm cid={cid} kind={editor.kind} initial={editor.initial} options={{}} onClose={()=>setEditor(null)} onSaved={()=>setVersion(v=>v+1)}/>}</div>;
+ return <div className="customer360"><PageHeading title={cLabel(kind,language)}/>{kind==='tools'&&<div className="c360-subnav">{['tools','updates','support-licenses','subscriptions'].map(k=><button data-testid={`portal-asset-tab-${k}`} className={tab===k?'active':''} key={k} onClick={()=>setTab(k)}>{cLabel(k,language)}</button>)}</div>}<RecordsPanel cid={cid} kind={kind==='vehicles'?'vehicles':tab} version={version} canWrite={kind==='vehicles'&&!!user.permissions?.includes('tools.write')} onEdit={(k,r)=>setEditor({kind:k,initial:r})} refresh={()=>setVersion(v=>v+1)}/>{editor&&<RecordForm cid={cid} kind={editor.kind} initial={editor.initial} options={{}} onClose={()=>setEditor(null)} onSaved={()=>setVersion(v=>v+1)}/>}</div>;
 };

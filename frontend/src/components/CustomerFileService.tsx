@@ -44,11 +44,11 @@ export function CustomerFileOrderCards({orders,language,local}:{
  const el=language==='el';
  return <div className="customer-file-orders" data-testid="customer-file-order-cards">
   {orders.map(order=><article className="customer-file-order" data-testid={`file-order-${order.id}`} key={order.id}>
-   <div className="customer-file-order-top"><span className="customer-file-order-number">{order.order_no}</span><Badge value={order.status}/></div>
+   <div className="customer-file-order-top"><span className="customer-file-order-number">{order.order_no}</span>{order.status==='fulfilled'?<span className="file-order-closed-badge" data-testid={`closed-file-order-${order.id}`}>{el?'Κλειστή · Παραδόθηκε':'Closed · Delivered'}</span>:order.status==='revision_requested'?<span className="file-order-reopen-badge">{el?'Άνοιξε ξανά · Διόρθωση':'Reopened · Revision'}</span>:<Badge value={order.status}/>}</div>
    <h3>{order.vehicle|| (el?'Όχημα υπό συμπλήρωση':'Vehicle not specified')}</h3>
    <p>{(order.items||[]).map((item:any)=>local(item.name)).filter(Boolean).join(' · ')|| (el?'Αίτημα επεξεργασίας αρχείου':'File processing request')}</p>
    <div className="customer-file-order-meta"><span>{order.token_total??0} {el?'μονάδες':'tokens'}</span><span><DateText value={order.created_at}/></span></div>
-   <Link to={`/portal/files/${order.id}`} className="customer-file-order-link" data-testid={`open-file-order-${order.id}`}>{actionFor(order.status,el)}<ArrowUpRight size={16}/></Link>
+   <Link to={`/portal/files/${order.id}`} className="customer-file-order-link" data-testid={`open-file-order-${order.id}`}>{actionFor(order.status,el)}<ArrowUpRight size={16}/></Link>{order.status==='fulfilled'&&<Link className="text-link" to={`/portal/files/${order.id}`} data-testid={`reopen-file-order-${order.id}`}>{el?'Αναφορά προβλήματος':'Report a problem'}</Link>}
   </article>)}
  </div>;
 }

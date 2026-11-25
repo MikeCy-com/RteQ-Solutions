@@ -1,14 +1,14 @@
-import os,asyncio,requests,secrets,hashlib,subprocess,tempfile,shutil
+import os,asyncio,requests,secrets,hashlib
 from pathlib import Path
+from private_file_storage import save_private_file,read_private_file,PrivateFileStorageUnavailable,PREFIX as PRIVATE_PREFIX
+from tuning_order_access import can_work_on_file_order,admin_file_override
+from clamav_client import endpoint,check_health,scan_remote,ScannerUnavailable
 from fastapi import APIRouter,Depends,UploadFile,File,Form,Response
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 from auth import current_user
-from core import db,Result,document,fail,audit,require,staff,rate_limit
+from core import db,Result,document,fail,audit,require,staff,rate_limit,customer_record
 from finance_files import order_detail,normalize_file_asset_category,retention_metadata_for_file_asset,is_return_file_asset,can_access_internal_file_assets
-from private_file_storage import save_private_file,read_private_file,PrivateFileStorageUnavailable,PREFIX as PRIVATE_PREFIX
-from tuning_order_access import can_work_on_file_order,admin_file_override
-from clamd_scan import clamd_endpoint,clamd_available,scan_with_clamd
 
 router=APIRouter()
 STORAGE_BASE=(os.environ.get('INTEGRATION_PROXY_URL') or '').strip() or 'https://integrations.emergentagent.com'
@@ -35,19 +35,16 @@ def get_tuning_file_object(path):
         return read_private_file(path)
     return get_object(path)
 
-def scanner_executable():
-    configured=(os.environ.get('MALWARE_SCANNER') or '').strip()
-    return shutil.which(configured) if configured else None
 
 def scanner_configured():
-    # Readiness never raises on a malformed environment variable; the
-    # deployment is simply unhealthy and uploaded files stay quarantined.
     try:
-        if clamd_endpoint() is not None:
-            return clamd_available()
-    except RuntimeError:
+        address=endpoint()
+        if address:
+            check_health(address)
+            return True
         return False
-    return scanner_executable() is not None
+    except ScannerUnavailable:
+        return False
 
 def scan_status_for_return_code(return_code):
     if return_code==0:return 'clean'
@@ -68,17 +65,10 @@ def validated_content_type(ext,data):
     return content_type
 
 def scan(data):
-    if clamd_endpoint() is not None:
-        return scan_with_clamd(data)
-    scanner=scanner_executable()
-    if not scanner:raise RuntimeError('Malware scanner is not configured.')
-    with tempfile.NamedTemporaryFile() as f:
-        f.write(data);f.flush()
-        try:
-            result=subprocess.run([scanner,'--no-summary',f.name],capture_output=True,timeout=60)
-        except (OSError,subprocess.TimeoutExpired) as exc:
-            raise RuntimeError('Malware scanner execution failed.') from exc
-    return scan_status_for_return_code(result.returncode)
+    address=endpoint()
+    if not address:raise ScannerUnavailable('Private malware scanner is not configured.')
+    return scan_remote(address,data)
+
 
 
 async def next_asset_version(order_id,role,item_id=None):
@@ -106,6 +96,9 @@ async def upload(order_id:str,file:UploadFile=File(...),role:str=Form('input'),c
     try:category=normalize_file_asset_category(role,category)
     except ValueError:fail(422,'INVALID_FILE_CATEGORY','Choose a file category supported for this upload role.')
     if role=='output' or staff(user):await require(user,'file.write')
+    customer=await customer_record(user,order['customer_id'],'file.write')
+    if not staff(user) and (customer.get('status')!='active' or customer.get('file_services_enabled') is False):
+        fail(403,'CUSTOMER_RESTRICTED','File uploads are disabled for this customer.')
     item_id=item_id or None
     item=next((row for row in order.get('items',[]) if row['id']==item_id),None) if item_id else None
     if item_id and not item:fail(404,'NOT_FOUND','Order item not found.')
@@ -151,10 +144,7 @@ async def upload(order_id:str,file:UploadFile=File(...),role:str=Form('input'),c
     await db.file_assets.insert_one(row.copy())
     from file_scan_worker import enqueue_asset_scan
     await enqueue_asset_scan(row['id'])
-    await audit(user,'file.uploaded','file_asset',row['id'],after={
-        'status':'quarantined','size':len(data),'category':category,
-        'order_id':order_id,'item_id':item_id,
-        'admin_override':bool(role=='output' and order.get('assigned_user_id')!=user['id'] and admin_file_override(user))})
+    await audit(user,'file.uploaded','file_asset',row['id'],after={'status':'quarantined','size':len(data),'category':category,'order_id':order_id,'item_id':item_id,'admin_override':bool(role=='output' and order.get('assigned_user_id')!=user['id'] and admin_file_override(user))})
     private_fields={'storage_path','retention_policy','retention_review_status','retention_review_decision','retention_reviewed_at','retention_reviewed_by','retention_review_reason'}
     return {k:v for k,v in row.items() if k not in private_fields}
 
@@ -163,14 +153,13 @@ async def download_file(file_id:str,user=Depends(current_user)):
     meta=await db.file_assets.find_one({'id':file_id,'is_deleted':False},{'_id':0})
     if not meta:fail(404,'NOT_FOUND','File not found.')
     order=await order_detail(meta['order_id'],user)
+    if meta.get('customer_id')!=order['customer_id']:fail(404,'NOT_FOUND','File not found.')
     if meta['status']!='clean':fail(403,'FILE_QUARANTINED','This file is not cleared for download.')
     if meta['role']=='output':
-        is_customer_delivery=is_return_file_asset(meta) and any(i.get('state')=='fulfilled' and i.get('delivery_asset_id')==file_id for i in order['items'])
+        is_customer_delivery=is_return_file_asset(meta) and any(a.get('id')==file_id for a in order.get('assets',[]))
         if not is_customer_delivery and not can_access_internal_file_assets(user):fail(404,'NOT_FOUND','File not found.')
-    try:
-        data=await asyncio.to_thread(get_tuning_file_object,meta['storage_path'])
-    except (requests.RequestException,PrivateFileStorageUnavailable,KeyError):
-        fail(503,'STORAGE_UNAVAILABLE','File download is temporarily unavailable.')
+    try:data=await asyncio.to_thread(get_tuning_file_object,meta['storage_path'])
+    except (requests.RequestException,PrivateFileStorageUnavailable,KeyError):fail(503,'STORAGE_UNAVAILABLE','File download is temporarily unavailable.')
     if hashlib.sha256(data).hexdigest()!=meta['sha256']:fail(503,'INTEGRITY_FAILED','File integrity verification failed.')
     await audit(user,'file.download','file_asset',file_id)
     from urllib.parse import quote
