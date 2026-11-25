@@ -4,6 +4,8 @@ name: rteq
 
 services:
   source:
+    labels:
+      - "traefik.enable=false"
     image: alpine/git:latest
     user: "0:0"
     entrypoint: ["/bin/sh", "-ec"]
@@ -40,6 +42,8 @@ services:
       - source_keys:/run/rteq-git
 
   mongo:
+    labels:
+      - "traefik.enable=false"
     image: mongo:7.0
     entrypoint: ["/bin/bash", "-ec"]
     command:
@@ -63,6 +67,8 @@ services:
       start_period: 30s
 
   mongo-init:
+    labels:
+      - "traefik.enable=false"
     image: mongo:7.0
     entrypoint: ["/bin/bash", "/src/deployment/mongo-init.sh"]
     restart: "no"
@@ -82,6 +88,10 @@ services:
       - database
 
   api:
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     image: python:3.11-slim
     user: "10001:10001"
     working_dir: /src/backend
@@ -157,6 +167,10 @@ services:
       - "traefik.http.services.rteq-api.loadbalancer.server.port=8000"
 
   frontend:
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     image: node:22-bookworm-slim
     user: "1000:1000"
     entrypoint: ["/bin/sh", "-ec"]
