@@ -88,6 +88,7 @@ jobs:
           tests/test_file_scan_admin.py
           tests/test_file_scan_worker.py
           tests/test_audit_index_policy.py
+          tests/test_clamav_runtime.py
           tests/test_request_body_guard.py
           tests/test_support_attachments.py
           tests/test_customer360_vehicle_documents.py
