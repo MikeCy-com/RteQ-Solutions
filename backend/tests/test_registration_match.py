@@ -45,7 +45,7 @@ def test_customer_email_and_vat_match_are_explicit_internal_candidates(monkeypat
   {'email':{'$regex':r'^existing@example\\.test$','$options':'i'}},
   {'vat_number':'CY123'},
   {'id':{'$in':['profile-contact']}}]
- assert customers.queries[0]['status']=='active'
+ assert 'status' not in customers.queries[0]  # inactive CRM also blocks duplicates
  assert customers.queries[0]['registration_review_state']=={
      '$nin':['pending','rejected','linked']}
 
