@@ -41,3 +41,9 @@
 .sales-quote-delivery{display:flex;flex-wrap:wrap;gap:8px 14px;margin:14px 0;padding:12px;border:1px solid #e4e9ed;border-radius:7px;background:#f8fafb;font-size:var(--fs-sm);color:#5f6d78}.sales-quote-delivery strong{width:100%;font-size:var(--fs-sm);color:#334757}.sales-quote-send{display:flex;align-items:center;justify-content:space-between;gap:14px;margin:14px 0;padding:14px;border:1px solid #edd8c7;border-radius:7px;background:#fff8f2}.sales-quote-send p{max-width:560px;margin:0;font-size:var(--fs-sm);line-height:1.55;color:#76543b}@media(max-width:600px){.sales-quote-send{align-items:stretch;flex-direction:column}}
 /* Brand eyebrow labels: one tracking value across website and workspace. */
 .ref-eyebrow,.eyebrow{letter-spacing:.14em!important}
+
+/* Existing-customer registration: calm RTEQ styling, no duplicate-account prompt. */
+.auth-existing-actions{display:flex;flex-wrap:wrap;gap:9px;align-items:center}
+.auth-existing-verification-link{color:var(--accent-ink);font-size:var(--fs-sm);font-weight:700;line-height:1.6;text-decoration:underline;text-underline-offset:3px}
+.auth-existing-verification-link:hover{color:var(--ink)}
+.auth-existing-verification-link:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
