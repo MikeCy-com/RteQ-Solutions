@@ -133,3 +133,9 @@ def test_event_schedule_delivery_alerts_are_staff_only_and_privacy_safe():
         'event_schedule_notification_pending': 0,
         'queues': {},
     }, moment) == []
+
+
+def test_scanner_missing_and_dead_letters_raise_privacy_safe_alerts():
+    alerts=operational_alerts.active_alerts({'scanner_unavailable':True,'failed_file_scans':2})
+    assert {a['alert_key'] for a in alerts}=={'malware_scanner_unavailable','file_scan_failures'}
+    assert all('file_scans' in a['action_path'] for a in alerts)

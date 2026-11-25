@@ -103,6 +103,7 @@ async def initialize():
     await db.mfa_replays.create_index('key',unique=True)
     await db.rate_limits.create_index([('key',1),('bucket',1)],unique=True)
     await db.rate_limits.create_index('expires_at',expireAfterSeconds=0)
+    await db.customer_documents.create_index([('status',1),('created_at',1)],name='customer_document_scan_recovery')
     await db.redirects.create_index('old_path',unique=True)
     for name in ('tickets','file_orders','vehicles','entitlements','communications','invoices','file_assets','wallet_entries','conversations'):
         await db[name].create_index([('customer_id',1),('created_at',-1)])

@@ -88,3 +88,27 @@ def test_vehicle_document_cannot_link_to_another_customers_vehicle(monkeypatch):
     assert exc.value.status_code == 404
     assert exc.value.detail['code'] == 'VEHICLE_NOT_FOUND'
     assert queries == [{'id': 'vehicle-b', 'customer_id': 'customer-a'}]
+
+
+def test_document_upload_remains_quarantined_until_durable_worker_scans(monkeypatch):
+    from unittest.mock import AsyncMock
+    import file_scan_worker
+    payload=b'%PDF-1.7\nexample'
+    inserts=AsyncMock()
+    queue=AsyncMock()
+    monkeypatch.setenv('STORAGE_APP_NAME','test')
+    monkeypatch.setattr(customer360_documents,'authorize',AsyncMock())
+    monkeypatch.setattr(customer360_documents,'staff',lambda user:True)
+    monkeypatch.setattr(customer360_documents,'rate_limit',AsyncMock())
+    monkeypatch.setattr(customer360_documents,'audit',AsyncMock())
+    monkeypatch.setattr(customer360_documents,'put_object',lambda *args:{'path':'test/private/object'})
+    monkeypatch.setattr(customer360_documents,'db',SimpleNamespace(
+        customer_documents=SimpleNamespace(insert_one=inserts)))
+    monkeypatch.setattr(file_scan_worker,'enqueue_asset_scan',queue)
+    result=asyncio.run(customer360_documents.upload_document(
+        'customer-a',UploadFile(filename='invoice.pdf',file=BytesIO(payload)),
+        'invoice','customer',None,{'id':'staff-1'}))
+    assert result['status']=='quarantined'
+    assert 'storage_path' not in result and 'sha256' not in result
+    assert inserts.await_args.args[0]['status']=='quarantined'
+    queue.assert_awaited_once_with(result['id'],asset_kind='customer_document')

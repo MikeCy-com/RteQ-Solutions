@@ -32,7 +32,8 @@ def attachment_view(row):
 
 
 def scan_collection_for_kind(asset_kind):
-    collections = {'file_asset': 'file_assets', 'ticket_attachment': 'ticket_attachments'}
+    collections = {'file_asset': 'file_assets', 'ticket_attachment': 'ticket_attachments',
+                   'customer_document': 'customer_documents'}
     if asset_kind not in collections:
         raise ValueError('Unsupported file scan asset kind.')
     return collections[asset_kind]
@@ -111,7 +112,9 @@ async def download_ticket_attachment(attachment_id: str, user=Depends(current_us
     )
     if not row:
         fail(404, 'NOT_FOUND', 'Attachment not found.')
-    await _authorized_ticket(user, row['ticket_id'], write=False)
+    ticket, _ = await _authorized_ticket(user, row['ticket_id'], write=False)
+    if row.get('customer_id') != ticket['customer_id']:
+        fail(404, 'NOT_FOUND', 'Attachment not found.')
     if row.get('status') != 'clean':
         fail(403, 'FILE_QUARANTINED', 'This attachment is not cleared for download.')
     try:
