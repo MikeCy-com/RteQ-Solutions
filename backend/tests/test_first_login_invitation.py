@@ -46,7 +46,14 @@ def test_invite_activation_sets_own_password_only_for_pending_account(monkeypatc
  assert users.changes['$set']['status']=='active'
  assert users.changes['$set']['account_setup_pending'] is False
  assert users.changes['$set']['password_hash']=='irreversible-hash'
- assert users.changes['$unset']=={'first_login':''}
+ assert users.changes['$unset']=={'first_login':'','email_verification':''}
+ assert users.changes['$set']['email_verified'] is True
+ assert users.changes['$set']['email_verification_status']=='verified'
+ assert users.changes['$set']['email_verified_at']
+ assert users.query['registration_review_state']=={
+     '$nin':['pending','rejected','linked']}
+ assert 'customer_ids' not in users.changes['$set']
+ assert 'organization_id' not in users.changes['$set']
  assert users.changes['$inc']['security_version']==1
  assert 'new_password' not in str(users.changes)
 
