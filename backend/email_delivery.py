@@ -113,7 +113,31 @@ async def send_account_email(recipient, subject, text_body, html_body, environ=N
 def account_email_content(kind, name, link, language="en"):
     safe_name = escape(name or "")
     safe_link = escape(link, quote=True)
-    if kind == "verify" and language == "el":
+    if kind == "invite" and language == "el":
+        subject = "RTEQ OS · Ενεργοποίηση λογαριασμού"
+        title = "Δημιουργία κωδικού πρόσβασης"
+        description = "Η RTEQ επιβεβαίωσε τη σύνδεσή σας με υπάρχον προφίλ πελάτη. Ορίστε τον προσωπικό σας κωδικό πρόσβασης για την πρώτη σύνδεση."
+        action = "Δημιουργία κωδικού"
+        text = f"Γεια σας {name},\\n\\n{description}\\n\\n{link}\\n\\nΟ σύνδεσμος λήγει σε 48 ώρες, χρησιμοποιείται μία μόνο φορά και δεν απαιτεί να στείλετε κωδικό σε τρίτους."
+    elif kind == "invite":
+        subject = "RTEQ OS · Activate your existing customer account"
+        title = "Create your password"
+        description = "RTEQ approved your access to an existing customer profile. Create your personal password to sign in for the first time."
+        action = "Create password"
+        text = f"Hello {name},\\n\\n{description}\\n\\n{link}\\n\\nThis link expires in 48 hours, works only once, and never requires sharing a password with RTEQ staff."
+    elif kind == "match_verify" and language == "el":
+        subject = "RTEQ OS · Επιβεβαίωση αιτήματος υπάρχοντος πελάτη"
+        title = "Επιβεβαίωση email"
+        description = "Λάβαμε αίτημα σύνδεσης με υπάρχον προφίλ πελάτη. Επιβεβαιώστε το email σας· η πρόσβαση θα δοθεί μόνο μετά από έγκριση διαχειριστή."
+        action = "Επιβεβαίωση αιτήματος"
+        text = f"Γεια σας {name},\\n\\n{description}\\n\\n{link}\\n\\nΟ σύνδεσμος λήγει σε 48 ώρες. Αν δεν υποβάλατε αίτημα, αγνοήστε το email."
+    elif kind == "match_verify":
+        subject = "RTEQ OS · Verify existing-customer access request"
+        title = "Verify your email"
+        description = "We received a request to access an existing customer record. Verify your email address; an administrator must still approve the relationship."
+        action = "Verify request"
+        text = f"Hello {name},\\n\\n{description}\\n\\n{link}\\n\\nThis link expires in 48 hours. Ignore this message if you did not request access."
+    elif kind == "verify" and language == "el":
         subject = "Επιβεβαιώστε τη διεύθυνση email σας"
         title = "Επιβεβαίωση email"
         description = "Επιλέξτε τον σύνδεσμο για να επιβεβαιώσετε τη διεύθυνση email του λογαριασμού σας στο RTEQ OS."
