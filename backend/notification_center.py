@@ -25,6 +25,7 @@ EVENT_ROLES={
  'refund':('finance_manager','finance'),
  'inventory':('shop_manager',),
  'registration':('admin',),
+ 'event_registration':('admin','marketing'),
  'customer':('customer_support',),
  'customer360':('customer_support',),
  'crm':('customer_support',),
@@ -86,6 +87,8 @@ async def my_notifications(user=Depends(current_user)):
         {'_id':0,'recipient_user_ids':0,'customer_id':0}).sort('created_at',-1).limit(60).to_list(60)
     if not (set(user.get('roles',[])) & {'admin','super_admin'} and {'customer.read','customer.write','customer.settings.write'}.issubset(permissions(user))):
         rows=[row for row in rows if not str(row.get('kind','')).startswith('registration.')]
+    if 'cms.write' not in permissions(user):
+        rows=[row for row in rows if not str(row.get('kind','')).startswith('event_registration.')]
     for row in rows:row['unread']=user['id'] not in row.get('read_by',[])
     # Surface existing assigned support-reply and note-reminder alerts in the
     # same header feed instead of hiding them in a separate notification area.
@@ -116,7 +119,10 @@ async def mark_read(notification_id:str,user=Depends(current_user)):
             {'id':notification_id[6:],'recipient_user_id':user['id']},
             {'$set':{'read_at':now()}})
     else:
-        result=await db.staff_event_notifications.update_one({'id':notification_id,'recipient_user_ids':user['id']},
+        query={'id':notification_id,'recipient_user_ids':user['id']}
+        if 'cms.write' not in permissions(user):
+            query['kind']={'$not':{'$regex':'^event_registration\\.'}}
+        result=await db.staff_event_notifications.update_one(query,
             {'$addToSet':{'read_by':user['id']}})
     if not result.matched_count:fail(404,'NOT_FOUND','Notification not found.')
     return {'ok':True}
