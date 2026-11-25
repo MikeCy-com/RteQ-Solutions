@@ -38,7 +38,7 @@ async def submit_registration(body,request):
         await db.customer_registration_requests.insert_one(row.copy())
     except DuplicateKeyError:
         # Same acknowledgement, no CRM query, no overwrite or mail side effect.
-        if not await db.customer_registration_requests.find_one({'email':email,'status':'pending'},{'_id':0,'id':1}):
+        if not await db.customer_registration_requests.find_one({'email':email,'status':{'$in':['pending','invited']}},{'_id':0,'id':1}):
             raise
     return dict(ACK)
 
@@ -56,10 +56,10 @@ def request_view(row):
 @router.get('/customer-registration-requests',response_model=Result)
 async def list_registration_requests(user=Depends(current_user)):
     await require_review(user)
-    query={'status':'pending','purge_at':{'$gt':datetime.now(timezone.utc)}}
+    query={'status':{'$in':['pending','invited']},'purge_at':{'$gt':datetime.now(timezone.utc)}}
     rows=await db.customer_registration_requests.find(query,{'_id':0}).sort('created_at',-1).limit(100).to_list(100)
     return {'items':[request_view(row) for row in rows],
-        'pending_count':await db.customer_registration_requests.count_documents(query)}
+        'pending_count':await db.customer_registration_requests.count_documents({**query,'status':'pending'})}
 
 @router.get('/customer-registration-requests/{rid}',response_model=Result)
 async def registration_review(rid:str,user=Depends(current_user)):
@@ -77,7 +77,12 @@ async def registration_review(rid:str,user=Depends(current_user)):
     matches=await db.customers.find({'$or':filters},{'_id':0,'id':1,'name':1,'business_name':1,
         'customer_type':1,'status':1,'email':1,'vat_number':1}).limit(101).to_list(101)
     login=await db.users.find_one({'email':email},{'_id':0,'roles':1,'status':1,'email_verified':1})
+    invitation=await db.customer_portal_invites.find_one({'id':row.get('invite_id'),'registration_request_id':rid},
+        {'_id':0,'status':1,'delivery_status':1,'expires_at':1}) if row.get('invite_id') else None
+    invitation_status=invitation.get('status') if invitation else None
+    if invitation_status=='pending' and invitation.get('expires_at','')<=now():invitation_status='expired'
     return {'request':request_view(row),'matches':matches[:100],
+        'invitation_status':invitation_status,'delivery_status':invitation.get('delivery_status') if invitation else None,
         'matches_truncated':len(matches)>100 or len(contact_rows)>100 or len(crm_rows)>100,
         'existing_login':bool(login),'existing_login_status':login.get('status') if login else None,
         'restricted_login':bool(login and set(login.get('roles') or [])!={'customer'})}
@@ -94,6 +99,30 @@ async def reject_registration(rid:str,body:RejectRegistration,user=Depends(curre
         if not changed.modified_count:fail(409,'REGISTRATION_CHANGED','This registration is no longer pending.')
         await audit(user,'customer.registration_rejected','registration_request',rid,
                     after={'reason':body.reason},session=session)
+    async with await client.start_session() as session:
+        await session.with_transaction(commit)
+    return {'ok':True}
+
+@router.post('/customer-registration-requests/{rid}/reopen',response_model=Result)
+async def reopen_registration(rid:str,user=Depends(current_user)):
+    await require_review(user)
+    async def commit(session):
+        row=await db.customer_registration_requests.find_one({'id':rid,'status':'invited',
+            'purge_at':{'$gt':datetime.now(timezone.utc)}},{'_id':0},session=session)
+        if not row:fail(409,'REGISTRATION_CHANGED','Registration is not awaiting activation.')
+        inv=await db.customer_portal_invites.find_one({'id':row['invite_id'],'registration_request_id':rid},
+            {'_id':0},session=session)
+        if not inv or not (inv.get('status') in ('revoked','expired') or
+            (inv.get('status')=='pending' and inv.get('expires_at','')<=now())):
+            fail(409,'INVITATION_ACTIVE','Revoke the active invitation on the customer profile first.')
+        if inv['status']=='pending':
+            changed=await db.customer_portal_invites.update_one({'id':inv['id'],'status':'pending',
+                'expires_at':{'$lte':now()}},{'$set':{'status':'expired'},'$unset':{'token_hash':''}},session=session)
+            if not changed.modified_count:fail(409,'INVITATION_CHANGED','Refresh invitation status.')
+        changed=await db.customer_registration_requests.update_one({'id':rid,'status':'invited','invite_id':inv['id']},
+            {'$set':{'status':'pending','updated_at':now()},'$unset':{'invite_id':'','customer_id':'','contact_id':''}},session=session)
+        if not changed.modified_count:fail(409,'REGISTRATION_CHANGED','Refresh registration status.')
+        await audit(user,'customer.registration_reopened','registration_request',rid,session=session)
     async with await client.start_session() as session:
         await session.with_transaction(commit)
     return {'ok':True}
