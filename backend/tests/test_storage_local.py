@@ -81,6 +81,6 @@ def test_missing_required_docker_mount_blocks_writes_and_readiness(tmp_path,monk
     monkeypatch.setenv('STORAGE_LOCAL_ROOT',str(tmp_path))
     monkeypatch.setenv('STORAGE_REQUIRE_MOUNT','1')
     assert storage_readiness()=={'backend':'local','status':'unavailable'}
-    with pytest.raises(requests.RequestException,match='mounted'):
+    with pytest.raises(requests.RequestException,match='Persistent media storage is unavailable'):
         put_object('rteq/cms/no-volume.webp',b'image','image/webp')
     assert not (tmp_path/'rteq').exists()

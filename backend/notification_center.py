@@ -112,10 +112,10 @@ async def notify(kind,entity_id=None,assigned_user_id=None,customer_id=None,summ
         query_roles.update(row['key'] for row in custom if row.get('key'))
     users=await db.users.find({'status':'active','roles':{'$in':sorted(query_roles)}},
                               recipient_projection).limit(500).to_list(500)
-    if assigned_user_id:
+    if assigned_user_id and assigned_user_id not in {candidate['id'] for candidate in users}:
         assigned=await db.users.find_one({'id':assigned_user_id,'status':'active'},
             recipient_projection)
-        if assigned and assigned['id'] not in {candidate['id'] for candidate in users}:
+        if assigned:
             users.append(assigned)
     ids=set()
     email_ids=set()

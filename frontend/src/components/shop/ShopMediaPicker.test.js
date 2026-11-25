@@ -7,6 +7,10 @@ import {toast} from 'sonner';
 jest.mock('../../api',()=>({api:jest.fn(),uploadFile:jest.fn()}));
 jest.mock('../../context',()=>({useApp:()=>({language:'en',error:jest.fn()})}));
 jest.mock('sonner',()=>({toast:{error:jest.fn(),success:jest.fn()}}));
+jest.mock('../Elements',()=>{
+ const ReactLib=jest.requireActual('react');
+ return {Button:({children,variant,...props})=>ReactLib.createElement('button',props,children)};
+});
 globalThis.IS_REACT_ACT_ENVIRONMENT=true;
 
 async function mount(onChange=jest.fn(),urls=[]){

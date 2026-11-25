@@ -106,6 +106,13 @@ def test_custom_staff_scope_profile_receives_only_its_effective_permissions():
 
 def test_tuning_wallet_manager_can_see_funding_but_not_finance_payments():
     manager=principal('tuning_manager')
-    assert can_receive_staff_event(manager,'wallet.credit_requested',('tuning_manager',))
+    # The tuning manager's default role has no wallet-read capability.
+    assert not can_receive_staff_event(manager,'wallet.credit_requested',('tuning_manager',))
     assert not can_receive_staff_event(manager,'payment.review_requested',('finance_manager',))
-    assert 'finance' in available_staff_categories(manager)
+    assert 'finance' not in available_staff_categories(manager)
+    authorized=principal('tuning_manager',grants=['tuning.wallet.read'])
+    assert can_receive_staff_event(authorized,'wallet.credit_requested',('tuning_manager',))
+    assert not can_receive_staff_event(authorized,'payment.review_requested',('finance_manager',))
+    assert 'finance' in available_staff_categories(authorized)
+    assert not can_receive_staff_event(principal('tuning_manager',grants=['tuning.wallet.read'],
+        denials=['tuning.wallet.read']),'wallet.credit_requested',('tuning_manager',))

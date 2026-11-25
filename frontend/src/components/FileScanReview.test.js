@@ -56,7 +56,7 @@ test('admin sees queue counts and file kind without private filenames',async()=>
 
 test('failed scan retry is disabled if scanner is unavailable',async()=>{
  const {node,root}=await mount(false);
- expect(node.textContent).toContain('No scanner executable is available');
+ expect(node.textContent).toContain('The file-scanning service is unavailable. Files remain quarantined.');
  expect(node.querySelector('[data-testid="retry-file-scan-scan-1"]').disabled).toBe(true);
  await act(async()=>root.unmount());
 });
