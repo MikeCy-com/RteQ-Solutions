@@ -26,6 +26,7 @@ INVITE_TTL_HOURS=48
 
 class IssueCustomerInvite(Input):
     contact_id:str=Field(min_length=1,max_length=120)
+    registration_request_id:str|None=Field(default=None,min_length=1,max_length=120)
 
 
 class AcceptCustomerInvite(Input):
@@ -134,6 +135,9 @@ async def issue_customer_invitation(cid:str,body:IssueCustomerInvite,
     existing=await db.users.find_one({'email':email},{'_id':0,'roles':1,'account_type':1})
     if existing and (set(existing.get('roles') or [])!={'customer'} or existing.get('account_type') not in (None,customer['customer_type'])):
         fail(409,'ACCOUNT_REVIEW_REQUIRED','This email belongs to a different account type; ask an administrator to review it.')
+    if body.registration_request_id:
+        from registration_review import require_review
+        await require_review(user)
     token=new_email_action_token()
     expires=(datetime.now(timezone.utc)+timedelta(hours=INVITE_TTL_HOURS)).isoformat()
     invite=document(customer_id=cid,contact_id=contact['id'],email=email,
@@ -161,17 +165,35 @@ async def issue_customer_invitation(cid:str,body:IssueCustomerInvite,
             fail(409,'CONTACT_ACCESS_REQUIRED','Give this contact Customer read access before inviting them.')
         old_pending=await db.customer_portal_invites.find(
             {'customer_id':cid,'contact_id':contact['id'],'status':'pending'},
-            {'_id':0,'id':1},session=session).to_list(10)
+            {'_id':0,'id':1,'registration_request_id':1},session=session).to_list(10)
         await db.customer_portal_invites.update_many(
             {'customer_id':cid,'contact_id':contact['id'],'status':'pending'},
             {'$set':{'status':'revoked','revoked_at':now()},
              '$unset':{'token_hash':''}},session=session)
         if old_pending:
+            # Reviewed invitations cannot be silently replaced by an unrelated direct invitation.
+            if any(row.get('registration_request_id') for row in old_pending):
+                fail(409,'REGISTRATION_INVITE_PENDING','Revoke the reviewed invitation before issuing a replacement.')
             await db.account_email_outbox.update_many(
                 {'kind':'customer_invite','invite_id':{'$in':[row['id'] for row in old_pending]},
                  'state':{'$in':['pending','retry','waiting']}},
                 {'$set':{'state':'cancelled','updated_at':now()},
                  '$unset':{'token_ciphertext':''}},session=session)
+        if body.registration_request_id:
+            # Bind the approved intake to the actual verified contact address;
+            # never trust a client-supplied match or grant portal access here.
+            review=await db.customer_registration_requests.update_one(
+                {'id':body.registration_request_id,'status':'pending','email':email,
+                 'account_type':customer['customer_type'],
+                 'purge_at':{'$gt':datetime.now(timezone.utc)}},
+                {'$set':{'status':'invited','customer_id':cid,'contact_id':contact['id'],
+                         'invite_id':invite['id'],'reviewed_by':user['id'],'updated_at':now()}},
+                session=session)
+            if not review.modified_count:
+                fail(409,'REGISTRATION_CHANGED','Request is not pending or does not match the contact email and account type.')
+            invite['registration_request_id']=body.registration_request_id
+            await audit(user,'customer.registration_approved','registration_request',
+                        body.registration_request_id,after={'customer_id':cid,'invite_id':invite['id']},session=session)
         await db.customer_portal_invites.insert_one(invite.copy(),session=session)
         await db.account_email_outbox.insert_one(outbox.copy(),session=session)
         await audit(user,'customer.portal_invitation_issued','customer',cid,
@@ -187,6 +209,8 @@ async def issue_customer_invitation(cid:str,body:IssueCustomerInvite,
 async def revoke_customer_invitation(cid:str,invite_id:str,user=Depends(current_user)):
     await authorize(user,cid,'customer.settings.write')
     async def commit(session):
+        previous=await db.customer_portal_invites.find_one(
+            {'id':invite_id,'customer_id':cid,'status':'pending'},{'_id':0,'registration_request_id':1},session=session)
         changed=await db.customer_portal_invites.update_one(
             {'id':invite_id,'customer_id':cid,'status':'pending'},
             {'$set':{'status':'revoked','revoked_at':now()},'$unset':{'token_hash':''}},
@@ -198,6 +222,10 @@ async def revoke_customer_invitation(cid:str,invite_id:str,user=Depends(current_
              'state':{'$in':['pending','retry','waiting']}},
             {'$set':{'state':'cancelled','updated_at':now()},
              '$unset':{'token_ciphertext':''}},session=session)
+        if previous and previous.get('registration_request_id'):
+            await db.customer_registration_requests.update_one(
+                {'id':previous['registration_request_id'],'invite_id':invite_id,'status':'invited'},
+                {'$set':{'status':'pending','updated_at':now()},'$unset':{'invite_id':'','customer_id':'','contact_id':''}},session=session)
         await audit(user,'customer.portal_invitation_revoked','customer',cid,
                     after={'invite_id':invite_id},session=session)
     async with await client.start_session() as session:
@@ -266,6 +294,12 @@ async def accept_customer_invitation(body:AcceptCustomerInvite,request:Request):
                      'updated_at':now()},
              '$inc':{'record_version':1}},session=session)
         if not linked.modified_count:fail(409,'INVITATION_CHANGED','The contact was linked by someone else.')
+        if invite.get('registration_request_id'):
+            changed=await db.customer_registration_requests.update_one(
+                {'id':invite['registration_request_id'],'status':'invited','invite_id':invite['id']},
+                {'$set':{'status':'activated','updated_at':now()}},session=session)
+            if not changed.modified_count:
+                fail(409,'REGISTRATION_CHANGED','The registration approval is no longer valid.')
         if existing:
             updated=await db.users.update_one({'id':user_id,'email':invite['email'],'status':'active'},
                 {'$addToSet':{'customer_ids':customer['id']},
