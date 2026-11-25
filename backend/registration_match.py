@@ -28,7 +28,7 @@ async def find_crm_matches(email,vat_number=''):
         'onboarding_state':{'$ne':'pending'},
         'registration_review_state':{'$nin':['pending','rejected','linked']}},
         {'_id':0,'id':1,'email':1,'vat_number':1}).limit(25).to_list(25)
-    contact_rows=(await db.customer_contacts.find({'email':email},
+    contact_rows=(await db.customer_contacts.find({'email':email_query},
         {'_id':0,'customer_id':1}).limit(25).to_list(25)) if email else []
     candidates={}
     for row in customer_rows:
