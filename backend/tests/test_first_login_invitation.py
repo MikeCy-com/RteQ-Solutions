@@ -71,3 +71,26 @@ def test_password_confirmation_is_required_before_writing_account(monkeypatch):
    confirm_password='AnotherLongPassword#199'),request()))
  assert err.value.status_code==422
  assert users.changes is None
+
+
+def test_unactivated_invitee_is_denied_on_browser_and_mobile_login(monkeypatch):
+ class InvitedUsers:
+  async def find_one(self,q,projection=None):
+   return {'id':'pending-user','email':'new@example.test',
+           'roles':['customer'],'status':'pending_activation',
+           'account_setup_pending':True}
+ monkeypatch.setattr(auth,'db',SimpleNamespace(users=InvitedUsers()))
+ async def noop(*args,**kwargs):return None
+ monkeypatch.setattr(auth,'rate_limit',noop)
+ monkeypatch.setattr(auth,'audit',noop)
+ monkeypatch.setattr(auth,'hasher',SimpleNamespace(
+  verify=lambda value,password:False,hash=lambda value:'hashed'))
+ from starlette.responses import Response
+ login=auth.Credentials(email='new@example.test',password='ExamplePassword#1')
+ with pytest.raises(HTTPException) as browser:
+  asyncio.run(auth.login(login,request(),Response()))
+ assert browser.value.status_code==401
+ mobile=auth.MobileCredentials(email='new@example.test',password='ExamplePassword#1')
+ with pytest.raises(HTTPException) as mobile_err:
+  asyncio.run(auth.mobile_login(mobile,request(),Response()))
+ assert mobile_err.value.status_code==401
