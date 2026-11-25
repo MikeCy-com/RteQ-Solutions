@@ -81,6 +81,35 @@ services:
     networks:
       - database
 
+  scanner:
+    # Official maintained LTS image. Pull patched releases deliberately.
+    image: clamav/clamav-debian:1.4
+    restart: unless-stopped
+    environment:
+      TZ: Etc/UTC
+      CLAMAV_NO_FRESHCLAMD: "false"
+      CLAMAV_NO_MILTERD: "true"
+      FRESHCLAM_CHECKS: "12"
+      CLAMD_CONF_MaxThreads: "2"
+      CLAMD_CONF_MaxQueue: "8"
+      CLAMD_CONF_StreamMaxLength: "25M"
+      CLAMD_CONF_MaxFileSize: "25M"
+      CLAMD_CONF_MaxScanSize: "100M"
+      CLAMD_CONF_AlertExceedsMax: "yes"
+      CLAMD_CONF_AlertEncrypted: "yes"
+    volumes:
+      - clamav_signatures:/var/lib/clamav
+    networks:
+      - scanning
+      - scanner_egress
+    mem_limit: 4g
+    cpus: 2.0
+    pids_limit: 128
+    security_opt:
+      - no-new-privileges:true
+    labels:
+      - "traefik.enable=false"
+
   api:
     image: python:3.11-slim
     user: "10001:10001"
@@ -104,6 +133,8 @@ services:
     environment:
       MONGO_URL: mongodb://${MONGO_APP_USERNAME:?Set MONGO_APP_USERNAME}:${MONGO_APP_PASSWORD:?Set MONGO_APP_PASSWORD}@mongo:27017/${DB_NAME:-rteq}?authSource=${DB_NAME:-rteq}&replicaSet=rs0
       DB_NAME: ${DB_NAME:-rteq}
+      CLAMD_HOST: scanner
+      CLAMD_PORT: "3310"
       REVOLUT_MODE: ${REVOLUT_MODE:-sandbox}
       REVOLUT_ALLOWED_CURRENCIES: ${REVOLUT_ALLOWED_CURRENCIES:-EUR}
       REVOLUT_PARITY_LIVE_APPROVED: ${REVOLUT_PARITY_LIVE_APPROVED:-0}
@@ -135,6 +166,7 @@ services:
     networks:
       - proxy
       - database
+      - scanning
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=5)"]
       interval: 15s
@@ -210,6 +242,8 @@ services:
       - "traefik.http.services.rteq-web.loadbalancer.server.port=3000"
 
 volumes:
+  clamav_signatures:
+    name: rteq_clamav_signatures
   mongo_data:
     name: rteq_mongo_data
   source_data:
@@ -218,6 +252,13 @@ volumes:
     name: rteq_source_keys
 
 networks:
+  scanning:
+    name: rteq_scanning
+    driver: bridge
+    internal: true
+  scanner_egress:
+    name: rteq_scanner_egress
+    driver: bridge
   proxy:
     name: rteq_proxy
     driver: bridge
