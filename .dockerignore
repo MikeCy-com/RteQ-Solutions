@@ -21,3 +21,26 @@ docs
 *.tar
 *.tar.gz
 *.tgz
+# Never send local credentials, private keys or database dumps into build contexts.
+**/*.env
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/id_rsa
+**/id_ed25519
+**/*credentials.json*
+**/*token.json*
+**/.credentials
+**/.ssh
+**/.aws
+**/.netrc
+**/.npmrc
+**/.pypirc
+**/dump.rdb
+**/*.bson
+**/*.sql
+**/*.sql.gz
+**/*.sqlite
+**/*.sqlite3
+**/backups
