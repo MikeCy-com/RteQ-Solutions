@@ -37,6 +37,7 @@ export default function StaffOperationsOverview({
  d,language,user,heroImage,updatedAt,stale,briefing,briefingUnavailable,chats,chatsUnavailable,
  has,onSchedule
 }:Props){
+ const [showAdditional,setShowAdditional]=React.useState(false);
  const el=language==='el';
  const tr=(en:string,greek:string)=>el?greek:en;
  const current=!!d;
@@ -209,10 +210,10 @@ export default function StaffOperationsOverview({
     <strong>{availableCount(item.value,current)}</strong><span>{item.label}</span>
    </div>)}</div>
   </section>}
-  {(has('customer.notes.read')||has('support.read'))&&<details className="staff-overview-notifications">
+  {(has('customer.notes.read')||has('support.read'))&&<details className="staff-overview-notifications" onToggle={e=>setShowAdditional(e.currentTarget.open)}>
    <summary>{tr('Additional staff notifications','Πρόσθετες ειδοποιήσεις προσωπικού')}</summary>
-   {has('customer.notes.read')&&<StaffNoteNotifications/>}
-   {has('support.read')&&<StaffSupportNotifications/>}
+   {showAdditional&&has('customer.notes.read')&&<StaffNoteNotifications/>}
+   {showAdditional&&has('support.read')&&<StaffSupportNotifications/>}
   </details>}
  </div>;
 }
