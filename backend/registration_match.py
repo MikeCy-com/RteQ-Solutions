@@ -28,11 +28,11 @@ async def find_crm_matches(email,vat_number=''):
         {'_id':0,'customer_id':1}).limit(25).to_list(25)) if email else []
     contact_ids={row.get('customer_id') for row in contact_rows if row.get('customer_id')}
     # Contact email is a clue, not proof of permission to use a customer.
-    # Restrict candidate IDs to still-active, non-pending customer profiles.
+    # Keep inactive profiles in the duplicate-detection set: staff can review
+    # or reactivate them, but approval/linking still rejects inactive targets.
     if contact_ids:conditions.append({'id':{'$in':sorted(contact_ids)}})
     if not conditions:return []
     customer_rows=await db.customers.find({'$or':conditions,
-        'status':'active',
         'onboarding_state':{'$ne':'pending'},
         'registration_review_state':{'$nin':['pending','rejected','linked']}},
         {'_id':0,'id':1,'email':1,'vat_number':1}).limit(30).to_list(30)
