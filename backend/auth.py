@@ -719,17 +719,21 @@ async def first_login_complete(body:FirstLoginComplete,request:Request):
     user=await db.users.find_one({
         'first_login.token_hash':token_hash,
         'first_login.expires_at':{'$gt':now()},
-        'status':'pending_activation','account_setup_pending':True},
+        'status':'pending_activation','account_setup_pending':True,
+        'registration_review_state':{'$nin':['pending','rejected','linked']}},
         {'_id':0,'id':1,'email':1})
     if not user:fail(400,'FIRST_LOGIN_INVALID','This invitation is invalid or expired.')
     changed=await db.users.update_one({
         'id':user['id'],'first_login.token_hash':token_hash,
         'first_login.expires_at':{'$gt':now()},'status':'pending_activation',
-        'account_setup_pending':True},
+        'account_setup_pending':True,
+        'registration_review_state':{'$nin':['pending','rejected','linked']}},
         {'$set':{'password_hash':hasher.hash(body.new_password),'status':'active',
                  'account_setup_pending':False,'password_changed_at':now(),
-                 'updated_at':now()},
-         '$unset':{'first_login':''},'$inc':{'security_version':1,'record_version':1}})
+                 'email_verified':True,'email_verification_status':'verified',
+                 'email_verified_at':now(),'updated_at':now()},
+         '$unset':{'first_login':'','email_verification':''},
+         '$inc':{'security_version':1,'record_version':1}})
     if changed.modified_count!=1:fail(400,'FIRST_LOGIN_INVALID','This invitation has already been used.')
     await audit({'id':user['id'],'name':'Invited portal user'},
                 'auth.first_login_completed','user',user['id'],
