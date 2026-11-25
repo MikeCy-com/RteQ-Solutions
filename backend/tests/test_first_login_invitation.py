@@ -30,7 +30,7 @@ def prepare(monkeypatch,exists=True,modified=1):
  async def noop(*args,**kwargs):return None
  monkeypatch.setattr(auth,'rate_limit',noop)
  monkeypatch.setattr(auth,'audit',noop)
- monkeypatch.setattr(auth.hasher,'hash',lambda value:'irreversible-hash')
+ monkeypatch.setattr(auth,'hasher',SimpleNamespace(hash=lambda value:'irreversible-hash'))
  return users
 
 def payload():
