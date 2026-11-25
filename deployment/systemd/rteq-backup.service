@@ -11,6 +11,8 @@ User=root
 Group=root
 UMask=0077
 EnvironmentFile=/etc/rteq-backup/backup.env
+Environment=AWS_SHARED_CREDENTIALS_FILE=/etc/rteq-backup/aws-credentials
+Environment=AWS_CONFIG_FILE=/etc/rteq-backup/aws-config
 ExecStart=/usr/bin/python3 /opt/rteq-backup/backup_database.py
 TimeoutStartSec=3h
 Restart=on-failure
