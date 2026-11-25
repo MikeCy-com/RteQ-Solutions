@@ -12,6 +12,7 @@ from operations import dashboard_appointments,unread_conversation_summary,_day_w
 from role_admin_policy import roles_requiring_super_admin
 from email_delivery import smtp_configured
 from storage import scanner_configured
+import asyncio
 
 router=APIRouter()
 
@@ -22,7 +23,7 @@ async def _operation_customer_ids(scope):
 async def capabilities(user=Depends(current_user)):
     hello=await client.admin.command('hello')
     return {'transactions':bool(hello.get('setName') or hello.get('msg')=='isdbgrid'),'remote':False,'card_payments':False,
-        'email':await _smtp_delivery_ready(),'ai':bool((await db.ai_settings.find_one({'id':'gateway'},{'_id':0,'enabled':1}) or {}).get('enabled')),'scanner':scanner_configured(),'private_storage':True,'release_approved':False}
+        'email':await _smtp_delivery_ready(),'ai':bool((await db.ai_settings.find_one({'id':'gateway'},{'_id':0,'enabled':1}) or {}).get('enabled')),'scanner':await asyncio.to_thread(scanner_configured),'private_storage':True,'release_approved':False}
 
 @router.get('/operations',response_model=Result)
 async def operations(user=Depends(current_user)):
