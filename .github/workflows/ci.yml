@@ -72,6 +72,8 @@ jobs:
           cryptography==50.0.2 email-validator==2.3.0 python-multipart==0.0.32
           httpx==0.28.1 requests==2.34.2 uvicorn==0.25.0
           pillow==12.3.0 rank-bm25==0.2.2
+      - name: Verify restricted MongoDB role policy
+        run: node --test deployment/test-mongo-runtime-role.cjs
       - name: Compile backend Python sources
         run: python -m compileall -q backend
       - run: >-
@@ -83,6 +85,7 @@ jobs:
           tests/test_file_service_fields.py
           tests/test_file_scan_admin.py
           tests/test_file_scan_worker.py
+          tests/test_audit_index_policy.py
           tests/test_customer360_relationship_history.py
           tests/test_dealer_access_admin.py
           tests/test_role_capability_matrix.py
