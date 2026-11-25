@@ -62,7 +62,7 @@ async def upload_document(cid:str,file:UploadFile=File(...),category:str=Form('o
             storage_path=stored['path']
     except (requests.RequestException,PrivateFileStorageUnavailable,KeyError):fail(503,'STORAGE_UNAVAILABLE','Private document storage is temporarily unavailable.')
     status='quarantined'
-    row=document(customer_id=cid,category=category,visibility=visibility,vehicle_id=vehicle_id,original_filename=filename,storage_path=stored['path'],sha256=hashlib.sha256(data).hexdigest(),size=len(data),status=status,created_by=user['id'],is_deleted=False)
+    row=document(customer_id=cid,category=category,visibility=visibility,vehicle_id=vehicle_id,original_filename=filename,storage_path=storage_path,sha256=hashlib.sha256(data).hexdigest(),size=len(data),status=status,created_by=user['id'],is_deleted=False)
     await db.customer_documents.insert_one(row.copy())
     from file_scan_worker import enqueue_asset_scan
     await enqueue_asset_scan(row['id'],asset_kind='customer_document')
