@@ -84,3 +84,23 @@ def test_business_vat_match_is_checked_on_registration_after_normalization(monke
  result=asyncio.run(auth.register(body('business'),req(),Response()))
  assert result['registration_status']=='existing_profile_review'
  assert result['delivery_available'] is False
+
+
+def test_existing_unactivated_customer_login_triggers_secure_invitation_not_a_duplicate(monkeypatch):
+    monkeypatch.setattr(auth,'rate_limit',noop)
+    async def ready():return True
+    monkeypatch.setattr(auth,'_managed_mail_ready',ready)
+    called=[]
+    async def invite(user):
+        called.append(user['id'])
+        return True
+    monkeypatch.setattr(auth,'maybe_queue_unactivated_invitation',invite)
+    monkeypatch.setattr(auth,'db',SimpleNamespace(
+        users=user_stub({'id':'awaiting-activation','email':'existing@example.test',
+          'status':'pending_activation','account_setup_pending':True,
+          'registration_review_state':'approved','roles':['customer']}),
+        customers=NeverInsert(),wallets=NeverInsert()))
+    result=asyncio.run(auth.register(body(),req(),Response()))
+    assert result=={'registration_status':'existing_profile_review','delivery_available':True}
+    assert called==['awaiting-activation']
+    assert 'user' not in result
