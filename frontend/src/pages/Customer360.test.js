@@ -69,10 +69,11 @@ async function renderCustomer360(query,perms=['customer.write','tools.read','lic
  globalThis.__c360Permissions=perms;
  globalThis.__c360SetParams=jest.fn();
  api.mockImplementation(path=>{
-  if(path==='/customers/customer-1/360')return Promise.resolve(summary);
+  if(path==='/customers/customer-1/360')return Promise.resolve({...summary,domains:globalThis.__c360Domains||summary.domains});
   if(path==='/customers/customer-1/360/options')return Promise.resolve({
    tools:[{id:'tool-1',name:'Autotuner',serial_number:'AT-2026'}]});
   if(path==='/customers/customer-1/360/records/tools')return Promise.resolve([]);
+  if(path==='/customers/customer-1/360/documents'&&globalThis.__c360RejectDocuments)return Promise.reject(new Error('Document storage unavailable'));
   return Promise.resolve([]);
  });
  const container=document.createElement('div');
@@ -80,9 +81,7 @@ async function renderCustomer360(query,perms=['customer.write','tools.read','lic
  const root=createRoot(container);
  await act(async()=>{
   root.render(<Customer360/>);
-  await Promise.resolve();
-  await Promise.resolve();
-  await Promise.resolve();
+  await new Promise(resolve=>setTimeout(resolve,0));
  });
  return {container,root};
 }
@@ -92,6 +91,8 @@ async function closeCustomer360(view){
  globalThis.__c360TestQuery=undefined;
  globalThis.__c360Permissions=undefined;
  globalThis.__c360SetParams=undefined;
+ globalThis.__c360RejectDocuments=undefined;
+ globalThis.__c360Domains=undefined;
 }
 
 test('customer 360 groups 16 possible sections into task-oriented navigation with only one open group',async()=>{
@@ -135,8 +136,20 @@ test('tool licence action navigates to central update hub rather than opening a 
  await closeCustomer360(view);
 });
 
-test('a failed optional document fetch does not block the license hub',async()=>{
+test('document storage outage does not block the licence hub or tool selector',async()=>{
+ globalThis.__c360Domains=[...summary.domains,'documents','activity'];
+ globalThis.__c360RejectDocuments=true;
  const view=await renderCustomer360('section=licenses');
  expect(view.container.querySelector('[data-testid="c360-licence-hub"]')).not.toBeNull();
+ expect(view.container.querySelector('[data-testid="c360-licence-tool-filter"]').value).toBe('');
+ expect(view.container.textContent).toContain('Autotuner');
+ await closeCustomer360(view);
+});
+
+test('overview offers quick links to the canonical tool and licence areas',async()=>{
+ const view=await renderCustomer360('section=overview');
+ expect(view.container.querySelector('[data-testid="c360-overview-shortcuts"]')).not.toBeNull();
+ await act(async()=>view.container.querySelector('[data-testid="c360-shortcut-licenses"]').click());
+ expect(globalThis.__c360SetParams).toHaveBeenCalledWith({section:'licenses'});
  await closeCustomer360(view);
 });
