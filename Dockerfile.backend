@@ -14,6 +14,9 @@ RUN python -m pip install --no-cache-dir -r requirements.txt
 
 COPY --chown=rteq:rteq backend/ ./
 
+# Docker's named volume inherits this directory's ownership on first mount.
+RUN mkdir -p /var/lib/rteq/media && chown -R rteq:rteq /var/lib/rteq/media
+
 USER rteq
 EXPOSE 8000
 CMD ["uvicorn", "server:app", "--host", "0.0.0.0", "--port", "8000", "--forwarded-allow-ips", "172.16.0.0/12,127.0.0.1"]
