@@ -84,6 +84,10 @@ def order_projection(row,user):
     if 'shop.promotions.manage' not in permissions(user):
         out.pop('promotion_snapshot',None)
     if not staff(user):
+        # Do not expose internal pricing decisions or cost metadata inside items.
+        private_item_fields={'price_rule_id','price_source','pricing_trace','cost_price_minor','cost_minor','internal_supplier_notes'}
+        out['items']=[{k:v for k,v in item.items() if k not in private_item_fields}
+                      for item in row.get('items',[])]
         out.pop('internal_note',None);out.pop('note_revision',None)
         out.pop('fulfilment_revision',None);out.pop('verified_source',None)
         out.pop('shipping_address_verified',None);out.pop('shipping_address_issue',None)
