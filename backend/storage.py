@@ -1,5 +1,6 @@
-import os,asyncio,requests,secrets,hashlib,subprocess,tempfile,shutil
+import os,asyncio,requests,secrets,hashlib
 from pathlib import Path
+from clamav_client import endpoint,check_health,scan_remote,ScannerUnavailable
 from fastapi import APIRouter,Depends,UploadFile,File,Form,Response
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
@@ -26,12 +27,15 @@ def get_object(path):
     r=requests.get(STORAGE_URL+'/objects/'+path,headers={'X-Storage-Key':init_storage()},timeout=60)
     r.raise_for_status();return r.content
 
-def scanner_executable():
-    configured=(os.environ.get('MALWARE_SCANNER') or '').strip()
-    return shutil.which(configured) if configured else None
-
 def scanner_configured():
-    return scanner_executable() is not None
+    try:
+        address=endpoint()
+        if address:
+            check_health(address)
+            return True
+        return False
+    except ScannerUnavailable:
+        return False
 
 def scan_status_for_return_code(return_code):
     if return_code==0:return 'clean'
@@ -52,15 +56,10 @@ def validated_content_type(ext,data):
     return content_type
 
 def scan(data):
-    scanner=scanner_executable()
-    if not scanner:raise RuntimeError('Malware scanner is not configured.')
-    with tempfile.NamedTemporaryFile() as f:
-        f.write(data);f.flush()
-        try:
-            result=subprocess.run([scanner,'--no-summary',f.name],capture_output=True,timeout=60)
-        except (OSError,subprocess.TimeoutExpired) as exc:
-            raise RuntimeError('Malware scanner execution failed.') from exc
-    return scan_status_for_return_code(result.returncode)
+    address=endpoint()
+    if not address:raise ScannerUnavailable('Private malware scanner is not configured.')
+    return scan_remote(address,data)
+
 
 
 async def next_asset_version(order_id,role,item_id=None):
