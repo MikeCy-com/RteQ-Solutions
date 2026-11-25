@@ -576,6 +576,8 @@ async def account_email_worker():
                        'invite':'first_login'}[job['kind']]
                 user=await db.users.find_one({'id':job['user_id'],
                     'status':'pending_activation' if job['kind']=='invite' else 'active',
+                    **({'registration_review_state':{'$nin':['pending','rejected','linked']}}
+                       if job['kind']=='invite' else {}),
                     field+'.token_hash':email_action_token_digest(token),
                     field+'.expires_at':{'$gt':now()}},
                     {'_id':0,'id':1,'name':1,'email':1,'language':1})
@@ -675,13 +677,15 @@ async def first_login_resend(body:PasswordResetRequest,request:Request):
     await rate_limit('invite-resend-ip:'+(request.client.host if request.client else 'unknown'),10,300)
     await rate_limit('invite-resend-mail:'+email,3,3600)
     existing=await db.users.find_one({
-        'email':email,'status':'pending_activation','account_setup_pending':True},
+        'email':email,'status':'pending_activation','account_setup_pending':True,
+        'registration_review_state':{'$nin':['pending','rejected','linked']}},
         {'_id':0,'id':1,'email':1,'name':1,'language':1})
     if existing:
         token=new_email_action_token()
         expires=(datetime.now(timezone.utc)+timedelta(hours=48)).isoformat()
         changed=await db.users.update_one({
-            'id':existing['id'],'status':'pending_activation','account_setup_pending':True},
+            'id':existing['id'],'status':'pending_activation','account_setup_pending':True,
+            'registration_review_state':{'$nin':['pending','rejected','linked']}},
             {'$set':{'first_login':{'token_hash':email_action_token_digest(token),
                        'expires_at':expires,'created_at':now()}}})
         if changed.modified_count:
