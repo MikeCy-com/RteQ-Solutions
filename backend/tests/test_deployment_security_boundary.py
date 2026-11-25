@@ -23,7 +23,10 @@ def test_no_direct_public_service_ports_and_isolated_database(filename):
         assert "traefik.enable=false" in services[name]["labels"]
     if "source" in services:
         assert "traefik.enable=false" in services["source"]["labels"]
-    assert set(services["api"]["networks"]) == {"proxy", "database"}
+    assert set(services["api"]["networks"]) == {"proxy", "database", "scanning"}
+    assert config["networks"]["scanning"]["internal"] is True
+    assert set(services["scanner"]["networks"]) == {"scanning", "scanner_egress"}
+    assert "traefik.enable=false" in services["scanner"]["labels"]
     assert set(services["frontend"]["networks"]) == {"proxy"}
     for name in ("api", "frontend"):
         assert "ALL" in services[name]["cap_drop"]
