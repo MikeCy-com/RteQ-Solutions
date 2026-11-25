@@ -328,9 +328,15 @@ async def registration_vies_check(body: RegistrationVatCheck, request: Request):
     await rate_limit('registration-vies:'+request.client.host, 5, 300)
     country, vat = normalize_vat(body.country_code, body.vat_number)
     result = await check_provider(country, vat) if os.environ.get('VIES_API_URL') else {'state':'unavailable'}
+    possible=await db.customers.find_one({'vat_number':country+vat,
+        'onboarding_state':{'$ne':'pending'},
+        'registration_review_state':{'$nin':['pending','rejected','linked']}},
+        {'_id':0,'id':1})
+    # Expose only a generic possible-match flag, never the existing customer's
+    # name/email or ID. VIES evidence alone does not authorize account linking.
     return {'country_code': country, 'vat_number': country+vat,
             'state': result['state'], 'business_name': result.get('business_name',''),
-            'checked_at': now()}
+            'existing_customer_possible':bool(possible),'checked_at': now()}
 
 @router.post('/register', response_model=Result)
 async def register(body: Registration, request: Request, response: Response):
