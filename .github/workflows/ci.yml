@@ -72,6 +72,8 @@ jobs:
           cryptography==50.0.2 email-validator==2.3.0 python-multipart==0.0.32
           httpx==0.28.1 requests==2.34.2 uvicorn==0.25.0
           pillow==12.3.0 PyYAML==6.0.2 rank-bm25==0.2.2
+      - name: Verify isolated backup policy
+        run: python -m unittest discover -s deployment -p test_backup_database.py
       - name: Compile backend Python sources
         run: python -m compileall -q backend
       - run: >-
@@ -96,6 +98,7 @@ jobs:
           tests/test_emergency_session_revocation.py
           tests/test_sensitive_logging.py
           tests/test_operational_alerts.py
+          tests/test_backup_health.py
           tests/test_mobile_auth.py
           tests/test_support_sla.py
           tests/test_support_sla_policy_models.py

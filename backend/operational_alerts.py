@@ -1,6 +1,8 @@
 """Internal monitoring alerts for API, authentication and durable work queues."""
 import asyncio
 import logging
+import os
+from backup_health import backup_health
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends
@@ -81,6 +83,7 @@ async def gather_metrics(moment=None):
     }
     from storage import scanner_configured
     return {
+        'backup_health': await asyncio.to_thread(backup_health, os.environ.get('RTEQ_BACKUP_STATUS_FILE')),
         'scanner_unavailable':not scanner_configured(),
         'failed_file_scans':await db.file_scan_jobs.count_documents({'state':'failed'}),
         'api_errors': sum(int(row.get('count') or 0) for row in buckets),
@@ -129,6 +132,18 @@ def active_alerts(metrics, moment=None):
             'summary':f"{metrics['failed_file_scans']} scan job(s) failed; files remain unavailable.",
             'observed_value':metrics['failed_file_scans'],'threshold':0,'window_minutes':None,
             'action_path':'/workspace/settings?tab=integrations&integration=file_scans',
+        })
+    if metrics.get('backup_health') in ('failed','stale','stalled','missing','invalid'):
+        state=metrics['backup_health']
+        messages={'failed':'The last encrypted backup attempt failed.',
+                  'stale':'No successful encrypted backup has been reported in 26 hours.',
+                  'stalled':'The backup has been running beyond its expected deadline.',
+                  'missing':'No backup status has been received.',
+                  'invalid':'Backup status could not be validated.'}
+        results.append({
+            'alert_key':'database_backup_attention','title':'Database backup requires attention',
+            'summary':messages[state],'observed_value':1,'threshold':0,'window_minutes':None,
+            'action_path':'/workspace/settings?tab=security',
         })
     if metrics.get('failed_payments', 0):
         results.append({
