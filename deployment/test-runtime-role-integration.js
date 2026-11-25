@@ -23,7 +23,10 @@ fixture.createUser({user:'runtime_fixture',pwd:password,roles:[{role:ROLE_NAME,d
 const runtime=new Mongo('mongodb://runtime_fixture:'+password+'@127.0.0.1:27017/'+name+'?authSource='+name).getDB(name);
 const status=runtime.runCommand({connectionStatus:1});
 commandWorked(status);
-check.deepEqual(status.authInfo.authenticatedUserRoles,[{role:ROLE_NAME,db:name}]);
+const assignedRoles=status.authInfo.authenticatedUserRoles;
+check.equal(assignedRoles.length,1);
+check.equal(String(assignedRoles[0].role),ROLE_NAME);
+check.equal(String(assignedRoles[0].db),name);
 commandWorked(runtime.runCommand({insert:'customers',documents:[{id:'customer-fixture'}]}));
 commandWorked(runtime.runCommand({update:'customers',updates:[{q:{id:'customer-fixture'},u:{$set:{verified:true}}}]}));
 commandWorked(runtime.runCommand({createIndexes:'customers',indexes:[{key:{id:1},name:'fixture_id'}]}));
