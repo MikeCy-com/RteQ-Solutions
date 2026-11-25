@@ -71,7 +71,7 @@ jobs:
           pymongo==4.6.3 python-dotenv==1.2.4 PyOTP==2.10.0 argon2-cffi==25.1.0
           cryptography==50.0.2 email-validator==2.3.0 python-multipart==0.0.32
           httpx==0.28.1 requests==2.34.2 uvicorn==0.25.0
-          pillow==12.3.0 rank-bm25==0.2.2
+          pillow==12.3.0 PyYAML==6.0.2 rank-bm25==0.2.2
       - name: Compile backend Python sources
         run: python -m compileall -q backend
       - run: >-
@@ -84,6 +84,8 @@ jobs:
           tests/test_file_scan_admin.py
           tests/test_file_scan_worker.py
           tests/test_customer360_relationship_history.py
+          tests/test_customer360_license_selector.py
+          tests/test_customer360_settings_projection.py
           tests/test_dealer_access_admin.py
           tests/test_role_capability_matrix.py
           tests/test_role_capability_bundles.py
@@ -128,6 +130,8 @@ jobs:
           tests/test_shop_hierarchy_specs.py
           tests/test_shop_pricing_targets.py
           tests/test_shop_returns.py
+          tests/test_online_quote_pricing.py
+          tests/test_customer_data_isolation.py
           tests/test_pos_models.py
           tests/test_accountant_access.py
           tests/test_sales_models.py
@@ -140,8 +144,12 @@ jobs:
           tests/test_service_category_cms.py
           tests/test_website_chat.py
           tests/test_event_registration.py
+          tests/test_media_storage.py
+          tests/test_media_image.py
+          tests/test_media_deployment_contract.py tests/test_deployment_security_boundary.py
           tests/test_event_automations.py
           tests/test_event_rescheduling.py
+          tests/test_event_reconciliation_recovery.py
           tests/test_event_schedule_acceptance.py
           tests/test_event_schedule_hardening.py
           tests/test_event_staging_smoke.py

@@ -27,9 +27,24 @@ async def allowed(user,cid,permission):
     return bool(await db.customers.find_one({'$and':[scope,{'id':cid}]},{'_id':0,'id':1}))
 
 def customer_view(row,user):
-    if staff(user) and 'customer.write' in permissions(user):
-        return {k:v for k,v in row.items() if k not in ('phone_normalized','secondary_phone_normalized','creation_request_key','creation_request_hash')}
-    fields=('id','business_name','legal_name','name','email','phone','secondary_phone','country_code','city','address','postal_code','vat_number','vat_validation','customer_type','status','owner_org_id','source','created_at','updated_at','record_version','billing_address','shipping_address')
+    grants=permissions(user) if staff(user) else set()
+    if 'customer.write' in grants:
+        return {k:v for k,v in row.items() if k not in (
+            'phone_normalized','secondary_phone_normalized',
+            'creation_request_key','creation_request_hash')}
+    fields=('id','business_name','legal_name','name','email','phone',
+        'secondary_phone','country_code','city','address','postal_code',
+        'vat_number','vat_validation','customer_type','status','owner_org_id',
+        'source','created_at','updated_at','record_version',
+        'billing_address','shipping_address')
+    if 'customer.settings.write' in grants:
+        # A scoped settings writer needs actual saved values, not the UI's
+        # permissive defaults. This is not permission to read private notes,
+        # remote-access secrets, financial ledgers or other customer fields.
+        fields+=('portal_enabled','mobile_enabled','support_enabled',
+            'file_services_enabled','wallet_enabled','notification_in_app',
+            'notification_email','account_manager_id',
+            'default_technician_group','relationship_source')
     return {k:row[k] for k in fields if k in row}
 
 def technical_view(row,user):

@@ -955,8 +955,13 @@ async def retry_payment_event(event_id:str,user=Depends(current_user)):
 
 @router.get('/shop/orders',response_model=list[Result])
 async def orders(user=Depends(current_user)):
+    if not staff(user):
+        from shop_policy import order_scope,order_projection
+        scope=await order_scope(user,'shop.orders.view')
+        rows=await db.checkout_orders.find(scope,{'_id':0}).sort('created_at',-1).limit(200).to_list(200)
+        return [order_projection(row,user) for row in rows]
     rows=await scoped_rows(user,'checkout_orders','finance.read')
-    if not staff(user) or 'shop.pricing.view' not in permissions(user):
+    if 'shop.pricing.view' not in permissions(user):
         for order in rows:
             for item in order.get('items',[]):
                 item.pop('price_rule_id',None);item.pop('price_source',None)
