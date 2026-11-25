@@ -129,5 +129,3 @@ def test_candidate_must_be_one_of_server_matched_customer_ids(monkeypatch):
       confirm_identity_verified=True,reason='Even a chosen target must be matched.'),{
       'id':'admin','roles':['admin']}))
  assert err.value.status_code==422
-,'$options':'i'}},
-  {'vat_number':'CY123'}]
