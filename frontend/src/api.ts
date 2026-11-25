@@ -60,13 +60,13 @@ export async function uploadFile(path:string,file:File,role?:string,metadata:Rec
 /** Progress-aware file upload. Uses the existing cookie and CSRF policy.
  * Browser fetch does not consistently expose request upload progress. */
 export function uploadFileWithProgress(
- path:string,file:File,role:'input'|'output',metadata:Record<string,string>,
+ path:string,file:File,role:'input'|'output'|undefined,metadata:Record<string,string>,
  onProgress:(percent:number)=>void,signal?:AbortSignal,
 ):Promise<any>{
  return new Promise((resolve,reject)=>{
   const form=new FormData();
   form.append('file',file);
-  form.append('role',role);
+  if(role!==undefined||path.includes('file-orders'))form.append('role',role||'input');
   Object.entries(metadata).forEach(([key,value])=>{if(value)form.append(key,value);});
   const xhr=new XMLHttpRequest();
   let settled=false;
