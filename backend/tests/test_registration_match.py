@@ -30,7 +30,8 @@ class Collection:
 def test_customer_email_and_vat_match_are_explicit_internal_candidates(monkeypatch):
  customers=Collection([
   {'id':'profile-email','email':'existing@example.test','vat_number':'CY555'},
-  {'id':'profile-vat','email':'other@example.test','vat_number':'CY123'}])
+  {'id':'profile-vat','email':'other@example.test','vat_number':'CY123'},
+  {'id':'profile-contact','email':'contact-other@example.test','vat_number':''}])
  contacts=Collection([{'customer_id':'profile-contact'}])
  monkeypatch.setattr(match,'db',SimpleNamespace(customers=customers,customer_contacts=contacts))
  out=asyncio.run(match.find_crm_matches('Existing@Example.Test','CY123'))
@@ -41,8 +42,12 @@ def test_customer_email_and_vat_match_are_explicit_internal_candidates(monkeypat
  assert len(out)==3
  assert all('email' not in c and 'vat_number' not in c for c in out)
  assert customers.queries[0]['$or']==[
-  {'email':{'$regex':r'^existing@example\.test$','$options':'i'}},
-  {'vat_number':'CY123'}]
+  {'email':{'$regex':r'^existing@example\\.test$','$options':'i'}},
+  {'vat_number':'CY123'},
+  {'id':{'$in':['profile-contact']}}]
+ assert customers.queries[0]['status']=='active'
+ assert customers.queries[0]['registration_review_state']=={
+     '$nin':['pending','rejected','linked']}
 
 def test_match_request_lodges_one_review_without_customer_creation(monkeypatch):
  requests=Collection()
