@@ -93,7 +93,7 @@ async def _link_identity_atomic(registration,user_row,target,operator,reason):
              {'_id':0,'id':1},session=tx)
         if not current:fail(409,'REGISTRATION_CHANGED','Registration changed. Reload before linking.')
         target_fresh=await db.customers.find_one({'id':target_id,'status':'active',
-            'registration_review_state':{'$nin':['pending','rejected','linked']}},
+            'onboarding_state':{'$ne':'pending'},'registration_review_state':{'$nin':['pending','rejected','linked']}},
             {'_id':0,'id':1,'customer_type':1,'business_approval_state':1},session=tx)
         if not target_fresh:fail(409,'TARGET_CHANGED','The destination customer is not available.')
         wallet=await db.wallets.find_one({'customer_id':provisional},
