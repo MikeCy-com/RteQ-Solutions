@@ -100,7 +100,18 @@ export default function Customer360(){
   {group.sections.filter(k=>tabs.includes(k)).map(k=><option key={k} value={k}>{L(k)}</option>)}
  </optgroup>)}</select>
  <main className="c360-content" data-testid={`c360-section-${active}`}>
- {active==='overview'&&<><div className="c360-section-top"><h2>{L('overview')}</h2><span className="c360-muted">{c.email}</span></div><div className="c360-summary">{Object.entries(d.summary).map(([k,v]:any)=><article key={k}><Icon name={iconFor[k]||'chart'} size={18}/><span>{L(k)}</span><strong data-testid={`c360-summary-${k}`}>{v??'—'}</strong></article>)}</div>{d.domains.includes('activity')&&<><div className="c360-section-top"><h2>{L('activity')}</h2><Button variant="secondary small" data-testid="c360-all-activity" onClick={()=>go('activity')}>{L('history')}</Button></div><ActivityList rows={activity.slice(0,8)}/></>}</>}
+ {active==='overview'&&<><div className="c360-section-top"><h2>{L('overview')}</h2><span className="c360-muted">{c.email}</span></div><div className="c360-overview-shortcuts" aria-label={language==='el'?'Γρήγορη πλοήγηση':'Quick navigation'} data-testid="c360-overview-shortcuts">
+  {[
+   {section:'tools',label:language==='el'?'Αγορασμένα εργαλεία':'Purchased tools',detail:language==='el'?'Σειριακοί αριθμοί και εγγυήσεις':'Serial numbers and warranties'},
+   {section:'licenses',label:language==='el'?'Άδειες και ανανεώσεις':'Licences and renewals',detail:language==='el'?'Ενημερώσεις · Υποστήριξη · Συνδρομές':'Updates · Support · Subscriptions'},
+   {section:'files',label:language==='el'?'Εργασίες αρχείων':'File orders',detail:language==='el'?'Επεξεργασία και ιστορικό':'Processing and history'},
+   {section:'support',label:language==='el'?'Υποστήριξη':'Support',detail:language==='el'?'Αιτήματα και εκκρεμότητες':'Cases and requests'},
+  ].filter(item=>tabs.includes(item.section)).map(item=><button type="button" key={item.section}
+   data-testid={`c360-shortcut-${item.section}`} onClick={()=>go(item.section)}>
+    <strong>{item.label}</strong><span>{item.detail}</span><ArrowLeft size={14} aria-hidden="true"/>
+   </button>)}
+ </div>
+ <div className="c360-summary">{Object.entries(d.summary).map(([k,v]:any)=><article key={k}><Icon name={iconFor[k]||'chart'} size={18}/><span>{L(k)}</span><strong data-testid={`c360-summary-${k}`}>{v??'—'}</strong></article>)}</div>{d.domains.includes('activity')&&<><div className="c360-section-top"><h2>{L('activity')}</h2><Button variant="secondary small" data-testid="c360-all-activity" onClick={()=>go('activity')}>{L('history')}</Button></div><ActivityList rows={activity.slice(0,8)}/></>}</>}
  {active==='business'&&<><div className="c360-section-top"><h2>{L('business')}</h2>{can('customer.write')&&<Button variant="secondary small" data-testid="c360-edit-business" onClick={()=>setEdit(true)}><Pencil size={15}/>{L('edit')}</Button>}</div><dl className="c360-business-grid">{['legal_name','name','email','phone','secondary_phone','vat_number','tax_identification','country_code','region','city','postal_code','address','billing_address','shipping_address','website','internal_reference','internal_description'].map(k=><div key={k}><dt>{L(k)}</dt><dd data-testid={`c360-business-${k}`}>{c[k]||'—'}</dd></div>)}</dl>{can('customer.settings.write')&&<BusinessApprovalPanel key={c.id+':'+version} customer={c} onSaved={refresh}/>}<RecordsPanel cid={cid!} kind="contacts" version={version} canWrite={can('customer.write')} onEdit={onEdit} refresh={refresh}/></>}
  {['tools','vehicles','notes'].includes(active)&&<RecordsPanel cid={cid!} kind={active} version={version} canWrite={can(active==='notes'?'customer.notes.write':'tools.write')} onEdit={onEdit} refresh={refresh} options={options} onAssign={active==='tools'&&can('licenses.write')?tool=>goLicenses('updates',tool.id):undefined}/>}
  {active==='licenses'&&<section className="c360-licence-hub" data-testid="c360-licence-hub">
