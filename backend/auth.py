@@ -64,7 +64,7 @@ async def trusted_mobile_device_for_login(user,token):
 
 def safe_user(user):
     public={k:user.get(k) for k in ('id','name','email','phone','job_title','bio','country_code','city','address','postal_code','timezone','roles','status','language','customer_ids','organization_id','mfa_enabled')}
-    public.update(account_type=user.get('account_type'),business_approval_state=user.get('business_approval_state'),permissions=sorted(permissions(user)),email_verified=bool(user.get('email_verified')),
+    public.update(account_type=user.get('account_type'),business_approval_state=user.get('business_approval_state'),registration_review_state=user.get('registration_review_state','approved'),permissions=sorted(permissions(user)),email_verified=bool(user.get('email_verified')),
         avatar_url='/api/v1/auth/profile/avatar?v='+user['avatar_version'] if user.get('avatar_version') else None)
     return public
 
@@ -143,6 +143,15 @@ async def current_user(request: Request):
     if is_mobile and (not user.get('roles') or not set(user['roles']).issubset({'customer','dealer'})):
         fail(401,'AUTH_REQUIRED','Please sign in to continue.')
     await attach_role_capability_overrides(user)
+    # All *new* public signups must be reviewed before portal/shop access.
+    # Keep email verification, own session inspection and signout available.
+    if user.get('registration_source')=='website' and user.get('registration_review_state') in ('pending','rejected'):
+        allowed_auth_paths=('/auth/me','/auth/mobile/me','/auth/session',
+                            '/auth/logout','/auth/mobile/logout',
+                            '/auth/sessions','/auth/mobile/sessions')
+        if not any(request.url.path.endswith(suffix) for suffix in allowed_auth_paths):
+            fail(403,'REGISTRATION_REVIEW_PENDING',
+                 'Your registration requires administrator approval before using RTEQ services.')
     privileged = any(r not in ('customer','dealer') for r in user['roles'])
     if not privileged and user.get('customer_ids'):
         disabled=await db.customer_contacts.distinct('customer_id',{'portal_user_id':user['id'],'portal_enabled':False})
@@ -336,10 +345,12 @@ async def register(body: Registration, request: Request, response: Response):
         email=email, phone='', country_code=body.country_code.upper(), city='',
         customer_type=body.account_type, status='active', owner_org_id='rteq', source='website',
         vat_number=vat_number, vat_validation=vat_evidence, marketing_consent=False,
-        business_approval_state='pending' if is_business else 'not_required')
+        business_approval_state='pending' if is_business else 'not_required',
+        registration_review_state='pending',onboarding_state='ready',record_version=1)
     user = document(name=body.name, email=email, password_hash=hasher.hash(body.password), roles=['customer'],
         grants=[], denials=[], status='active', language=body.language, customer_ids=[customer['id']], organization_id=customer['id'], mfa_enabled=False,
         account_type=body.account_type, business_approval_state=customer['business_approval_state'],
+        registration_source='website',registration_review_state='pending',
         email_verified=False,email_verification_status='unverified')
     # Non-financial onboarding is a compensating workflow on a standalone dev DB.
     # Financial posting never uses this fallback (see core.transaction).
@@ -352,6 +363,16 @@ async def register(body: Registration, request: Request, response: Response):
         await db.wallets.delete_one({'customer_id': customer['id']})
         raise
     await audit(user, 'customer.registered', 'customer', customer['id'])
+    # Registration succeeds even during an alert-delivery outage; the durable
+    # pending approval row remains visible in the admin review queue.
+    try:
+        from notification_center import notify
+        await notify('customer.registration_requested',customer['id'],
+            summary='New registration awaiting approval: '+customer['business_name'],
+            recipient_roles=['admin','super_admin'],
+            source_event_id='registration:'+customer['id'])
+    except Exception as exc:
+        logging.warning('registration_staff_alert_failed error_type=%s',type(exc).__name__)
     verification_queued=await queue_verification_email(user)
     result=await issue_session(user, response)
     result['email_verification_queued']=verification_queued
