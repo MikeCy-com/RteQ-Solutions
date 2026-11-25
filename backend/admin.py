@@ -97,7 +97,7 @@ async def operations(user=Depends(current_user)):
         support_breakdown['unassigned']=await db.tickets.count_documents({**support_base,'assigned_user_id':None})
         support_breakdown['waiting']=await db.tickets.count_documents({**support_base,'status':'waiting'})
         support_breakdown['escalated']=await db.tickets.count_documents({**support_base,'priority':'urgent'})
-    order_query={'customer_id':{'$in':[]},'status':{'$in':['submitted','working','partially_fulfilled']}}
+    order_query={'customer_id':{'$in':[]},'status':{'$in':['submitted','working','quality_review','partially_fulfilled','on_hold','revision_requested']}}
     recent_orders=[];order_count=0
     if 'file.read' not in denied and (not staff(user) or 'file.read' in perms):
         file_scope=await customer_scope(user,'file.read')
@@ -190,7 +190,7 @@ async def operations(user=Depends(current_user)):
             for row in await db.tickets.aggregate([{'$match':work_query},{'$group':{'_id':'$assigned_user_id','count':{'$sum':1}}}]).to_list(200):counts[row['_id']]={'tickets':row['count'],'file_orders':0}
         if 'file.read' in perms:
             workload_scope=await customer_scope(user,'file.read');workload_ids=await _operation_customer_ids(workload_scope)
-            work_query={'customer_id':{'$in':workload_ids},'status':{'$in':['submitted','working','partially_fulfilled']},'assigned_user_id':{'$type':'string'}}
+            work_query={'customer_id':{'$in':workload_ids},'status':{'$in':['submitted','working','quality_review','partially_fulfilled','on_hold','revision_requested']},'assigned_user_id':{'$type':'string'}}
             if 'technician' in roles and not roles&{'admin','super_admin'}:work_query['assigned_user_id']=user['id']
             for row in await db.file_orders.aggregate([{'$match':work_query},{'$group':{'_id':'$assigned_user_id','count':{'$sum':1}}}]).to_list(200):counts.setdefault(row['_id'],{'tickets':0,'file_orders':0})['file_orders']=row['count']
         if counts:
