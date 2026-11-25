@@ -89,11 +89,11 @@ export default function StaffOperationsOverview({
    path:'/workspace/messages?tab=live&chat='+encodeURIComponent(x.id),priority:true});
  if(has('support.read'))for(const x of d?.recent_tickets||[])rows.push({
    id:'ticket-'+x.id,type:'support',title:x.subject||x.ticket_no||tr('Support request','Αίτημα υποστήριξης'),
-   detail:x.ticket_no||tr('Support ticket','Αίτημα'),date:x.created_at,
+   detail:x.ticket_no||tr('Support ticket','Αίτημα'),date:x.updated_at||x.created_at,
    path:'/workspace/support/'+encodeURIComponent(x.id),priority:x.priority==='urgent'});
  if(has('file.read'))for(const x of d?.recent_orders||[])rows.push({
    id:'file-'+x.id,type:'files',title:x.order_no||tr('File service request','Αίτημα αρχείου'),
-   detail:x.vehicle||tr('Technical file order','Τεχνικό αρχείο'),date:x.submitted_at||x.created_at,
+   detail:x.vehicle||tr('Technical file order','Τεχνικό αρχείο'),date:x.updated_at||x.submitted_at||x.created_at,
    path:'/workspace/files/'+encodeURIComponent(x.id),
    priority:x.status==='revision_requested'||x.status==='on_hold'});
  if(has('remote.read'))for(const x of d?.remote_requests||[])rows.push({
