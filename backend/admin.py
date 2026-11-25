@@ -36,12 +36,14 @@ async def dashboard_visit(user=Depends(current_user)):
         fail(403,'STAFF_ONLY','The back-office dashboard is for staff.')
     await require(user,'customer.read')
     checked_at=now()
-    previous=await db.dashboard_visits.find_one_and_update(
-        {'_id':user['id']},
-        {'$set':{'last_opened_at':checked_at}},
-        upsert=True,return_document=ReturnDocument.BEFORE)
+    previous=await db.dashboard_visits.find_one({'_id':user['id']},
+        {'_id':0,'last_opened_at':1})
     since=(previous or {}).get('last_opened_at')
-    if not isinstance(since,str) or not since or since>=checked_at:
+    first_visit=not isinstance(since,str) or not since or since>=checked_at
+    if first_visit:
+        # A first visit creates the baseline but never invents a past window.
+        await db.dashboard_visits.update_one({'_id':user['id']},
+            {'$max':{'last_opened_at':checked_at}},upsert=True)
         return {'has_previous_visit':False,'since':None,'checked_at':checked_at,
                 'support_new_open':None,'files_new_open':None,
                 'revisions_new_open':None,'website_unread_new':None}
@@ -72,6 +74,11 @@ async def dashboard_visit(user=Depends(current_user)):
     if 'message.read' in grants and 'message.read' not in denied:
         website=await db.contact_enquiries.count_documents({
             'read_at':{'$exists':False},'created_at':created})
+    # Commit only after every authorised count succeeds. A temporary database
+    # failure must not silently advance the checkpoint and lose missed work.
+    # $max prevents concurrent dashboard visits moving the timestamp backwards.
+    await db.dashboard_visits.update_one({'_id':user['id']},
+        {'$max':{'last_opened_at':checked_at}},upsert=True)
     return {'has_previous_visit':True,'since':since,'checked_at':checked_at,
             'support_new_open':support,'files_new_open':files,
             'revisions_new_open':revisions,'website_unread_new':website}
