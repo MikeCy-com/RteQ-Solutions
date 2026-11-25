@@ -114,6 +114,7 @@ jobs:
           tests/test_revolut_pos_terminal.py
           tests/test_event_archive_migration.py
           tests/test_payment_events.py
+          tests/test_edge_payment_abuse.py
           tests/test_payment_gateway_shipping.py
           tests/test_tuning_catalog_models.py
           tests/test_partner_locations.py
