@@ -99,7 +99,7 @@ async def operations(user=Depends(current_user)):
         ticket_count=await db.tickets.count_documents(ticket_query)
         recent_tickets=await db.tickets.find(ticket_query,{
             '_id':0,'id':1,'ticket_no':1,'subject':1,'status':1,
-            'priority':1,'created_at':1}).sort('created_at',-1).limit(5).to_list(5)
+            'priority':1,'created_at':1,'updated_at':1}).sort([('updated_at',-1),('created_at',-1)]).limit(5).to_list(5)
         support_base={'customer_id':{'$in':ticket_ids},'status':{'$nin':['resolved','closed']}}
         if 'technician' in roles and not roles&{'admin','super_admin'}:support_base['assigned_user_id']=user['id']
         support_breakdown['new']=await db.tickets.count_documents({**support_base,'status':'open'})
@@ -116,8 +116,8 @@ async def operations(user=Depends(current_user)):
         order_count=await db.file_orders.count_documents(order_query)
         recent_orders=await db.file_orders.find(order_query,{
             '_id':0,'id':1,'order_no':1,'vehicle':1,'status':1,
-            'items.name':1,'created_at':1,'submitted_at':1
-        }).sort('created_at',-1).limit(5).to_list(5)
+            'items.name':1,'created_at':1,'submitted_at':1,'updated_at':1
+        }).sort([('updated_at',-1),('created_at',-1)]).limit(5).to_list(5)
     message_count=0;unread_conversations=[]
     if 'message.read' not in denied and ('message.read' in perms or roles&{'customer','dealer'}):
         message_scope=await customer_scope(user,'message.read')
