@@ -47,7 +47,7 @@ async def initialize():
     await db.staff_event_notifications.create_index([('kind',1),('entity_id',1),('created_at',-1)],name='staff_event_by_resource')
     await db.support_routing_policies.create_index('rule_key',unique=True,sparse=True,name='support_routing_rule_unique')
     await db.support_routing_policies.create_index([('category',1),('enabled',1)],name='support_routing_category_enabled')
-    await db.customer_registration_requests.create_index('email',unique=True,partialFilterExpression={'status':'pending'},name='pending_registration_email_unique')
+    await db.customer_registration_requests.create_index('email',unique=True,partialFilterExpression={'status':{'$in':['pending','invited']}},name='open_registration_email_unique')
     await db.customer_registration_requests.create_index([('status',1),('created_at',-1)],name='registration_review_queue')
     await db.customer_registration_requests.create_index('purge_at',expireAfterSeconds=0,name='registration_request_retention')
     await db.customer_portal_invites.create_index('token_hash',unique=True,
