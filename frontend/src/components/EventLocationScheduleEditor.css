@@ -1,0 +1,21 @@
+.event-location-editor{margin-top:20px;display:grid;gap:16px}
+.event-location-editor-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.event-location-editor-heading h4{margin:0 0 6px}
+.event-location-editor-heading p{max-width:700px;margin:0;color:var(--muted-text,var(--text-muted,#6b7280));line-height:1.5}
+.event-location-editor-heading .btn{display:inline-flex;align-items:center;gap:7px;flex-shrink:0}
+.event-location-block{border:1px solid var(--border-color,#d6dce4);border-radius:12px;padding:16px;background:var(--panel-bg,transparent);display:grid;gap:15px}
+.event-location-block-head,.event-location-block-head strong,.event-location-block-actions{display:flex;align-items:center;gap:10px}
+.event-location-block-head{justify-content:space-between;flex-wrap:wrap}
+.event-location-block-actions{flex-wrap:wrap}
+.event-location-remove{border:1px solid var(--border-color,#d6dce4);padding:8px;border-radius:8px;color:var(--error-color,#be123c);background:transparent;cursor:pointer}
+.event-location-block .form-grid label{display:grid;gap:7px;font-size:13px;color:var(--muted-text,var(--text-muted,#64748b))}
+.event-location-block .form-grid input{width:100%;min-width:0}
+.event-location-preview{display:grid;gap:9px}
+.event-location-preview>span{display:flex;align-items:center;gap:7px;font-weight:600;font-size:13px}
+.event-location-preview>div{display:flex;flex-wrap:wrap;gap:7px}
+.event-location-preview>div span{border:1px solid var(--border-color,#d6dce4);padding:5px 9px;border-radius:7px;font-size:12px}
+.event-location-hint{margin:0;color:var(--muted-text,var(--text-muted,#64748b));font-size:13px}
+.event-location-error{color:var(--error-color,#be123c);margin:0;font-size:13px}
+.event-location-summary{margin:0;font-size:13px;font-weight:600}
+.event-location-empty{padding:18px;border:1px dashed var(--border-color,#d6dce4);border-radius:10px;color:var(--muted-text,var(--text-muted,#64748b))}
+@media(max-width:650px){.event-location-block{padding:12px}.event-location-editor-heading .btn{width:100%;justify-content:center}}
