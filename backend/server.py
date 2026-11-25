@@ -34,7 +34,7 @@ import partner_locations
 import operational_alerts
 import inbound_support
 import mobile_push
-import registration_review
+import registration_review,registration_match
 import website_chat,notification_center,event_registration,event_automations,event_schedule_acceptance,delivery_settings,marketing_consent,marketing_readiness
 
 @asynccontextmanager
