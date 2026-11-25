@@ -521,8 +521,19 @@ async def staff_reply(id:str,body:AgentReply,user=Depends(current_user)):
     if chat['status']=='closed':fail(409,'CHAT_CLOSED','The chat is closed.')
     msg=document(chat_id=id,role='agent',body=body.text,mode='human',agent_name=user.get('name','RTEQ team'),agent_id=user['id'],language=chat['language'])
     await db.website_chat_messages.insert_one(msg.copy())
+    reply_at=now()
     await db.website_chats.update_one({'id':id},{'$set':{'status':'human','assigned_user_id':user['id'],
-        'last_message_at':now(),'updated_at':now()}})
+        'last_message_at':reply_at,'updated_at':reply_at}})
+    # The staff member's own outgoing reply is not an unread visitor message.
+    # Best-effort read marker: a marker outage must not cause a sent reply to
+    # return HTTP 500 and invite the technician to send it a second time.
+    try:
+        await db.website_chat_reads.update_one(
+            {'chat_id':id,'user_id':user['id']},
+            {'$set':{'read_at':reply_at},
+             '$setOnInsert':{'id':document()['id']}},upsert=True)
+    except Exception:
+        pass
     await audit(user,'website_chat.agent_replied','website_chat',id)
     return safe_message(msg)
 
