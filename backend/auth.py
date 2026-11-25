@@ -266,6 +266,11 @@ class MFA(Input):
 class PasswordResetRequest(Input):
     email: EmailStr
 
+class FirstLoginComplete(Input):
+    token: str = Field(min_length=32, max_length=100)
+    new_password: str = Field(min_length=12, max_length=256)
+    confirm_password: str = Field(min_length=12, max_length=256)
+
 class PasswordResetComplete(Input):
     token: str = Field(min_length=32, max_length=100)
     new_password: str = Field(min_length=12, max_length=256)
@@ -332,8 +337,14 @@ async def register(body: Registration, request: Request, response: Response):
     await rate_limit('register:'+request.client.host, 5, 300)
     password_policy(body.password)
     email = body.email.lower()
-    if email == os.environ['OWNER_EMAIL'].lower() or await db.users.find_one({'email': email}, {'_id': 0, 'id': 1}):
-        fail(409, 'REGISTRATION_UNAVAILABLE', 'Registration is unavailable for this address. Please sign in.')
+    # Do not create a duplicate CRM profile if this mailbox already has a
+    # sign-in. Respond with neutral guidance; the owner can use recovery.
+    existing_user=await db.users.find_one({'email':email},
+        {'_id':0,'id':1,'status':1,'account_setup_pending':1})
+    if email == os.environ['OWNER_EMAIL'].lower() or existing_user:
+        return {'registration_status':'existing_profile_review',
+                'delivery_available':await _managed_mail_ready()}
+
     is_business = body.account_type == 'business'
     if is_business and (len(body.business_name.strip()) < 2 or not body.vat_number.strip()):
         fail(422, 'BUSINESS_DETAILS_REQUIRED', 'Business registration requires a company name and VAT number.')
@@ -348,6 +359,13 @@ async def register(body: Registration, request: Request, response: Response):
         result = await check_provider(country, vat) if os.environ.get('VIES_API_URL') else {'state':'unavailable'}
         vat_evidence = {'state':result['state'], 'source':'EC_VIES', 'checked_at':now(),
                         'request_identifier':result.get('request_identifier','')}
+    from registration_match import find_crm_matches,receive_existing_match
+    existing_crm=await find_crm_matches(email,vat_number)
+    if existing_crm:
+        result=await receive_existing_match(
+            body.name,email,body.account_type,existing_crm,vat_number,body.language)
+        result['delivery_available']=await _managed_mail_ready()
+        return result
     customer = document(business_name=body.business_name if is_business else body.name, name=body.name,
         email=email, phone='', country_code=body.country_code.upper(), city='',
         customer_type=body.account_type, status='active', owner_org_id='rteq', source='website',
@@ -407,7 +425,7 @@ async def queue_verification_email(user):
     return True
 
 async def queue_account_email(user,kind,token,expires):
-    if kind not in {'verify','reset'}:raise ValueError('Unsupported account email action')
+    if kind not in {'verify','reset','invite'}:raise ValueError('Unsupported account email action')
     row=document(user_id=user['id'],kind=kind,
         token_ciphertext=crypto.encrypt(token.encode()).decode(),token_expires_at=expires,
         state='pending',attempts=0,next_attempt_at=now())
@@ -493,11 +511,23 @@ async def account_email_worker():
             token=''
             if job['kind']=='notification':
                 user=await notification_email_context(job)
-            elif job['kind'] in {'verify','reset'}:
+            elif job['kind'] in {'verify','reset','invite'}:
                 token=crypto.decrypt(job['token_ciphertext'].encode()).decode()
-                field='email_verification' if job['kind']=='verify' else 'password_reset'
-                user=await db.users.find_one({'id':job['user_id'],'status':'active',field+'.token_hash':email_action_token_digest(token),
-                    field+'.expires_at':{'$gt':now()}},{'_id':0,'id':1,'name':1,'email':1,'language':1})
+                field={'verify':'email_verification','reset':'password_reset',
+                       'invite':'first_login'}[job['kind']]
+                user=await db.users.find_one({'id':job['user_id'],
+                    'status':'pending_activation' if job['kind']=='invite' else 'active',
+                    field+'.token_hash':email_action_token_digest(token),
+                    field+'.expires_at':{'$gt':now()}},
+                    {'_id':0,'id':1,'name':1,'email':1,'language':1})
+            elif job['kind']=='match_verify':
+                token=crypto.decrypt(job['token_ciphertext'].encode()).decode()
+                match=await db.registration_match_requests.find_one({
+                    'id':job['match_request_id'],'state':'pending',
+                    'email_verification.token_hash':email_action_token_digest(token),
+                    'email_verification.expires_at':{'$gt':now()}},
+                    {'_id':0,'name':1,'email':1,'language':1})
+                user=match
             elif job['kind']=='marketing_opt_in':
                 token=crypto.decrypt(job['token_ciphertext'].encode()).decode()
                 from marketing_consent import pending_confirmation_context
@@ -519,6 +549,8 @@ async def account_email_worker():
             if job['kind']=='notification':link=public_app_url()+'/portal'
             elif job['kind']=='sales_quote':link=account_action_link('/quote-response',token)
             elif job['kind']=='marketing_opt_in':link=account_action_link('/marketing/consent',token)
+            elif job['kind']=='invite':link=account_action_link('/first-login',token)
+            elif job['kind']=='match_verify':link=account_action_link('/registration-match/verify-email',token)
             else:link=account_action_link('/verify-email' if job['kind']=='verify' else '/password-reset',token)
             subject,text_body,html_body=account_email_content(job['kind'],user.get('name',''),link,user.get('language','en'))
             await send_account_email(user['email'],subject,text_body,html_body)
@@ -578,6 +610,27 @@ async def verify_email(body:EmailVerification,request:Request):
     await audit({'id':row['id'],'name':'Account user'},'auth.email_verified','user',row['id'])
     return {'ok':True}
 
+@router.post('/first-login/resend',response_model=Result)
+async def first_login_resend(body:PasswordResetRequest,request:Request):
+    email=str(body.email).casefold()
+    await rate_limit('invite-resend-ip:'+(request.client.host if request.client else 'unknown'),10,300)
+    await rate_limit('invite-resend-mail:'+email,3,3600)
+    existing=await db.users.find_one({
+        'email':email,'status':'pending_activation','account_setup_pending':True},
+        {'_id':0,'id':1,'email':1,'name':1,'language':1})
+    if existing:
+        token=new_email_action_token()
+        expires=(datetime.now(timezone.utc)+timedelta(hours=48)).isoformat()
+        changed=await db.users.update_one({
+            'id':existing['id'],'status':'pending_activation','account_setup_pending':True},
+            {'$set':{'first_login':{'token_hash':email_action_token_digest(token),
+                       'expires_at':expires,'created_at':now()}}})
+        if changed.modified_count:
+            try:await queue_account_email(existing,'invite',token,expires)
+            except Exception as exc:
+                logging.warning('invite_resend_queue_failed error_type=%s',type(exc).__name__)
+    return {'ok':True,'delivery_available':await _managed_mail_ready()}
+
 @router.post('/password-reset', response_model=Result)
 async def password_reset_request(body:PasswordResetRequest,request:Request):
     email=body.email.lower();ip=request.client.host if request.client else 'unknown'
@@ -596,6 +649,33 @@ async def password_reset_request(body:PasswordResetRequest,request:Request):
             logging.warning('account_email_enqueue_failed error_type=%s',type(exc).__name__)
     # The same successful response is used for known and unknown addresses.
     return {'ok':True,'delivery_available':await _managed_mail_ready()}
+
+@router.post('/first-login/complete', response_model=Result)
+async def first_login_complete(body:FirstLoginComplete,request:Request):
+    await rate_limit('first-login-complete-ip:'+(request.client.host if request.client else 'unknown'),20,300)
+    if body.new_password!=body.confirm_password:
+        fail(422,'PASSWORD_MISMATCH','Passwords do not match.')
+    password_policy(body.new_password)
+    token_hash=email_action_token_digest(body.token)
+    user=await db.users.find_one({
+        'first_login.token_hash':token_hash,
+        'first_login.expires_at':{'$gt':now()},
+        'status':'pending_activation','account_setup_pending':True},
+        {'_id':0,'id':1,'email':1})
+    if not user:fail(400,'FIRST_LOGIN_INVALID','This invitation is invalid or expired.')
+    changed=await db.users.update_one({
+        'id':user['id'],'first_login.token_hash':token_hash,
+        'first_login.expires_at':{'$gt':now()},'status':'pending_activation',
+        'account_setup_pending':True},
+        {'$set':{'password_hash':hasher.hash(body.new_password),'status':'active',
+                 'account_setup_pending':False,'password_changed_at':now(),
+                 'updated_at':now()},
+         '$unset':{'first_login':''},'$inc':{'security_version':1,'record_version':1}})
+    if changed.modified_count!=1:fail(400,'FIRST_LOGIN_INVALID','This invitation has already been used.')
+    await audit({'id':user['id'],'name':'Invited portal user'},
+                'auth.first_login_completed','user',user['id'],
+                after={'activated':True,'email_verified':True})
+    return {'ok':True}
 
 @router.post('/password-reset/complete', response_model=Result)
 async def password_reset_complete(body:PasswordResetComplete,request:Request):
