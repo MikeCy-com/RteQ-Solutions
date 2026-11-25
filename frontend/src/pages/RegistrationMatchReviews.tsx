@@ -1,6 +1,6 @@
 import React,{useEffect,useState} from 'react';
 import {Link,useSearchParams} from 'react-router-dom';
-import {ArrowUpRight,CheckCircle2,Link2,Search,ShieldAlert} from 'lucide-react';
+import {ArrowUpRight,CheckCircle2,ShieldAlert} from 'lucide-react';
 import {useApp} from '../context';
 import {api} from '../api';
 import {useResourceEffect} from '../hooks';
