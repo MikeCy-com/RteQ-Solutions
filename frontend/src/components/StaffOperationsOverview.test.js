@@ -126,3 +126,16 @@ test('dashboard outages show a stale warning and never pretend no work exists',a
  expect(v.container.querySelector('[data-testid="dashboard-away-support"]')).toBeNull();
  await close(v);
 });
+
+
+test('reopened file with recent activity rises to the top even when original order is old',async()=>{
+ const v=await view({d:{...data,recent_orders:[{
+  id:'file-reopened',order_no:'FS-OLD',vehicle:'BMW',
+  status:'revision_requested',created_at:'2026-10-01T08:00:00Z',
+  submitted_at:'2026-10-01T09:00:00Z',updated_at:'2026-11-25T11:00:00Z'
+ }]}});
+ const first=v.container.querySelector('[data-testid="dashboard-priority-feed"] .staff-overview-feed-list>a');
+ expect(first.getAttribute('data-testid')).toBe('dashboard-recent-file-file-reopened');
+ expect(first.getAttribute('href')).toBe('/workspace/files/file-reopened');
+ await close(v);
+});
