@@ -76,7 +76,7 @@ export default function Customer360(){
   void load();
   return()=>{current=false;};
  },[cid,version]);
- if(!d)return <div className="c360-loading" data-testid="c360-loading"><InlineError error={error} id="c360-load-error"/>{!error&&<span className="loader"/>}</div>;
+ if(!d||d.customer?.id!==cid)return <div className="c360-loading" data-testid="c360-loading"><InlineError error={error} id="c360-load-error"/>{!error&&<span className="loader"/>}</div>;
  const c=d.customer;const tabs=sections.filter(k=>k==='overview'||d.domains.includes(k));const active=tabs.includes(tab)?tab:'overview';
  const onEdit=(kind:string,initial?:any)=>setEditor({kind,initial});
  return <div className="customer360" data-testid="customer360-workspace"><Link className="back-link" data-testid="c360-back" to="/workspace/customers"><ArrowLeft size={15}/>{language==='el'?'Πελάτες':'Customers'}</Link><InlineError error={error} id="c360-workspace-error"/>
@@ -141,7 +141,7 @@ export default function Customer360(){
  {active==='loyalty'&&<LoyaltyPoints customerId={cid!} staffView/>}
  {active==='documents'&&<DocumentsPanel cid={cid!} version={version} refresh={refresh} canWrite={can('customer.documents.write')} vehicles={options.vehicles||[]}/>}
  {active==='consent'&&<ConsentPanel cid={cid!} version={version} options={options} refresh={refresh} canWrite={can('customer.consent.write')}/>}
- {active==='settings'&&<SettingsPanel cid={cid!} customer={c} options={options} refresh={refresh} version={version}/>}
+ {active==='settings'&&<SettingsPanel cid={cid!} customer={c} options={options} refresh={refresh} version={version} canWrite={can('customer.settings.write')}/>}
  {active==='activity'&&<><h2>{L('activity')}</h2><ActivityList rows={activity}/>{activity.length>=100&&<Button variant="secondary" data-testid="c360-more-activity" onClick={()=>api(`/customers/${cid}/360/activity?skip=${activity.length}`).then(r=>setActivity([...activity,...r])).catch(setError)}>{L('load_more')}</Button>}</>}
  </main></div>
  {edit&&<CustomerForm open initial={c} onClose={()=>setEdit(false)} onSaved={refresh}/>}
