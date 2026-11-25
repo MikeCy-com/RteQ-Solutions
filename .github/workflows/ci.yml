@@ -84,6 +84,7 @@ jobs:
           tests/test_file_scan_admin.py
           tests/test_file_scan_worker.py
           tests/test_customer360_relationship_history.py
+          tests/test_customer360_license_selector.py
           tests/test_dealer_access_admin.py
           tests/test_role_capability_matrix.py
           tests/test_role_capability_bundles.py
