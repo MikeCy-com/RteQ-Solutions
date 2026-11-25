@@ -3,6 +3,10 @@ import {notificationDestination} from './StaffEventBell';
 test.each([
  [{id:'n1',kind:'customer.registration_requested',entity_id:'new-id'},
   '/workspace/registrations?review=new-id'],
+ [{id:'n-match',kind:'customer.registration_match',entity_id:'match-id'},
+  '/workspace/registrations?matches=1&match=match-id'],
+ [{id:'n-verified',kind:'customer.registration_match_verified',entity_id:'match-id'},
+  '/workspace/registrations?matches=1&match=match-id'],
  [{id:'n2',kind:'shop.order_paid',entity_id:'order-id'},
   '/workspace/shop/orders?order=order-id'],
  [{id:'n3',kind:'website_chat.message',entity_id:'chat-id'},
