@@ -1,0 +1,16 @@
+.event-appointment-inbox{display:grid;gap:12px;max-width:1160px;margin:20px auto 50px}
+.event-appointment-inbox>header{display:flex;align-items:center;gap:15px;flex-wrap:wrap;margin-bottom:10px}
+.event-appointment-inbox>header h2{font-size:1.3rem;margin:0}
+.event-appointment-inbox>header p{flex:1;min-width:210px;font-size:.9rem;opacity:.72;margin:0}
+.event-appointment-card{border:1px solid var(--border,#515966);border-radius:12px;overflow:hidden;background:var(--card,transparent);transition:border-color .2s,background .2s,box-shadow .2s}
+.event-appointment-card.unread{border-color:#ba8b29;background:rgba(230,169,53,.095);box-shadow:inset 4px 0 #d5a13b}
+.event-appointment-summary{width:100%;display:grid;grid-template-columns:minmax(175px,1.3fr) minmax(175px,1fr) auto auto;align-items:center;gap:16px;text-align:left;padding:18px 20px;color:inherit;border:0;background:none;cursor:pointer}
+.event-appointment-summary:hover{background:rgba(120,140,160,.075)}
+.event-appointment-summary>span:first-child,.event-appointment-summary>span:nth-child(2){display:grid;gap:4px}
+.event-appointment-summary small{display:block;opacity:.7;font-size:.83rem;overflow-wrap:anywhere}
+.event-appointment-new{display:inline-flex;border:1px solid #ba8b29;border-radius:20px;padding:3px 8px;color:#b88620;font-weight:700;font-size:.71rem;letter-spacing:.08em}
+.event-appointment-details{padding:12px 20px 18px;border-top:1px solid var(--border,#515966);font-size:.93rem}
+.event-appointment-details p{margin:6px 0}
+.event-appointment-details small{opacity:.68}
+.event-appointment-followup{font-weight:650;color:#c7922e}
+@media(max-width:680px){.event-appointment-summary{grid-template-columns:1fr auto;gap:9px}.event-appointment-summary>span:nth-child(2){grid-column:1;grid-row:2}.event-appointment-new{grid-column:2;grid-row:1}.event-appointment-summary>svg{grid-column:2;grid-row:2}}
