@@ -3,7 +3,7 @@
 An email or VIES/VAT match is evidence for review, not authorization to access
 another customer's orders, wallet or tools. No duplicate CRM profile is created.
 """
-import logging
+import logging,re
 from datetime import datetime,timedelta,timezone
 from typing import Literal
 from fastapi import APIRouter,Depends,Query,Request
