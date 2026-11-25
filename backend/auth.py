@@ -119,6 +119,21 @@ async def attach_role_capability_overrides(user, database=None):
     user['_role_scope_profiles']=sorted(set(scope_profiles))
     return user
 
+def enforce_registration_approval(user,request_path):
+    """A pending website signup may inspect only its own auth state or sign out.
+
+    Approval is enforced server-side, not only by hiding portal navigation.
+    Older users without a registration review state remain unchanged.
+    """
+    if user.get('registration_source')!='website' or user.get('registration_review_state') not in ('pending','rejected'):
+        return
+    allowed=('/auth/me','/auth/mobile/me','/auth/session',
+             '/auth/logout','/auth/mobile/logout',
+             '/auth/sessions','/auth/mobile/sessions')
+    if request_path.endswith(allowed):return
+    fail(403,'REGISTRATION_REVIEW_PENDING',
+         'Your registration requires administrator approval before using RTEQ services.')
+
 async def current_user(request: Request):
     authorization=request.headers.get('authorization')
     is_mobile=authorization is not None
@@ -143,15 +158,7 @@ async def current_user(request: Request):
     if is_mobile and (not user.get('roles') or not set(user['roles']).issubset({'customer','dealer'})):
         fail(401,'AUTH_REQUIRED','Please sign in to continue.')
     await attach_role_capability_overrides(user)
-    # All *new* public signups must be reviewed before portal/shop access.
-    # Keep email verification, own session inspection and signout available.
-    if user.get('registration_source')=='website' and user.get('registration_review_state') in ('pending','rejected'):
-        allowed_auth_paths=('/auth/me','/auth/mobile/me','/auth/session',
-                            '/auth/logout','/auth/mobile/logout',
-                            '/auth/sessions','/auth/mobile/sessions')
-        if not any(request.url.path.endswith(suffix) for suffix in allowed_auth_paths):
-            fail(403,'REGISTRATION_REVIEW_PENDING',
-                 'Your registration requires administrator approval before using RTEQ services.')
+    enforce_registration_approval(user,request.url.path)
     privileged = any(r not in ('customer','dealer') for r in user['roles'])
     if not privileged and user.get('customer_ids'):
         disabled=await db.customer_contacts.distinct('customer_id',{'portal_user_id':user['id'],'portal_enabled':False})
