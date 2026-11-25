@@ -94,7 +94,7 @@ services:
           touch /tmp/rteq-python-libs/.requirements-installed
         fi
         export HOME=/tmp/rteq-home PYTHONPATH=/tmp/rteq-python-libs PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
-        exec python -m uvicorn server:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips 172.16.0.0/12,127.0.0.1
+        exec python -m proxy_policy
     restart: unless-stopped
     depends_on:
       source:
@@ -112,6 +112,7 @@ services:
       APP_ORIGIN: ${PUBLIC_APP_URL:?Set PUBLIC_APP_URL}
       PUBLIC_APP_URL: ${PUBLIC_APP_URL:?Set PUBLIC_APP_URL}
       TRUSTED_PROXY_ORIGINS: ${TRUSTED_PROXY_ORIGINS:-https://www.rteqsolutions.com}
+      RTEQ_TRUSTED_PROXY_IPS: ${RTEQ_TRUSTED_PROXY_IPS:?Set verified exact reverse proxy IP addresses}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?Set ENCRYPTION_KEY}
       BOOTSTRAP_TOKEN: ${BOOTSTRAP_TOKEN:?Set BOOTSTRAP_TOKEN}
       OWNER_EMAIL: ${OWNER_EMAIL:?Set OWNER_EMAIL}
@@ -154,6 +155,24 @@ services:
       - "traefik.http.routers.rteq-api.entrypoints=websecure"
       - "traefik.http.routers.rteq-api.tls=true"
       - "traefik.http.routers.rteq-api.tls.certresolver=letsencrypt"
+      - "traefik.http.routers.rteq-api.middlewares=rteq-api-rate,rteq-api-concurrency"
+      - "traefik.http.middlewares.rteq-api-rate.ratelimit.average=30"
+      - "traefik.http.middlewares.rteq-api-rate.ratelimit.period=1s"
+      - "traefik.http.middlewares.rteq-api-rate.ratelimit.burst=100"
+      - "traefik.http.middlewares.rteq-api-concurrency.inflightreq.amount=64"
+      - "traefik.http.middlewares.rteq-api-concurrency.inflightreq.sourcecriterion.requesthost=true"
+      - "traefik.http.routers.rteq-payment-webhooks.rule=(Host(`${APP_HOST}`) || Host(`www.rteqsolutions.com`)) && (Path(`/api/stripe/webhook`) || Path(`/api/revolut/webhook`)) && Method(`POST`)"
+      - "traefik.http.routers.rteq-payment-webhooks.priority=120"
+      - "traefik.http.routers.rteq-payment-webhooks.entrypoints=websecure"
+      - "traefik.http.routers.rteq-payment-webhooks.tls=true"
+      - "traefik.http.routers.rteq-payment-webhooks.tls.certresolver=letsencrypt"
+      - "traefik.http.routers.rteq-payment-webhooks.service=rteq-api"
+      - "traefik.http.routers.rteq-payment-webhooks.middlewares=rteq-webhook-rate,rteq-webhook-concurrency"
+      - "traefik.http.middlewares.rteq-webhook-rate.ratelimit.average=60"
+      - "traefik.http.middlewares.rteq-webhook-rate.ratelimit.period=1s"
+      - "traefik.http.middlewares.rteq-webhook-rate.ratelimit.burst=120"
+      - "traefik.http.middlewares.rteq-webhook-concurrency.inflightreq.amount=32"
+      - "traefik.http.middlewares.rteq-webhook-concurrency.inflightreq.sourcecriterion.requesthost=true"
       - "traefik.http.services.rteq-api.loadbalancer.server.port=8000"
 
   frontend:
