@@ -45,9 +45,11 @@ def test_customer_email_and_vat_match_are_explicit_internal_candidates(monkeypat
   {'email':{'$regex':r'^existing@example\\.test$','$options':'i'}},
   {'vat_number':'CY123'},
   {'id':{'$in':['profile-contact']}}]
- assert 'status' not in customers.queries[0]  # inactive CRM also blocks duplicates
- assert customers.queries[0]['registration_review_state']=={
-     '$nin':['pending','rejected','linked']}
+ assert 'status' not in customers.queries[0]
+ assert 'onboarding_state' not in customers.queries[0]
+ assert 'registration_review_state' not in customers.queries[0]
+ # All records matching email/VAT/contact are flagged for identity review,
+ # including inactive and unfinished CRM records. Link approval is separate.
 
 def test_match_request_lodges_one_review_without_customer_creation(monkeypatch):
  requests=Collection()
