@@ -35,7 +35,8 @@ const updates=[
 ];
 
 async function display(kind,opts={}){
- api.mockImplementation(path=>{
+ api.mockImplementation(request=>{
+  const path=request.split('?')[0];
   if(path.endsWith('/records/updates'))return Promise.resolve(updates);
   if(path.endsWith('/records/support-licenses'))return Promise.resolve([
    {id:'sup-customer',tool_id:null,name:'Customer-wide support',status:'active'},
