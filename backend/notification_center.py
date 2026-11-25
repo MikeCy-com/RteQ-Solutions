@@ -24,6 +24,7 @@ EVENT_ROLES={
  'payments':('finance_manager','finance'),
  'refund':('finance_manager','finance'),
  'inventory':('shop_manager',),
+ 'registration':('admin',),
  'customer':('customer_support',),
  'customer360':('customer_support',),
  'crm':('customer_support',),
@@ -83,6 +84,8 @@ async def my_notifications(user=Depends(current_user)):
     if not staff(user):fail(403,'STAFF_ONLY','Staff only.')
     rows=await db.staff_event_notifications.find({'recipient_user_ids':user['id']},
         {'_id':0,'recipient_user_ids':0,'customer_id':0}).sort('created_at',-1).limit(60).to_list(60)
+    if not (set(user.get('roles',[])) & {'admin','super_admin'} and {'customer.read','customer.write','customer.settings.write'}.issubset(permissions(user))):
+        rows=[row for row in rows if not str(row.get('kind','')).startswith('registration.')]
     for row in rows:row['unread']=user['id'] not in row.get('read_by',[])
     # Surface existing assigned support-reply and note-reminder alerts in the
     # same header feed instead of hiding them in a separate notification area.
