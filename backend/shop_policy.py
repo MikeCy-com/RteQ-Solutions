@@ -32,9 +32,18 @@ async def order_scope(user,permission='shop.orders.view'):
             ids=await db.fulfilment_tasks.distinct('order_id',{'assigned_user_id':user['id']})
             return {'$or':[{'assigned_user_id':user['id']},{'id':{'$in':ids}}]}
         return {}
+    # Orders contain financial and delivery information. Require the live
+    # customer/contact financial domain scope, not just stale membership IDs.
+    domain='finance.write' if permission=='shop.returns.create' else 'finance.read'
+    allowed=await customer_scope(user,domain)
+    ids=await db.customers.distinct('id',{'$and':[allowed,
+        {'id':{'$in':user.get('customer_ids',[])},'onboarding_state':{'$ne':'pending'},
+         'portal_enabled':{'$ne':False},'status':{'$nin':['blocked','suspended','archived']}}]})
     if 'dealer' in user['roles']:
-        return {'dealer_org_id':user.get('organization_id'),'$or':[{'buyer_customer_id':{'$in':user.get('customer_ids',[])}},{'customer_id':{'$in':user.get('customer_ids',[])}}]}
-    return {'customer_id':{'$in':user.get('customer_ids',[])},'dealer_org_id':None}
+        org=user.get('organization_id')
+        if not org:return {'id':{'$in':[]}}
+        return {'dealer_org_id':org,'$or':[{'buyer_customer_id':{'$in':ids}},{'customer_id':{'$in':ids}}]}
+    return {'customer_id':{'$in':ids},'dealer_org_id':None}
 
 async def order_record(user,id,permission='shop.orders.view'):
     scope=await order_scope(user,permission)
