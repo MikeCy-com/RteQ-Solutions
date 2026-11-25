@@ -186,3 +186,17 @@ def test_server_rejects_partial_hour_overlap_at_same_venue():
         validate_entry(data)
     data['event_sessions'][1]['location']={'en':'Nicosia','el':'Λευκωσία'}
     validate_entry(data)
+
+
+def test_event_appointment_inbox_requires_existing_cms_permission(monkeypatch):
+    import asyncio
+    import event_registration as module
+    from unittest.mock import AsyncMock
+    denied=AsyncMock(side_effect=HTTPException(status_code=403))
+    monkeypatch.setattr(module,'require',denied)
+    for call in (module.list_event_appointments({'id':'staff'}),module.view_event_appointment('reg',{'id':'staff'})):
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(call)
+        assert exc.value.status_code==403
+    assert denied.await_count==2
+    denied.assert_awaited_with({'id':'staff'},'cms.write')

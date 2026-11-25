@@ -509,6 +509,49 @@ async def decide_appointment_request(request_id: str, body: AppointmentRequestDe
 
 
 
+async def event_registration_staff(user):
+    await require(user, 'cms.write')
+
+
+@router.get('/crm/event-registrations', response_model=list[Result])
+async def list_event_appointments(user=Depends(current_user)):
+    await event_registration_staff(user)
+    registrations = await db.event_registrations.find({}, {'_id':0,'id':1,'event_id':1,'event_slug':1,'contact_id':1,'status':1,'created_at':1,'session_snapshot':1,'contact_required':1,'viewed_by':1}
+        ).sort('created_at',-1).limit(300).to_list(300)
+    if not registrations:return []
+    event_ids=list({item['event_id'] for item in registrations})
+    contact_ids=list({item['contact_id'] for item in registrations})
+    events=await db.events.find({'id':{'$in':event_ids}},
+        {'_id':0,'id':1,'title':1,'publication.title':1}).to_list(len(event_ids))
+    contacts=await db.crm_contacts.find({'id':{'$in':contact_ids}},
+        {'_id':0,'id':1,'full_name':1,'email':1,'phone':1,'business_name':1}).to_list(len(contact_ids))
+    event_by_id={item['id']:item for item in events}
+    contact_by_id={item['id']:item for item in contacts}
+    output=[]
+    for reg in registrations:
+        event=event_by_id.get(reg['event_id']) or {}
+        output.append({
+            'id':reg['id'],'event_id':reg['event_id'],'event_slug':reg.get('event_slug'),
+            'event_title':(event.get('publication') or {}).get('title') or event.get('title') or {},
+            'contact':contact_by_id.get(reg['contact_id']) or {},
+            'status':reg.get('status'),'created_at':reg.get('created_at'),
+            'session_snapshot':reg.get('session_snapshot') or {},
+            'contact_required':bool(reg.get('contact_required')),
+            'unread':user['id'] not in (reg.get('viewed_by') or [])
+        })
+    return output
+
+
+@router.post('/crm/event-registrations/{registration_id}/view', response_model=Result)
+async def view_event_appointment(registration_id:str,user=Depends(current_user)):
+    await event_registration_staff(user)
+    result=await db.event_registrations.update_one({'id':registration_id},
+        {'$addToSet':{'viewed_by':user['id']}})
+    if not result.matched_count:
+        fail(404,'REGISTRATION_NOT_FOUND','Registration not found.')
+    return {'id':registration_id,'unread':False}
+
+
 @router.get('/cms/events/{event_id}/registrations', response_model=Result)
 async def event_registration_roster(event_id: str,
                                     user=Depends(current_user)):
