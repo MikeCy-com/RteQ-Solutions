@@ -80,6 +80,8 @@ async def dashboard_visit(user=Depends(current_user)):
     if staff(user) and bool(roles&{'admin','super_admin'}) and (
             {'customer.read','customer.write','customer.settings.write'} <= (grants-denied)):
         registrations_new=await db.customers.count_documents(registration_review_query(created))
+        registrations_new+=await db.registration_match_requests.count_documents({
+            'state':'pending','created_at':created})
     shop_new=None
     if staff(user) and 'shop.orders.view' in grants and 'shop.orders.view' not in denied:
         from shop_policy import order_scope
@@ -239,6 +241,20 @@ async def operations(user=Depends(current_user)):
             '_id':0,'id':1,'business_name':1,'name':1,'customer_type':1,
             'created_at':1,'registration_review_state':1
         }).sort('created_at',-1).limit(5).to_list(5)
+        matched_count=await db.registration_match_requests.count_documents({'state':'pending'})
+        pending_registrations+=matched_count
+        pending_matches=await db.registration_match_requests.find({'state':'pending'},{
+            '_id':0,'id':1,'name':1,'account_type':1,'created_at':1,
+            'email_verified':1,'state':1
+        }).sort('created_at',-1).limit(5).to_list(5)
+        recent_registrations.extend({
+            'id':request['id'],'name':request.get('name','Existing customer'),
+            'customer_type':request.get('account_type','business'),
+            'created_at':request.get('created_at'),
+            'match_request':True,'email_verified':request.get('email_verified',False)
+        } for request in pending_matches)
+        recent_registrations=sorted(recent_registrations,
+            key=lambda row:row.get('created_at') or '',reverse=True)[:5]
     shop_orders_ready=0;recent_shop_orders=[]
     if staff(user) and 'shop.orders.view' in perms and 'shop.orders.view' not in denied:
         from shop_policy import order_scope
