@@ -191,7 +191,7 @@ jobs:
           tests/test_event_registration.py
           tests/test_customer_invites.py
           tests/test_registration_existing_customer.py
-          tests/test_media_storage.py
+          tests/test_media_storage.py tests/test_legacy_storage_audit.py
           tests/test_media_image.py
           tests/test_media_deployment_contract.py tests/test_deployment_security_boundary.py
           tests/test_event_automations.py
