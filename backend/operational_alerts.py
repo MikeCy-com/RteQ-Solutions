@@ -1,6 +1,8 @@
 """Internal monitoring alerts for API, authentication and durable work queues."""
 import asyncio
 import logging
+import os
+from backup_health import backup_health
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends
@@ -80,6 +82,7 @@ async def gather_metrics(moment=None):
         'payment_webhooks': await _queue_metric('payment_events', {'status': {'$in': ['queued', 'processing']}}),
     }
     return {
+        'backup_health': await asyncio.to_thread(backup_health, os.environ.get('RTEQ_BACKUP_STATUS_FILE')),
         'api_errors': sum(int(row.get('count') or 0) for row in buckets),
         'auth_failures': auth_failures,
         'failed_payments': await db.payment_events.count_documents({'status': 'failed'}),
@@ -111,6 +114,18 @@ def active_alerts(metrics, moment=None):
             'summary': f"{metrics['auth_failures']} failed login or MFA checks in the last {AUTH_FAILURE_WINDOW_MINUTES} minutes.",
             'observed_value': metrics['auth_failures'], 'threshold': AUTH_FAILURE_THRESHOLD,
             'window_minutes': AUTH_FAILURE_WINDOW_MINUTES, 'action_path': '/workspace/settings?tab=security',
+        })
+    if metrics.get('backup_health') in ('failed','stale','stalled','missing','invalid'):
+        state=metrics['backup_health']
+        messages={'failed':'The last encrypted backup attempt failed.',
+                  'stale':'No successful encrypted backup has been reported in 26 hours.',
+                  'stalled':'The backup has been running beyond its expected deadline.',
+                  'missing':'No backup status has been received.',
+                  'invalid':'Backup status could not be validated.'}
+        results.append({
+            'alert_key':'database_backup_attention','title':'Database backup requires attention',
+            'summary':messages[state],'observed_value':1,'threshold':0,'window_minutes':None,
+            'action_path':'/workspace/settings?tab=security',
         })
     if metrics.get('failed_payments', 0):
         results.append({
