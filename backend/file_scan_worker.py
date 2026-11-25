@@ -56,7 +56,8 @@ async def enqueue_asset_scan(asset_id, asset_kind='file_asset'):
 
 
 async def _enqueue_orphaned_quarantined_assets():
-    for collection_name, asset_kind in (('file_assets', 'file_asset'), ('ticket_attachments', 'ticket_attachment')):
+    for collection_name, asset_kind in (('file_assets', 'file_asset'), ('ticket_attachments', 'ticket_attachment'),
+                                         ('customer_documents', 'customer_document')):
         rows = await db[collection_name].aggregate([
             {'$match': {'status': 'quarantined', '$or': [{'is_deleted': False}, {'is_deleted': {'$exists': False}}]}},
             {'$lookup': {'from': 'file_scan_jobs', 'localField': 'id', 'foreignField': 'asset_id', 'as': 'scan_jobs'}},

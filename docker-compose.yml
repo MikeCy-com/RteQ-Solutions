@@ -2,6 +2,8 @@ name: rteq
 
 services:
   mongo:
+    labels:
+      - "traefik.enable=false"
     image: mongo:7.0
     entrypoint: ["/bin/bash", "-ec"]
     command:
@@ -25,6 +27,8 @@ services:
       start_period: 30s
 
   mongo-init:
+    labels:
+      - "traefik.enable=false"
     build:
       context: ${RTEQ_SOURCE_CONTEXT:-.}
       dockerfile: Dockerfile.mongo-init
@@ -41,6 +45,10 @@ services:
       - database
 
   api:
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     build:
       context: ${RTEQ_SOURCE_CONTEXT:-.}
       dockerfile: Dockerfile.backend
@@ -59,6 +67,7 @@ services:
       APP_ORIGIN: ${PUBLIC_APP_URL:?Set PUBLIC_APP_URL to the public app URL}
       PUBLIC_APP_URL: ${PUBLIC_APP_URL:?Set PUBLIC_APP_URL to the public app URL}
       TRUSTED_PROXY_ORIGINS: ${TRUSTED_PROXY_ORIGINS:-https://www.rteqsolutions.com}
+      RTEQ_TRUSTED_PROXY_IPS: ${RTEQ_TRUSTED_PROXY_IPS:?Set verified exact reverse proxy IP addresses}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?Set ENCRYPTION_KEY in .env}
       BOOTSTRAP_TOKEN: ${BOOTSTRAP_TOKEN:?Set BOOTSTRAP_TOKEN in .env}
       OWNER_EMAIL: ${OWNER_EMAIL:?Set OWNER_EMAIL in .env}
@@ -77,6 +86,9 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       REACT_APP_GOOGLE_MAPS_API_KEY: ${REACT_APP_GOOGLE_MAPS_API_KEY:-}
+      MEDIA_STORAGE_ROOT: /var/lib/rteq/media
+    volumes:
+      - media_data:/var/lib/rteq/media
     networks:
       - proxy
       - database
@@ -99,9 +111,31 @@ services:
       - "traefik.http.routers.rteq-api.entrypoints=websecure"
       - "traefik.http.routers.rteq-api.tls=true"
       - "traefik.http.routers.rteq-api.tls.certresolver=letsencrypt"
+      - "traefik.http.routers.rteq-api.middlewares=rteq-api-rate,rteq-api-concurrency"
+      - "traefik.http.middlewares.rteq-api-rate.ratelimit.average=30"
+      - "traefik.http.middlewares.rteq-api-rate.ratelimit.period=1s"
+      - "traefik.http.middlewares.rteq-api-rate.ratelimit.burst=100"
+      - "traefik.http.middlewares.rteq-api-concurrency.inflightreq.amount=64"
+      - "traefik.http.middlewares.rteq-api-concurrency.inflightreq.sourcecriterion.requesthost=true"
+      - "traefik.http.routers.rteq-payment-webhooks.rule=(Host(`${APP_HOST}`) || Host(`www.rteqsolutions.com`)) && (Path(`/api/stripe/webhook`) || Path(`/api/revolut/webhook`)) && Method(`POST`)"
+      - "traefik.http.routers.rteq-payment-webhooks.priority=120"
+      - "traefik.http.routers.rteq-payment-webhooks.entrypoints=websecure"
+      - "traefik.http.routers.rteq-payment-webhooks.tls=true"
+      - "traefik.http.routers.rteq-payment-webhooks.tls.certresolver=letsencrypt"
+      - "traefik.http.routers.rteq-payment-webhooks.service=rteq-api"
+      - "traefik.http.routers.rteq-payment-webhooks.middlewares=rteq-webhook-rate,rteq-webhook-concurrency"
+      - "traefik.http.middlewares.rteq-webhook-rate.ratelimit.average=60"
+      - "traefik.http.middlewares.rteq-webhook-rate.ratelimit.period=1s"
+      - "traefik.http.middlewares.rteq-webhook-rate.ratelimit.burst=120"
+      - "traefik.http.middlewares.rteq-webhook-concurrency.inflightreq.amount=32"
+      - "traefik.http.middlewares.rteq-webhook-concurrency.inflightreq.sourcecriterion.requesthost=true"
       - "traefik.http.services.rteq-api.loadbalancer.server.port=8000"
 
   frontend:
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     build:
       context: ${RTEQ_SOURCE_CONTEXT:-.}
       dockerfile: Dockerfile.frontend
@@ -145,6 +179,8 @@ services:
 volumes:
   mongo_data:
     name: rteq_mongo_data
+  media_data:
+    name: rteq_media_data
 
 networks:
   proxy:

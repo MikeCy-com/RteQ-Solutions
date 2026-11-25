@@ -10,6 +10,7 @@ import FileOrderNotifications from '../components/FileOrderNotifications';
 import StaffNoteNotifications from '../components/StaffNoteNotifications';
 import StaffSupportNotifications from '../components/StaffSupportNotifications';
 import '../dashboard.css';
+import RegistrationDashboardLink from '../components/RegistrationDashboardLink';
 
 function zonedLocalToIso(value:string,zone:string){
  const match=/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(value);
@@ -79,6 +80,7 @@ export default function Dashboard(){
  const totalWork=(row:any)=>row.tickets+row.file_orders;
  const maxWork=Math.max(1,...(d?.technician_workload||[]).map(totalWork));
  return <>
+  {!portal&&<RegistrationDashboardLink/>}
   <section className="workspace-banner" style={{backgroundImage:`url(${config.brand.hero_image})`}}><div className="banner-shade"/><div><span className="eyebrow" data-testid="dashboard-date">{new Date().toLocaleDateString(language==='el'?'el-GR':'en-GB',{weekday:'long',day:'numeric',month:'long',year:'numeric'})}</span><h1 data-testid="dashboard-greeting">{t('welcome_back')}, {user.name.split(' ')[0]}<span>.</span></h1><p data-testid="dashboard-subtitle">{t('operations_subtitle')}</p><Link to={`${root}/support`} className="btn small" data-testid="dashboard-support-cta">{t('support')}<ArrowUpRight size={16}/></Link></div><div className="banner-mark" aria-hidden="true">RTEQ<span>OS</span></div></section>
   <div className="stats-grid">{portal?<><Stat label={t('available')} value={d?.wallet.available??'—'} icon="wallet" detail={t('tokens')}/><Stat label={t('open_tickets')} value={d?.tickets??'—'} icon="headset"/><Stat label={t('tools')} value={d?.entitlements??'—'} icon="wrench"/><Stat label={t('file_queue')} value={d?.file_orders??'—'} icon="files"/></>:<><Stat label={t('open_tickets')} value={d?.tickets??'—'} icon="headset"/><Stat label={t('file_queue')} value={d?.file_orders??'—'} icon="files"/><Stat label={t('active_customers')} value={d?.customers??'—'} icon="users"/><Stat label={t('unread_messages')} value={d?.messages??'—'} icon="message"/></>}</div>
   {updatedAt&&<div className="operations-updated" data-testid="operations-updated-at" aria-live="polite">{t('last_updated')}: {new Date(updatedAt).toLocaleTimeString(language==='el'?'el-GR':'en-GB',{hour:'2-digit',minute:'2-digit',second:'2-digit'})}</div>}

@@ -4,8 +4,8 @@ from fastapi import APIRouter,Depends,UploadFile,File,Form,Response
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 from auth import current_user
-from core import db,Result,document,fail,audit,require,staff,rate_limit
-from finance_files import order_detail,normalize_file_asset_category,retention_metadata_for_file_asset,is_return_file_asset,can_access_internal_file_assets,customer_approved_delivery_ids
+from core import db,Result,document,fail,audit,require,staff,rate_limit,customer_record
+from finance_files import order_detail,normalize_file_asset_category,retention_metadata_for_file_asset,is_return_file_asset,can_access_internal_file_assets
 
 router=APIRouter()
 STORAGE_BASE=(os.environ.get('INTEGRATION_PROXY_URL') or '').strip() or 'https://integrations.emergentagent.com'
@@ -88,6 +88,9 @@ async def upload(order_id:str,file:UploadFile=File(...),role:str=Form('input'),c
     try:category=normalize_file_asset_category(role,category)
     except ValueError:fail(422,'INVALID_FILE_CATEGORY','Choose a file category supported for this upload role.')
     if role=='output' or staff(user):await require(user,'file.write')
+    customer=await customer_record(user,order['customer_id'],'file.write')
+    if not staff(user) and (customer.get('status')!='active' or customer.get('file_services_enabled') is False):
+        fail(403,'CUSTOMER_RESTRICTED','File uploads are disabled for this customer.')
     item_id=item_id or None
     item=next((row for row in order.get('items',[]) if row['id']==item_id),None) if item_id else None
     if item_id and not item:fail(404,'NOT_FOUND','Order item not found.')
@@ -130,9 +133,10 @@ async def download_file(file_id:str,user=Depends(current_user)):
     meta=await db.file_assets.find_one({'id':file_id,'is_deleted':False},{'_id':0})
     if not meta:fail(404,'NOT_FOUND','File not found.')
     order=await order_detail(meta['order_id'],user)
+    if meta.get('customer_id')!=order['customer_id']:fail(404,'NOT_FOUND','File not found.')
     if meta['status']!='clean':fail(403,'FILE_QUARANTINED','This file is not cleared for download.')
     if meta['role']=='output':
-        is_customer_delivery=is_return_file_asset(meta) and file_id in customer_approved_delivery_ids(order)
+        is_customer_delivery=is_return_file_asset(meta) and any(a.get('id')==file_id for a in order.get('assets',[]))
         if not is_customer_delivery and not can_access_internal_file_assets(user):fail(404,'NOT_FOUND','File not found.')
     try:data=await asyncio.to_thread(get_object,meta['storage_path'])
     except requests.RequestException:fail(503,'STORAGE_UNAVAILABLE','File download is temporarily unavailable.')

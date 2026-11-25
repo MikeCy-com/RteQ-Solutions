@@ -1,11 +1,10 @@
 """Drafts are never public. Publication is an explicit, audited, revision-checked action."""
-import re, copy, io, asyncio
-from datetime import datetime
+import re, copy, asyncio
+from datetime import datetime, timezone
 from typing import Literal
 from urllib.parse import urlsplit
 from fastapi import APIRouter, Depends, Query, UploadFile, File, Response
 from pydantic import Field, EmailStr
-from PIL import Image, UnidentifiedImageError
 from auth import current_user
 from core import db, Input, Result, document, now, fail, require, audit, permissions, rate_limit
 from cms import validate_text_tree, validate_localized
@@ -51,7 +50,7 @@ class Entry(Input):
     event_organizer:dict=Field(default_factory=dict)
     registration_url:str=Field(default='',max_length=1000)
     event_status:Literal['scheduled','postponed','cancelled','completed']='scheduled'
-    event_sessions:list[dict]=Field(default_factory=list,max_length=30)
+    event_sessions:list[dict]=Field(default_factory=list,max_length=200)
     event_gallery:list[str]=Field(default_factory=list,max_length=12)
     revision:int=Field(default=1,ge=1)
 
@@ -83,6 +82,8 @@ def validate_entry(data,publishing=False):
             fail(422,'EVENT_GALLERY_INVALID','Do not duplicate event gallery images.')
         for image in gallery:safe_url(image)
         seen=set()
+        occupied=set()
+        venue_windows={}
         for session in data.get('event_sessions',[]):
             if not isinstance(session,dict) or set(session)-{'id','starts_at','ends_at','location','capacity'}:
                 fail(422,'EVENT_SESSION_INVALID','Use supported event session fields.')
@@ -100,11 +101,29 @@ def validate_entry(data,publishing=False):
                     if moment and (moment.tzinfo is None or moment.utcoffset() is None):raise ValueError()
                 except (TypeError,AttributeError,ValueError):
                     fail(422,'EVENT_SESSION_INVALID','Session times must contain a timezone.')
+            start=datetime.fromisoformat(session['starts_at'].replace('Z','+00:00'))
+            end_value=session.get('ends_at')
+            if end_value:
+                end=datetime.fromisoformat(end_value.replace('Z','+00:00'))
+                if end<=start:
+                    fail(422,'EVENT_SESSION_INVALID','An appointment must end after its start.')
             location=session.get('location')
             if not isinstance(location,dict):fail(422,'EVENT_SESSION_INVALID','Session location must be bilingual.')
             validate_localized({'venue':location},('venue',),publishing)
             if publishing and any(not location.get(lang,'').strip() for lang in ('en','el')):
                 fail(422,'EVENT_SESSION_INVALID','Provide both location translations.')
+            location_identity=(location.get('en','') or location.get('el','')).strip().casefold()
+            appointment_key=(location_identity,start.astimezone(timezone.utc))
+            if appointment_key in occupied:
+                fail(422,'EVENT_SESSION_INVALID','A location cannot offer duplicate appointment start times.')
+            occupied.add(appointment_key)
+            if end_value:
+                start_utc=start.astimezone(timezone.utc)
+                end_utc=end.astimezone(timezone.utc)
+                windows=venue_windows.setdefault(location_identity,[])
+                if any(start_utc<previous_end and end_utc>previous_start for previous_start,previous_end in windows):
+                    fail(422,'EVENT_SESSION_INVALID','Appointments at one venue cannot overlap.')
+                windows.append((start_utc,end_utc))
     validate_page_sections(data.get('sections',[]),publishing)
     if data.get('kind')=='events' and publishing:
         start=data.get('event_starts_at','')
@@ -370,11 +389,20 @@ async def review(kind:str,entry_id:str,body:Review,user=Depends(current_user)):
         if body.action=='publish':
             if old['workflow']!='in_review':fail(409,'REVIEW_REQUIRED','Submit the draft for review before publishing.')
             validate_entry(old,True)
+            if kind=='events' and old.get('event_status','scheduled')=='scheduled':
+                from event_rescheduling import ensure_published_capacity
+                await ensure_published_capacity(entry_id,old.get('event_sessions',[]))
             if kind=='blog_posts':await validate_blog_category(old,True)
             snapshot={k:old.get(k) for k in EDITABLE};snapshot.update(kind=kind,published_at=now())
             update.update(publication=snapshot,workflow='published',reviewed_by=user['id'],published_at=now())
         elif body.action=='request_changes':update['workflow']='changes_requested'
         else:update.update(workflow='archived' if body.action=='archive' else 'draft',publication=None)
+    if kind=='events' and old.get('publication') and body.action in ('publish','withdraw','archive'):
+        # Persist retry state *in the same write* as the publication change.
+        # Staff follow-up is never silently lost if reconciliation later fails.
+        update['reconciliation_pending']={
+            'revision':body.revision+1,'old_status':old['publication'].get('event_status','scheduled'),
+            'action':body.action,'created_at':now()}
     result=await collection(kind).update_one({'id':entry_id,'revision':body.revision},{'$set':update,'$inc':{'revision':1}})
     if not result.modified_count:fail(409,'VERSION_CONFLICT','The draft has changed.')
     # Slug redirects refer only to actual formerly published URLs, not draft slugs.
@@ -386,15 +414,14 @@ async def review(kind:str,entry_id:str,body:Review,user=Depends(current_user)):
     await db.cms_revisions.insert_one(document(entity_kind=kind,entity_id=entry_id,snapshot=old,actor_id=user['id']))
     await audit(user,'cms.'+body.action,kind,entry_id,after={'revision':body.revision,'reason':body.reason})
     if kind=='events' and oldpub and body.action in ('publish','withdraw','archive'):
-        from event_rescheduling import reconcile_published_event,publication_for_followup
-        # Publishing, withdrawing and archiving can all invalidate an agreed
-        # appointment; do not silently discard the contact follow-up.
-        published=publication_for_followup(body.action,update.get('publication'))
+        from event_rescheduling import reconcile_pending_event
+        # Try immediately; on failure the revision-bound pending marker is
+        # retained for the recovery worker rather than logging and losing work.
         try:
-            await reconcile_published_event(entry_id,oldpub,published)
+            await reconcile_pending_event(entry_id)
         except Exception as exc:
             import logging
-            logging.error('event_schedule_reconciliation_failed event_id=%s error_type=%s',entry_id,type(exc).__name__)
+            logging.error('event_schedule_reconciliation_deferred event_id=%s error_type=%s',entry_id,type(exc).__name__)
     return await collection(kind).find_one({'id':entry_id},{'_id':0})
 
 @router.get('/cms/entries/{kind}/{entry_id}/history',response_model=list[Result])
@@ -580,30 +607,33 @@ async def media_list(user=Depends(current_user)):
 @router.post('/cms/media',response_model=Result)
 async def upload_media(file:UploadFile=File(...),user=Depends(current_user)):
     await require(user,'cms.write');await rate_limit('cms-upload:'+user['id'],15,300)
-    raw=await file.read(10*1024*1024+1)
-    if len(raw)>10*1024*1024:fail(422,'FILE_SIZE_REJECTED','Images must be under 10 MB.')
+    from media_image import sanitize_public_image,InvalidMediaImage,MAX_UPLOAD_BYTES
+    raw=await file.read(MAX_UPLOAD_BYTES+1)
     try:
-        with Image.open(io.BytesIO(raw)) as im:
-            if im.width*im.height>30000000:raise ValueError()
-            im.thumbnail((2400,2400));out=io.BytesIO();im.convert('RGB').save(out,format='WEBP',quality=88);clean=out.getvalue();size=[im.width,im.height]
-    except (UnidentifiedImageError,ValueError,OSError):fail(422,'INVALID_IMAGE','Upload a valid JPEG, PNG or WebP image.')
-    from storage import put_object
-    import os
-    row=document(name=(file.filename or 'image')[:180],alt={'en':'','el':''},size=len(clean),width=size[0],height=size[1],archived=False,created_by=user['id'])
-    try:stored=await asyncio.to_thread(put_object,f"{os.environ['STORAGE_APP_NAME']}/cms/{row['id']}.webp",clean,'image/webp')
-    except Exception:fail(503,'STORAGE_UNAVAILABLE','Media storage is temporarily unavailable.')
-    row['storage_path']=stored['path'];row['url']='/api/v1/media/'+row['id']
+        clean,width,height=await asyncio.to_thread(sanitize_public_image,raw)
+    except InvalidMediaImage:
+        fail(422,'INVALID_IMAGE','Upload a static JPEG, PNG or WebP under 10 MB and 30 megapixels.')
+    from media_storage import put_media_object, MediaStorageUnavailable
+    row=document(name=(file.filename or 'image')[:180],alt={'en':'','el':''},size=len(clean),width=width,height=height,archived=False,created_by=user['id'])
+    try:
+        stored=await asyncio.to_thread(put_media_object,'cms',row['id'],clean)
+    except MediaStorageUnavailable:
+        fail(503,'STORAGE_UNAVAILABLE','Media storage is temporarily unavailable. Contact your administrator.')
+    row['storage_path']=stored['path'];row['sha256']=stored['sha256'];row['url']='/api/v1/media/'+row['id']
     await db.media_assets.insert_one(row.copy());await audit(user,'cms.media_uploaded','media',row['id'])
     return {k:v for k,v in row.items() if k!='storage_path'}
 
 @router.get('/media/{media_id}')
 async def media_get(media_id:str):
-    from storage import get_object
+    from media_storage import get_media_object
+    import hashlib
     row=await db.media_assets.find_one({'id':media_id,'archived':False},{'_id':0})
     if not row:fail(404,'NOT_FOUND','Image not found.')
-    try:data=await asyncio.to_thread(get_object,row['storage_path'])
+    try:data=await asyncio.to_thread(get_media_object,row['storage_path'])
     except Exception:fail(503,'STORAGE_UNAVAILABLE','Image unavailable.')
-    return Response(data,media_type='image/webp',headers={'Cache-Control':'public, max-age=3600'})
+    if row.get('sha256') and hashlib.sha256(data).hexdigest()!=row['sha256']:
+        fail(503,'INTEGRITY_FAILED','Image integrity check failed.')
+    return Response(data,media_type='image/webp',headers={'Cache-Control':'public, max-age=3600','X-Content-Type-Options':'nosniff'})
 
 class MediaEdit(Input):
     name:str=Field(min_length=1,max_length=180)

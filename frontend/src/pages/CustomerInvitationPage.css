@@ -1,0 +1,5 @@
+.customer-invitation-form{display:grid;gap:14px;margin-top:10px}
+.customer-invitation-form input:not([type=checkbox]){width:100%}
+.customer-invite-switch{display:flex;align-items:center;gap:9px;font-size:13px}
+.customer-invite-security{display:flex;align-items:center;gap:7px;font-size:12px;opacity:.8}
+@media(max-width:600px){.customer-invitation-form{gap:12px}}
