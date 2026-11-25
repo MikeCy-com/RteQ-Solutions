@@ -1,9 +1,8 @@
 import React from 'react';
 import {Link} from 'react-router-dom';
 import {AlertCircle,ArrowUpRight,CalendarDays,CheckCircle2,Clock3,FileText,
- Headphones,MessageCircle,Monitor,RefreshCw,ShieldCheck,Users,Wallet,Inbox,
+ Headphones,MessageCircle,Monitor,RefreshCw,Users,Wallet,Inbox,
  Wrench,Mail} from 'lucide-react';
-import {DateText} from './Elements';
 import StaffNoteNotifications from './StaffNoteNotifications';
 import StaffSupportNotifications from './StaffSupportNotifications';
 import '../staff-operations-overview.css';
@@ -45,7 +44,7 @@ export default function StaffOperationsOverview({
  const name=String(user?.name||'').trim().split(/\s+/)[0]||'RTEQ';
  const livePermission=has('message.read')||
   (user?.roles?.some((role:string)=>['sales_rep','sales_manager'].includes(role))&&has('sales.view'));
- const openLive=(chats||[]).filter((c:any)=>c.unread&&c.status!=='closed');
+ const openLive=(chatsUnavailable?[]:chats||[]).filter((c:any)=>c.unread&&c.status!=='closed');
  const availableCount=(value:any,known=true)=>known&&typeof value==='number'?value:'—';
  const cards=[
   {id:'website',label:tr('Website enquiries','Μηνύματα ιστοσελίδας'),detail:tr('Awaiting review','Χωρίς έλεγχο'),
@@ -124,7 +123,7 @@ export default function StaffOperationsOverview({
    value:d?.finance_exceptions?.overdue_invoices,show:has('finance.read')},
  ].filter(item=>item.show);
  return <div className="staff-operations-overview" data-testid="staff-operations-overview">
-  <section className="workspace-banner staff-overview-banner" style={heroImage?{backgroundImage:`url("${heroImage.replace(/"/g,'')}" )`}:undefined}>
+  <section className="workspace-banner staff-overview-banner" style={heroImage?{backgroundImage:`url(${heroImage})`}:undefined}>
    <div className="banner-shade"/>
    <div><span className="eyebrow">{new Date().toLocaleDateString(el?'el-CY':'en-GB',{
     weekday:'long',day:'numeric',month:'long',year:'numeric'})}</span>
