@@ -91,11 +91,15 @@ test('hourly appointment windows are saved as separate bookable sessions',async(
  for(const [field,value] of [['entry-event-start','2027-06-10T18:00'],['entry-event-end','2027-06-10T22:00'],['entry-event-venue','Venue A']]){
   await act(async()=>{const input=container.querySelector(`[data-testid="${field}"]`);Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set.call(input,value);input.dispatchEvent(new Event('input',{bubbles:true}));});
  }
- await act(async()=>container.querySelector('[data-testid="entry-generate-hours"]').click());
+ await act(async()=>container.querySelector('[data-testid="entry-add-location"]').click());
+ const greekVenue=container.querySelector('[data-testid="entry-location-el-0"]');
+ await act(async()=>{Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set.call(greekVenue,'Χώρος Α');greekVenue.dispatchEvent(new Event('input',{bubbles:true}));});
+ expect(container.querySelector('[data-testid="entry-location-start-0"]').value).toBe('18:00');
+ expect(container.querySelector('[data-testid="entry-location-end-0"]').value).toBe('22:00');
  await act(async()=>container.querySelector('[data-testid="entry-save-draft"]').click());
  const saved=api.mock.calls.find(([path,method])=>path==='/cms/entries/events'&&method==='POST')[2];
  expect(saved.event_sessions).toHaveLength(4);
- expect(saved.event_sessions.map(s=>new Date(s.starts_at).getHours())).toEqual([18,19,20,21]);
+ expect(saved.event_sessions.map(s=>s.starts_at)).toEqual(['2027-06-10T15:00:00.000Z','2027-06-10T16:00:00.000Z','2027-06-10T17:00:00.000Z','2027-06-10T18:00:00.000Z']);
  expect(saved.event_sessions.every(s=>s.location.en==='Venue A')).toBe(true);
  expect(new Set(saved.event_sessions.map(s=>s.id)).size).toBe(4);
  await act(async()=>root.unmount());container.remove();

@@ -234,10 +234,22 @@ class OnlineQuotePricingTests(unittest.TestCase):
             "price_minor": 9000, "price_rule_id": "internal-rule-9", "price_source": "promotion",
         }]}]
 
-        async def scoped_rows(user, collection, permission, extra=None, limit=200):
-            return rows
+        from types import SimpleNamespace
+        import shop_policy
 
-        with patch.object(payments, "scoped_rows", scoped_rows):
+        async def scope(user, permission):
+            assert permission == 'shop.orders.view'
+            return {'customer_id': {'$in': ['customer-1']}}
+
+        class Orders:
+            def find(self, query, projection):
+                assert query == {'customer_id': {'$in': ['customer-1']}}
+                return self
+            def sort(self, *args): return self
+            def limit(self, *args): return self
+            async def to_list(self, count): return rows
+
+        with patch.object(shop_policy, "order_scope", scope), patch.object(payments, "db", SimpleNamespace(checkout_orders=Orders())):
             result = run_immediate_coroutine(payments.orders(user={"id": "customer-user", "roles": ["customer"]}))
 
         self.assertEqual(result[0]["items"][0]["price_minor"], 9000)
