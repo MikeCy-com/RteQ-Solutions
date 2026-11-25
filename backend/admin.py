@@ -24,6 +24,59 @@ async def capabilities(user=Depends(current_user)):
     return {'transactions':bool(hello.get('setName') or hello.get('msg')=='isdbgrid'),'remote':False,'card_payments':False,
         'email':await _smtp_delivery_ready(),'ai':bool((await db.ai_settings.find_one({'id':'gateway'},{'_id':0,'enabled':1}) or {}).get('enabled')),'scanner':scanner_configured(),'private_storage':True,'release_approved':False}
 
+@router.post('/operations/dashboard-visit',response_model=Result)
+async def dashboard_visit(user=Depends(current_user)):
+    """Snapshot *new, still actionable* work since this staff user's last visit.
+
+    A visit is an explicit action, never triggered by the 30-second dashboard
+    refresh. Persist only this user's last time; no copied customer records,
+    message bodies or mutable counters.
+    """
+    if not staff(user):
+        fail(403,'STAFF_ONLY','The back-office dashboard is for staff.')
+    await require(user,'customer.read')
+    checked_at=now()
+    previous=await db.dashboard_visits.find_one_and_update(
+        {'_id':user['id']},
+        {'$set':{'last_opened_at':checked_at}},
+        upsert=True,return_document=ReturnDocument.BEFORE)
+    since=(previous or {}).get('last_opened_at')
+    if not isinstance(since,str) or not since or since>=checked_at:
+        return {'has_previous_visit':False,'since':None,'checked_at':checked_at,
+                'support_new_open':None,'files_new_open':None,
+                'revisions_new_open':None,'website_unread_new':None}
+    grants=permissions(user)
+    denied=set(user.get('denials',[]))
+    roles=set(user.get('roles',[]))
+    technician_only='technician' in roles and not roles&{'admin','super_admin'}
+    async def new_scoped_count(permission,collection,filter):
+        if permission not in grants or permission in denied:return None
+        scope=await customer_scope(user,permission)
+        customer_ids=await _operation_customer_ids(scope)
+        if not customer_ids:return 0
+        query={'customer_id':{'$in':customer_ids},**filter}
+        if technician_only:query['assigned_user_id']=user['id']
+        return await db[collection].count_documents(query)
+
+    created={'$gt':since,'$lte':checked_at}
+    support=await new_scoped_count('support.read','tickets',{
+        'status':{'$nin':['resolved','closed']},'created_at':created})
+    files=await new_scoped_count('file.read','file_orders',{
+        'status':{'$in':['submitted','working','quality_review',
+            'partially_fulfilled','on_hold','revision_requested']},
+        '$or':[{'submitted_at':created},
+               {'submitted_at':{'$in':[None,'']},'created_at':created}]})
+    revisions=await new_scoped_count('file.read','file_orders',{
+        'status':'revision_requested','updated_at':created})
+    website=None
+    if 'message.read' in grants and 'message.read' not in denied:
+        website=await db.contact_enquiries.count_documents({
+            'read_at':{'$exists':False},'created_at':created})
+    return {'has_previous_visit':True,'since':since,'checked_at':checked_at,
+            'support_new_open':support,'files_new_open':files,
+            'revisions_new_open':revisions,'website_unread_new':website}
+
+
 @router.get('/operations',response_model=Result)
 async def operations(user=Depends(current_user)):
     if staff(user):await require(user,'customer.read')
