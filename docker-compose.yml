@@ -138,6 +138,7 @@ services:
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       REACT_APP_GOOGLE_MAPS_API_KEY: ${REACT_APP_GOOGLE_MAPS_API_KEY:-}
       MEDIA_STORAGE_ROOT: /var/lib/rteq/media
+      STORAGE_REQUIRE_MOUNT: '1'
     volumes:
       - private_file_data:/var/lib/rteq/private-files
       - media_data:/var/lib/rteq/media
