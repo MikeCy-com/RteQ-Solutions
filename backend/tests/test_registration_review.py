@@ -24,8 +24,11 @@ class CustomerCollection:
   return None
  async def update_one(self,query,changes,**kwargs):
   self.updates.append((query,changes))
-  assert query['registration_review_state']=='pending'
-  assert query['record_version']==1
+  if query['registration_review_state']=='pending':
+   assert query['record_version']==1
+  else:
+   assert query['registration_review_state'] in ('approved','rejected')
+   assert query['record_version']==2
   return SimpleNamespace(modified_count=1)
 
 class UserCollection:
@@ -132,3 +135,25 @@ def test_link_refuses_standalone_database_before_reassigning_account(monkeypatch
    {'id':'signup-user'}, {'id':'known-customer'},admin_user,
    'Confirmed identity documents and authority.'))
  assert err.value.status_code==503
+
+
+def test_failed_signup_user_approval_compensates_review_state_and_returns_error(monkeypatch):
+ customers,users,alerts=configure(monkeypatch)
+ async def stale_user(query,changes,**kwargs):
+  users.updates.append((query,changes))
+  return SimpleNamespace(modified_count=0)
+ users.update_one=stale_user
+ with pytest.raises(HTTPException) as err:
+  asyncio.run(reg.decide_registration('new-customer',
+   reg.RegistrationDecision(action='approve',
+    reason='Email confirmed and identity verified by administrator.',
+    record_version=1),admin_user))
+ assert err.value.status_code==409
+ assert len(customers.updates)==2
+ assert customers.updates[0][1]['$set']['registration_review_state']=='approved'
+ rollback_query,rollback_changes=customers.updates[1]
+ assert rollback_query['registration_review_state']=='approved'
+ assert rollback_query['record_version']==2
+ assert rollback_changes['$set']['registration_review_state']=='pending'
+ assert users.updates[0][0]['registration_review_state']=='pending'
+ assert alerts==[]
