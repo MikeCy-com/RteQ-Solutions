@@ -15,3 +15,15 @@ def test_exact_notification_uses_existing_feed_authorization(monkeypatch):
     for user,code in [({'id':'unrelated','roles':['technician']},404),({'id':'customer','roles':['customer']},403)]:
         with pytest.raises(HTTPException) as err:asyncio.run(nc.notification_detail('notice-paid',user))
         assert err.value.status_code==code
+
+
+def test_event_notification_read_rechecks_cms_permission(monkeypatch):
+    from unittest.mock import AsyncMock
+    from types import SimpleNamespace
+    update=AsyncMock(return_value=SimpleNamespace(matched_count=0))
+    monkeypatch.setattr(nc,'db',SimpleNamespace(staff_event_notifications=SimpleNamespace(update_one=update)))
+    monkeypatch.setattr(nc,'permissions',lambda user:set())
+    with pytest.raises(HTTPException) as err:
+        asyncio.run(nc.mark_read('event-notice',{'id':'staff','roles':['marketing']}))
+    assert err.value.status_code==404
+    assert '$not' in update.await_args.args[0]['kind']
