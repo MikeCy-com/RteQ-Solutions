@@ -23,12 +23,13 @@ jest.mock('react-router-dom',()=>{
   Link:({to,children,...props})=>ReactLib.createElement('a',{...props,href:to},children),
  };
 });
-jest.mock('../components/StaffOperationsOverview',()=>({
- __esModule:true,default:({d,stale,briefing})=>React.createElement('section',{
- 'data-testid':'mock-staff-overview','data-ready':!!d,'data-stale':!!stale,
- 'data-visited':!!briefing
- },'Compact operations overview')
-}));
+jest.mock('../components/StaffOperationsOverview',()=>{
+ const ReactLib=jest.requireActual('react');
+ return {__esModule:true,default:({d,stale,briefing})=>ReactLib.createElement('section',{
+  'data-testid':'mock-staff-overview','data-ready':!!d,'data-stale':!!stale,
+  'data-visited':!!briefing
+ },'Compact operations overview')};
+});
 jest.mock('../components/StaffNoteNotifications',()=>()=>null);
 jest.mock('../components/StaffSupportNotifications',()=>()=>null);
 jest.mock('../components/FileOrderNotifications',()=>()=>null);
