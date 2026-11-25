@@ -1,3 +1,4 @@
+import logging
 import os,asyncio,hashlib,json,logging,re
 from collections.abc import Mapping
 from datetime import datetime,timezone,timedelta
@@ -651,7 +652,20 @@ async def record_verified_session(provider_id,session):
             update.update({'shipping_address':shipping_address,'shipping_address_verified':shipping_address is not None,
                 'shipping_address_source':provider_id+'_checkout','shipping_address_issue':None if shipping_address else 'missing_or_unverified'})
         await set_claim_status(order['id'],'redeemed')
-        await db.checkout_orders.update_one({'id':order['id'],'payment_status':'pending'},{'$set':update})
+        payment_recorded=await db.checkout_orders.update_one(
+            {'id':order['id'],'payment_status':'pending'},{'$set':update})
+        if payment_recorded.modified_count:
+            # Provider API verification only: not the redirect/checkout request.
+            # Payment must remain successful even if the staff bell is offline.
+            try:
+                from notification_center import notify
+                await notify('shop.order_paid',order['id'],
+                    customer_id=order.get('customer_id'),
+                    summary='Paid Shop order awaiting preparation: '+str(order.get('order_no') or order['id'][:8]),
+                    recipient_roles=['shop_manager','admin','super_admin'],
+                    source_event_id='shop-paid:'+order['id'])
+            except Exception:
+                logging.warning('shop_paid_staff_alert_failed order_id=%s',order['id'])
     elif session.get('status')=='expired':
         result=await db.checkout_orders.update_one({'id':order['id'],'payment_status':'pending'},{'$set':{'status':'expired','payment_status':'expired'}})
         if result.modified_count:
