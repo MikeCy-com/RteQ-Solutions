@@ -2,18 +2,44 @@ from core import db,document,PERMISSIONS
 from content_data import initial_config
 from id_index_migration import ensure_unique_sparse_id_index
 from collection_validation import ensure_collection_validators
+from audit_index_policy import restricted_database_mode,validate_audit_indexes
 
 # V3 entity names retained, translated to MongoDB collections; no client database access.
-DOMAIN_COLLECTIONS='dashboard_visits customer_registration_requests customer_portal_invites organizations users roles permissions user_roles role_permissions user_permission_overrides role_capability_policies customers customer_contacts customer_consents customer_status_history customer_relationship_history customer_notes customer_documents customer_migration_review dealer_contracts dealer_grants update_licenses subscriptions vehicles vehicle_makes vehicle_models vehicle_variants vehicle_control_units file_service_compatibility vehicle_catalog_history vehicle_catalog_imports products brands product_categories product_collections product_specifications license_definitions price_rules dealer_price_tiers shop_presentations shop_presentation_history shop_settings shop_promotions shop_promotion_claims product_revisions shop_migration_snapshots shop_return_requests shop_shipments customer_tools devices tool_devices entitlements entitlement_events tickets ticket_messages ticket_attachments inbound_support_emails support_routing_policies support_sla_policies remote_sessions remote_session_events service_categories file_services service_fields file_orders file_order_messages file_order_items file_assets file_asset_sequences file_scan_jobs wallets wallet_entries loyalty_accounts loyalty_entries loyalty_programs loyalty_rewards invoices invoice_lines invoice_sequences payments payment_allocations credit_notes expenses refund_requests financial_exceptions payment_links conversations communications conversation_reads appointments notifications staff_notifications notification_deliveries mobile_push_devices mobile_push_jobs cron_runs cms_pages training blog_posts blog_categories seo_metadata redirects campaigns campaign_recipients marketing_consents campaign_sessions campaign_order_attributions audit_events trusted_devices security_events sessions auth_challenges outbox_events account_email_outbox funding_requests knowledge_articles ai_settings ai_provider_configs ai_runs ai_messages ai_conversations ai_knowledge_chunks ai_context_versions contact_enquiries vies_checks report_exports sales_opportunities sales_activities sales_tasks sales_quotes sales_quote_versions sales_orders sales_stage_settings sales_targets sales_order_attributions sales_social_posts partner_profiles sales_partner_quote_requests pos_terminals pos_shifts pos_cash_movements pos_carts pos_transactions pos_receipts inventory_accounts inventory_movements inventory_locations inventory_transfers inventory_receipts shop_supplier_products events event_registrations event_seats event_automation_configs event_automation_jobs delivery_provider_settings crm_contacts crm_activities crm_appointment_requests partner_locations website_chats website_chat_messages website_chat_reads website_key_quotes website_chat_settings staff_event_notifications'.split()
+DOMAIN_COLLECTIONS='dashboard_visits customer_registration_requests customer_portal_invites organizations users roles permissions user_roles role_permissions user_permission_overrides role_capability_policies customers customer_contacts customer_consents customer_status_history customer_relationship_history customer_notes customer_documents customer_migration_review dealer_contracts dealer_grants update_licenses subscriptions vehicles vehicle_makes vehicle_models vehicle_variants vehicle_control_units file_service_compatibility vehicle_catalog_history vehicle_catalog_imports products brands product_categories product_collections product_specifications license_definitions price_rules dealer_price_tiers shop_presentations shop_presentation_history shop_settings shop_promotions shop_promotion_claims product_revisions shop_migration_snapshots shop_return_requests shop_shipments customer_tools devices tool_devices entitlements entitlement_events tickets ticket_messages ticket_attachments inbound_support_emails support_routing_policies support_sla_policies remote_sessions remote_session_events service_categories file_services file_read_methods winols_search_jobs winols_agent_status service_fields file_orders file_order_messages file_order_items file_assets file_asset_sequences file_scan_jobs wallets wallet_entries loyalty_accounts loyalty_entries loyalty_programs loyalty_rewards invoices invoice_lines invoice_sequences payments payment_allocations credit_notes expenses refund_requests financial_exceptions payment_links conversations communications conversation_reads appointments notifications staff_notifications notification_deliveries mobile_push_devices mobile_push_jobs cron_runs cms_pages training blog_posts blog_categories seo_metadata redirects campaigns campaign_recipients marketing_consents campaign_sessions campaign_order_attributions audit_events trusted_devices security_events sessions auth_challenges outbox_events account_email_outbox funding_requests knowledge_articles ai_settings ai_provider_configs ai_runs ai_messages ai_conversations ai_knowledge_chunks ai_context_versions contact_enquiries vies_checks report_exports sales_opportunities sales_activities sales_tasks sales_quotes sales_quote_versions sales_orders sales_stage_settings sales_targets sales_order_attributions sales_social_posts partner_profiles sales_partner_quote_requests pos_terminals pos_shifts pos_cash_movements pos_carts pos_transactions pos_receipts inventory_accounts inventory_movements inventory_locations inventory_transfers inventory_receipts shop_supplier_products events event_registrations event_seats event_automation_configs event_automation_jobs delivery_provider_settings crm_contacts crm_activities crm_appointment_requests partner_locations website_chats website_chat_messages website_chat_reads website_key_quotes website_chat_settings staff_event_notifications'.split()
 
 async def initialize():
+    restricted=restricted_database_mode()
+    if restricted:
+        status=await db.command('connectionStatus')
+        roles=status.get('authInfo',{}).get('authenticatedUserRoles',[])
+        if roles!=[{'role':'rteq_runtime_restricted','db':db.name}]:
+            raise RuntimeError('Restricted database mode requires the exclusive reviewed runtime role.')
+        validate_audit_indexes(await db.audit_events.index_information())
     existing=await db.list_collection_names()
     for name in DOMAIN_COLLECTIONS:
+        if restricted and name=='audit_events':continue
         if name not in existing:await db.create_collection(name)
         await ensure_unique_sparse_id_index(db[name])
     for name in ('operational_error_buckets','operational_alerts'):
         if name not in existing:await db.create_collection(name)
         await ensure_unique_sparse_id_index(db[name])
+    await db.winols_search_jobs.create_index('request_key',unique=True,name='winols_search_request_unique')
+    await db.winols_search_jobs.create_index([('status',1),('created_at',1)],name='winols_search_queue')
+    await db.winols_search_jobs.create_index([('order_id',1),('created_at',-1)],name='winols_search_by_order')
+    await db.winols_search_jobs.create_index([('order_id',1),('status',1),('action_status',1),
+        ('completed_at',-1)],name='winols_action_by_order')
+    await db.winols_search_jobs.create_index([('match_verified',1),('order_id',1)],
+        name='winols_verified_history')
+    await db.file_read_methods.create_index('code',unique=True,name='file_read_method_code_unique')
+    # Starter choices are ordinary persisted catalogue rows; subsequent staff edits,
+    # deactivations and labels are never overwritten by initialization.
+    for order,(code,name) in enumerate((
+        ('alientech','Alientech'),('flex','FLEX'),('autotuner','AutoTuner'),
+        ('pcmflash','PCM Flash'),('topdon','TOPDON'),('other-tool','Other tool')
+    )):
+        await db.file_read_methods.update_one({'code':code},
+            {'$setOnInsert':document(code=code,name={'en':name,'el':name},
+                sort_order=order*10,status='active',created_by='system')},upsert=True)
     await db.crm_contacts.create_index('email_key',unique=True,name='crm_contact_email_unique')
     await db.crm_contacts.create_index([('updated_at',-1)],name='crm_contact_recent')
     await db.crm_activities.create_index([('contact_id',1),('created_at',-1)],name='crm_contact_activity')
@@ -134,8 +160,9 @@ async def initialize():
         await db[name].create_index([('assigned_user_id',1),('status',1)])
     await db.file_order_messages.create_index([('order_id',1),('created_at',1),('id',1)])
     await db.file_order_messages.create_index('request_key',unique=True,partialFilterExpression={'request_key':{'$type':'string'}},name='file_order_message_idempotency')
-    await db.audit_events.create_index([('entity_id',1),('created_at',-1),('id',-1)])
-    await db.audit_events.create_index([('action',1),('created_at',-1)],name='audit_action_created')
+    if not restricted:
+        await db.audit_events.create_index([('entity_id',1),('created_at',-1),('id',-1)])
+        await db.audit_events.create_index([('action',1),('created_at',-1)],name='audit_action_created')
     await db.file_order_messages.create_index('reply_to_id',unique=True,partialFilterExpression={'reply_to_id':{'$type':'string'}})
     await db.file_asset_sequences.create_index([('order_id',1),('role',1),('item_id',1)],unique=True)
     await db.file_assets.create_index([('order_id',1),('created_at',1),('id',1)])
@@ -250,7 +277,8 @@ async def initialize():
     await db.pos_shifts.create_index([('cashier_user_id',1),('opened_at',-1)])
     await db.pos_cash_movements.create_index([('shift_id',1),('created_at',1)])
     await db.pos_cash_movements.create_index([('shift_id',1),('idempotency_key',1)],unique=True,partialFilterExpression={'idempotency_key':{'$type':'string'}})
-    await db.audit_events.create_index([('action',1),('entity_id',1)],unique=True,partialFilterExpression={'action':'pos.cash_movement_recorded'})
+    if not restricted:
+        await db.audit_events.create_index([('action',1),('entity_id',1)],unique=True,partialFilterExpression={'action':'pos.cash_movement_recorded'})
     await db.pos_carts.create_index('idempotency_key',unique=True)
     await db.pos_carts.create_index([('cashier_user_id',1),('status',1),('updated_at',-1)])
     await db.pos_transactions.create_index([('terminal_id',1),('created_at',-1)])

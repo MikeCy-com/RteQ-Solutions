@@ -82,6 +82,7 @@ services:
       MONGO_APP_USERNAME: ${MONGO_APP_USERNAME:?Set MONGO_APP_USERNAME}
       MONGO_APP_PASSWORD: ${MONGO_APP_PASSWORD:?Set MONGO_APP_PASSWORD}
       DB_NAME: ${DB_NAME:-rteq}
+      RTEQ_RESTRICTED_DB_ROLE: ${RTEQ_RESTRICTED_DB_ROLE:-0}
     volumes:
       - source_data:/src:ro
     networks:
@@ -158,6 +159,7 @@ services:
     environment:
       MONGO_URL: mongodb://${MONGO_APP_USERNAME:?Set MONGO_APP_USERNAME}:${MONGO_APP_PASSWORD:?Set MONGO_APP_PASSWORD}@mongo:27017/${DB_NAME:-rteq}?authSource=${DB_NAME:-rteq}&replicaSet=rs0
       DB_NAME: ${DB_NAME:-rteq}
+      RTEQ_RESTRICTED_DB_ROLE: ${RTEQ_RESTRICTED_DB_ROLE:-0}
       CLAMD_HOST: scanner
       CLAMD_PORT: "3310"
       REVOLUT_MODE: ${REVOLUT_MODE:-sandbox}

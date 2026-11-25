@@ -50,7 +50,23 @@ script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 export RTEQ_SCHEMA_FILE="${script_dir}/../backend/collection_validators.json"
 mongosh "$mongo_url" --quiet --file "${script_dir}/mongo-validators.js"
 
-user_setup="var appDb=db.getSiblingDB('${db_name}'); var roles=[{role:'readWrite',db:'${db_name}'}]; if (appDb.getUser('${app_user}')) { appDb.updateUser('${app_user}',{pwd:'${app_password}',roles:roles}); } else { appDb.createUser({user:'${app_user}',pwd:'${app_password}',roles:roles}); }"
-mongosh "$mongo_url" --quiet --eval "$user_setup"
+# Avoid embedding the application password into JavaScript command arguments.
+# Restricted mode requires a separately provisioned and reviewed custom role.
+mongosh "$mongo_url" --quiet --eval '
+const appDb=db.getSiblingDB(process.env.DB_NAME || "rteq");
+const username=process.env.MONGO_APP_USERNAME;
+const password=process.env.MONGO_APP_PASSWORD;
+const restricted=process.env.RTEQ_RESTRICTED_DB_ROLE || "0";
+if (!["0","1"].includes(restricted)) throw new Error("Invalid restricted database mode.");
+const role=restricted==="1" ? "rteq_runtime_restricted" : "readWrite";
+const current=appDb.getUser(username);
+if (restricted==="1" && !appDb.getRole(role)) throw new Error("Provision reviewed restricted role first.");
+if (restricted==="0" && current && current.roles.some(r=>r.role==="rteq_runtime_restricted")) {
+  throw new Error("Refusing to silently restore broad database permissions. Review migration configuration.");
+}
+const roles=[{role,db:appDb.getName()}];
+if(current) appDb.updateUser(username,{pwd:password,roles});
+else appDb.createUser({user:username,pwd:password,roles});
+'
 
 echo "MongoDB replica set is PRIMARY and the scoped application user is ready."

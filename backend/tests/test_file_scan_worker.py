@@ -39,3 +39,29 @@ def test_clamav_compatible_scanner_codes_fail_closed():
         pass
     else:
         raise AssertionError('Scanner infrastructure errors must remain quarantined.')
+
+
+def test_scan_audit_is_insert_only_and_identical_retries_are_safe(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from pymongo.errors import DuplicateKeyError
+    import file_scan_worker as worker
+    job={'id':'job-1','asset_kind':'file_asset'}
+    asset={'id':'asset-1','size':100}
+    existing={'action':'file.scan_result_detected','entity_type':'file_asset','entity_id':'asset-1',
+              'after':{'scan_status':'clean','size':100}}
+    collection=SimpleNamespace(insert_one=AsyncMock(),find_one=AsyncMock(return_value=existing))
+    monkeypatch.setattr(worker,'db',SimpleNamespace(audit_events=collection))
+    asyncio.run(worker._record_scan_result(job,asset,'clean'))
+    row=collection.insert_one.call_args.args[0]
+    assert row['id']=='file-scan:job-1'
+    assert row['after']==existing['after']
+    collection.insert_one.side_effect=DuplicateKeyError('duplicate')
+    asyncio.run(worker._record_scan_result(job,asset,'clean'))
+    try:
+        asyncio.run(worker._record_scan_result(job,asset,'rejected'))
+    except RuntimeError as exc:
+        assert 'Conflicting immutable scan audit result' in str(exc)
+    else:
+        raise AssertionError('Conflicting audit result must fail closed.')

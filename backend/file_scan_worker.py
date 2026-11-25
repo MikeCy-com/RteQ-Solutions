@@ -5,6 +5,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 
 from pymongo import ReturnDocument
+from pymongo.errors import DuplicateKeyError
 
 from core import db, document, now
 from id_index_migration import ensure_unique_sparse_id_index
@@ -118,7 +119,14 @@ async def _record_scan_result(job, asset, status):
         entity_id=asset['id'],
         after={'scan_status': status, 'size': asset.get('size', 0)},
     )
-    await db.audit_events.update_one({'id': audit_id}, {'$setOnInsert': audit_row}, upsert=True)
+    try:
+        await db.audit_events.insert_one(audit_row)
+    except DuplicateKeyError:
+        # Duplicate retry is accepted only for the exact prior scan decision.
+        # No audit update permission is needed or used.
+        existing=await db.audit_events.find_one({'id':audit_id},{'_id':0,'action':1,'entity_type':1,'entity_id':1,'after':1})
+        if not existing or any(existing.get(k)!=audit_row.get(k) for k in ('action','entity_type','entity_id','after')):
+            raise RuntimeError('Conflicting immutable scan audit result.')
 
 
 async def process_claimed_scan_job(job):
