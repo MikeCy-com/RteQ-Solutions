@@ -172,10 +172,31 @@ async def decide_registration(customer_id:str,body:RegistrationDecision,
                 'reviewed_by':user['id'],'review_reason':body.reason,'updated_at':now()},
              '$inc':{'record_version':1}})
         if changed.modified_count!=1:fail(409,'VERSION_CONFLICT','Registration changed. Refresh.')
-        await db.users.update_one({'id':signup['id'],'registration_review_state':'pending',
-            'customer_ids':[customer_id]},
-            {'$set':{'registration_review_state':state,'updated_at':now()},
-             '$inc':{'security_version':1}})
+        # Keep the provisional account blocked if the user-state write fails.
+        # Roll back the review marker using a version guard so the request can
+        # be retried. Never report approval without verifying both writes.
+        try:
+            changed_user=await db.users.update_one(
+                {'id':signup['id'],'registration_review_state':'pending',
+                 'customer_ids':[customer_id]},
+                {'$set':{'registration_review_state':state,'updated_at':now()},
+                 '$inc':{'security_version':1}})
+            if changed_user.modified_count!=1:
+                fail(409,'REGISTRATION_CHANGED',
+                     'The signup account changed. Refresh before deciding.')
+        except Exception:
+            try:
+                await db.customers.update_one(
+                    {'id':customer_id,'registration_review_state':state,
+                     'record_version':registration.get('record_version',1)+1},
+                    {'$set':{'registration_review_state':'pending','updated_at':now()},
+                     '$unset':{'reviewed_at':'','reviewed_by':'','review_reason':''},
+                     '$inc':{'record_version':1}})
+            except Exception:
+                # The signup user is still pending and cannot access services;
+                # operators must investigate an incomplete review write.
+                pass
+            raise
         await audit(user,'registration.'+state,'customer',customer_id,
             after={'state':state,'reason':body.reason})
         result={'registration_id':customer_id,'state':state}
