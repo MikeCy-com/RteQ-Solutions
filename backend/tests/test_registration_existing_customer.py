@@ -1,4 +1,4 @@
-"""Registration cannot duplicate an existing imported customer or linked CRM contact."""
+"""Pending registration intake: public acknowledgement, no session or CRM lookup."""
 import asyncio
 import os
 from types import SimpleNamespace
@@ -11,61 +11,80 @@ os.environ.setdefault('OWNER_EMAIL','admin@example.com')
 
 import pytest
 from fastapi import HTTPException,Request,Response
+from pymongo.errors import DuplicateKeyError
 import auth
+import registration_review as review
 
 
-class Finding:
-    def __init__(self,kind):
-        self.kind=kind
-    async def find_one(self,query,projection=None):
-        if self.kind=='linked_lead' and query.get('email_key')=='member@example.com':
-            return {'id':'linked-crm-contact'}
-        if self.kind=='vat' and query.get('vat_number')=='CY12345678':
-            return {'id':'original-business'}
-        if self.kind=='imported_email' and query.get('email')=='member@example.com':
-            return {'id':'original-customer'}
-        return None
+class Session:
+    async def __aenter__(self):return self
+    async def __aexit__(self,*args):pass
+    async def with_transaction(self,callback):return await callback(self)
 
 
-def make_request():
-    return Request({'type':'http','client':('127.0.0.1',12345),'headers':[]})
+class Requests:
+    def __init__(self,duplicate=False):
+        self.duplicate=duplicate
+        self.rows=[]
+    async def insert_one(self,row,session=None):
+        assert session
+        if self.duplicate:raise DuplicateKeyError('duplicate')
+        self.rows.append(row)
+    async def find_one(self,query,projection):
+        return {'id':'existing-pending'} if self.duplicate else None
 
 
-def protect(monkeypatch,source):
-    async def no_limit(*args,**kwargs):return None
-    monkeypatch.setattr(auth,'rate_limit',no_limit)
-    monkeypatch.setattr(auth,'db',SimpleNamespace(
-        users=Finding(''),
-        customers=Finding('vat' if source=='vat' else 'imported_email' if source=='email' else ''),
-        customer_contacts=Finding(''),
-        crm_contacts=Finding('linked_lead' if source=='lead' else '')))
+def setup(monkeypatch,duplicate=False):
+    requests=Requests(duplicate)
+    notices=[]
+    async def no_limit(*args,**kwargs):pass
+    async def start_session():return Session()
+    async def notify(kind,entity_id,session):
+        assert session
+        notices.append((kind,entity_id))
+    monkeypatch.setattr(review,'rate_limit',no_limit)
+    # Deliberately no users, customers, wallets, or sessions collections.
+    monkeypatch.setattr(review,'db',SimpleNamespace(customer_registration_requests=requests))
+    monkeypatch.setattr(review,'client',SimpleNamespace(start_session=start_session))
+    monkeypatch.setattr(review,'event',notify)
+    return requests,notices
 
 
-def test_linked_crm_lead_email_cannot_create_second_customer(monkeypatch):
-    protect(monkeypatch,'lead')
-    body=auth.Registration(name='Existing Member',email='member@example.com',
-        password='a unique password for existing customer 2027')
+def submit(body):
+    response=Response()
+    result=asyncio.run(auth.register(body,Request({'type':'http','client':('127.0.0.1',12345),'headers':[]}),response))
+    assert 'set-cookie' not in response.headers
+    assert result=={'ok':True,'registration_pending':True}
+    return result
+
+
+@pytest.mark.parametrize('email',['member@example.com','admin@example.com','new@example.com'])
+def test_public_intake_never_queries_crm_or_creates_login(monkeypatch,email):
+    requests,notices=setup(monkeypatch)
+    submit(auth.Registration(name='Customer',email=email,password='legacy-password-not-stored'))
+    row=requests.rows[0]
+    assert row['status']=='pending'
+    assert row['email']==email
+    assert 'password' not in row and 'password_hash' not in row
+    assert notices==[('registration.requested',row['id'])]
+
+
+def test_duplicate_submission_is_same_ack_without_new_notification(monkeypatch):
+    requests,notices=setup(monkeypatch,duplicate=True)
+    submit(auth.Registration(name='Customer',email='member@example.com'))
+    assert not requests.rows and not notices
+
+
+def test_business_request_stores_normalized_vat_without_vies_network_lookup(monkeypatch):
+    requests,_=setup(monkeypatch)
+    submit(auth.Registration(name='Business Owner',email='business@example.com',
+        account_type='business',business_name='Company',country_code='CY',vat_number='CY12345678X'))
+    assert requests.rows[0]['vat_number']=='CY12345678X'
+
+
+@pytest.mark.parametrize('role',['customer','dealer','technician','finance'])
+def test_review_rejects_non_admin_even_with_explicit_grants(role):
     with pytest.raises(HTTPException) as err:
-        asyncio.run(auth.register(body,make_request(),Response()))
-    assert err.value.status_code==409
-    assert err.value.detail['code']=='REGISTRATION_UNAVAILABLE'
-
-
-def test_imported_customer_email_requires_invitation(monkeypatch):
-    protect(monkeypatch,'email')
-    body=auth.Registration(name='Existing Member',email='member@example.com',
-        password='a unique password for existing customer 2027')
-    with pytest.raises(HTTPException) as err:
-        asyncio.run(auth.register(body,make_request(),Response()))
-    assert err.value.detail['code']=='REGISTRATION_UNAVAILABLE'
-
-
-def test_business_vat_duplicate_is_rejected_before_provider_check(monkeypatch):
-    protect(monkeypatch,'vat')
-    body=auth.Registration(name='Other Contact',email='other@example.com',
-        account_type='business',business_name='Original Ltd',country_code='CY',
-        vat_number='CY12345678',password='a unique business password for 2027')
-    with pytest.raises(HTTPException) as err:
-        asyncio.run(auth.register(body,make_request(),Response()))
-    assert err.value.status_code==409
-    assert err.value.detail['code']=='CUSTOMER_VAT_EXISTS'
+        asyncio.run(review.require_review({'id':'u1','roles':[role],
+            'grants':['customer.read','customer.write','customer.settings.write']}))
+    assert err.value.status_code==403
