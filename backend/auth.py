@@ -225,7 +225,10 @@ class Credentials(Input):
 class MobileCredentials(Credentials):
     trusted_device_token: str | None = Field(default=None, min_length=32, max_length=256)
 
-class Registration(Credentials):
+class Registration(Input):
+    email: EmailStr
+    # Legacy clients may still send a password; never persist or use it here.
+    password: str = Field(default='', max_length=256)
     name: str = Field(min_length=2, max_length=120)
     account_type: Literal['individual', 'business'] = 'individual'
     business_name: str = Field(default='', max_length=180)
@@ -313,60 +316,9 @@ async def registration_vies_check(body: RegistrationVatCheck, request: Request):
 
 @router.post('/register', response_model=Result)
 async def register(body: Registration, request: Request, response: Response):
-    await rate_limit('register:'+request.client.host, 5, 300)
-    password_policy(body.password)
-    email = body.email.lower()
-    if email == os.environ['OWNER_EMAIL'].lower() or await db.users.find_one({'email': email}, {'_id': 0, 'id': 1}):
-        fail(409, 'REGISTRATION_UNAVAILABLE', 'Registration is unavailable for this address. Please sign in.')
-    # Imported CRM customers must be activated by a staff-issued invitation;
-    # public registration must not silently create a second customer profile.
-    if (await db.customers.find_one({'email':email,'onboarding_state':{'$ne':'pending'}},{'_id':0,'id':1})
-        or await db.customer_contacts.find_one({'email':email},{'_id':0,'id':1})
-        or await db.crm_contacts.find_one({'email_key':email,'customer_id':{'$type':'string'}},{'_id':0,'id':1})):
-        fail(409,'REGISTRATION_UNAVAILABLE',
-             'Registration is unavailable for this address. Sign in or request an invitation from RTEQ.')
-    is_business = body.account_type == 'business'
-    if is_business and (len(body.business_name.strip()) < 2 or not body.vat_number.strip()):
-        fail(422, 'BUSINESS_DETAILS_REQUIRED', 'Business registration requires a company name and VAT number.')
-    if not is_business and (body.vat_number or body.business_name):
-        fail(422, 'INDIVIDUAL_DETAILS_ONLY', 'Individual registration does not accept business fields.')
-    vat_number = ''
-    vat_evidence = {'state':'not_required'}
-    if is_business:
-        from vies import normalize_vat, check_provider
-        country, vat = normalize_vat(body.country_code, body.vat_number)
-        vat_number = country + vat
-        if await db.customers.find_one({'vat_number':vat_number,'onboarding_state':{'$ne':'pending'}},{'_id':0,'id':1}):
-            fail(409,'CUSTOMER_VAT_EXISTS',
-                 'This VAT number already belongs to an existing customer. Ask RTEQ staff for portal access instead of registering again.')
-        result = await check_provider(country, vat) if os.environ.get('VIES_API_URL') else {'state':'unavailable'}
-        vat_evidence = {'state':result['state'], 'source':'EC_VIES', 'checked_at':now(),
-                        'request_identifier':result.get('request_identifier','')}
-    customer = document(business_name=body.business_name if is_business else body.name, name=body.name,
-        email=email, phone='', country_code=body.country_code.upper(), city='',
-        customer_type=body.account_type, status='active', owner_org_id='rteq', source='website',
-        vat_number=vat_number, vat_validation=vat_evidence, marketing_consent=False,
-        business_approval_state='pending' if is_business else 'not_required')
-    user = document(name=body.name, email=email, password_hash=hasher.hash(body.password), roles=['customer'],
-        grants=[], denials=[], status='active', language=body.language, customer_ids=[customer['id']], organization_id=customer['id'], mfa_enabled=False,
-        account_type=body.account_type, business_approval_state=customer['business_approval_state'],
-        email_verified=False,email_verification_status='unverified')
-    # Non-financial onboarding is a compensating workflow on a standalone dev DB.
-    # Financial posting never uses this fallback (see core.transaction).
-    try:
-        await db.customers.insert_one(customer.copy())
-        await db.wallets.insert_one(document(customer_id=customer['id'], available=0, reserved=0))
-        await db.users.insert_one(user.copy())
-    except Exception:
-        await db.customers.delete_one({'id': customer['id']})
-        await db.wallets.delete_one({'customer_id': customer['id']})
-        raise
-    await audit(user, 'customer.registered', 'customer', customer['id'])
-    verification_queued=await queue_verification_email(user)
-    result=await issue_session(user, response)
-    result['email_verification_queued']=verification_queued
-    result['email_verification_available']=await _managed_mail_ready()
-    return result
+    from registration_review import submit_registration
+    return await submit_registration(body,request)
+
 
 async def _managed_mail_ready():
     from delivery_settings import smtp_delivery_ready
