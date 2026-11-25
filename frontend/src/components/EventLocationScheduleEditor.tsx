@@ -3,9 +3,9 @@ import {Plus,Trash2,Clock3,MapPin} from 'lucide-react';
 import {LocationBlock,MAX_LOCATION_BLOCKS,scheduleSlots,newLocationBlock} from '../event-location-schedule';
 import './EventLocationScheduleEditor.css';
 
-type Props={blocks:LocationBlock[];onChange:(value:LocationBlock[])=>void;greek:boolean;primaryVenue:{en?:string;el?:string};primaryStart:string};
+type Props={blocks:LocationBlock[];onChange:(value:LocationBlock[])=>void;greek:boolean;primaryVenue:{en?:string;el?:string};primaryStart:string;primaryEnd?:string};
 
-export default function EventLocationScheduleEditor({blocks,onChange,greek,primaryVenue,primaryStart}:Props){
+export default function EventLocationScheduleEditor({blocks,onChange,greek,primaryVenue,primaryStart,primaryEnd}:Props){
  const set=(index:number,patch:Partial<LocationBlock>)=>onChange(blocks.map((block,i)=>i===index?{...block,...patch}:block));
  const add=(copy?:LocationBlock)=>{
   if(blocks.length>=MAX_LOCATION_BLOCKS)return;
@@ -23,7 +23,14 @@ export default function EventLocationScheduleEditor({blocks,onChange,greek,prima
   let to=copy?.to||'10:00';
   if(first&&primaryStart){
    const [d,t]=primaryStart.split('T');
-   if(d&&t){date=d;from=t.slice(0,5);const hour=Number(from.slice(0,2));to=`${String(hour+1).padStart(2,'0')}:${from.slice(3,5)}`;if(hour>=23){from='22:00';to='23:00';}}
+   if(d&&t){
+    date=d;from=t.slice(0,5);
+    const [endDate,endTime]=primaryEnd?.split('T')||[];
+    const hour=Number(from.slice(0,2));
+    // Do not silently truncate a primary event's range or shift its start.
+    to=primaryEnd?(endDate===d&&endTime?endTime.slice(0,5):''):
+      (hour<23?`${String(hour+1).padStart(2,'0')}:${from.slice(3,5)}`:'');
+   }
   }
   const created=newLocationBlock(crypto.randomUUID(),copy?.location||(first?primaryVenue:{}),date,from,to);
   if(copy)created.capacity=copy.capacity;
