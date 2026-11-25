@@ -13,6 +13,8 @@ export function notificationDestination(event:any):string{
  const encoded=id?encodeURIComponent(id):'';
  const cid=customer?encodeURIComponent(customer):'';
  const fallback='/workspace/notifications?event='+encodeURIComponent(String(event.id||''));
+ if(kind.startsWith('customer.registration_match')||kind.startsWith('registration.match'))
+  return encoded?'/workspace/registrations?matches=1&match='+encoded:fallback;
  if(kind.startsWith('customer.registration_')||kind.startsWith('registration.'))
   return encoded?'/workspace/registrations?review='+encoded:fallback;
  if(kind.startsWith('website_chat.')||kind.startsWith('key_quote.'))
