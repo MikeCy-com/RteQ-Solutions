@@ -5,6 +5,7 @@ import {useApp} from '../context';
 import {api} from '../api';
 import {useResourceEffect} from '../hooks';
 import '../registration-review.css';
+import RegistrationMatchReviews from './RegistrationMatchReviews';
 
 type Registration={id:string;business_name:string;name:string;email:string;
  customer_type:string;created_at:string;record_version:number;
@@ -68,6 +69,8 @@ export default function RegistrationReviews(){
    setRevision(v=>v+1);setDetail(null);close();
   }catch(exc){error(exc)}finally{setBusy(false)}
  };
+ if((params.get('matches')==='1'||params.get('match'))&&mayReview)
+  return <RegistrationMatchReviews/>;
  if(!mayReview)return <p data-testid="registration-review-denied">{label(
   'You do not have permission to review registrations.',
   'Δεν έχετε άδεια ελέγχου εγγραφών.')}</p>;
@@ -79,6 +82,12 @@ export default function RegistrationReviews(){
      'Ελέγξτε τις νέες εγγραφές, εγκρίνετε πρόσβαση ή συνδέστε μία εγγραφή με υφιστάμενο πελάτη.')}</p>
    </div><ShieldCheck size={30}/>
   </header>
+  <nav className="rteq-registration-tabs">
+   <Link className="btn secondary" to="/workspace/registrations?matches=1"
+     data-testid="registration-existing-matches-link">
+     <Link2 size={15}/>{label('Existing customer matches','Αντιστοιχίσεις υπάρχοντων πελατών')}
+   </Link>
+  </nav>
   <div className="rteq-registration-tabs">
    {(['pending','approved','linked','rejected'] as const).map(v=>
     <button key={v} type="button" aria-pressed={state===v}
