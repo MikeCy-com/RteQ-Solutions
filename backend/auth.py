@@ -712,7 +712,7 @@ async def login(body: Credentials, request: Request, response: Response):
     user = await db.users.find_one({'email': body.email.lower()}, {'_id': 0})
     valid = False
     try:
-        verified = hasher.verify(user['password_hash'] if user else dummy_hash, body.password)
+        verified = hasher.verify(user.get('password_hash') or dummy_hash if user else dummy_hash, body.password)
         valid = bool(user) and verified
     except (VerifyMismatchError, VerificationError):
         pass
