@@ -26,9 +26,9 @@ export const WorkspaceLayout=()=>{
  const isStaff=user.roles.some((r:string)=>!['customer','dealer'].includes(r));
  if(!portal&&!isStaff)return <Navigate to="/portal" replace/>;
  // Personal accounts are shopping-only. Business management requires recorded approval.
- if(portal&&user.account_type==='individual'&&!['/portal/shop/orders','/portal/shop/favorites','/portal/invoices','/portal/profile'].some(path=>location.pathname===path))
+ if(portal&&user.account_type==='individual'&&!['/portal/registration/pending','/portal/shop/orders','/portal/shop/favorites','/portal/invoices','/portal/profile'].some(path=>location.pathname===path))
   return <Navigate to="/portal/shop/orders" replace/>;
- if(portal&&user.account_type==='business'&&user.business_approval_state!=='approved'&&!['/portal/business/pending','/portal/shop/orders','/portal/shop/favorites','/portal/profile'].some(path=>location.pathname===path))
+ if(portal&&user.account_type==='business'&&user.business_approval_state!=='approved'&&!['/portal/registration/pending','/portal/business/pending','/portal/shop/orders','/portal/shop/favorites','/portal/profile'].some(path=>location.pathname===path))
   return <Navigate to="/portal/business/pending" replace/>;
  const profilePath=portal?'/portal/profile':'/workspace/profile';
  const configuredNav=portal?config.portal_nav:config.admin_nav;
