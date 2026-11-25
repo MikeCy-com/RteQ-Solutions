@@ -52,3 +52,9 @@
 .customer360 .c360-summary article>strong{font-size:var(--fs-3xl);margin-top:8px}
 @media(max-width:1150px){.customer360 .c360-summary{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:750px){.customer360 .c360-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.c360-overview-shortcuts{grid-template-columns:1fr}}
+
+.c360-settings-readonly{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 26px;margin:16px 0 28px}
+.c360-settings-readonly>div{border-bottom:1px solid var(--c360-border);padding:12px 0}
+.c360-settings-readonly dt{font-size:var(--fs-xs);color:var(--muted,#65717c);margin-bottom:5px}
+.c360-settings-readonly dd{font-size:var(--fs-sm);font-weight:650;color:var(--ink,#23272b);margin:0}
+@media(max-width:650px){.c360-settings-readonly{grid-template-columns:1fr}}
