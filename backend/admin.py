@@ -216,6 +216,30 @@ async def operations(user=Depends(current_user)):
         entitlement_count=await db.update_licenses.count_documents(active_license_query)
         entitlement_count+=await db.entitlements.count_documents({**active_license_query,'type':{'$in':['support','Support']},'migrated_to':{'$exists':False}})
         entitlement_count+=await db.subscriptions.count_documents({**active_license_query,'migrated_to':{'$exists':False}})
+    pending_registrations=0;recent_registrations=[]
+    registration_reviewer=(staff(user) and bool(roles&{'admin','super_admin'}) and
+        {'customer.read','customer.write','customer.settings.write'}.issubset(perms-denied))
+    if registration_reviewer:
+        review_query={'source':'website','registration_review_state':'pending'}
+        pending_registrations=await db.customers.count_documents(review_query)
+        recent_registrations=await db.customers.find(review_query,{
+            '_id':0,'id':1,'business_name':1,'name':1,'customer_type':1,
+            'created_at':1,'registration_review_state':1
+        }).sort('created_at',-1).limit(5).to_list(5)
+    shop_orders_ready=0;recent_shop_orders=[]
+    if staff(user) and 'shop.orders.view' in perms and 'shop.orders.view' not in denied:
+        from shop_policy import order_scope
+        shop_scope=await order_scope(user,'shop.orders.view')
+        ready={'$and':[shop_scope,{'payment_status':'paid','verified_source':'provider_api'},
+            {'fulfilment_status':{'$in':['not_started','pending','processing',
+                'partially_fulfilled',None]}},
+            {'status':{'$nin':['cancelled','canceled','expired','review_required']}}]}
+        shop_orders_ready=await db.checkout_orders.count_documents(ready)
+        recent_shop_orders=await db.checkout_orders.find(ready,{
+            '_id':0,'id':1,'order_no':1,'customer_name':1,'created_at':1,
+            'verified_at':1,'fulfilment_status':1,'status':1,'items.title':1,
+            'shipping_address_verified':1
+        }).sort('verified_at',-1).limit(5).to_list(5)
     active_customers=await db.customers.count_documents({'$and':[scope,{'status':'active','onboarding_state':{'$ne':'pending'}}]})
     appointment_data=await dashboard_appointments(user)
     return {'customers':active_customers,'tickets':ticket_count,'file_orders':order_count,'messages':message_count,
@@ -224,7 +248,9 @@ async def operations(user=Depends(current_user)):
         'support_breakdown':support_breakdown,'remote_requests':remote_requests,'remote_requests_count':remote_count,'license_expiry_counts':license_expiry_counts,
         'new_customers':new_customers,'new_customers_count':new_customer_count,'website_enquiries':website_enquiries,
         'website_enquiries_unread':website_enquiry_count,'unread_conversations':unread_conversations,
-        'finance_exceptions':finance_exceptions,'technician_workload':workload,**appointment_data}
+        'finance_exceptions':finance_exceptions,'technician_workload':workload,
+        'pending_registrations':pending_registrations,'recent_registrations':recent_registrations,
+        'shop_orders_ready':shop_orders_ready,'recent_shop_orders':recent_shop_orders,**appointment_data}
 
 @router.get('/admin/audit',response_model=list[Result])
 async def audit_events(user=Depends(current_user)):
