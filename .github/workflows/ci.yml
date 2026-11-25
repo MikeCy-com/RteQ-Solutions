@@ -98,6 +98,7 @@ jobs:
           tests/test_registration_match.py
           tests/test_auth_registration_existing_match.py
           tests/test_first_login_invitation.py
+          tests/test_registration_invitation_email.py
           tests/test_notification_event_details.py
           tests/test_website_chat_agent_read_state.py
           tests/test_mobile_auth.py
