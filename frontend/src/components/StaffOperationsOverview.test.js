@@ -164,6 +164,19 @@ test('pending registrations and verified paid shop orders are prominent and open
  await close(v);
 });
 
+test('existing customer match goes to exact identity review and counts as pending',async()=>{
+ const v=await view({d:{...data,pending_registrations:6,recent_registrations:[{
+  id:'matched-request-1',name:'Applicant Garage',match_request:true,
+  customer_type:'business',email_verified:true,created_at:'2026-11-25T15:00:00Z'
+ }]}});
+ const card=v.container.querySelector('[data-testid="dashboard-attention-registration"]');
+ expect(card.textContent).toContain('6');
+ const row=v.container.querySelector('[data-testid="dashboard-recent-registration-matched-request-1"]');
+ expect(row.getAttribute('href')).toBe('/workspace/registrations?matches=1&match=matched-request-1');
+ expect(v.container.textContent).toContain('Existing CRM match');
+ await close(v);
+});
+
 test('unprivileged technician sees neither registration identity nor paid shop order',async()=>{
  const v=await view({user:{id:'tech-1',name:'Technician',roles:['technician']}},new Set([
   'customer.read','file.read','support.read'
