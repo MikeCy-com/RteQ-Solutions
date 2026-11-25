@@ -103,9 +103,13 @@ export default function RegistrationMatchReviews(){
        <div className="rteq-registration-targets">
         {(data.candidates||[]).map((c:any)=><label key={c.id}>
          <input type="radio" name="matched-customer" checked={target===c.id}
-          onChange={()=>setTarget(c.id)}/>
+          disabled={c.status!=='active'} onChange={()=>setTarget(c.id)}/>
          <span><strong>{c.business_name||c.id}</strong>
-          <small>{c.email||'—'} · {c.vat_number||'—'}</small></span>
+          <small>{c.email||'—'} · {c.vat_number||'—'}</small>
+          {c.status!=='active'&&<small className="rteq-registration-inactive">
+           {L('Inactive customer · reactivate in CRM before approval',
+              'Ανενεργός πελάτης · απαιτείται επανενεργοποίηση στο CRM')}
+          </small>}</span>
          <Link to={'/workspace/customers/'+encodeURIComponent(c.id)}
           target="_blank" onClick={e=>e.stopPropagation()}><ArrowUpRight size={15}/></Link>
         </label>)}
