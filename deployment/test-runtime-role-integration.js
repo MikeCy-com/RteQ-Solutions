@@ -2,6 +2,11 @@
 'use strict';
 if (process.env.RTEQ_DISPOSABLE_DB_TEST !== '1') throw new Error('Disposable authorization fixture required.');
 const {randomBytes}=require('crypto');
+const check=require('node:assert/strict');
+function commandWorked(result){check.equal(Number(result.ok),1);check.equal((result.writeErrors||[]).length,0);}
+function denied(command){let result;try{result=runtime.runCommand(command);}catch(error){check.equal(Number(error.code),13);return;}
+  check.equal(Number(result.code||result.writeErrors?.[0]?.code),13);}
+
 const {ROLE_NAME,buildRuntimePrivileges}=require('/tmp/mongo-runtime-role.js');
 const name='rteq_role_fixture';
 const fixture=db.getSiblingDB(name);
@@ -9,22 +14,22 @@ if (fixture.getCollectionNames().length || fixture.getUser('runtime_fixture') ||
   throw new Error('Fixture must be empty; never reuse an existing database.');
 }
 const collections=['audit_events','customers'];
-assert.commandWorked(fixture.runCommand({create:'audit_events'}));
-assert.commandWorked(fixture.runCommand({create:'customers'}));
-assert.commandWorked(fixture.runCommand({createIndexes:'audit_events',indexes:[{key:{id:1},name:'id_unique',unique:true}]}));
+commandWorked(fixture.runCommand({create:'audit_events'}));
+commandWorked(fixture.runCommand({create:'customers'}));
+commandWorked(fixture.runCommand({createIndexes:'audit_events',indexes:[{key:{id:1},name:'id_unique',unique:true}]}));
 fixture.createRole({role:ROLE_NAME,privileges:buildRuntimePrivileges(name,collections),roles:[]});
 const password=randomBytes(32).toString('hex');
 fixture.createUser({user:'runtime_fixture',pwd:password,roles:[{role:ROLE_NAME,db:name}]});
 const runtime=new Mongo('mongodb://runtime_fixture:'+password+'@127.0.0.1:27017/'+name+'?authSource='+name).getDB(name);
 const status=runtime.runCommand({connectionStatus:1});
-assert.commandWorked(status);
-assert.eq(status.authInfo.authenticatedUserRoles,[{role:ROLE_NAME,db:name}]);
-assert.commandWorked(runtime.runCommand({insert:'customers',documents:[{id:'customer-fixture'}]}));
-assert.commandWorked(runtime.runCommand({update:'customers',updates:[{q:{id:'customer-fixture'},u:{$set:{verified:true}}}]}));
-assert.commandWorked(runtime.runCommand({createIndexes:'customers',indexes:[{key:{id:1},name:'fixture_id'}]}));
-assert.commandWorked(runtime.runCommand({insert:'audit_events',documents:[{id:'immutable-fixture',action:'fixture.created'}]}));
-assert.commandWorked(runtime.runCommand({find:'audit_events',filter:{id:'immutable-fixture'}}));
-assert.commandWorked(runtime.runCommand({listIndexes:'audit_events'}));
+commandWorked(status);
+check.deepEqual(status.authInfo.authenticatedUserRoles,[{role:ROLE_NAME,db:name}]);
+commandWorked(runtime.runCommand({insert:'customers',documents:[{id:'customer-fixture'}]}));
+commandWorked(runtime.runCommand({update:'customers',updates:[{q:{id:'customer-fixture'},u:{$set:{verified:true}}}]}));
+commandWorked(runtime.runCommand({createIndexes:'customers',indexes:[{key:{id:1},name:'fixture_id'}]}));
+commandWorked(runtime.runCommand({insert:'audit_events',documents:[{id:'immutable-fixture',action:'fixture.created'}]}));
+commandWorked(runtime.runCommand({find:'audit_events',filter:{id:'immutable-fixture'}}));
+commandWorked(runtime.runCommand({listIndexes:'audit_events'}));
 for(const command of [
   {update:'audit_events',updates:[{q:{id:'immutable-fixture'},u:{$set:{action:'changed'}}}]},
   {delete:'audit_events',deletes:[{q:{},limit:0}]},
@@ -36,10 +41,10 @@ for(const command of [
   {insert:'unreviewed_collection',documents:[{id:'forbidden'}]},
   {dropDatabase:1}
 ]){
-  assert.commandFailedWithCode(runtime.runCommand(command),13);
+  denied(command);
 }
-assert.eq(fixture.audit_events.findOne({id:'immutable-fixture'}).action,'fixture.created');
-assert.eq(fixture.audit_events.countDocuments({}),1);
-assert.eq(fixture.customers.findOne({id:'customer-fixture'}).verified,true);
-assert.commandWorked(runtime.runCommand({delete:'customers',deletes:[{q:{id:'customer-fixture'},limit:1}]}));
+check.deepEqual(fixture.audit_events.findOne({id:'immutable-fixture'}).action,'fixture.created');
+check.deepEqual(fixture.audit_events.countDocuments({}),1);
+check.deepEqual(fixture.customers.findOne({id:'customer-fixture'}).verified,true);
+commandWorked(runtime.runCommand({delete:'customers',deletes:[{q:{id:'customer-fixture'},limit:1}]}));
 print('Disposable MongoDB runtime authorization checks passed.');
