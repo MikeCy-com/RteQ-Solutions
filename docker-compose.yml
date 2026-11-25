@@ -2,6 +2,8 @@ name: rteq
 
 services:
   mongo:
+    labels:
+      - "traefik.enable=false"
     image: mongo:7.0
     entrypoint: ["/bin/bash", "-ec"]
     command:
@@ -25,6 +27,8 @@ services:
       start_period: 30s
 
   mongo-init:
+    labels:
+      - "traefik.enable=false"
     build:
       context: ${RTEQ_SOURCE_CONTEXT:-.}
       dockerfile: Dockerfile.mongo-init
@@ -41,6 +45,10 @@ services:
       - database
 
   api:
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     build:
       context: ${RTEQ_SOURCE_CONTEXT:-.}
       dockerfile: Dockerfile.backend
@@ -105,6 +113,10 @@ services:
       - "traefik.http.services.rteq-api.loadbalancer.server.port=8000"
 
   frontend:
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     build:
       context: ${RTEQ_SOURCE_CONTEXT:-.}
       dockerfile: Dockerfile.frontend

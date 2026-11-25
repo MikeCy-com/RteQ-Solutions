@@ -59,7 +59,7 @@ async def lifespan(app):
             except asyncio.CancelledError:pass
         client.close()
 
-app=FastAPI(title='RTEQ OS API',version='0.1.0',lifespan=lifespan,docs_url=None,redoc_url=None)
+app=FastAPI(title='RTEQ OS API',version='0.1.0',lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(CORSMiddleware,allow_origins=ALLOWED_ORIGINS,allow_credentials=True,allow_methods=['GET','POST','PUT','PATCH','DELETE','OPTIONS'],allow_headers=['Content-Type','X-CSRF-Token','Idempotency-Key','X-Request-ID'])
 
 @app.middleware('http')
