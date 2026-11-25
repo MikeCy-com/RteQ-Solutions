@@ -15,6 +15,7 @@ Use these values in Hostinger Docker Manager's private environment editor (do no
 - `APP_HOST=rteqsolutions.com`
 - `PUBLIC_APP_URL=https://rteqsolutions.com`
 - `TRUSTED_PROXY_ORIGINS=https://www.rteqsolutions.com`
+- `RTEQ_TRUSTED_PROXY_IPS`: the exact verified direct Traefik peer IP address(es) on the proxy network; required by both profiles. Never use a wildcard or CIDR. See [edge security acceptance](EDGE_SECURITY_20261125.md) before recreating services.
 - `IP_HOST=187.126.13.247` only if that remains the assigned VPS IP.
 
 Both Compose profiles configure matching public frontend **and** API routers:
