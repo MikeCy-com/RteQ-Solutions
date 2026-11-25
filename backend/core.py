@@ -180,7 +180,8 @@ async def customer_scope(user, permission='customer.read'):
     own_permission='self.write' if permission.endswith('.write') else 'self.read'
     ids = list(user.get('customer_ids', [])) if own_permission in permissions(user) else []
     if ids:
-        enabled_ids=await db.customers.distinct('id',{'id':{'$in':ids},'portal_enabled':{'$ne':False}})
+        enabled_ids=await db.customers.distinct('id',{'id':{'$in':ids},'portal_enabled':{'$ne':False},
+            'onboarding_state':{'$ne':'pending'},'status':{'$nin':['blocked','suspended','archived']}})
         ids=[cid for cid in ids if cid in enabled_ids]
         contacts=await db.customer_contacts.find({'customer_id':{'$in':ids},'portal_user_id':user['id']},{'_id':0,'customer_id':1,'portal_enabled':1,'portal_permissions':1}).to_list(1000)
         restricted={c['customer_id'] for c in contacts if not c.get('portal_enabled',False) or permission not in c.get('portal_permissions',[])}
@@ -191,7 +192,11 @@ async def customer_scope(user, permission='customer.read'):
         grants = await db.dealer_grants.find({'dealer_org_id': user.get('organization_id'), 'active': True,
             'contract_id': {'$in': contracts}, 'permissions': permission,
             'ends_at': {'$gt': now()}}, {'_id': 0, 'customer_id': 1}).to_list(1000)
-        ids += [g['customer_id'] for g in grants]
+        delegated_ids=[g['customer_id'] for g in grants]
+        if delegated_ids:
+            ids += await db.customers.distinct('id',{'id':{'$in':delegated_ids},
+                'portal_enabled':{'$ne':False},'onboarding_state':{'$ne':'pending'},
+                'status':{'$nin':['blocked','suspended','archived']}})
     return {'id': {'$in': ids}}
 
 async def customer_record(user, customer_id, permission='customer.read'):
@@ -208,9 +213,12 @@ async def scoped_rows(user, collection, permission, extra=None, limit=200):
     if staff(user):
         await require(user, permission)
     scope = await customer_scope(user, permission)
-    ids = await db.customers.distinct('id', scope)
-    query = {'customer_id': {'$in': ids}, **(extra or {})}
+    ids = await db.customers.distinct('id', {'$and':[scope,{'onboarding_state':{'$ne':'pending'}}]})
+    query = {'customer_id': {'$in': ids}}
     if 'technician' in user['roles'] and not (set(user['roles']) & {'admin','super_admin','tuning_manager','customer_support'}):
         if collection in ('tickets', 'file_orders'):
             query['assigned_user_id'] = user['id']
+    # Additional filters may narrow a principal's scope, never overwrite it.
+    if extra:
+        query = {'$and': [query, extra]} if set(query) & set(extra) else {**query, **extra}
     return await db[collection].find(query, {'_id': 0}).sort('created_at', -1).limit(limit).to_list(limit)
