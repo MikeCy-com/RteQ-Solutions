@@ -247,3 +247,39 @@ def test_failed_link_audit_rolls_back_invitation_contact_and_user(run_invite_cas
         assert contact['portal_user_id'] is None
         assert await db.users.count_documents({})==0
     run_invite_case(scenario)
+
+
+def test_review_approval_invite_and_activation_are_atomic(run_invite_case):
+    from datetime import datetime,timedelta,timezone
+    async def scenario(db):
+        await prepare(db)()
+        await db.customer_registration_requests.insert_one(document(id='registration-1',
+            email='member@example.com',account_type='business',status='pending',
+            purge_at=datetime.now(timezone.utc)+timedelta(days=90)))
+        actor={'id':'staff-1','name':'Staff','roles':['admin']}
+        with pytest.raises(HTTPException):
+            await ci.issue_customer_invitation('original-customer',
+                ci.IssueCustomerInvite(contact_id='original-contact',registration_request_id='missing'),
+                request(),actor)
+        assert await db.customer_portal_invites.count_documents({})==0
+        assert await db.account_email_outbox.count_documents({})==0
+        assert await db.users.count_documents({})==0
+        await ci.issue_customer_invitation('original-customer',
+            ci.IssueCustomerInvite(contact_id='original-contact',registration_request_id='registration-1'),
+            request(),actor)
+        invite=await db.customer_portal_invites.find_one({'registration_request_id':'registration-1'})
+        row=await db.customer_registration_requests.find_one({'id':'registration-1'})
+        assert row['status']=='invited' and row['invite_id']==invite['id']
+        assert await db.users.count_documents({})==0
+        job=await db.account_email_outbox.find_one({'invite_id':invite['id']})
+        token=ci.crypto.decrypt(job['token_ciphertext'].encode()).decode()
+        await ci.mark_invitation_sent(invite['id'])
+        await ci.accept_customer_invitation(ci.AcceptCustomerInvite(token=token,email='member@example.com',
+            name='Existing Contact',password='a unique passphrase of 32 chars',
+            confirm_password='a unique passphrase of 32 chars'),request())
+        row=await db.customer_registration_requests.find_one({'id':'registration-1'})
+        assert row['status']=='activated'
+        assert await db.customers.count_documents({})==1
+        assert await db.users.count_documents({})==1
+        assert (await db.wallets.find_one({'id':'original-wallet'}))['available']==42
+    run_invite_case(scenario)
