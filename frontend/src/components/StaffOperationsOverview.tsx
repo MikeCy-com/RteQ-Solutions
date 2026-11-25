@@ -1,7 +1,7 @@
 import React from 'react';
 import {Link} from 'react-router-dom';
 import {AlertCircle,ArrowUpRight,CalendarDays,CheckCircle2,Clock3,FileText,
- Headphones,MessageCircle,Monitor,RefreshCw,Users,Wallet,Inbox,
+ Headphones,MessageCircle,Monitor,RefreshCw,Users,Wallet,Inbox,ShoppingBag,UserCheck,
  Wrench,Mail} from 'lucide-react';
 import StaffNoteNotifications from './StaffNoteNotifications';
 import StaffSupportNotifications from './StaffSupportNotifications';
@@ -10,7 +10,8 @@ import '../staff-operations-overview.css';
 export type AwayBriefing={
  has_previous_visit:boolean;since:string|null;checked_at:string;
  support_new_open:number|null;files_new_open:number|null;
- revisions_new_open:number|null;website_unread_new:number|null
+ revisions_new_open:number|null;website_unread_new:number|null;
+ registrations_new_pending?:number|null;shop_orders_new_ready?:number|null
 };
 type Props={
  d:any;language:string;user:any;heroImage?:string;updatedAt:string;stale:boolean;
@@ -24,6 +25,8 @@ const dateText=(value:string,language:string)=>{
  return Number.isNaN(d.getTime())?'—':d.toLocaleString(language==='el'?'el-CY':'en-GB',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'});
 };
 const iconFor=(kind:string)=>{
+ if(kind==='registration')return UserCheck;
+ if(kind==='shop')return ShoppingBag;
  if(kind==='website')return Mail;
  if(kind==='live')return MessageCircle;
  if(kind==='messages')return Inbox;
@@ -47,7 +50,15 @@ export default function StaffOperationsOverview({
   (user?.roles?.some((role:string)=>['sales_rep','sales_manager'].includes(role))&&has('sales.view'));
  const openLive=(chatsUnavailable?[]:chats||[]).filter((c:any)=>c.unread&&c.status!=='closed');
  const availableCount=(value:any,known=true)=>known&&typeof value==='number'?value:'—';
+ const reviewer=user?.roles?.some((r:string)=>['admin','super_admin'].includes(r))&&
+  has('customer.write')&&has('customer.settings.write')&&has('customer.read');
  const cards=[
+  {id:'registration',label:tr('Registrations to approve','Εγγραφές προς έγκριση'),
+   detail:tr('Admin decision required','Απαιτείται απόφαση'),value:availableCount(d?.pending_registrations,current),
+   path:'/workspace/registrations',show:!!reviewer},
+  {id:'shop',label:tr('Paid orders to prepare','Πληρωμένες παραγγελίες'),
+   detail:tr('Prepare and dispatch','Προετοιμασία και αποστολή'),value:availableCount(d?.shop_orders_ready,current),
+   path:'/workspace/shop/orders?payment_status=paid&provider_verified=true',show:has('shop.orders.view')},
   {id:'website',label:tr('Website enquiries','Μηνύματα ιστοσελίδας'),detail:tr('Awaiting review','Χωρίς έλεγχο'),
    value:availableCount(d?.website_enquiries_unread,current),path:'/workspace/messages?tab=website',
    show:has('message.read')},
@@ -63,6 +74,10 @@ export default function StaffOperationsOverview({
    value:availableCount(d?.remote_requests_count,current),path:'/workspace/remote',show:has('remote.read')},
  ].filter(item=>item.show);
  const away=[
+  {id:'registration',value:briefing?.registrations_new_pending,path:'/workspace/registrations',
+   label:tr('New registrations pending approval','Νέες εγγραφές προς έγκριση')},
+  {id:'shop',value:briefing?.shop_orders_new_ready,path:'/workspace/shop/orders?payment_status=paid&provider_verified=true',
+   label:tr('New paid orders to prepare','Νέες πληρωμένες παραγγελίες')},
   {id:'support',value:briefing?.support_new_open,path:'/workspace/support',
    label:tr('New open support requests','Νέα ανοιχτά αιτήματα υποστήριξης')},
   {id:'files',value:briefing?.files_new_open,path:'/workspace/files',
@@ -73,6 +88,21 @@ export default function StaffOperationsOverview({
    label:tr('New unread website enquiries','Νέα αδιάβαστα μηνύματα ιστοσελίδας')},
  ].filter(item=>typeof item.value==='number');
  const rows:Row[]=[];
+ if(reviewer)for(const x of d?.recent_registrations||[])rows.push({
+   id:'registration-'+x.id,type:'registration',
+   title:x.business_name||x.name||tr('New registration','Νέα εγγραφή'),
+   detail:tr('Approval required','Αναμονή έγκρισης')+' · '+(x.customer_type||''),
+   date:x.created_at,path:'/workspace/registrations?review='+encodeURIComponent(x.id),priority:true
+ });
+ if(has('shop.orders.view'))for(const x of d?.recent_shop_orders||[])rows.push({
+   id:'shop-'+x.id,type:'shop',
+   title:x.order_no||tr('Paid shop order','Πληρωμένη παραγγελία'),
+   detail:x.shipping_address_verified===false?
+    tr('Check delivery address before dispatch','Έλεγχος διεύθυνσης αποστολής'):
+    tr('Prepare items for dispatch','Προετοιμασία για αποστολή'),
+   date:x.verified_at||x.created_at,
+   path:'/workspace/shop/orders?order='+encodeURIComponent(x.id),priority:true
+ });
  if(has('message.read')){
   for(const x of d?.website_enquiries||[])rows.push({id:'website-'+x.id,type:'website',
    title:x.subject||tr('Website enquiry','Μήνυμα ιστοσελίδας'),
@@ -103,6 +133,10 @@ export default function StaffOperationsOverview({
  const recent=rows.filter(r=>r.date&&!Number.isNaN(Date.parse(r.date)))
   .sort((a,b)=>Date.parse(b.date)-Date.parse(a.date)).slice(0,7);
  const shortcuts=[
+  {id:'registrations',label:tr('Registration approvals','Εγκρίσεις εγγραφών'),
+   path:'/workspace/registrations',icon:UserCheck,show:!!reviewer},
+  {id:'shop-orders',label:tr('Shop orders','Παραγγελίες καταστήματος'),
+   path:'/workspace/shop/orders',icon:ShoppingBag,show:has('shop.orders.view')},
   {id:'customers',label:tr('Customers','Πελάτες'),path:'/workspace/customers',icon:Users,show:has('customer.read')},
   {id:'files',label:tr('File Services','Υπηρεσίες Αρχείων'),path:'/workspace/files',icon:FileText,show:has('file.read')},
   {id:'support',label:tr('Support','Υποστήριξη'),path:'/workspace/support',icon:Headphones,show:has('support.read')},
@@ -180,7 +214,7 @@ export default function StaffOperationsOverview({
       <span className="staff-overview-feed-copy"><strong>{row.title}</strong>
        <small>{row.detail} · {dateText(row.date,language)}</small></span>
       <span className={'staff-overview-feed-type'+(row.priority?' priority':'')}>
-       {({website:tr('Website','Ιστοσελίδα'),live:tr('Live chat','Συνομιλία'),
+       {({registration:tr('Registration','Εγγραφή'),shop:tr('Shop order','Παραγγελία'),website:tr('Website','Ιστοσελίδα'),live:tr('Live chat','Συνομιλία'),
          messages:tr('Message','Μήνυμα'),support:tr('Support','Υποστήριξη'),
          files:tr('File','Αρχείο'),remote:tr('Remote','Απομακρυσμένο')} as any)[row.type]}</span>
       <ArrowUpRight size={15}/></Link>;
