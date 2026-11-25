@@ -41,8 +41,8 @@ def test_customer_email_and_vat_match_are_explicit_internal_candidates(monkeypat
  assert len(out)==3
  assert all('email' not in c and 'vat_number' not in c for c in out)
  assert customers.queries[0]['$or']==[
-  {'email':{'$regex':'^existing@example\\.test
-
+  {'email':{'$regex':r'^existing@example\.test$','$options':'i'}},
+  {'vat_number':'CY123'}]
 
 def test_match_request_lodges_one_review_without_customer_creation(monkeypatch):
  requests=Collection()
