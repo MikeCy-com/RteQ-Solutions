@@ -74,6 +74,8 @@ jobs:
           pillow==12.3.0 PyYAML==6.0.2 rank-bm25==0.2.2
       - name: Verify isolated backup policy
         run: python -m unittest discover -s deployment -p test_backup_database.py
+      - name: Verify restricted MongoDB role policy
+        run: node --test deployment/test-mongo-runtime-role.cjs
       - name: Compile backend Python sources
         run: python -m compileall -q backend
       - run: >-
@@ -85,6 +87,7 @@ jobs:
           tests/test_file_service_fields.py
           tests/test_file_scan_admin.py
           tests/test_file_scan_worker.py
+          tests/test_audit_index_policy.py
           tests/test_clamav_runtime.py
           tests/test_request_body_guard.py
           tests/test_support_attachments.py
@@ -190,3 +193,34 @@ jobs:
       - name: Remove disposable supplier integration database
         if: always()
         run: docker rm --force --volumes rteq-supplier-tests || true
+
+  database-authorization:
+    name: Restricted MongoDB authorization
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run isolated authenticated MongoDB fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          container="rteq-role-test-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          password="$(openssl rand -hex 32)"
+          trap 'docker rm -f -v "$container" >/dev/null 2>&1 || true' EXIT
+          docker run -d --network none --name "$container" \
+            -e MONGO_INITDB_ROOT_USERNAME=fixture_admin \
+            -e MONGO_INITDB_ROOT_PASSWORD="$password" \
+            -e RTEQ_DISPOSABLE_DB_TEST=1 mongo:7.0
+          for attempt in $(seq 1 60); do
+            if docker exec "$container" sh -c 'test "$(cat /proc/1/comm)" = mongod' && \
+              docker exec "$container" mongosh --quiet --username fixture_admin --password "$password" \
+              --authenticationDatabase admin --eval 'quit(db.adminCommand({ping:1}).ok===1?0:1)' >/dev/null 2>&1; then break; fi
+            if [ "$attempt" -eq 60 ]; then exit 1; fi
+            sleep 2
+          done
+          docker cp deployment/mongo-runtime-role.js "$container:/tmp/mongo-runtime-role.js"
+          docker cp deployment/test-runtime-role-integration.js "$container:/tmp/test-runtime-role-integration.js"
+          docker exec "$container" mongosh --quiet --username fixture_admin --password "$password" \
+            --authenticationDatabase admin --file /tmp/test-runtime-role-integration.js
