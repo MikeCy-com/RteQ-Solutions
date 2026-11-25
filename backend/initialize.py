@@ -138,6 +138,10 @@ async def initialize():
     await db.customers.create_index([('owner_org_id',1),('status',1)])
     await db.customers.create_index([('created_at',-1),('id',-1)])
     await db.customers.create_index([('source',1),('registration_review_state',1),('created_at',-1)],name='registration_review_pending_queue')
+    await db.registration_match_requests.create_index('request_key',unique=True,name='registration_match_idempotency')
+    await db.registration_match_requests.create_index([('state',1),('created_at',-1)],name='registration_match_review_queue')
+    await db.registration_match_requests.create_index('email_verification.token_hash',unique=True,sparse=True,name='registration_match_verification_token')
+    await db.registration_match_requests.create_index('id',unique=True,name='registration_match_id')
     for field in ('email','vat_number','phone_normalized','secondary_phone_normalized','assigned_technician_id'):
         await db.customers.create_index(field)
     await db.customer_tools.create_index('serial_number')
