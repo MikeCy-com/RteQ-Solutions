@@ -1,0 +1,128 @@
+import React,{act} from 'react';
+import {createRoot} from 'react-dom/client';
+import StaffOperationsOverview from './StaffOperationsOverview';
+
+jest.mock('react-router-dom',()=>{
+ const ReactLib=jest.requireActual('react');
+ return {Link:({to,children,...props})=>ReactLib.createElement('a',{...props,href:to},children)};
+});
+jest.mock('./StaffNoteNotifications',()=>()=>null);
+jest.mock('./StaffSupportNotifications',()=>()=>null);
+globalThis.IS_REACT_ACT_ENVIRONMENT=true;
+
+const user={id:'staff-1',name:'Alex Manager',roles:['admin']};
+const permissions=new Set(['customer.read','support.read','file.read','message.read','remote.read',
+ 'licenses.read','finance.read','support.write','customer.notes.read']);
+const briefing={
+ has_previous_visit:true,since:'2026-11-25T07:00:00+00:00',checked_at:'2026-11-25T10:00:00+00:00',
+ support_new_open:2,files_new_open:1,revisions_new_open:1,website_unread_new:3
+};
+const data={
+ customers:31,new_customers_count:4,
+ website_enquiries_unread:3,
+ messages:2,tickets:8,file_orders:6,remote_requests_count:2,
+ support_breakdown:{new:3},appointments_today:1,
+ license_expiry_counts:{'30_days':5},
+ finance_exceptions:{overdue_invoices:2},
+ website_enquiries:[{id:'web-1',name:'Web Visitor',subject:'Website quote',
+  created_at:'2026-11-25T10:00:00Z'}],
+ unread_conversations:[{id:'conv-1',subject:'Customer question',customer_name:'Garage',
+  created_at:'2026-11-25T09:00:00Z'}],
+ recent_tickets:[{id:'ticket-1',subject:'Diagnose ECU',ticket_no:'SUP-31',
+  status:'open',created_at:'2026-11-25T08:00:00Z'}],
+ recent_orders:[{id:'file-1',order_no:'FS-11',vehicle:'VW',
+  status:'revision_requested',created_at:'2026-11-25T07:00:00Z'}],
+ remote_requests:[{id:'remote-1',device_name:'Tool',
+  created_at:'2026-11-25T06:00:00Z'}]
+};
+async function view(changes={},grants=permissions){
+ const container=document.createElement('div');document.body.appendChild(container);
+ const root=createRoot(container);
+ const props={d:data,language:'en',user,heroImage:'',updatedAt:'2026-11-25T11:00:00Z',
+  stale:false,briefing,briefingUnavailable:false,
+  chats:[{id:'chat-1',unread:true,status:'human',subject:'Key enquiry',
+   last_message_at:'2026-11-25T09:30:00Z'}],
+  chatsUnavailable:false,has:(p)=>grants.has(p),onSchedule:jest.fn(),...changes};
+ await act(async()=>root.render(<StaffOperationsOverview {...props}/>));
+ return{container,root};
+}
+async function close(v){await act(async()=>v.root.unmount());v.container.remove();}
+
+test('greeting dot is not an orange span and Support is not a banner button',async()=>{
+ const v=await view();
+ const greeting=v.container.querySelector('[data-testid="dashboard-greeting"]');
+ expect(greeting.textContent).toBe('Welcome back, Alex.');
+ expect(greeting.querySelector('span')).toBeNull();
+ expect(v.container.querySelector('[data-testid="dashboard-support-cta"]')).toBeNull();
+ expect(v.container.querySelector('[data-testid="dashboard-quick-support"]')).not.toBeNull();
+ await close(v);
+});
+
+test('dashboard has clear real operational counts, recent website requests, and direct links',async()=>{
+ const v=await view();
+ const get=(key)=>v.container.querySelector(`[data-testid="dashboard-attention-${key}"]`);
+ expect(get('website').textContent).toContain('3');
+ expect(get('live').textContent).toContain('1');
+ expect(get('messages').textContent).toContain('2');
+ expect(get('support').textContent).toContain('8');
+ expect(get('files').textContent).toContain('6');
+ expect(get('remote').textContent).toContain('2');
+ expect(v.container.querySelector('[data-testid="dashboard-recent-website-web-1"]')
+  .getAttribute('href')).toBe('/workspace/messages?tab=website&enquiry=web-1');
+ expect(v.container.querySelector('[data-testid="dashboard-recent-chat-chat-1"]')
+  .getAttribute('href')).toBe('/workspace/messages?tab=live&chat=chat-1');
+ expect(v.container.querySelector('[data-testid="dashboard-recent-file-file-1"]')
+  .getAttribute('href')).toBe('/workspace/files/file-1');
+ expect(v.container.querySelector('[data-testid="dashboard-pulse-expiring"]').textContent).toContain('5');
+ await close(v);
+});
+
+test('since-last-visit figures remain distinct from total open work',async()=>{
+ const v=await view();
+ expect(v.container.querySelector('[data-testid="dashboard-away-support"]').textContent).toContain('2');
+ expect(v.container.querySelector('[data-testid="dashboard-away-files"]').textContent).toContain('1');
+ expect(v.container.querySelector('[data-testid="dashboard-away-revisions"]').textContent).toContain('1');
+ expect(v.container.querySelector('[data-testid="dashboard-away-website"]').textContent).toContain('3');
+ expect(v.container.querySelector('[data-testid="dashboard-attention-support"]').textContent).toContain('8');
+ await close(v);
+});
+
+test('first visit does not invent historical numbers',async()=>{
+ const v=await view({briefing:{
+  has_previous_visit:false,since:null,checked_at:'2026-11-25T11:00:00Z',
+  support_new_open:null,files_new_open:null,revisions_new_open:null,website_unread_new:null
+ }});
+ expect(v.container.querySelector('[data-testid="dashboard-away-first"]').textContent)
+  .toContain('Visit tracking starts today');
+ expect(v.container.querySelector('[data-testid="dashboard-away-support"]')).toBeNull();
+ await close(v);
+});
+
+test('unauthorized sections and counts are not rendered',async()=>{
+ const v=await view({},new Set(['customer.read','file.read']));
+ expect(v.container.querySelector('[data-testid="dashboard-attention-support"]')).toBeNull();
+ expect(v.container.querySelector('[data-testid="dashboard-attention-website"]')).toBeNull();
+ expect(v.container.querySelector('[data-testid="dashboard-attention-live"]')).toBeNull();
+ expect(v.container.querySelector('[data-testid="dashboard-quick-messages"]')).toBeNull();
+ expect(v.container.querySelector('[data-testid="dashboard-attention-files"]')).not.toBeNull();
+ expect(v.container.textContent).not.toContain('Website quote');
+ await close(v);
+});
+
+test('unavailable website chat feed is not presented as zero',async()=>{
+ const v=await view({chatsUnavailable:true});
+ const tile=v.container.querySelector('[data-testid="dashboard-attention-live"]');
+ expect(tile.textContent).toContain('—');
+ expect(tile.textContent).not.toContain('0');
+ expect(v.container.querySelector('[data-testid="dashboard-chats-unavailable"]')).not.toBeNull();
+ expect(v.container.querySelector('[data-testid="dashboard-recent-chat-chat-1"]')).toBeNull();
+ await close(v);
+});
+
+test('dashboard outages show a stale warning and never pretend no work exists',async()=>{
+ const v=await view({stale:true,briefingUnavailable:true});
+ expect(v.container.querySelector('[data-testid="dashboard-stale"]')).not.toBeNull();
+ expect(v.container.querySelector('[data-testid="dashboard-away-unavailable"]')).not.toBeNull();
+ expect(v.container.querySelector('[data-testid="dashboard-away-support"]')).toBeNull();
+ await close(v);
+});
