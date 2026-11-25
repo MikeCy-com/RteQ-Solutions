@@ -85,11 +85,12 @@ def encrypted_dump(cfg,destination):
     dump=None
     encrypt=None
     command=['docker','run','--rm','--pull','never','--name',name,
-             '--network','rteq_database','--read-only','--cap-drop','ALL',
+             '--network','rteq_database','--log-driver','none','--read-only','--cap-drop','ALL',
+             '--user','0:0','--entrypoint','mongodump',
              '--security-opt','no-new-privileges:true','--pids-limit','64',
              '--memory','512m','--cpus','1.0','--tmpfs','/tmp:rw,noexec,nosuid,size=32m',
              '--mount',f"type=bind,src={cfg['config']},dst=/run/backup.yml,readonly",
-             cfg['image'],'mongodump','--config=/run/backup.yml','--archive','--gzip','--oplog']
+             cfg['image'],'--config=/run/backup.yml','--archive','--gzip','--oplog']
     try:
         with destination.open('xb') as out:
             dump=subprocess.Popen(command,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
