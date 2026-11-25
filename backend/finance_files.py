@@ -637,7 +637,7 @@ async def order_detail(order_id:str,user=Depends(current_user)):
     rows=await scoped_rows(user,'file_orders','file.read',{'id':order_id},1)
     if not rows:fail(404,'NOT_FOUND','Order not found.')
     row=visible_file_order(rows[0],user)
-    assets=await db.file_assets.find({'order_id':order_id,'is_deleted':{'$ne':True}},{'_id':0,'storage_path':0}).sort([('created_at',1),('id',1)]).to_list(1000)
+    assets=await db.file_assets.find({'order_id':order_id,'customer_id':rows[0]['customer_id'],'is_deleted':{'$ne':True}},{'_id':0,'storage_path':0}).sort([('created_at',1),('id',1)]).to_list(1000)
     assets=visible_file_assets(assets,rows[0],user)
     return {**row,'assets':assets}
 
