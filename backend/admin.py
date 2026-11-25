@@ -46,7 +46,8 @@ async def dashboard_visit(user=Depends(current_user)):
             {'$max':{'last_opened_at':checked_at}},upsert=True)
         return {'has_previous_visit':False,'since':None,'checked_at':checked_at,
                 'support_new_open':None,'files_new_open':None,
-                'revisions_new_open':None,'website_unread_new':None}
+                'revisions_new_open':None,'website_unread_new':None,
+                'registrations_new_pending':None,'shop_orders_new_ready':None}
     grants=permissions(user)
     denied=set(user.get('denials',[]))
     roles=set(user.get('roles',[]))
@@ -74,6 +75,22 @@ async def dashboard_visit(user=Depends(current_user)):
     if 'message.read' in grants and 'message.read' not in denied:
         website=await db.contact_enquiries.count_documents({
             'read_at':{'$exists':False},'created_at':created})
+    registrations_new=None
+    if staff(user) and bool(roles&{'admin','super_admin'}) and (
+            {'customer.read','customer.write','customer.settings.write'} <= (grants-denied)):
+        registrations_new=await db.customers.count_documents({
+            'source':'website','registration_review_state':'pending','created_at':created})
+    shop_new=None
+    if staff(user) and 'shop.orders.view' in grants and 'shop.orders.view' not in denied:
+        from shop_policy import order_scope
+        order_vis=await order_scope(user,'shop.orders.view')
+        shop_new=await db.checkout_orders.count_documents({'$and':[
+            order_vis,{'payment_status':'paid','verified_source':'provider_api'},
+            {'fulfilment_status':{'$in':['not_started','pending','processing',
+                'partially_fulfilled',None]}},
+            {'status':{'$nin':['cancelled','canceled','expired','review_required']}},
+            {'verified_at':created}
+        ]})
     # Commit only after every authorised count succeeds. A temporary database
     # failure must not silently advance the checkpoint and lose missed work.
     # $max prevents concurrent dashboard visits moving the timestamp backwards.
@@ -81,7 +98,9 @@ async def dashboard_visit(user=Depends(current_user)):
         {'$max':{'last_opened_at':checked_at}},upsert=True)
     return {'has_previous_visit':True,'since':since,'checked_at':checked_at,
             'support_new_open':support,'files_new_open':files,
-            'revisions_new_open':revisions,'website_unread_new':website}
+            'revisions_new_open':revisions,'website_unread_new':website,
+            'registrations_new_pending':registrations_new,
+            'shop_orders_new_ready':shop_new}
 
 
 @router.get('/operations',response_model=Result)
