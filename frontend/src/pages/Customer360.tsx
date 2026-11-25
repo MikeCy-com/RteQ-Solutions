@@ -48,7 +48,34 @@ export default function Customer360(){
   setOpenGroup('customer');setParams({section:'licenses',license:kind,...(tool?{tool}:{})});
  };
  React.useEffect(()=>{setOpenGroup(groupFor(tab));},[tab,cid]);
- useResourceEffect(()=>{let current=true;setError(null);api(`/customers/${cid}/360`).then(async data=>{if(!current)return;setD(data);const base=await api(`/customers/${cid}/360/options`);if(!current)return;setOptions(base);const values:any={};if(data.domains.includes('tools'))values.tools=await api(`/customers/${cid}/360/records/tools`);if(data.domains.includes('vehicles'))values.vehicles=await api(`/customers/${cid}/360/records/vehicles`);if(data.domains.includes('documents'))values.documents=await api(`/customers/${cid}/360/documents`);if(current)setOptions({...base,...values});if(data.domains.includes('activity')){const history=await api(`/customers/${cid}/360/activity`);if(current)setActivity(history);}}).catch(e=>{if(current)setError(e);});return()=>{current=false;};},[cid,version]);
+ useResourceEffect(()=>{let current=true;setError(null);
+  const load=async()=>{try{
+   const data=await api(`/customers/${cid}/360`);
+   if(!current)return;
+   setD(data);
+   // Fetch non-critical panels independently. A document service failure
+   // must not hide licence selectors or the activity history.
+   const requests:[string,Promise<any>][]=[['options',api(`/customers/${cid}/360/options`)]];
+   if(data.domains.includes('tools'))requests.push(['tools',api(`/customers/${cid}/360/records/tools`)]);
+   if(data.domains.includes('vehicles'))requests.push(['vehicles',api(`/customers/${cid}/360/records/vehicles`)]);
+   if(data.domains.includes('documents'))requests.push(['documents',api(`/customers/${cid}/360/documents`)]);
+   if(data.domains.includes('activity'))requests.push(['activity',api(`/customers/${cid}/360/activity`)]);
+   const results=await Promise.allSettled(requests.map(entry=>entry[1]));
+   if(!current)return;
+   const values:any={};let partialFailure:any=null;
+   results.forEach((result,index)=>{
+    const kind=requests[index][0];
+    if(result.status==='fulfilled')values[kind]=result.value;
+    else if(!partialFailure)partialFailure=result.reason;
+   });
+   const{options:base={},activity:history=[],...linked}=values;
+   setOptions({...base,...linked});
+   setActivity(history);
+   if(partialFailure)setError(partialFailure);
+  }catch(e){if(current)setError(e);}};
+  void load();
+  return()=>{current=false;};
+ },[cid,version]);
  if(!d)return <div className="c360-loading" data-testid="c360-loading"><InlineError error={error} id="c360-load-error"/>{!error&&<span className="loader"/>}</div>;
  const c=d.customer;const tabs=sections.filter(k=>k==='overview'||d.domains.includes(k));const active=tabs.includes(tab)?tab:'overview';
  const onEdit=(kind:string,initial?:any)=>setEditor({kind,initial});
