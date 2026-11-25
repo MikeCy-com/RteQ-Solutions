@@ -9,7 +9,7 @@ from pydantic import Field
 from pymongo.errors import DuplicateKeyError
 
 from auth import current_user
-from core import db,client,Input,Result,document,now,fail,require,audit,rate_limit
+from core import db,client,Input,Result,document,now,fail,require,audit,rate_limit,event
 from vies import normalize_vat
 
 router=APIRouter()
@@ -34,8 +34,12 @@ async def submit_registration(body,request):
         business_name=body.business_name,country_code=body.country_code.upper(),vat_number=vat,
         language=body.language,status='pending',
         purge_at=datetime.now(timezone.utc)+timedelta(days=90))
+    async def commit(session):
+        await db.customer_registration_requests.insert_one(row.copy(),session=session)
+        await event('registration.requested',entity_id=row['id'],session=session)
     try:
-        await db.customer_registration_requests.insert_one(row.copy())
+        async with await client.start_session() as session:
+            await session.with_transaction(commit)
     except DuplicateKeyError:
         # Same acknowledgement, no CRM query, no overwrite or mail side effect.
         if not await db.customer_registration_requests.find_one({'email':email,'status':{'$in':['pending','invited']}},{'_id':0,'id':1}):
