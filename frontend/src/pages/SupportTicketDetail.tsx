@@ -4,6 +4,7 @@ import {ArrowLeft,Clock3,Download,FileText,Headphones,LockKeyhole,Monitor,Paperc
 import {toast} from 'sonner';
 import {api,download,uploadFile} from '../api';
 import {useApp} from '../context';
+import {privateFileIssue,SUPPORT_EXTENSIONS} from '../private-file-upload';
 import {useResourceEffect} from '../hooks';
 import {Badge,Button,DateText,Field,FormActions,Notice,PageHeading} from '../components/Elements';
 import '../support-attachments.css';
@@ -23,7 +24,7 @@ export default function SupportTicketDetail(){
  const candidates=technicians.filter(tech=>requiredSkills.every(skill=>(tech.technician_skills||[]).includes(skill)));
  const saveAssignment=async(e:React.FormEvent)=>{e.preventDefault();setBusy(true);try{await api(`/support/tickets/${id}/assign`,'POST',{assigned_user_id:technicianId||null,required_technician_skills:requiredSkills,reason});toast.success(t('saved'));await load();}catch(e){error(e);}finally{setBusy(false);}};
  const claim=async()=>{setBusy(true);try{await api(`/support/tickets/${id}/claim`,'POST');toast.success(t('saved'));await load();}catch(e){error(e);}finally{setBusy(false);}};
- const addAttachments=async(files:FileList|null)=>{if(!files?.length)return;setAttachmentBusy(true);let failures=0;try{for(const file of Array.from(files)){try{await uploadFile(`/support/tickets/${id}/attachments`,file);}catch{failures++;}}await load();if(failures)toast.error(language==='el'?`Αποτυχία μεταφόρτωσης ${failures} συνημμένων.`:`${failures} attachment${failures===1?'':'s'} could not be uploaded.`);else toast.success(language==='el'?'Τα συνημμένα μεταφορτώθηκαν':'Attachments uploaded');}finally{setAttachmentBusy(false);}}; return <>
+ const addAttachments=async(files:FileList|null)=>{if(!files?.length)return;setAttachmentBusy(true);let failures=0;try{for(const file of Array.from(files)){if(privateFileIssue(file,SUPPORT_EXTENSIONS)){failures++;continue;}try{await uploadFile(`/support/tickets/${id}/attachments`,file);}catch{failures++;}}await load();if(failures)toast.error(language==='el'?`Αποτυχία μεταφόρτωσης ${failures} συνημμένων.`:`${failures} attachment${failures===1?'':'s'} could not be uploaded.`);else toast.success(language==='el'?'Τα συνημμένα μεταφορτώθηκαν':'Attachments uploaded');}finally{setAttachmentBusy(false);}}; return <>
   <Link className="back-link" data-testid="ticket-back" to={`${portal?'/portal':'/workspace'}/support`}><ArrowLeft size={16}/>{t('support')}</Link>
   <PageHeading title={d.subject} subtitle={`${d.ticket_no} · ${d.customer_name}`} action={<Badge value={d.status}/>}/>
   {portal&&!['resolved','closed'].includes(d.status)&&<section className="support-remote-shortcut" data-testid="support-remote-shortcut">
