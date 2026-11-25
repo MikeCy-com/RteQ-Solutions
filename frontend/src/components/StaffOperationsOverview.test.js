@@ -15,10 +15,14 @@ const permissions=new Set(['customer.read','support.read','file.read','message.r
  'licenses.read','finance.read','support.write','customer.notes.read']);
 const briefing={
  has_previous_visit:true,since:'2026-11-25T07:00:00+00:00',checked_at:'2026-11-25T10:00:00+00:00',
- support_new_open:2,files_new_open:1,revisions_new_open:1,website_unread_new:3
+ support_new_open:2,files_new_open:1,revisions_new_open:1,website_unread_new:3,registrations_new_pending:2,shop_orders_new_ready:1
 };
 const data={
- customers:31,new_customers_count:4,
+ customers:31,new_customers_count:4,pending_registrations:5,shop_orders_ready:3,
+ recent_registrations:[{id:'reg-1',business_name:'New Garage',customer_type:'business',
+   created_at:'2026-11-25T12:00:00Z'}],
+ recent_shop_orders:[{id:'shop-1',order_no:'SHOP-114',shipping_address_verified:true,
+   verified_at:'2026-11-25T11:15:00Z'}],
  website_enquiries_unread:3,
  messages:2,tickets:8,file_orders:6,remote_requests_count:2,
  support_breakdown:{new:3},appointments_today:1,
@@ -137,5 +141,36 @@ test('reopened file with recent activity rises to the top even when original ord
  const first=v.container.querySelector('[data-testid="dashboard-priority-feed"] .staff-overview-feed-list>a');
  expect(first.getAttribute('data-testid')).toBe('dashboard-recent-file-file-reopened');
  expect(first.getAttribute('href')).toBe('/workspace/files/file-reopened');
+ await close(v);
+});
+
+
+test('pending registrations and verified paid shop orders are prominent and open exact records',async()=>{
+ const v=await view();
+ expect(v.container.querySelector('[data-testid="dashboard-attention-registration"]').textContent)
+  .toContain('5');
+ expect(v.container.querySelector('[data-testid="dashboard-attention-shop"]').textContent)
+  .toContain('3');
+ expect(v.container.querySelector('[data-testid="dashboard-away-registration"]').textContent)
+  .toContain('2');
+ expect(v.container.querySelector('[data-testid="dashboard-away-shop"]').textContent)
+  .toContain('1');
+ const reg=v.container.querySelector('[data-testid="dashboard-recent-registration-reg-1"]');
+ const shop=v.container.querySelector('[data-testid="dashboard-recent-shop-shop-1"]');
+ expect(reg.getAttribute('href')).toBe('/workspace/registrations?review=reg-1');
+ expect(shop.getAttribute('href')).toBe('/workspace/shop/orders?order=shop-1');
+ expect(v.container.querySelector('[data-testid="dashboard-quick-registrations"]')).not.toBeNull();
+ expect(v.container.querySelector('[data-testid="dashboard-quick-shop-orders"]')).not.toBeNull();
+ await close(v);
+});
+
+test('unprivileged technician sees neither registration identity nor paid shop order',async()=>{
+ const v=await view({user:{id:'tech-1',name:'Technician',roles:['technician']}},new Set([
+  'customer.read','file.read','support.read'
+ ]));
+ expect(v.container.querySelector('[data-testid="dashboard-attention-registration"]')).toBeNull();
+ expect(v.container.querySelector('[data-testid="dashboard-attention-shop"]')).toBeNull();
+ expect(v.container.textContent).not.toContain('New Garage');
+ expect(v.container.textContent).not.toContain('SHOP-114');
  await close(v);
 });
