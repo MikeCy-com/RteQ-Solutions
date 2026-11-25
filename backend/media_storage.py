@@ -10,6 +10,7 @@ import os
 import re
 import tempfile
 from pathlib import Path
+from persistent_mount import is_persistent_mount
 
 logger=logging.getLogger(__name__)
 _LOCAL_KEY=re.compile(r'^media-local-v1/(cms|shop)/([A-Za-z0-9_-]{1,100})\.webp$')
@@ -26,6 +27,8 @@ def _root():
     base=Path(configured)
     if not base.is_dir():
         raise MediaStorageUnavailable('MEDIA_STORAGE_ROOT directory does not exist')
+    if os.environ.get('STORAGE_REQUIRE_MOUNT')=='1' and not is_persistent_mount(base):
+        raise MediaStorageUnavailable('Public media volume is not mounted')
     return base
 
 
