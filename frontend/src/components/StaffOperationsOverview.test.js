@@ -136,7 +136,7 @@ test('reopened file with recent activity rises to the top even when original ord
  const v=await view({d:{...data,recent_orders:[{
   id:'file-reopened',order_no:'FS-OLD',vehicle:'BMW',
   status:'revision_requested',created_at:'2026-10-01T08:00:00Z',
-  submitted_at:'2026-10-01T09:00:00Z',updated_at:'2026-11-25T11:00:00Z'
+  submitted_at:'2026-10-01T09:00:00Z',updated_at:'2026-11-25T13:00:00Z'
  }]}});
  const first=v.container.querySelector('[data-testid="dashboard-priority-feed"] .staff-overview-feed-list>a');
  expect(first.getAttribute('data-testid')).toBe('dashboard-recent-file-file-reopened');
