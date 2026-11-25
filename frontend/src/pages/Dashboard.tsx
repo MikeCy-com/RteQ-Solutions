@@ -1,4 +1,4 @@
-import React,{useCallback,useEffect,useState} from 'react';
+import React,{useCallback,useEffect,useRef,useState} from 'react';
 import {useResourceEffect} from '../hooks';
 import {Link,useLocation} from 'react-router-dom';
 import {ArrowUpRight,Plus,Clock,CheckCircle2,CalendarDays,Mail,Monitor,Users,Receipt,Headset} from 'lucide-react';
@@ -9,6 +9,7 @@ import {Stat,Icon,Badge,DateText,Empty,Button,Field,Modal,FormActions} from '../
 import FileOrderNotifications from '../components/FileOrderNotifications';
 import StaffNoteNotifications from '../components/StaffNoteNotifications';
 import StaffSupportNotifications from '../components/StaffSupportNotifications';
+import StaffOperationsOverview,{type AwayBriefing} from '../components/StaffOperationsOverview';
 import '../dashboard.css';
 
 function zonedLocalToIso(value:string,zone:string){
@@ -34,17 +35,21 @@ export default function Dashboard(){
  const{user,config,language,t,local,error}=useApp();
  const location=useLocation();const portal=location.pathname.startsWith('/portal');
  const[d,setD]=useState<any>(null),[updatedAt,setUpdatedAt]=useState(''),[refreshKey,setRefreshKey]=useState(0);
+ const[stale,setStale]=useState(false),[briefing,setBriefing]=useState<AwayBriefing|null>(null),
+  [briefingUnavailable,setBriefingUnavailable]=useState(false),
+  [chats,setChats]=useState<any[]|null>(null),[chatsUnavailable,setChatsUnavailable]=useState(false);
+ const lastVisitRecorded=useRef<string|null>(null);
  const[appointmentOpen,setAppointmentOpen]=useState(false),[appointmentOptions,setAppointmentOptions]=useState<any>(null),[appointmentBusy,setAppointmentBusy]=useState(false);
  const[appointment,setAppointment]=useState({customer_id:'',assigned_technician_id:'',local_start:'',timezone:user.timezone||'Europe/Nicosia',duration_minutes:30,purpose:''});
  const has=(permission:string)=>user.permissions?.includes(permission);
  const staffUser=user.roles?.some((role:string)=>['super_admin','admin','finance','finance_manager','accountant_read_only','technician','marketing'].includes(role));
  useResourceEffect(()=>{
   let active=true,inFlight=false,errorShown=false;
-  setD(null);setUpdatedAt('');
+  setD(null);setUpdatedAt('');setStale(false);
   const refresh=()=>{
    if(inFlight||document.visibilityState==='hidden')return;
    inFlight=true;
-   api('/operations').then(data=>{if(active){setD(data);setUpdatedAt(new Date().toISOString());errorShown=false;}}).catch(failure=>{if(active&&!errorShown){error(failure);errorShown=true;}}).finally(()=>{inFlight=false;});
+   api('/operations').then(data=>{if(active){setD(data);setStale(false);setUpdatedAt(new Date().toISOString());errorShown=false;}}).catch(failure=>{if(active){setStale(true);if(!errorShown){error(failure);errorShown=true;}}}).finally(()=>{inFlight=false;});
   };
   refresh();
   const timer=window.setInterval(refresh,30000);
@@ -52,6 +57,24 @@ export default function Dashboard(){
   document.addEventListener('visibilitychange',onVisibility);
   return()=>{active=false;window.clearInterval(timer);document.removeEventListener('visibilitychange',onVisibility);};
  },[portal,user.id,refreshKey]);
+ // A dashboard visit is recorded once after the first successful load.
+ // Background refreshes never advance the previous-visit checkpoint.
+ useEffect(()=>{if(portal||!d||lastVisitRecorded.current===user.id)return;
+  lastVisitRecorded.current=user.id;setBriefing(null);setBriefingUnavailable(false);
+  api('/operations/dashboard-visit','POST').then(setBriefing)
+   .catch(()=>setBriefingUnavailable(true));
+ },[portal,user.id,d]);
+ const livePermission=!!user.permissions?.includes('message.read')||
+  (!!user.roles?.some((role:string)=>['sales_rep','sales_manager'].includes(role))&&
+   !!user.permissions?.includes('sales.view'));
+ useEffect(()=>{if(portal||!livePermission)return;
+  let mounted=true;const load=()=>{if(document.visibilityState==='hidden')return;
+   api('/staff/website-chats').then(rows=>{if(mounted){
+    setChats(Array.isArray(rows)?rows:[]);setChatsUnavailable(false);
+   }}).catch(()=>{if(mounted)setChatsUnavailable(true);});};
+  load();const timer=window.setInterval(load,60000);
+  return()=>{mounted=false;window.clearInterval(timer);};
+ },[portal,livePermission,user.id]);
  const root=portal?'/portal':'/workspace';
  const fmtDate=(value:string,zone?:string)=>new Intl.DateTimeFormat(language==='el'?'el-GR':'en-GB',{dateStyle:'medium',timeStyle:'short',timeZone:zone||user.timezone||undefined}).format(new Date(value));
   const openAppointment=useCallback(async()=>{
@@ -79,7 +102,10 @@ export default function Dashboard(){
  const totalWork=(row:any)=>row.tickets+row.file_orders;
  const maxWork=Math.max(1,...(d?.technician_workload||[]).map(totalWork));
  return <>
-  <section className="workspace-banner" style={{backgroundImage:`url(${config.brand.hero_image})`}}><div className="banner-shade"/><div><span className="eyebrow" data-testid="dashboard-date">{new Date().toLocaleDateString(language==='el'?'el-GR':'en-GB',{weekday:'long',day:'numeric',month:'long',year:'numeric'})}</span><h1 data-testid="dashboard-greeting">{t('welcome_back')}, {user.name.split(' ')[0]}<span>.</span></h1><p data-testid="dashboard-subtitle">{t('operations_subtitle')}</p><Link to={`${root}/support`} className="btn small" data-testid="dashboard-support-cta">{t('support')}<ArrowUpRight size={16}/></Link></div><div className="banner-mark" aria-hidden="true">RTEQ<span>OS</span></div></section>
+  {!portal?<StaffOperationsOverview d={d} user={user} language={language} heroImage={config.brand.hero_image}
+   updatedAt={updatedAt} stale={stale} briefing={briefing} briefingUnavailable={briefingUnavailable}
+   chats={chats} chatsUnavailable={chatsUnavailable} has={has} onSchedule={openAppointment}/>:<>
+  <section className="workspace-banner" style={{backgroundImage:`url(${config.brand.hero_image})`}}><div className="banner-shade"/><div><span className="eyebrow" data-testid="dashboard-date">{new Date().toLocaleDateString(language==='el'?'el-GR':'en-GB',{weekday:'long',day:'numeric',month:'long',year:'numeric'})}</span><h1 data-testid="dashboard-greeting">{t('welcome_back')}, {user.name.split(' ')[0]}.</h1><p data-testid="dashboard-subtitle">{t('operations_subtitle')}</p></div><div className="banner-mark" aria-hidden="true">RTEQ<span>OS</span></div></section>
   <div className="stats-grid">{portal?<><Stat label={t('available')} value={d?.wallet.available??'—'} icon="wallet" detail={t('tokens')}/><Stat label={t('open_tickets')} value={d?.tickets??'—'} icon="headset"/><Stat label={t('tools')} value={d?.entitlements??'—'} icon="wrench"/><Stat label={t('file_queue')} value={d?.file_orders??'—'} icon="files"/></>:<><Stat label={t('open_tickets')} value={d?.tickets??'—'} icon="headset"/><Stat label={t('file_queue')} value={d?.file_orders??'—'} icon="files"/><Stat label={t('active_customers')} value={d?.customers??'—'} icon="users"/><Stat label={t('unread_messages')} value={d?.messages??'—'} icon="message"/></>}</div>
   {updatedAt&&<div className="operations-updated" data-testid="operations-updated-at" aria-live="polite">{t('last_updated')}: {new Date(updatedAt).toLocaleTimeString(language==='el'?'el-GR':'en-GB',{hour:'2-digit',minute:'2-digit',second:'2-digit'})}</div>}
   {portal&&(user?.roles||[]).some((r:string)=>['customer','dealer'].includes(r))&&<FileOrderNotifications/>}
@@ -109,6 +135,7 @@ export default function Dashboard(){
   })}</div></>}</section>}
   {!portal&&<section className="activity-section"><div className="section-header"><h2 data-testid="activity-heading">{t('recent_activity')}</h2><Clock size={17}/></div>{d?.activity?.length?<div className="activity-list">{d.activity.slice(0,5).map((a:any)=><div key={a.id} data-testid={`activity-${a.id}`}><span className="activity-dot"/><div><strong>{a.action.replaceAll('.',' · ').replaceAll('_',' ')}</strong><small>{a.actor_name}</small></div><DateText value={a.created_at}/></div>)}</div>:<Empty/>}</section>}
 
+  </>}
   <Modal open={appointmentOpen} onClose={()=>setAppointmentOpen(false)} title={t('schedule_appointment')}>
    <form onSubmit={createAppointment}>
     <Field label={t('appointment_customer')}><select data-testid="appointment-customer" required value={appointment.customer_id} onChange={e=>setAppointment({...appointment,customer_id:e.target.value})}><option value="">—</option>{appointmentOptions?.customers?.map((row:any)=><option value={row.id} key={row.id}>{row.business_name}</option>)}</select></Field>
