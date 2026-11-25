@@ -14,13 +14,17 @@ import admin
 
 class VisitCollection:
     def __init__(self):self.rows={}
-    async def find_one_and_update(self,query,update,upsert,return_document):
+    async def find_one(self,query,projection):
+        assert set(query)=={'_id'}
+        return self.rows.get(query['_id'])
+    async def update_one(self,query,update,upsert=False):
         assert upsert is True
         assert set(query)=={'_id'}
-        assert 'last_opened_at' in update['$set']
-        old=self.rows.get(query['_id'])
-        self.rows[query['_id']]={'_id':query['_id'],**update['$set']}
-        return old
+        assert 'last_opened_at' in update['$max']
+        old=self.rows.get(query['_id'],{}).get('last_opened_at','')
+        saved=max(old,update['$max']['last_opened_at'])
+        self.rows[query['_id']]={'_id':query['_id'],'last_opened_at':saved}
+        return SimpleNamespace(modified_count=1)
 
 class CountCollection:
     def __init__(self,count):self.count=count;self.queries=[]
@@ -115,3 +119,24 @@ def test_customer_cannot_create_a_staff_visit(monkeypatch):
         asyncio.run(admin.dashboard_visit({'id':'customer-1','roles':['customer']}))
     assert exc.value.status_code==403
     assert c.visits.rows=={}
+
+
+def test_failed_scope_count_does_not_advance_previous_visit_time(monkeypatch):
+    c=setup(monkeypatch,{'customer.read','support.read','file.read','message.read'})
+    first=asyncio.run(admin.dashboard_visit(c.user))
+    assert first['has_previous_visit'] is False
+    original=c.visits.rows['staff-1']['last_opened_at']
+    async def broken(query):raise RuntimeError('Mongo counting temporarily unavailable')
+    c.tickets.count_documents=broken
+    with pytest.raises(RuntimeError):
+        asyncio.run(admin.dashboard_visit(c.user))
+    assert c.visits.rows['staff-1']['last_opened_at']==original
+
+
+def test_visit_timestamp_monotonic_on_simultaneous_retries():
+    visits=VisitCollection()
+    asyncio.run(visits.update_one({'_id':'staff-1'},
+        {'$max':{'last_opened_at':'2026-11-25T16:00:00+00:00'}},upsert=True))
+    asyncio.run(visits.update_one({'_id':'staff-1'},
+        {'$max':{'last_opened_at':'2026-11-25T12:00:00+00:00'}},upsert=True))
+    assert visits.rows['staff-1']['last_opened_at']=='2026-11-25T16:00:00+00:00'
