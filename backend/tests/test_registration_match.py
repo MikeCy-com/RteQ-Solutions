@@ -136,3 +136,32 @@ def test_candidate_must_be_one_of_server_matched_customer_ids(monkeypatch):
       confirm_identity_verified=True,reason='Even a chosen target must be matched.'),{
       'id':'admin','roles':['admin']}))
  assert err.value.status_code==422
+
+
+def test_approved_match_rejects_existing_login_even_if_email_case_is_different(monkeypatch):
+ async def reviewer(user):return None
+ monkeypatch.setattr(match,'_reviewer',reviewer)
+ case={'id':'case-1','state':'pending','record_version':1,'email':'known@example.test',
+       'candidate_customer_ids':['customer-1'],'email_verified':True,
+       'name':'Known User','language':'en'}
+ observed=[]
+ class Requests:
+  async def find_one(self,query,projection=None):return case
+ class Customers:
+  async def find_one(self,query,projection=None):
+   return {'id':'customer-1','status':'active','customer_type':'business',
+           'business_approval_state':'approved'}
+ class Users:
+  async def find_one(self,query,projection=None,**kwargs):
+   observed.append(query)
+   return {'id':'legacy-upper-case-user','email':'Known@Example.Test'}
+ monkeypatch.setattr(match,'db',SimpleNamespace(
+  registration_match_requests=Requests(),customers=Customers(),users=Users()))
+ with pytest.raises(HTTPException) as error:
+  asyncio.run(match.decide_match('case-1',match.MatchDecision(
+    action='approve',target_customer_id='customer-1',
+    confirm_identity_verified=True,reason='Identity checked by staff.',
+    record_version=1),{'id':'admin-1','roles':['admin']}))
+ assert error.value.status_code==409
+ assert observed[0]['email']=={
+  '$regex':r'^known@example\.test$','$options':'i'}
