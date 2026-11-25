@@ -61,6 +61,12 @@ async def list_registration_requests(user=Depends(current_user)):
     return {'items':[request_view(row) for row in rows],
         'pending_count':await db.customer_registration_requests.count_documents({**query,'status':'pending'})}
 
+@router.get('/customer-registration-requests/count',response_model=Result)
+async def registration_count(user=Depends(current_user)):
+    await require_review(user)
+    return {'pending_count':await db.customer_registration_requests.count_documents({
+        'status':'pending','purge_at':{'$gt':datetime.now(timezone.utc)}})}
+
 @router.get('/customer-registration-requests/{rid}',response_model=Result)
 async def registration_review(rid:str,user=Depends(current_user)):
     await require_review(user)
