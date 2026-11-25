@@ -2,6 +2,7 @@ import React from 'react';
 import {Link} from 'react-router-dom';
 import {Clock3,MailCheck,ShieldCheck} from 'lucide-react';
 import {useApp} from '../context';
+import '../registration-review.css';
 
 export default function RegistrationPending(){
  const{user,language}=useApp();
