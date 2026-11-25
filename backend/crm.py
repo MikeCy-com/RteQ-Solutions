@@ -251,7 +251,8 @@ async def _customer_search_page(search,limit,include_summary,status,owner_org_id
     context_filters={**filters,'license_expiry_days':license_expiry_days} if license_expiry_days else filters
     context=_customer_cursor_context(q,context_filters,limit,user)
     after=_decode_customer_cursor(cursor,context,user) if cursor else None
-    base_parts=[scope,{'onboarding_state':{'$ne':'pending'}},filters]
+    base_parts=[scope,{'onboarding_state':{'$ne':'pending'}},
+        {'registration_review_state':{'$nin':['pending','rejected','linked']}},filters]
     if expiry_customer_ids is not None:base_parts.append({'id':{'$in':expiry_customer_ids}})
     if after:base_parts.append(_after_customer_cursor(after['created_at'],after['id']))
     base={'$and':base_parts}
