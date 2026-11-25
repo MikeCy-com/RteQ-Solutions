@@ -1,4 +1,3 @@
-import logging
 import os,asyncio,hashlib,json,logging,re
 from collections.abc import Mapping
 from datetime import datetime,timezone,timedelta
@@ -12,6 +11,8 @@ from pymongo.errors import DuplicateKeyError
 from auth import current_user
 from core import db,Input,Result,document,now,fail,require,audit,customer_record,customer_scope,scoped_rows,ORIGIN,transaction,rate_limit,permissions,staff,digest
 from payment_gateway import gateway,GATEWAYS,PaymentProviderError
+from payment_status_policy import (claim_provider_poll,valid_public_session_id,status_client_key,
+                                   PUBLIC_STATUS_IP_LIMIT,PROVIDER_STATUS_LIMIT)
 from shop_pricing import resolve_price
 from shop_promotions import apply_coupon, reserve_coupon, set_claim_status, release_expired_claims
 
@@ -652,16 +653,12 @@ async def record_verified_session(provider_id,session):
             update.update({'shipping_address':shipping_address,'shipping_address_verified':shipping_address is not None,
                 'shipping_address_source':provider_id+'_checkout','shipping_address_issue':None if shipping_address else 'missing_or_unverified'})
         await set_claim_status(order['id'],'redeemed')
-        payment_recorded=await db.checkout_orders.update_one(
-            {'id':order['id'],'payment_status':'pending'},{'$set':update})
-        if payment_recorded.modified_count:
-            # Provider API verification only: not the redirect/checkout request.
-            # Payment must remain successful even if the staff bell is offline.
+        recorded=await db.checkout_orders.update_one({'id':order['id'],'payment_status':'pending'},{'$set':update})
+        if getattr(recorded,'modified_count',0):
             try:
                 from notification_center import notify
-                await notify('shop.order_paid',order['id'],
-                    customer_id=order.get('customer_id'),
-                    summary='Paid Shop order awaiting preparation: '+str(order.get('order_no') or order['id'][:8]),
+                await notify('shop.order_paid',order['id'],customer_id=order.get('customer_id'),
+                    summary='Verified paid Shop order awaiting preparation',
                     recipient_roles=['shop_manager','admin','super_admin'],
                     source_event_id='shop-paid:'+order['id'])
             except Exception:
@@ -672,31 +669,46 @@ async def record_verified_session(provider_id,session):
             await db.campaign_order_attributions.delete_one({'order_id':order['id']})
             await set_claim_status(order['id'],'released')
 
+async def _refresh_public_payment(collection,row,state_key,allowed_states):
+    if not await claim_provider_poll(collection,row,state_key,allowed_states):
+        return row
+    # The public status route cannot exhaust provider quota by polling many
+    # sessions. A saturated provider budget returns the last verified state.
+    try:
+        await rate_limit('public-payment-provider:'+row['provider'],PROVIDER_STATUS_LIMIT,60)
+    except HTTPException as exc:
+        if exc.status_code==429:return row
+        raise
+    try:
+        session=await gateway(row['provider']).retrieve(row['provider_session_id'])
+        await record_verified_session(row['provider'],session)
+    except (stripe.StripeError,PaymentProviderError):
+        pass
+    refreshed=await collection.find_one({'id':row['id']},{'_id':0})
+    if not refreshed:fail(404,'NOT_FOUND','Payment session not found.')
+    return refreshed
+
+
 @router.get('/payments/status/{session_id}',response_model=Result)
-async def payment_status(session_id:str):
+async def payment_status(session_id:str,request:Request):
+    # Reject abusive/invalid lookups before accessing payment collections.
+    peer=status_client_key(request.client.host if request.client else None)
+    await rate_limit('public-payment-status:'+peer,PUBLIC_STATUS_IP_LIMIT,60)
+    if not valid_public_session_id(session_id):
+        fail(404,'NOT_FOUND','Payment session not found.')
     # Opaque session IDs reveal only these three non-personal status fields.
     link=await db.payment_links.find_one({'provider_session_id':session_id},{'_id':0})
     if not link:link=await db.payment_links.find_one({'id':session_id,'provider':'revolut'},{'_id':0})
     if link:
-        if link.get('status') in ('open','creating','setup_required'):
-            try:await record_verified_session(link['provider'],await gateway(link['provider']).retrieve(link['provider_session_id']))
-            except (stripe.StripeError,PaymentProviderError):pass
-            link=await db.payment_links.find_one({'id':link['id']},{'_id':0})
+        link=await _refresh_public_payment(db.payment_links,link,'status',('open','creating','setup_required'))
         payment_status=link.get('payment_status') or ('paid' if link.get('status')=='paid' else 'pending')
         return {'session_id':session_id,'status':link.get('status'),'payment_status':payment_status}
     order=await db.checkout_orders.find_one({'provider_session_id':session_id},{'_id':0})
     if not order:
-        # Revolut redirects with the RTEQ order id; never trust redirect as a payment confirmation.
+        # Revolut redirects with the local RTEQ order id. Never trust the redirect.
         order=await db.checkout_orders.find_one({'id':session_id,'provider':'revolut'},{'_id':0})
     if not order:fail(404,'NOT_FOUND','Payment session not found.')
-    if order['payment_status']=='pending' and order.get('provider_session_id'):
-        try:
-            # Revolut return URLs contain the *local* RTEQ order ID, whereas
-            # the Merchant API requires its own UUID. Retrieve only stored IDs.
-            session=await gateway(order['provider']).retrieve(order['provider_session_id'])
-            await record_verified_session(order['provider'],session)
-        except (stripe.StripeError,PaymentProviderError):pass
-        order=await db.checkout_orders.find_one({'id':order['id']},{'_id':0})
+    order=await _refresh_public_payment(db.checkout_orders,order,'payment_status',('pending',))
     return {'session_id':session_id,'status':order['status'],'payment_status':order['payment_status']}
 
 @webhook_router.post('/api/revolut/webhook',response_model=Result)
@@ -952,8 +964,13 @@ async def retry_payment_event(event_id:str,user=Depends(current_user)):
 
 @router.get('/shop/orders',response_model=list[Result])
 async def orders(user=Depends(current_user)):
+    if not staff(user):
+        from shop_policy import order_scope,order_projection
+        scope=await order_scope(user,'shop.orders.view')
+        rows=await db.checkout_orders.find(scope,{'_id':0}).sort('created_at',-1).limit(200).to_list(200)
+        return [order_projection(row,user) for row in rows]
     rows=await scoped_rows(user,'checkout_orders','finance.read')
-    if not staff(user) or 'shop.pricing.view' not in permissions(user):
+    if 'shop.pricing.view' not in permissions(user):
         for order in rows:
             for item in order.get('items',[]):
                 item.pop('price_rule_id',None);item.pop('price_source',None)

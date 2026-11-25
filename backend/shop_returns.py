@@ -165,7 +165,8 @@ async def customer_shop_orders(user=Depends(current_user)):
             and row.get('payment_status') in ('paid', 'partially_refunded') and bool(row.get('items'))}
         for row in rows]
     sales_rows = []
-    customer_ids = user.get('customer_ids') or []
+    # Direct sales must use the same authorized IDs as online orders.
+    customer_ids = scope.get('customer_id', {}).get('$in', [])
     if customer_ids and 'dealer' not in user.get('roles', []):
         sales_orders = await db.sales_orders.find({'customer_id': {'$in': customer_ids}}, {'_id': 0}).sort(
             [('created_at', -1), ('id', -1)]).limit(200).to_list(200)
@@ -190,8 +191,7 @@ async def create_return_request(body: ReturnRequest, user=Depends(current_user),
     require_customer_portal(user)
     if len(idempotency_key) < 8 or len(idempotency_key) > 120:
         fail(422, 'INVALID_IDEMPOTENCY_KEY', 'Invalid return request identifier.')
-    await action(user, 'shop.returns.create')
-    order = await order_record(user, body.order_id, 'shop.orders.view')
+    order = await order_record(user, body.order_id, 'shop.returns.create')
     if order.get('verified_source') != 'provider_api' or order.get('payment_status') not in ('paid', 'partially_refunded'):
         fail(409, 'RETURN_NOT_ELIGIBLE', 'Only a provider-verified paid order can be submitted for return review.')
     if not order.get('items'):

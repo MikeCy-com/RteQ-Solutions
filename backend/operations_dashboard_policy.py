@@ -2,11 +2,13 @@
 
 Never count unverified, pending-payment or completed orders as ready to ship.
 """
+from datetime import datetime,timezone
+
 PREPARE_STATES=('not_started','pending','processing','partially_fulfilled',None)
 STOPPED_STATES=('cancelled','canceled','expired','review_required')
 
-def registration_review_query(created_window=None):
-    q={'source':'website','registration_review_state':'pending'}
+def registration_review_query(created_window=None,at=None):
+    q={'status':'pending','purge_at':{'$gt':at or datetime.now(timezone.utc)}}
     if created_window is not None:q['created_at']=created_window
     return q
 

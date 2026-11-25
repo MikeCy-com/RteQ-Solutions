@@ -92,9 +92,17 @@ async def linked(cid:str,domain:str,skip:int=Query(0,ge=0),user=Depends(current_
 @router.get('/options',response_model=Result)
 async def options(cid:str,user=Depends(current_user)):
     await customer_record(user,cid)
-    products=[];people=[];orgs=[];members=[];note_staff=[]
-    if await allowed(user,cid,'tools.read'):
+    products=[];people=[];orgs=[];members=[];note_staff=[];tool_choices=[]
+    tool_access=await allowed(user,cid,'tools.read')
+    license_access=await allowed(user,cid,'licenses.read')
+    if tool_access:
         products=await db.products.find({},{'_id':0,'id':1,'title':1,'brand':1,'sku':1}).to_list(1000)
+    # The licence writer must be able to select the owned purchased tool even
+    # when a role cannot open the full technical Tools domain. Return only
+    # minimal customer-scoped identifiers, never private remote endpoints.
+    if tool_access or license_access:
+        tool_choices=await db.customer_tools.find({'customer_id':cid},
+            {'_id':0,'id':1,'name':1,'serial_number':1,'status':1}).sort('name',1).limit(1000).to_list(1000)
     if staff(user) and 'customer.settings.write' in permissions(user):
         people=await db.users.find({'status':'active','roles':{'$in':['super_admin','admin','technician']}},{'_id':0,'id':1,'name':1,'roles':1}).to_list(200)
         orgs=await db.organizations.find({'type':{'$in':['rteq','dealer','reseller']}},{'_id':0,'id':1,'name':1}).to_list(200)
@@ -107,7 +115,7 @@ async def options(cid:str,user=Depends(current_user)):
             scope=await customer_scope(person,'customer.notes.read')
             if await db.customers.find_one({'$and':[scope,{'id':cid}]},{'_id':0,'id':1}):
                 note_staff.append({'id':person['id'],'name':person.get('name','Staff')})
-    return {'products':products,'staff':people,'note_staff':note_staff,'organizations':orgs,'members':members}
+    return {'products':products,'tools':tool_choices,'staff':people,'note_staff':note_staff,'organizations':orgs,'members':members}
 
 @router.get('/endpoints',response_model=list[Result])
 async def endpoints(cid:str,user=Depends(current_user)):

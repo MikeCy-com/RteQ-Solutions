@@ -91,13 +91,9 @@ export default function StaffOperationsOverview({
  if(reviewer)for(const x of d?.recent_registrations||[])rows.push({
    id:'registration-'+x.id,type:'registration',
    title:x.business_name||x.name||tr('New registration','Νέα εγγραφή'),
-   detail:x.match_request
-    ?(x.email_verified?tr('Existing CRM match · verify identity','Αντιστοίχιση CRM · έλεγχος ταυτότητας'):
-      tr('Existing CRM match · email verification pending','Αντιστοίχιση CRM · αναμονή email'))
-    :tr('Approval required','Αναμονή έγκρισης')+' · '+(x.customer_type||''),
+   detail:tr('Approval required','Αναμονή έγκρισης')+' · '+(x.account_type||''),
    date:x.created_at,
-   path:x.match_request?'/workspace/registrations?matches=1&match='+encodeURIComponent(x.id):
-    '/workspace/registrations?review='+encodeURIComponent(x.id),priority:true
+   path:'/workspace/registrations/'+encodeURIComponent(x.id),priority:true
  });
  if(has('shop.orders.view'))for(const x of d?.recent_shop_orders||[])rows.push({
    id:'shop-'+x.id,type:'shop',

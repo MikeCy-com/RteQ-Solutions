@@ -23,7 +23,7 @@ async def _operation_customer_ids(scope):
 async def capabilities(user=Depends(current_user)):
     hello=await client.admin.command('hello')
     return {'transactions':bool(hello.get('setName') or hello.get('msg')=='isdbgrid'),'remote':False,'card_payments':False,
-        'email':await _smtp_delivery_ready(),'ai':bool((await db.ai_settings.find_one({'id':'gateway'},{'_id':0,'enabled':1}) or {}).get('enabled')),'scanner':scanner_configured(),'private_storage':True,'release_approved':False}
+        'email':await _smtp_delivery_ready(),'ai':bool((await db.ai_settings.find_one({'id':'gateway'},{'_id':0,'enabled':1}) or {}).get('enabled')),'scanner':await asyncio.to_thread(scanner_configured),'private_storage':True,'release_approved':False}
 
 @router.post('/operations/dashboard-visit',response_model=Result)
 async def dashboard_visit(user=Depends(current_user)):
@@ -60,7 +60,7 @@ async def dashboard_visit(user=Depends(current_user)):
         if not customer_ids:return 0
         query={'customer_id':{'$in':customer_ids},**filter}
         if technician_only:query['assigned_user_id']=user['id']
-        return await db[collection].count_documents(query)
+        return await getattr(db,collection).count_documents(query)
 
     created={'$gt':since,'$lte':checked_at}
     support=await new_scoped_count('support.read','tickets',{
@@ -79,9 +79,7 @@ async def dashboard_visit(user=Depends(current_user)):
     registrations_new=None
     if staff(user) and bool(roles&{'admin','super_admin'}) and (
             {'customer.read','customer.write','customer.settings.write'} <= (grants-denied)):
-        registrations_new=await db.customers.count_documents(registration_review_query(created))
-        registrations_new+=await db.registration_match_requests.count_documents({
-            'state':'pending','created_at':created})
+        registrations_new=await db.customer_registration_requests.count_documents(registration_review_query(created))
     shop_new=None
     if staff(user) and 'shop.orders.view' in grants and 'shop.orders.view' not in denied:
         from shop_policy import order_scope
@@ -236,25 +234,10 @@ async def operations(user=Depends(current_user)):
         {'customer.read','customer.write','customer.settings.write'}.issubset(perms-denied))
     if registration_reviewer:
         review_query=registration_review_query()
-        pending_registrations=await db.customers.count_documents(review_query)
-        recent_registrations=await db.customers.find(review_query,{
-            '_id':0,'id':1,'business_name':1,'name':1,'customer_type':1,
-            'created_at':1,'registration_review_state':1
+        pending_registrations=await db.customer_registration_requests.count_documents(review_query)
+        recent_registrations=await db.customer_registration_requests.find(review_query,{
+            '_id':0,'id':1,'business_name':1,'name':1,'account_type':1,'created_at':1
         }).sort('created_at',-1).limit(5).to_list(5)
-        matched_count=await db.registration_match_requests.count_documents({'state':'pending'})
-        pending_registrations+=matched_count
-        pending_matches=await db.registration_match_requests.find({'state':'pending'},{
-            '_id':0,'id':1,'name':1,'account_type':1,'created_at':1,
-            'email_verified':1,'state':1
-        }).sort('created_at',-1).limit(5).to_list(5)
-        recent_registrations.extend({
-            'id':request['id'],'name':request.get('name','Existing customer'),
-            'customer_type':request.get('account_type','business'),
-            'created_at':request.get('created_at'),
-            'match_request':True,'email_verified':request.get('email_verified',False)
-        } for request in pending_matches)
-        recent_registrations=sorted(recent_registrations,
-            key=lambda row:row.get('created_at') or '',reverse=True)[:5]
     shop_orders_ready=0;recent_shop_orders=[]
     if staff(user) and 'shop.orders.view' in perms and 'shop.orders.view' not in denied:
         from shop_policy import order_scope
@@ -266,7 +249,7 @@ async def operations(user=Depends(current_user)):
             'verified_at':1,'fulfilment_status':1,'status':1,'items.title':1,
             'shipping_address_verified':1
         }).sort('verified_at',-1).limit(5).to_list(5)
-    active_customers=await db.customers.count_documents({'$and':[scope,{'status':'active','onboarding_state':{'$ne':'pending'},'registration_review_state':{'$nin':['pending','rejected','linked']}}]})
+    active_customers=await db.customers.count_documents({'$and':[scope,{'status':'active','onboarding_state':{'$ne':'pending'},'portal_enabled':{'$ne':False}}]})
     appointment_data=await dashboard_appointments(user)
     return {'customers':active_customers,'tickets':ticket_count,'file_orders':order_count,'messages':message_count,
         'recent_tickets':recent_tickets,'recent_orders':recent_orders,'activity':activity,'expiring_licenses':expiring,

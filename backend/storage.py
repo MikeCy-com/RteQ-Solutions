@@ -1,10 +1,11 @@
-import os,asyncio,requests,secrets,hashlib,subprocess,tempfile,shutil
+import os,asyncio,requests,secrets,hashlib
 from pathlib import Path
+from clamav_client import endpoint,check_health,scan_remote,ScannerUnavailable
 from fastapi import APIRouter,Depends,UploadFile,File,Form,Response
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 from auth import current_user
-from core import db,Result,document,fail,audit,require,staff,rate_limit
+from core import db,Result,document,fail,audit,require,staff,rate_limit,customer_record
 from finance_files import order_detail,normalize_file_asset_category,retention_metadata_for_file_asset,is_return_file_asset,can_access_internal_file_assets
 
 router=APIRouter()
@@ -26,12 +27,15 @@ def get_object(path):
     r=requests.get(STORAGE_URL+'/objects/'+path,headers={'X-Storage-Key':init_storage()},timeout=60)
     r.raise_for_status();return r.content
 
-def scanner_executable():
-    configured=(os.environ.get('MALWARE_SCANNER') or '').strip()
-    return shutil.which(configured) if configured else None
-
 def scanner_configured():
-    return scanner_executable() is not None
+    try:
+        address=endpoint()
+        if address:
+            check_health(address)
+            return True
+        return False
+    except ScannerUnavailable:
+        return False
 
 def scan_status_for_return_code(return_code):
     if return_code==0:return 'clean'
@@ -52,15 +56,10 @@ def validated_content_type(ext,data):
     return content_type
 
 def scan(data):
-    scanner=scanner_executable()
-    if not scanner:raise RuntimeError('Malware scanner is not configured.')
-    with tempfile.NamedTemporaryFile() as f:
-        f.write(data);f.flush()
-        try:
-            result=subprocess.run([scanner,'--no-summary',f.name],capture_output=True,timeout=60)
-        except (OSError,subprocess.TimeoutExpired) as exc:
-            raise RuntimeError('Malware scanner execution failed.') from exc
-    return scan_status_for_return_code(result.returncode)
+    address=endpoint()
+    if not address:raise ScannerUnavailable('Private malware scanner is not configured.')
+    return scan_remote(address,data)
+
 
 
 async def next_asset_version(order_id,role,item_id=None):
@@ -88,6 +87,9 @@ async def upload(order_id:str,file:UploadFile=File(...),role:str=Form('input'),c
     try:category=normalize_file_asset_category(role,category)
     except ValueError:fail(422,'INVALID_FILE_CATEGORY','Choose a file category supported for this upload role.')
     if role=='output' or staff(user):await require(user,'file.write')
+    customer=await customer_record(user,order['customer_id'],'file.write')
+    if not staff(user) and (customer.get('status')!='active' or customer.get('file_services_enabled') is False):
+        fail(403,'CUSTOMER_RESTRICTED','File uploads are disabled for this customer.')
     item_id=item_id or None
     item=next((row for row in order.get('items',[]) if row['id']==item_id),None) if item_id else None
     if item_id and not item:fail(404,'NOT_FOUND','Order item not found.')
@@ -130,6 +132,7 @@ async def download_file(file_id:str,user=Depends(current_user)):
     meta=await db.file_assets.find_one({'id':file_id,'is_deleted':False},{'_id':0})
     if not meta:fail(404,'NOT_FOUND','File not found.')
     order=await order_detail(meta['order_id'],user)
+    if meta.get('customer_id')!=order['customer_id']:fail(404,'NOT_FOUND','File not found.')
     if meta['status']!='clean':fail(403,'FILE_QUARANTINED','This file is not cleared for download.')
     if meta['role']=='output':
         is_customer_delivery=is_return_file_asset(meta) and any(i.get('state')=='fulfilled' and i.get('delivery_asset_id')==file_id for i in order['items'])

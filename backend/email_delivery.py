@@ -113,31 +113,7 @@ async def send_account_email(recipient, subject, text_body, html_body, environ=N
 def account_email_content(kind, name, link, language="en"):
     safe_name = escape(name or "")
     safe_link = escape(link, quote=True)
-    if kind == "invite" and language == "el":
-        subject = "RTEQ OS · Ενεργοποίηση λογαριασμού"
-        title = "Δημιουργία κωδικού πρόσβασης"
-        description = "Η RTEQ επιβεβαίωσε τη σύνδεσή σας με υπάρχον προφίλ πελάτη. Ορίστε τον προσωπικό σας κωδικό πρόσβασης για την πρώτη σύνδεση."
-        action = "Δημιουργία κωδικού"
-        text = f"Γεια σας {name},\n\n{description}\n\n{link}\n\nΟ σύνδεσμος λήγει σε 48 ώρες, χρησιμοποιείται μία μόνο φορά και δεν απαιτεί να στείλετε κωδικό σε τρίτους."
-    elif kind == "invite":
-        subject = "RTEQ OS · Activate your existing customer account"
-        title = "Create your password"
-        description = "RTEQ approved your access to an existing customer profile. Create your personal password to sign in for the first time."
-        action = "Create password"
-        text = f"Hello {name},\n\n{description}\n\n{link}\n\nThis link expires in 48 hours, works only once, and never requires sharing a password with RTEQ staff."
-    elif kind == "match_verify" and language == "el":
-        subject = "RTEQ OS · Επιβεβαίωση αιτήματος υπάρχοντος πελάτη"
-        title = "Επιβεβαίωση email"
-        description = "Λάβαμε αίτημα σύνδεσης με υπάρχον προφίλ πελάτη. Επιβεβαιώστε το email σας· η πρόσβαση θα δοθεί μόνο μετά από έγκριση διαχειριστή."
-        action = "Επιβεβαίωση αιτήματος"
-        text = f"Γεια σας {name},\n\n{description}\n\n{link}\n\nΟ σύνδεσμος λήγει σε 48 ώρες. Αν δεν υποβάλατε αίτημα, αγνοήστε το email."
-    elif kind == "match_verify":
-        subject = "RTEQ OS · Verify existing-customer access request"
-        title = "Verify your email"
-        description = "We received a request to access an existing customer record. Verify your email address; an administrator must still approve the relationship."
-        action = "Verify request"
-        text = f"Hello {name},\n\n{description}\n\n{link}\n\nThis link expires in 48 hours. Ignore this message if you did not request access."
-    elif kind == "verify" and language == "el":
+    if kind == "verify" and language == "el":
         subject = "Επιβεβαιώστε τη διεύθυνση email σας"
         title = "Επιβεβαίωση email"
         description = "Επιλέξτε τον σύνδεσμο για να επιβεβαιώσετε τη διεύθυνση email του λογαριασμού σας στο RTEQ OS."
@@ -149,6 +125,18 @@ def account_email_content(kind, name, link, language="en"):
         description = "Επιλέξτε τον σύνδεσμο για να ορίσετε νέο κωδικό πρόσβασης."
         action = "Ορισμός νέου κωδικού"
         text = f"Γεια σας {name},\n\n{description}\n\n{link}\n\nΟ σύνδεσμος λήγει σε 30 λεπτά. Αν δεν ζητήσατε επαναφορά, αγνοήστε το μήνυμα. Ο κωδικός σας δεν θα αλλάξει."
+    elif kind == "customer_invite" and language == "el":
+        subject = "Πρόσκληση ενεργοποίησης λογαριασμού RTEQ"
+        title = "Ενεργοποίηση πρόσβασης πελάτη"
+        description = "Η RTEQ σάς προσκάλεσε να ενεργοποιήσετε την πρόσβαση στο ήδη υπάρχον προφίλ πελάτη σας. Μην δημιουργήσετε νέο προφίλ πελάτη."
+        action = "Ενεργοποίηση λογαριασμού"
+        text = f"Γεια σας {name},\n\n{description}\n\n{link}\n\nΟ σύνδεσμος χρησιμοποιείται μία φορά και λήγει σε 48 ώρες. Αν δεν αναγνωρίζετε την πρόσκληση, αγνοήστε την."
+    elif kind == "customer_invite":
+        subject = "Activate access to your existing RTEQ customer profile"
+        title = "Your customer portal invitation"
+        description = "RTEQ invited you to activate access to your existing customer profile. You do not need to create a second customer account."
+        action = "Activate portal access"
+        text = f"Hello {name},\n\n{description}\n\n{link}\n\nThis one-time link expires in 48 hours. If you do not recognize this invitation, ignore it."
     elif kind == "notification" and language == "el":
         subject = "Νέα ειδοποίηση στο RTEQ OS"
         title = "Νέα ειδοποίηση"
@@ -198,7 +186,7 @@ def account_email_content(kind, name, link, language="en"):
         action = "Choose a new password"
         text = f"Hello {name},\n\n{description}\n\n{link}\n\nThis link expires in 30 minutes. If you did not request a reset, ignore this message. Your password will not change."
     expiry_copy = ""
-    if kind == "marketing_opt_in":
+    if kind in {"marketing_opt_in", "customer_invite"}:
         expiry_copy = "Ο σύνδεσμος λήγει σε 48 ώρες." if language == "el" else "This link expires in 48 hours."
     if kind in {"verify", "reset"}:
         expiry_copy = "Ο σύνδεσμος λήγει σε 30 λεπτά." if language == "el" else "This link expires in 30 minutes."

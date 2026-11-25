@@ -18,9 +18,10 @@ def test_last_visit_uses_exact_ready_query_plus_payment_verification_date():
     assert delta['$and'][:-1]==allq['$and']
     assert delta['$and'][-1]=={'verified_at':window}
 
-def test_registration_queue_has_explicit_pending_review_not_just_active_customer_status():
-    assert registration_review_query()=={
-        'source':'website','registration_review_state':'pending'}
-    assert registration_review_query({'$gte':'start'})=={
-        'source':'website','registration_review_state':'pending',
-        'created_at':{'$gte':'start'}}
+def test_registration_queue_counts_only_unexpired_pending_requests():
+    from datetime import datetime,timezone
+    at=datetime(2026,11,25,tzinfo=timezone.utc)
+    assert registration_review_query(at=at)=={
+        'status':'pending','purge_at':{'$gt':at}}
+    assert registration_review_query({'$gte':'start'},at=at)=={
+        'status':'pending','purge_at':{'$gt':at},'created_at':{'$gte':'start'}}

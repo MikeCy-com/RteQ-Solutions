@@ -3,7 +3,6 @@ import secrets
 import hmac
 import asyncio
 import logging
-import re
 from datetime import datetime, timezone, timedelta
 from typing import Literal
 import pyotp
@@ -65,7 +64,7 @@ async def trusted_mobile_device_for_login(user,token):
 
 def safe_user(user):
     public={k:user.get(k) for k in ('id','name','email','phone','job_title','bio','country_code','city','address','postal_code','timezone','roles','status','language','customer_ids','organization_id','mfa_enabled')}
-    public.update(account_type=user.get('account_type'),business_approval_state=user.get('business_approval_state'),registration_review_state=user.get('registration_review_state','approved'),permissions=sorted(permissions(user)),email_verified=bool(user.get('email_verified')),
+    public.update(account_type=user.get('account_type'),business_approval_state=user.get('business_approval_state'),permissions=sorted(permissions(user)),email_verified=bool(user.get('email_verified')),
         avatar_url='/api/v1/auth/profile/avatar?v='+user['avatar_version'] if user.get('avatar_version') else None)
     return public
 
@@ -120,21 +119,6 @@ async def attach_role_capability_overrides(user, database=None):
     user['_role_scope_profiles']=sorted(set(scope_profiles))
     return user
 
-def enforce_registration_approval(user,request_path):
-    """A pending website signup may inspect only its own auth state or sign out.
-
-    Approval is enforced server-side, not only by hiding portal navigation.
-    Older users without a registration review state remain unchanged.
-    """
-    if user.get('registration_source')!='website' or user.get('registration_review_state') not in ('pending','rejected'):
-        return
-    allowed=('/auth/me','/auth/mobile/me','/auth/session',
-             '/auth/logout','/auth/mobile/logout',
-             '/auth/sessions','/auth/mobile/sessions')
-    if request_path.endswith(allowed):return
-    fail(403,'REGISTRATION_REVIEW_PENDING',
-         'Your registration requires administrator approval before using RTEQ services.')
-
 async def current_user(request: Request):
     authorization=request.headers.get('authorization')
     is_mobile=authorization is not None
@@ -159,11 +143,10 @@ async def current_user(request: Request):
     if is_mobile and (not user.get('roles') or not set(user['roles']).issubset({'customer','dealer'})):
         fail(401,'AUTH_REQUIRED','Please sign in to continue.')
     await attach_role_capability_overrides(user)
-    enforce_registration_approval(user,request.url.path)
     privileged = any(r not in ('customer','dealer') for r in user['roles'])
     if not privileged and user.get('customer_ids'):
-        disabled=await db.customer_contacts.distinct('customer_id',{'portal_user_id':user['id'],'portal_enabled':False})
-        accessible=await db.customers.find_one({'id':{'$in':[cid for cid in user['customer_ids'] if cid not in disabled]},'portal_enabled':{'$ne':False}}, {'_id':0,'id':1})
+        disabled=await db.customer_contacts.distinct('customer_id',{'portal_user_id':user['id'],'portal_enabled':{'$ne':True}})
+        accessible=await db.customers.find_one({'id':{'$in':[cid for cid in user['customer_ids'] if cid not in disabled]},'portal_enabled':{'$ne':False},'onboarding_state':{'$ne':'pending'},'status':{'$nin':['blocked','suspended','archived']}}, {'_id':0,'id':1})
         if not accessible:fail(403,'PORTAL_DISABLED','Portal access is disabled for this customer account.')
     idle_limit = timedelta(minutes=MOBILE_IDLE_MINUTES if is_mobile else (30 if privileged else 120))
     last_active = datetime.fromisoformat(session.get('last_active', session['created_at']))
@@ -242,7 +225,10 @@ class Credentials(Input):
 class MobileCredentials(Credentials):
     trusted_device_token: str | None = Field(default=None, min_length=32, max_length=256)
 
-class Registration(Credentials):
+class Registration(Input):
+    email: EmailStr
+    # Legacy clients may still send a password; never persist or use it here.
+    password: str = Field(default='', max_length=256)
     name: str = Field(min_length=2, max_length=120)
     account_type: Literal['individual', 'business'] = 'individual'
     business_name: str = Field(default='', max_length=180)
@@ -266,11 +252,6 @@ class MFA(Input):
 
 class PasswordResetRequest(Input):
     email: EmailStr
-
-class FirstLoginComplete(Input):
-    token: str = Field(min_length=32, max_length=100)
-    new_password: str = Field(min_length=12, max_length=256)
-    confirm_password: str = Field(min_length=12, max_length=256)
 
 class PasswordResetComplete(Input):
     token: str = Field(min_length=32, max_length=100)
@@ -329,96 +310,15 @@ async def registration_vies_check(body: RegistrationVatCheck, request: Request):
     await rate_limit('registration-vies:'+request.client.host, 5, 300)
     country, vat = normalize_vat(body.country_code, body.vat_number)
     result = await check_provider(country, vat) if os.environ.get('VIES_API_URL') else {'state':'unavailable'}
-    possible=await db.customers.find_one({'vat_number':country+vat,
-        'onboarding_state':{'$ne':'pending'},
-        'registration_review_state':{'$nin':['pending','rejected','linked']}},
-        {'_id':0,'id':1})
-    # Expose only a generic possible-match flag, never the existing customer's
-    # name/email or ID. VIES evidence alone does not authorize account linking.
     return {'country_code': country, 'vat_number': country+vat,
             'state': result['state'], 'business_name': result.get('business_name',''),
-            'existing_customer_possible':bool(possible),'checked_at': now()}
+            'checked_at': now()}
 
 @router.post('/register', response_model=Result)
 async def register(body: Registration, request: Request, response: Response):
-    await rate_limit('register:'+request.client.host, 5, 300)
-    password_policy(body.password)
-    email = body.email.lower()
-    # Do not create a duplicate CRM profile if this mailbox already has a
-    # sign-in. Respond with neutral guidance; the owner can use recovery.
-    existing_user=await db.users.find_one({'email':{'$regex':'^'+re.escape(email)+'$','$options':'i'}},
-        {'_id':0,'id':1,'name':1,'email':1,'language':1,'status':1,
-         'roles':1,'account_setup_pending':1,'registration_review_state':1,
-         'first_login.created_at':1})
-    if email == os.environ['OWNER_EMAIL'].lower() or existing_user:
-        # An established login is not given a new password just because its
-        # email was entered publicly. Only eligible inactive invitations may
-        # be queued, without exposing whether a particular user exists.
-        if existing_user:
-            try:await maybe_queue_unactivated_invitation(existing_user)
-            except Exception as exc:
-                logging.warning('first_login_automatic_invitation_failed error_type=%s',type(exc).__name__)
-        return {'registration_status':'existing_profile_review',
-                'delivery_available':await _managed_mail_ready()}
+    from registration_review import submit_registration
+    return await submit_registration(body,request)
 
-    is_business = body.account_type == 'business'
-    if is_business and (len(body.business_name.strip()) < 2 or not body.vat_number.strip()):
-        fail(422, 'BUSINESS_DETAILS_REQUIRED', 'Business registration requires a company name and VAT number.')
-    if not is_business and (body.vat_number or body.business_name):
-        fail(422, 'INDIVIDUAL_DETAILS_ONLY', 'Individual registration does not accept business fields.')
-    vat_number = ''
-    vat_evidence = {'state':'not_required'}
-    if is_business:
-        from vies import normalize_vat, check_provider
-        country, vat = normalize_vat(body.country_code, body.vat_number)
-        vat_number = country + vat
-        result = await check_provider(country, vat) if os.environ.get('VIES_API_URL') else {'state':'unavailable'}
-        vat_evidence = {'state':result['state'], 'source':'EC_VIES', 'checked_at':now(),
-                        'request_identifier':result.get('request_identifier','')}
-    from registration_match import find_crm_matches,receive_existing_match
-    existing_crm=await find_crm_matches(email,vat_number)
-    if existing_crm:
-        result=await receive_existing_match(
-            body.name,email,body.account_type,existing_crm,vat_number,body.language)
-        result['delivery_available']=await _managed_mail_ready()
-        return result
-    customer = document(business_name=body.business_name if is_business else body.name, name=body.name,
-        email=email, phone='', country_code=body.country_code.upper(), city='',
-        customer_type=body.account_type, status='active', owner_org_id='rteq', source='website',
-        vat_number=vat_number, vat_validation=vat_evidence, marketing_consent=False,
-        business_approval_state='pending' if is_business else 'not_required',
-        registration_review_state='pending',onboarding_state='ready',record_version=1)
-    user = document(name=body.name, email=email, password_hash=hasher.hash(body.password), roles=['customer'],
-        grants=[], denials=[], status='active', language=body.language, customer_ids=[customer['id']], organization_id=customer['id'], mfa_enabled=False,
-        account_type=body.account_type, business_approval_state=customer['business_approval_state'],
-        registration_source='website',registration_review_state='pending',
-        email_verified=False,email_verification_status='unverified')
-    # Non-financial onboarding is a compensating workflow on a standalone dev DB.
-    # Financial posting never uses this fallback (see core.transaction).
-    try:
-        await db.customers.insert_one(customer.copy())
-        await db.wallets.insert_one(document(customer_id=customer['id'], available=0, reserved=0))
-        await db.users.insert_one(user.copy())
-    except Exception:
-        await db.customers.delete_one({'id': customer['id']})
-        await db.wallets.delete_one({'customer_id': customer['id']})
-        raise
-    await audit(user, 'customer.registered', 'customer', customer['id'])
-    # Registration succeeds even during an alert-delivery outage; the durable
-    # pending approval row remains visible in the admin review queue.
-    try:
-        from notification_center import notify
-        await notify('customer.registration_requested',customer['id'],
-            summary='New registration awaiting approval: '+customer['business_name'],
-            recipient_roles=['admin','super_admin'],
-            source_event_id='registration:'+customer['id'])
-    except Exception as exc:
-        logging.warning('registration_staff_alert_failed error_type=%s',type(exc).__name__)
-    verification_queued=await queue_verification_email(user)
-    result=await issue_session(user, response)
-    result['email_verification_queued']=verification_queued
-    result['email_verification_available']=await _managed_mail_ready()
-    return result
 
 async def _managed_mail_ready():
     from delivery_settings import smtp_delivery_ready
@@ -440,51 +340,8 @@ async def queue_verification_email(user):
         return False
     return True
 
-async def maybe_queue_unactivated_invitation(user):
-    """Send a secure first-login invitation only for previously approved users.
-
-    Do not invalidate a recent, usable invitation on every public register
-    retry. Existing active accounts retain their password and recovery flow.
-    """
-    if (user.get('status')!='pending_activation'
-            or user.get('account_setup_pending') is not True
-            or user.get('registration_review_state') not in (None,'approved')):
-        return False
-    roles=set(user.get('roles') or [])
-    if not roles or not roles.issubset({'customer','dealer'}):
-        return False
-    if not await _managed_mail_ready():
-        return False
-    cutoff=(datetime.now(timezone.utc)-timedelta(minutes=30)).isoformat()
-    issued=user.get('first_login') or {}
-    if isinstance(issued,dict) and issued.get('created_at','')>cutoff:
-        return False
-    token=new_email_action_token()
-    expires=(datetime.now(timezone.utc)+timedelta(hours=48)).isoformat()
-    query={'id':user['id'],'status':'pending_activation',
-           'account_setup_pending':True,
-           'registration_review_state':{'$nin':['pending','rejected','linked']},
-           '$or':[{'first_login.created_at':{'$lt':cutoff}},
-                  {'first_login':{'$exists':False}}]}
-    changed=await db.users.update_one(query,{'$set':{
-        'first_login':{'token_hash':email_action_token_digest(token),
-                       'expires_at':expires,'created_at':now()},
-        'updated_at':now()}})
-    if changed.modified_count!=1:
-        return False
-    try:
-        await queue_account_email(user,'invite',token,expires)
-    except Exception:
-        try:await db.users.update_one({
-            'id':user['id'],'first_login.token_hash':email_action_token_digest(token)},
-            {'$unset':{'first_login':''}})
-        except Exception:pass
-        raise
-    return True
-
-
 async def queue_account_email(user,kind,token,expires):
-    if kind not in {'verify','reset','invite'}:raise ValueError('Unsupported account email action')
+    if kind not in {'verify','reset'}:raise ValueError('Unsupported account email action')
     row=document(user_id=user['id'],kind=kind,
         token_ciphertext=crypto.encrypt(token.encode()).decode(),token_expires_at=expires,
         state='pending',attempts=0,next_attempt_at=now())
@@ -541,15 +398,24 @@ async def notification_email_context(job):
 
 async def account_email_worker():
     collection=db.account_email_outbox
+    last_invite_expiry_sweep=0.0
     while True:
         job=None;lease_token=''
         try:
             current=now()
+            clock=asyncio.get_running_loop().time()
+            if clock-last_invite_expiry_sweep>=60:
+                from customer_invites import expire_old_invitations
+                await expire_old_invitations()
+                last_invite_expiry_sweep=clock
             expired=await collection.find_one_and_update({'state':{'$in':['waiting','pending','retry','sending']},'token_expires_at':{'$lte':current}},
                 {'$set':{'state':'expired','updated_at':current,'purge_at':datetime.now(timezone.utc)+timedelta(days=30)},
                  '$unset':{'token_ciphertext':'','lease_expires_at':'','lease_token':''}},
                 sort=[('token_expires_at',1)],return_document=ReturnDocument.AFTER,projection={'_id':0})
             if expired:
+                if expired.get('kind')=='customer_invite':
+                    from customer_invites import mark_invitation_expired
+                    await mark_invitation_expired(expired['invite_id'])
                 await _set_notification_delivery(expired,'expired')
                 await _set_sales_quote_delivery(expired,'expired')
                 continue
@@ -570,25 +436,15 @@ async def account_email_worker():
             token=''
             if job['kind']=='notification':
                 user=await notification_email_context(job)
-            elif job['kind'] in {'verify','reset','invite'}:
+            elif job['kind'] in {'verify','reset'}:
                 token=crypto.decrypt(job['token_ciphertext'].encode()).decode()
-                field={'verify':'email_verification','reset':'password_reset',
-                       'invite':'first_login'}[job['kind']]
-                user=await db.users.find_one({'id':job['user_id'],
-                    'status':'pending_activation' if job['kind']=='invite' else 'active',
-                    **({'registration_review_state':{'$nin':['pending','rejected','linked']}}
-                       if job['kind']=='invite' else {}),
-                    field+'.token_hash':email_action_token_digest(token),
-                    field+'.expires_at':{'$gt':now()}},
-                    {'_id':0,'id':1,'name':1,'email':1,'language':1})
-            elif job['kind']=='match_verify':
+                field='email_verification' if job['kind']=='verify' else 'password_reset'
+                user=await db.users.find_one({'id':job['user_id'],'status':'active',field+'.token_hash':email_action_token_digest(token),
+                    field+'.expires_at':{'$gt':now()}},{'_id':0,'id':1,'name':1,'email':1,'language':1})
+            elif job['kind']=='customer_invite':
                 token=crypto.decrypt(job['token_ciphertext'].encode()).decode()
-                match=await db.registration_match_requests.find_one({
-                    'id':job['match_request_id'],'state':'pending',
-                    'email_verification.token_hash':email_action_token_digest(token),
-                    'email_verification.expires_at':{'$gt':now()}},
-                    {'_id':0,'name':1,'email':1,'language':1})
-                user=match
+                from customer_invites import invitation_email_context
+                user=await invitation_email_context(job,token)
             elif job['kind']=='marketing_opt_in':
                 token=crypto.decrypt(job['token_ciphertext'].encode()).decode()
                 from marketing_consent import pending_confirmation_context
@@ -608,13 +464,15 @@ async def account_email_worker():
                 await _set_sales_quote_delivery(job,'cancelled')
                 continue
             if job['kind']=='notification':link=public_app_url()+'/portal'
+            elif job['kind']=='customer_invite':link=account_action_link('/customer-invitation',token)
             elif job['kind']=='sales_quote':link=account_action_link('/quote-response',token)
             elif job['kind']=='marketing_opt_in':link=account_action_link('/marketing/consent',token)
-            elif job['kind']=='invite':link=account_action_link('/first-login',token)
-            elif job['kind']=='match_verify':link=account_action_link('/registration-match/verify-email',token)
             else:link=account_action_link('/verify-email' if job['kind']=='verify' else '/password-reset',token)
             subject,text_body,html_body=account_email_content(job['kind'],user.get('name',''),link,user.get('language','en'))
             await send_account_email(user['email'],subject,text_body,html_body)
+            if job['kind']=='customer_invite':
+                from customer_invites import mark_invitation_sent
+                await mark_invitation_sent(job['invite_id'])
             await collection.update_one({'id':job['id'],'state':'sending','lease_token':lease_token},
                 {'$set':{'state':'sent','sent_at':now(),'updated_at':now(),'purge_at':datetime.now(timezone.utc)+timedelta(days=30)},
                  '$unset':{'token_ciphertext':'','lease_expires_at':'','lease_token':'','last_error':''}})
@@ -654,6 +512,9 @@ async def _retry_account_email_job(job,error_type,lease_token):
     if not retries_exhausted(attempts):delivery_fields['next_attempt_at']=changes['next_attempt_at']
     await _set_notification_delivery(job,delivery_state,**delivery_fields)
     await _set_sales_quote_delivery(job,delivery_state,**delivery_fields)
+    if job.get('kind')=='customer_invite' and retries_exhausted(attempts):
+        from customer_invites import mark_invitation_delivery_failed
+        await mark_invitation_delivery_failed(job['invite_id'])
 
 @router.post('/verify-email', response_model=Result)
 async def verify_email(body:EmailVerification,request:Request):
@@ -670,29 +531,6 @@ async def verify_email(body:EmailVerification,request:Request):
     if not changed.modified_count:fail(400,'EMAIL_VERIFICATION_INVALID','This email verification link is invalid or expired. Request a new link.')
     await audit({'id':row['id'],'name':'Account user'},'auth.email_verified','user',row['id'])
     return {'ok':True}
-
-@router.post('/first-login/resend',response_model=Result)
-async def first_login_resend(body:PasswordResetRequest,request:Request):
-    email=str(body.email).casefold()
-    await rate_limit('invite-resend-ip:'+(request.client.host if request.client else 'unknown'),10,300)
-    await rate_limit('invite-resend-mail:'+email,3,3600)
-    existing=await db.users.find_one({
-        'email':email,'status':'pending_activation','account_setup_pending':True,
-        'registration_review_state':{'$nin':['pending','rejected','linked']}},
-        {'_id':0,'id':1,'email':1,'name':1,'language':1})
-    if existing:
-        token=new_email_action_token()
-        expires=(datetime.now(timezone.utc)+timedelta(hours=48)).isoformat()
-        changed=await db.users.update_one({
-            'id':existing['id'],'status':'pending_activation','account_setup_pending':True,
-            'registration_review_state':{'$nin':['pending','rejected','linked']}},
-            {'$set':{'first_login':{'token_hash':email_action_token_digest(token),
-                       'expires_at':expires,'created_at':now()}}})
-        if changed.modified_count:
-            try:await queue_account_email(existing,'invite',token,expires)
-            except Exception as exc:
-                logging.warning('invite_resend_queue_failed error_type=%s',type(exc).__name__)
-    return {'ok':True,'delivery_available':await _managed_mail_ready()}
 
 @router.post('/password-reset', response_model=Result)
 async def password_reset_request(body:PasswordResetRequest,request:Request):
@@ -712,37 +550,6 @@ async def password_reset_request(body:PasswordResetRequest,request:Request):
             logging.warning('account_email_enqueue_failed error_type=%s',type(exc).__name__)
     # The same successful response is used for known and unknown addresses.
     return {'ok':True,'delivery_available':await _managed_mail_ready()}
-
-@router.post('/first-login/complete', response_model=Result)
-async def first_login_complete(body:FirstLoginComplete,request:Request):
-    await rate_limit('first-login-complete-ip:'+(request.client.host if request.client else 'unknown'),20,300)
-    if body.new_password!=body.confirm_password:
-        fail(422,'PASSWORD_MISMATCH','Passwords do not match.')
-    password_policy(body.new_password)
-    token_hash=email_action_token_digest(body.token)
-    user=await db.users.find_one({
-        'first_login.token_hash':token_hash,
-        'first_login.expires_at':{'$gt':now()},
-        'status':'pending_activation','account_setup_pending':True,
-        'registration_review_state':{'$nin':['pending','rejected','linked']}},
-        {'_id':0,'id':1,'email':1})
-    if not user:fail(400,'FIRST_LOGIN_INVALID','This invitation is invalid or expired.')
-    changed=await db.users.update_one({
-        'id':user['id'],'first_login.token_hash':token_hash,
-        'first_login.expires_at':{'$gt':now()},'status':'pending_activation',
-        'account_setup_pending':True,
-        'registration_review_state':{'$nin':['pending','rejected','linked']}},
-        {'$set':{'password_hash':hasher.hash(body.new_password),'status':'active',
-                 'account_setup_pending':False,'password_changed_at':now(),
-                 'email_verified':True,'email_verification_status':'verified',
-                 'email_verified_at':now(),'updated_at':now()},
-         '$unset':{'first_login':'','email_verification':''},
-         '$inc':{'security_version':1,'record_version':1}})
-    if changed.modified_count!=1:fail(400,'FIRST_LOGIN_INVALID','This invitation has already been used.')
-    await audit({'id':user['id'],'name':'Invited portal user'},
-                'auth.first_login_completed','user',user['id'],
-                after={'activated':True,'email_verified':True})
-    return {'ok':True}
 
 @router.post('/password-reset/complete', response_model=Result)
 async def password_reset_complete(body:PasswordResetComplete,request:Request):
@@ -773,7 +580,7 @@ async def login(body: Credentials, request: Request, response: Response):
     user = await db.users.find_one({'email': body.email.lower()}, {'_id': 0})
     valid = False
     try:
-        verified = hasher.verify(user.get('password_hash') or dummy_hash if user else dummy_hash, body.password)
+        verified = hasher.verify(user['password_hash'] if user else dummy_hash, body.password)
         valid = bool(user) and verified
     except (VerifyMismatchError, VerificationError):
         pass
@@ -802,7 +609,7 @@ async def mobile_login(body:MobileCredentials,request:Request,response:Response)
     user=await db.users.find_one({'email':body.email.lower()},{'_id':0})
     valid=False
     try:
-        verified=hasher.verify((user.get('password_hash') or dummy_hash) if user else dummy_hash,body.password)
+        verified=hasher.verify(user['password_hash'] if user else dummy_hash,body.password)
         valid=bool(user) and verified
     except (VerifyMismatchError,VerificationError):
         pass

@@ -24,6 +24,7 @@ EVENT_ROLES={
  'payments':('finance_manager','finance'),
  'refund':('finance_manager','finance'),
  'inventory':('shop_manager',),
+ 'registration':('admin',),
  'customer':('customer_support',),
  'customer360':('customer_support',),
  'crm':('customer_support',),
@@ -82,16 +83,17 @@ async def notify(kind,entity_id=None,assigned_user_id=None,customer_id=None,summ
 async def my_notifications(user=Depends(current_user)):
     if not staff(user):fail(403,'STAFF_ONLY','Staff only.')
     rows=await db.staff_event_notifications.find({'recipient_user_ids':user['id']},
-        {'_id':0,'recipient_user_ids':0}).sort('created_at',-1).limit(60).to_list(60)
+        {'_id':0,'recipient_user_ids':0,'customer_id':0}).sort('created_at',-1).limit(60).to_list(60)
+    if not (set(user.get('roles',[])) & {'admin','super_admin'} and {'customer.read','customer.write','customer.settings.write'}.issubset(permissions(user))):
+        rows=[row for row in rows if not str(row.get('kind','')).startswith('registration.')]
     for row in rows:row['unread']=user['id'] not in row.get('read_by',[])
     # Surface existing assigned support-reply and note-reminder alerts in the
     # same header feed instead of hiding them in a separate notification area.
     legacy=await db.staff_notifications.find({'recipient_user_id':user['id']},
-        {'_id':0,'id':1,'kind':1,'created_at':1,'read_at':1,'ticket_id':1,'note_id':1,'customer_id':1}).sort('created_at',-1).limit(50).to_list(50)
+        {'_id':0,'id':1,'kind':1,'created_at':1,'read_at':1,'ticket_id':1,'note_id':1}).sort('created_at',-1).limit(50).to_list(50)
     for notice in legacy:
         rows.append({'id':'staff:'+notice['id'],'kind':notice.get('kind','staff.message'),
             'entity_id':notice.get('ticket_id') or notice.get('note_id'),
-            'customer_id':notice.get('customer_id'),
             'summary':notice.get('kind','Staff notification').replace('_',' ').capitalize(),
             'created_at':notice['created_at'],'unread':not bool(notice.get('read_at'))})
     rows.sort(key=lambda item:item.get('created_at') or '',reverse=True)
@@ -100,26 +102,11 @@ async def my_notifications(user=Depends(current_user)):
 
 @router.get('/staff/event-notifications/{notification_id}')
 async def notification_detail(notification_id:str,user=Depends(current_user)):
-    """Read only this user's event; used as safe detail fallback for rare kinds."""
-    if not staff(user):fail(403,'STAFF_ONLY','Staff only.')
-    if notification_id.startswith('staff:'):
-        notice=await db.staff_notifications.find_one({
-            'id':notification_id[6:],'recipient_user_id':user['id']},{
-            '_id':0,'id':1,'kind':1,'created_at':1,'read_at':1,
-            'ticket_id':1,'note_id':1,'customer_id':1})
-        if not notice:fail(404,'NOT_FOUND','Notification not found.')
-        return {'id':notification_id,'kind':notice.get('kind','staff.message'),
-            'summary':notice.get('kind','Staff notification').replace('_',' ').capitalize(),
-            'entity_id':notice.get('ticket_id') or notice.get('note_id'),
-            'customer_id':notice.get('customer_id'),'created_at':notice.get('created_at'),
-            'unread':not bool(notice.get('read_at'))}
-    row=await db.staff_event_notifications.find_one({
-        'id':notification_id,'recipient_user_ids':user['id']},{
-        '_id':0,'id':1,'kind':1,'summary':1,'entity_id':1,
-        'customer_id':1,'created_at':1,'read_by':1})
+    # Do not widen the feed's authorization or reveal additional private fields.
+    feed=await my_notifications(user)
+    row=next((item for item in feed['items'] if item.get('id')==notification_id),None)
     if not row:fail(404,'NOT_FOUND','Notification not found.')
-    row['unread']=user['id'] not in row.pop('read_by',[])
-    return row
+    return {key:row.get(key) for key in ('id','kind','summary','entity_id','created_at','unread')}
 
 @router.post('/staff/event-notifications/{notification_id}/read')
 async def mark_read(notification_id:str,user=Depends(current_user)):

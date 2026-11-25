@@ -1,6 +1,8 @@
 """Internal monitoring alerts for API, authentication and durable work queues."""
 import asyncio
 import logging
+import os
+from backup_health import backup_health
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends
@@ -79,10 +81,15 @@ async def gather_metrics(moment=None):
         'report_exports': await _queue_metric('report_exports', {'status': {'$in': ['queued', 'processing']}}),
         'payment_webhooks': await _queue_metric('payment_events', {'status': {'$in': ['queued', 'processing']}}),
     }
+    from storage import scanner_configured
     return {
+        'backup_health': await asyncio.to_thread(backup_health, os.environ.get('RTEQ_BACKUP_STATUS_FILE')),
+        'scanner_unavailable':not await asyncio.to_thread(scanner_configured),
+        'failed_file_scans':await db.file_scan_jobs.count_documents({'state':'failed'}),
         'api_errors': sum(int(row.get('count') or 0) for row in buckets),
         'auth_failures': auth_failures,
         'failed_payments': await db.payment_events.count_documents({'status': 'failed'}),
+        'event_reconciliation_pending': await db.events.count_documents({'reconciliation_pending.revision':{'$exists':True}}),
         'event_contact_required': await db.event_registrations.count_documents({'status':'registered','contact_required':True}),
         'event_delivery_review': await db.event_automation_jobs.count_documents({'status':'needs_review'}),
         'event_schedule_offer_review': await db.event_registrations.count_documents({
@@ -112,12 +119,46 @@ def active_alerts(metrics, moment=None):
             'observed_value': metrics['auth_failures'], 'threshold': AUTH_FAILURE_THRESHOLD,
             'window_minutes': AUTH_FAILURE_WINDOW_MINUTES, 'action_path': '/workspace/settings?tab=security',
         })
+    if metrics.get('scanner_unavailable'):
+        results.append({
+            'alert_key':'malware_scanner_unavailable','title':'Malware scanner unavailable',
+            'summary':'Private uploads remain quarantined until the scanner responds with current signatures.',
+            'observed_value':1,'threshold':0,'window_minutes':None,
+            'action_path':'/workspace/settings?tab=integrations&integration=file_scans',
+        })
+    if metrics.get('failed_file_scans',0):
+        results.append({
+            'alert_key':'file_scan_failures','title':'File scans need administrator review',
+            'summary':f"{metrics['failed_file_scans']} scan job(s) failed; files remain unavailable.",
+            'observed_value':metrics['failed_file_scans'],'threshold':0,'window_minutes':None,
+            'action_path':'/workspace/settings?tab=integrations&integration=file_scans',
+        })
+    if metrics.get('backup_health') in ('failed','stale','stalled','missing','invalid'):
+        state=metrics['backup_health']
+        messages={'failed':'The last encrypted backup attempt failed.',
+                  'stale':'No successful encrypted backup has been reported in 26 hours.',
+                  'stalled':'The backup has been running beyond its expected deadline.',
+                  'missing':'No backup status has been received.',
+                  'invalid':'Backup status could not be validated.'}
+        results.append({
+            'alert_key':'database_backup_attention','title':'Database backup requires attention',
+            'summary':messages[state],'observed_value':1,'threshold':0,'window_minutes':None,
+            'action_path':'/workspace/settings?tab=security',
+        })
     if metrics.get('failed_payments', 0):
         results.append({
             'alert_key': 'payment_webhook_failures', 'title': 'Payment webhook delivery failed',
             'summary': f"{metrics['failed_payments']} payment webhook event(s) currently need review.",
             'observed_value': metrics['failed_payments'], 'threshold': 0,
             'window_minutes': None, 'action_path': '/workspace/payments',
+        })
+    if metrics.get('event_reconciliation_pending',0):
+        results.append({
+            'alert_key':'event_publication_reconciliation_pending',
+            'title':'Event publication follow-up is awaiting reconciliation',
+            'summary':f"{metrics['event_reconciliation_pending']} event publication change(s) have pending registration follow-up reconciliation.",
+            'observed_value':metrics['event_reconciliation_pending'],'threshold':0,
+            'window_minutes':None,'action_path':'/workspace/website',
         })
     if metrics.get('event_contact_required',0):
         results.append({

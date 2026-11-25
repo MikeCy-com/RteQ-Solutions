@@ -96,6 +96,10 @@ async def save_record(cid,kind,body,user,record_id=None):
         access_changed=any(data.get(k)!=(old or {}).get(k) for k in ('portal_user_id','portal_enabled','portal_permissions'))
         if access_changed and (data['portal_user_id'] or (old or {}).get('portal_user_id')):
             await authorize(user,cid,'customer.settings.write')
+        # Unlinking would remove the restrictive contact record while leaving
+        # legacy customer_ids membership on the user. Disable access instead.
+        if (old or {}).get('portal_user_id') and data['portal_user_id']!=old['portal_user_id']:
+            fail(409,'PORTAL_UNLINK_REQUIRES_REVIEW','Disable portal access on this contact; changing a linked identity requires a separate membership revocation workflow.')
         if data['portal_user_id']:
             member=await db.users.find_one({'id':data['portal_user_id'],'customer_ids':cid,'roles':{'$in':['customer','dealer']}},{'_id':0,'id':1,'roles':1})
             if not member or any(r not in ('customer','dealer') for r in member['roles']):fail(422,'INVALID_MEMBER','Select an existing customer portal member. Staff identities cannot be linked.')

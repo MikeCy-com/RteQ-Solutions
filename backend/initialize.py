@@ -4,7 +4,7 @@ from id_index_migration import ensure_unique_sparse_id_index
 from collection_validation import ensure_collection_validators
 
 # V3 entity names retained, translated to MongoDB collections; no client database access.
-DOMAIN_COLLECTIONS='organizations users roles permissions user_roles role_permissions user_permission_overrides role_capability_policies customers customer_contacts customer_consents customer_status_history customer_relationship_history customer_notes customer_documents customer_migration_review dealer_contracts dealer_grants update_licenses subscriptions vehicles vehicle_makes vehicle_models vehicle_variants vehicle_control_units file_service_compatibility vehicle_catalog_history vehicle_catalog_imports products brands product_categories product_collections product_specifications license_definitions price_rules dealer_price_tiers shop_presentations shop_presentation_history shop_settings shop_promotions shop_promotion_claims product_revisions shop_migration_snapshots shop_return_requests shop_shipments customer_tools devices tool_devices entitlements entitlement_events tickets ticket_messages ticket_attachments inbound_support_emails support_routing_policies support_sla_policies remote_sessions remote_session_events service_categories file_services service_fields file_orders file_order_messages file_order_items file_assets file_asset_sequences file_scan_jobs wallets wallet_entries loyalty_accounts loyalty_entries loyalty_programs loyalty_rewards invoices invoice_lines invoice_sequences payments payment_allocations credit_notes expenses refund_requests financial_exceptions payment_links conversations communications conversation_reads appointments notifications staff_notifications notification_deliveries mobile_push_devices mobile_push_jobs cron_runs cms_pages training blog_posts blog_categories seo_metadata redirects campaigns campaign_recipients marketing_consents campaign_sessions campaign_order_attributions audit_events trusted_devices security_events sessions auth_challenges outbox_events account_email_outbox funding_requests knowledge_articles ai_settings ai_provider_configs ai_runs ai_messages ai_conversations ai_knowledge_chunks ai_context_versions contact_enquiries vies_checks report_exports sales_opportunities sales_activities sales_tasks sales_quotes sales_quote_versions sales_orders sales_stage_settings sales_targets sales_order_attributions sales_social_posts partner_profiles sales_partner_quote_requests pos_terminals pos_shifts pos_cash_movements pos_carts pos_transactions pos_receipts inventory_accounts inventory_movements inventory_locations inventory_transfers inventory_receipts shop_supplier_products events event_registrations event_seats event_automation_configs event_automation_jobs delivery_provider_settings crm_contacts crm_activities crm_appointment_requests partner_locations website_chats website_chat_messages website_chat_reads website_key_quotes website_chat_settings staff_event_notifications'.split()
+DOMAIN_COLLECTIONS='dashboard_visits customer_registration_requests customer_portal_invites organizations users roles permissions user_roles role_permissions user_permission_overrides role_capability_policies customers customer_contacts customer_consents customer_status_history customer_relationship_history customer_notes customer_documents customer_migration_review dealer_contracts dealer_grants update_licenses subscriptions vehicles vehicle_makes vehicle_models vehicle_variants vehicle_control_units file_service_compatibility vehicle_catalog_history vehicle_catalog_imports products brands product_categories product_collections product_specifications license_definitions price_rules dealer_price_tiers shop_presentations shop_presentation_history shop_settings shop_promotions shop_promotion_claims product_revisions shop_migration_snapshots shop_return_requests shop_shipments customer_tools devices tool_devices entitlements entitlement_events tickets ticket_messages ticket_attachments inbound_support_emails support_routing_policies support_sla_policies remote_sessions remote_session_events service_categories file_services service_fields file_orders file_order_messages file_order_items file_assets file_asset_sequences file_scan_jobs wallets wallet_entries loyalty_accounts loyalty_entries loyalty_programs loyalty_rewards invoices invoice_lines invoice_sequences payments payment_allocations credit_notes expenses refund_requests financial_exceptions payment_links conversations communications conversation_reads appointments notifications staff_notifications notification_deliveries mobile_push_devices mobile_push_jobs cron_runs cms_pages training blog_posts blog_categories seo_metadata redirects campaigns campaign_recipients marketing_consents campaign_sessions campaign_order_attributions audit_events trusted_devices security_events sessions auth_challenges outbox_events account_email_outbox funding_requests knowledge_articles ai_settings ai_provider_configs ai_runs ai_messages ai_conversations ai_knowledge_chunks ai_context_versions contact_enquiries vies_checks report_exports sales_opportunities sales_activities sales_tasks sales_quotes sales_quote_versions sales_orders sales_stage_settings sales_targets sales_order_attributions sales_social_posts partner_profiles sales_partner_quote_requests pos_terminals pos_shifts pos_cash_movements pos_carts pos_transactions pos_receipts inventory_accounts inventory_movements inventory_locations inventory_transfers inventory_receipts shop_supplier_products events event_registrations event_seats event_automation_configs event_automation_jobs delivery_provider_settings crm_contacts crm_activities crm_appointment_requests partner_locations website_chats website_chat_messages website_chat_reads website_key_quotes website_chat_settings staff_event_notifications'.split()
 
 async def initialize():
     existing=await db.list_collection_names()
@@ -47,6 +47,16 @@ async def initialize():
     await db.staff_event_notifications.create_index([('kind',1),('entity_id',1),('created_at',-1)],name='staff_event_by_resource')
     await db.support_routing_policies.create_index('rule_key',unique=True,sparse=True,name='support_routing_rule_unique')
     await db.support_routing_policies.create_index([('category',1),('enabled',1)],name='support_routing_category_enabled')
+    await db.customer_registration_requests.create_index('email',unique=True,partialFilterExpression={'status':{'$in':['pending','invited']}},name='open_registration_email_unique')
+    await db.customer_registration_requests.create_index([('status',1),('created_at',-1)],name='registration_review_queue')
+    await db.customer_registration_requests.create_index('purge_at',expireAfterSeconds=0,name='registration_request_retention')
+    await db.customer_portal_invites.create_index('token_hash',unique=True,
+        partialFilterExpression={'token_hash':{'$type':'string'}},name='invite_single_token')
+    await db.customer_portal_invites.create_index([('customer_id',1),('contact_id',1)],
+        unique=True,partialFilterExpression={'status':'pending'},name='invite_single_pending_contact')
+    await db.customer_portal_invites.create_index([('customer_id',1),('created_at',-1)])
+    await db.customer_portal_invites.create_index([('status',1),('expires_at',1)],
+        name='invite_pending_expiry')
     await db.users.create_index('email',unique=True)
     await db.users.create_index('email_verification.token_hash',unique=True,sparse=True)
     await db.users.create_index('password_reset.token_hash',unique=True,sparse=True)
@@ -103,6 +113,7 @@ async def initialize():
     await db.mfa_replays.create_index('key',unique=True)
     await db.rate_limits.create_index([('key',1),('bucket',1)],unique=True)
     await db.rate_limits.create_index('expires_at',expireAfterSeconds=0)
+    await db.customer_documents.create_index([('status',1),('created_at',1)],name='customer_document_scan_recovery')
     await db.redirects.create_index('old_path',unique=True)
     for name in ('tickets','file_orders','vehicles','entitlements','communications','invoices','file_assets','wallet_entries','conversations'):
         await db[name].create_index([('customer_id',1),('created_at',-1)])
@@ -137,11 +148,6 @@ async def initialize():
     await db.ticket_attachments.create_index([('retention_review_status',1),('created_at',1),('id',1)],name='support_attachment_retention_review_cursor')
     await db.customers.create_index([('owner_org_id',1),('status',1)])
     await db.customers.create_index([('created_at',-1),('id',-1)])
-    await db.customers.create_index([('source',1),('registration_review_state',1),('created_at',-1)],name='registration_review_pending_queue')
-    await db.registration_match_requests.create_index('request_key',unique=True,name='registration_match_idempotency')
-    await db.registration_match_requests.create_index([('state',1),('created_at',-1)],name='registration_match_review_queue')
-    await db.registration_match_requests.create_index('email_verification.token_hash',unique=True,sparse=True,name='registration_match_verification_token')
-    await db.registration_match_requests.create_index('id',unique=True,name='registration_match_id')
     for field in ('email','vat_number','phone_normalized','secondary_phone_normalized','assigned_technician_id'):
         await db.customers.create_index(field)
     await db.customer_tools.create_index('serial_number')
@@ -208,6 +214,7 @@ async def initialize():
     for name in COLLECTIONS.values():
         await db[name].create_index('publication.slug',unique=True,partialFilterExpression={'publication.slug':{'$type':'string'}})
     await db.events.create_index('slug',unique=True,sparse=True,name='event_slug_unique')
+    await db.events.create_index('reconciliation_pending.revision',sparse=True,name='event_reconciliation_pending')
     await db.partner_locations.create_index('slug',unique=True,name='partner_location_slug_unique')
     from blog_foundation import initialize_blog
     await initialize_blog()
