@@ -100,6 +100,14 @@ async def my_notifications(user=Depends(current_user)):
     rows=rows[:60]
     return {'items':rows,'unread':sum(row['unread'] for row in rows)}
 
+@router.get('/staff/event-notifications/{notification_id}')
+async def notification_detail(notification_id:str,user=Depends(current_user)):
+    # Do not widen the feed's authorization or reveal additional private fields.
+    feed=await my_notifications(user)
+    row=next((item for item in feed['items'] if item.get('id')==notification_id),None)
+    if not row:fail(404,'NOT_FOUND','Notification not found.')
+    return {key:row.get(key) for key in ('id','kind','summary','entity_id','created_at','unread')}
+
 @router.post('/staff/event-notifications/{notification_id}/read')
 async def mark_read(notification_id:str,user=Depends(current_user)):
     if not staff(user):fail(403,'STAFF_ONLY','Staff only.')

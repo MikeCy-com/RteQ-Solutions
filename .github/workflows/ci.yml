@@ -107,6 +107,10 @@ jobs:
           tests/test_emergency_session_revocation.py
           tests/test_sensitive_logging.py
           tests/test_operational_alerts.py
+          tests/test_operations_away_briefing.py
+          tests/test_operations_dashboard_policy.py
+          tests/test_notification_event_details.py
+          tests/test_website_chat_agent_read_state.py
           tests/test_backup_health.py
           tests/test_mobile_auth.py
           tests/test_support_sla.py
