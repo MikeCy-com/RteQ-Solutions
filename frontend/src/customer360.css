@@ -3,3 +3,38 @@
 @media(max-width:1250px){.c360-header-facts{grid-template-columns:repeat(3,minmax(0,1fr))}.c360-layout{grid-template-columns:160px minmax(0,1fr);gap:20px}.c360-nav button{font-size:var(--fs-xs)}.c360-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.c360-record-list{grid-template-columns:1fr}.c360-business-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:900px){.c360-nav{display:none}.c360-mobile-nav{display:block}.c360-layout{grid-template-columns:minmax(0,1fr);gap:24px}.c360-identity h1{font-size:var(--fs-4xl)}.c360-header{padding:22px 18px 0}.c360-header-facts{gap:16px}.c360-timeline time{white-space:normal;max-width:92px;line-height:1.8}}
 @media(max-width:480px){.c360-header-facts{grid-template-columns:repeat(2,minmax(0,1fr))}.c360-identity{align-items:flex-start;flex-basis:100%}.c360-avatar{display:none}.c360-identity h1{font-size:var(--fs-4xl)}.c360-header-actions{width:100%;justify-content:flex-end}.c360-summary{gap:10px}.c360-summary article{padding:17px 14px}.c360-summary article>svg{display:none}.c360-summary article>span{padding:0}.c360-summary article>strong{font-size:var(--fs-4xl)}.c360-business-grid{grid-template-columns:1fr}.c360-record{padding:18px}.c360-record-title{flex-wrap:wrap}.c360-section-top{gap:14px}.c360-timeline>div{flex-wrap:wrap;gap:8px}.c360-timeline time{max-width:none;margin-left:15px}.c360-content h2{font-size:var(--fs-md)}.c360-finance-detail{grid-template-columns:1fr}}
+
+/* Customer 360 progressive disclosure: four task-oriented groups, one licence hub.
+   These styles inherit the existing global font, accent and spacing tokens. */
+.c360-nav-group{border-bottom:1px solid var(--c360-border);padding:0 0 10px;margin:0 0 11px}
+.c360-nav .c360-group-toggle{width:100%;display:flex;justify-content:space-between;align-items:center;padding:11px 8px;color:var(--muted,#63717a);font:750 10px/1.5 var(--heading);letter-spacing:.08em;border-left:0}
+.c360-nav .c360-group-toggle.open{color:var(--ink,#23272b)}
+.c360-nav .c360-group-toggle:hover{color:var(--accent-ink);background:var(--paper,#f1f3f5)}
+.c360-nav-group-links{display:grid;gap:3px}
+.c360-nav-group-links[hidden]{display:none!important}
+.c360-nav-group-links button{width:100%;box-sizing:border-box}
+.c360-nav .c360-group-toggle:focus-visible,.c360-nav-group-links button:focus-visible,
+.c360-licence-guide button:focus-visible,.c360-licence-toolbar select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.c360-licence-hub{min-width:0}
+.c360-licence-hub .c360-section-top{margin-bottom:14px}
+.c360-licence-hub .c360-section-top>div{max-width:800px}
+.c360-licence-hub .c360-section-top h2{margin:0 0 5px}
+.c360-licence-hub .c360-section-top p{margin:0}
+.c360-licence-guide{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:16px 0 18px}
+.c360-licence-guide button{display:flex;flex-direction:column;gap:10px;min-width:0;padding:16px;text-align:left;border-radius:7px;border:1px solid var(--c360-border);background:var(--paper,#f7f8f9);color:var(--ink,#23272b)}
+.c360-licence-guide button.is-active{border-color:var(--accent);background:white;box-shadow:inset 0 3px 0 var(--accent)}
+.c360-licence-guide button strong{font:750 var(--fs-sm)/1.4 var(--heading)}
+.c360-licence-guide button span{font-size:var(--fs-xs);line-height:1.55;color:var(--muted,#65717c)}
+.c360-licence-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-bottom:18px;padding:12px 15px;background:var(--paper,#f7f8f9);border:1px solid var(--c360-border);border-radius:7px}
+.c360-licence-toolbar label{font-size:var(--fs-sm);font-weight:700}
+.c360-licence-toolbar select{flex:1 1 250px;max-width:440px;min-width:180px}
+.c360-filter-reset{color:var(--accent-ink,#785317);font-size:var(--fs-xs);text-decoration:underline;padding:8px}
+.c360-licence-form-help{font-size:var(--fs-sm);line-height:1.6;background:var(--paper,#f7f8f9);border-left:3px solid var(--accent);padding:13px 16px;margin:0 0 16px}
+.c360-license-secondary-actions{min-width:165px;font-size:var(--fs-xs);position:relative}
+.c360-license-secondary-actions>summary{list-style:none;display:inline-flex;align-items:center;gap:6px;cursor:pointer;color:var(--muted,#65717c);min-height:32px;padding:6px}
+.c360-license-secondary-actions>summary::-webkit-details-marker{display:none}
+.c360-license-secondary-actions>summary:after{content:"+";font-weight:700}
+.c360-license-secondary-actions[open]>summary:after{content:"−"}
+.c360-license-secondary-actions>div{display:flex;gap:7px;flex-wrap:wrap;margin-top:8px}
+@media(max-width:1150px){.c360-licence-guide{grid-template-columns:1fr}}
+@media(max-width:620px){.c360-licence-guide{gap:8px}.c360-licence-guide button{padding:12px}.c360-licence-toolbar{align-items:stretch}.c360-licence-toolbar select{min-width:0;max-width:none;width:100%}}
