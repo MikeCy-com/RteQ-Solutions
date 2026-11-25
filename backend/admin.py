@@ -259,7 +259,7 @@ async def operations(user=Depends(current_user)):
             'verified_at':1,'fulfilment_status':1,'status':1,'items.title':1,
             'shipping_address_verified':1
         }).sort('verified_at',-1).limit(5).to_list(5)
-    active_customers=await db.customers.count_documents({'$and':[scope,{'status':'active','onboarding_state':{'$ne':'pending'}}]})
+    active_customers=await db.customers.count_documents({'$and':[scope,{'status':'active','onboarding_state':{'$ne':'pending'},'registration_review_state':{'$nin':['pending','rejected','linked']}}]})
     appointment_data=await dashboard_appointments(user)
     return {'customers':active_customers,'tickets':ticket_count,'file_orders':order_count,'messages':message_count,
         'recent_tickets':recent_tickets,'recent_orders':recent_orders,'activity':activity,'expiring_licenses':expiring,
