@@ -3,13 +3,13 @@
 An email or VIES/VAT match is evidence for review, not authorization to access
 another customer's orders, wallet or tools. No duplicate CRM profile is created.
 """
-import logging,re,secrets
+import logging
 from datetime import datetime,timedelta,timezone
 from typing import Literal
-from fastapi import APIRouter,Depends,Query
-from pydantic import Field
+from fastapi import APIRouter,Depends,Query,Request
+from pydantic import Field,EmailStr
 from pymongo.errors import DuplicateKeyError
-from core import db,document,now,digest,Input,Result,fail,require,audit,staff
+from core import db,document,now,digest,Input,Result,fail,require,audit,staff,rate_limit
 from auth import current_user
 from email_tokens import new_email_action_token,email_action_token_digest
 
@@ -21,14 +21,15 @@ def normalize_signup_email(value):
 async def find_crm_matches(email,vat_number=''):
     """Return bounded internal candidates, never expose customer identities publicly."""
     email=normalize_signup_email(email)
-    conditions=[{'email':email}]
+    conditions=([{'email':email}] if email else [])
     if vat_number:conditions.append({'vat_number':vat_number})
+    if not conditions:return []
     customer_rows=await db.customers.find({'$or':conditions,
         'onboarding_state':{'$ne':'pending'},
         'registration_review_state':{'$nin':['pending','rejected','linked']}},
         {'_id':0,'id':1,'email':1,'vat_number':1}).limit(25).to_list(25)
-    contact_rows=await db.customer_contacts.find({'email':email},
-        {'_id':0,'customer_id':1}).limit(25).to_list(25)
+    contact_rows=(await db.customer_contacts.find({'email':email},
+        {'_id':0,'customer_id':1}).limit(25).to_list(25)) if email else []
     candidates={}
     for row in customer_rows:
         cid=row.get('id')
@@ -104,8 +105,29 @@ async def receive_existing_match(name,email,account_type,candidates,vat_number='
 class MatchProof(Input):
     token:str=Field(min_length=32,max_length=100)
 
+class MatchResend(Input):
+    email:EmailStr
+
+@router.post('/auth/registration-match/resend-verification',response_model=Result)
+async def resend_match_verification(body:MatchResend,request:Request):
+    ip=request.client.host if request.client else 'unknown'
+    email=normalize_signup_email(body.email)
+    await rate_limit('crm-match-resend-ip:'+ip,10,300)
+    await rate_limit('crm-match-resend-mail:'+email,3,3600)
+    pending=await db.registration_match_requests.find_one({
+        'email':email,'state':'pending','email_verified':False},
+        {'_id':0,'id':1},sort=[('created_at',-1)])
+    if pending:
+        try:await queue_match_verification(pending)
+        except Exception as exc:
+            logging.warning('crm_match_resend_failed error_type=%s',type(exc).__name__)
+    # Never confirm to an unauthenticated caller whether the email matched.
+    return {'ok':True}
+
 @router.post('/auth/registration-match/verify-email',response_model=Result)
-async def verify_match_email(body:MatchProof):
+async def verify_match_email(body:MatchProof,request:Request):
+    ip=request.client.host if request.client else 'unknown'
+    await rate_limit('crm-match-verify-ip:'+ip,20,300)
     key=email_action_token_digest(body.token)
     case=await db.registration_match_requests.find_one({
         'email_verification.token_hash':key,
@@ -119,6 +141,14 @@ async def verify_match_email(body:MatchProof):
         {'$set':{'email_verified':True,'email_verified_at':now(),'updated_at':now()},
          '$unset':{'email_verification':''},'$inc':{'record_version':1}})
     if changed.modified_count!=1:fail(400,'MATCH_EMAIL_INVALID','This verification link has already been used.')
+    try:
+        from notification_center import notify
+        await notify('customer.registration_match_verified',case['id'],
+            summary='Existing customer request: email verified, identity review required',
+            recipient_roles=['admin','super_admin'],
+            source_event_id='registration-match-verified:'+case['id'])
+    except Exception as exc:
+        logging.warning('crm_match_verification_alert_failed error_type=%s',type(exc).__name__)
     return {'ok':True}
 
 @router.get('/admin/registration-matches',response_model=Result)
