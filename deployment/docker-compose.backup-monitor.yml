@@ -1,0 +1,13 @@
+# Optional overlay; create the host status directory before enabling.
+# Can be combined with either existing deployment profile.
+services:
+  api:
+    environment:
+      RTEQ_BACKUP_STATUS_FILE: /run/rteq-backup-status/status.json
+    volumes:
+      - type: bind
+        source: /var/lib/rteq-backup/status
+        target: /run/rteq-backup-status
+        read_only: true
+        bind:
+          create_host_path: false
