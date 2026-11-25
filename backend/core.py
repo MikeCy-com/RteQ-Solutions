@@ -183,10 +183,12 @@ async def customer_scope(user, permission='customer.read'):
         enabled_ids=await db.customers.distinct('id',{'id':{'$in':ids},'portal_enabled':{'$ne':False},
             'onboarding_state':{'$ne':'pending'},'status':{'$nin':['blocked','suspended','archived']}})
         ids=[cid for cid in ids if cid in enabled_ids]
-        contacts=await db.customer_contacts.find({'customer_id':{'$in':ids},'portal_user_id':user['id']},{'_id':0,'customer_id':1,'portal_enabled':1,'portal_permissions':1}).to_list(1000)
-        restricted={c['customer_id'] for c in contacts if not c.get('portal_enabled',False) or permission not in c.get('portal_permissions',[])}
+        # Query denials directly; a truncated contact list could omit a denial.
+        restricted=set(await db.customer_contacts.distinct('customer_id',{
+            'customer_id':{'$in':ids},'portal_user_id':user['id'],
+            '$or':[{'portal_enabled':{'$ne':True}},{'portal_permissions':{'$ne':permission}}]}))
         ids=[cid for cid in ids if cid not in restricted]
-    if 'dealer' in roles and 'dealer.read' in permissions(user):
+    if 'dealer' in roles and 'dealer.read' in permissions(user) and user.get('organization_id'):
         contracts = await db.dealer_contracts.distinct('id', {'dealer_org_id': user.get('organization_id'),
             'status': 'active', 'starts_at': {'$lte': now()}, 'ends_at': {'$gt': now()}})
         grants = await db.dealer_grants.find({'dealer_org_id': user.get('organization_id'), 'active': True,
@@ -197,7 +199,7 @@ async def customer_scope(user, permission='customer.read'):
             ids += await db.customers.distinct('id',{'id':{'$in':delegated_ids},
                 'portal_enabled':{'$ne':False},'onboarding_state':{'$ne':'pending'},
                 'status':{'$nin':['blocked','suspended','archived']}})
-    return {'id': {'$in': ids}}
+    return {'id': {'$in': list(dict.fromkeys(ids))}}
 
 async def customer_record(user, customer_id, permission='customer.read'):
     scope = await customer_scope(user, permission)
