@@ -1,4 +1,4 @@
-import React,{useEffect,useState} from 'react';
+import React,{useEffect,useRef,useState} from 'react';
 import {AlertTriangle,CheckCircle2,ClipboardCheck,RefreshCcw} from 'lucide-react';
 import {Link} from 'react-router-dom';
 import {api} from '../api';
@@ -9,6 +9,8 @@ type Alert={id:string;order_id:string;order_no:string;status:string;
 type Props={language:string;onError:(error:any)=>void;orderId?:string};
 export default function WinolsActionAlerts({language,onError,orderId}:Props){
  const greek=language==='el';
+ const onErrorRef=useRef(onError);
+ useEffect(()=>{onErrorRef.current=onError;},[onError]);
  const[alerts,setAlerts]=useState<Alert[]>([]);
  const[loaded,setLoaded]=useState(false);
  const[unavailable,setUnavailable]=useState(false);
@@ -21,7 +23,7 @@ export default function WinolsActionAlerts({language,onError,orderId}:Props){
  }catch(error){setLoaded(true);setUnavailable(true);onError(error);}};
  useEffect(()=>{let live=true;
   const load=()=>api('/winols/alerts').then(rows=>{if(live){setAlerts(Array.isArray(rows)?rows:[]);setLoaded(true);setUnavailable(false);}})
-      .catch(error=>{if(live){setLoaded(true);setUnavailable(true);onError(error);}});
+      .catch(error=>{if(live){setLoaded(true);setUnavailable(true);onErrorRef.current(error);}});
   void load();
   const handle=window.setInterval(()=>{if(document.visibilityState==='visible')void load();},45000);
   return()=>{live=false;window.clearInterval(handle);};

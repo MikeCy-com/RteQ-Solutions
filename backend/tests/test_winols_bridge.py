@@ -315,7 +315,7 @@ def test_no_match_alert_action_requires_reason_and_never_releases_output(monkeyp
     with pytest.raises(ValidationError):
         wb.WinolsAlertAction(action='resolve',reason='ok')
     async def allowed(*args,**kwargs):return None
-    async def scoped(*args,**kwargs):return [valid_order()]
+    async def scoped(*args,**kwargs):return [{**valid_order(),'assigned_user_id':'t1'}]
     monkeypatch.setattr(wb,'require',allowed)
     monkeypatch.setattr(wb,'scoped_rows',scoped)
     monkeypatch.setattr(wb,'audit',allowed)

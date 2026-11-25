@@ -8,6 +8,14 @@ import file_delivery_eta as eta
 
 NOW=datetime(2026,11,24,12,0,tzinfo=timezone.utc)
 
+@pytest.fixture(autouse=True)
+def fixed_eta_clock(monkeypatch):
+    class FixedClock(datetime):
+        @classmethod
+        def now(cls,tz=None):
+            return NOW.astimezone(tz) if tz else NOW.replace(tzinfo=None)
+    monkeypatch.setattr(eta,'datetime',FixedClock)
+
 
 def sample(service='s1',hours=20,tech='t1',days_ago=3):
     finish=NOW-timedelta(days=days_ago)

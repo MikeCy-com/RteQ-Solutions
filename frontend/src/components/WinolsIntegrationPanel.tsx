@@ -1,4 +1,4 @@
-import React,{useEffect,useState} from 'react';
+import React,{useEffect,useRef,useState} from 'react';
 import {RefreshCw,Search,ShieldCheck,PlugZap} from 'lucide-react';
 import {api} from '../api';
 import {Button,Badge,Empty} from './Elements';
@@ -8,6 +8,8 @@ type Props={language:string;canManage:boolean;onError:(error:any)=>void;
 
 export default function WinolsIntegrationPanel({language,canManage,onError,orderId,items=[],assets=[]}:Props){
  const greek=language==='el';
+ const onErrorRef=useRef(onError);
+ useEffect(()=>{onErrorRef.current=onError;},[onError]);
  const[status,setStatus]=useState<any|null>(null);
  const[jobs,setJobs]=useState<any[]>([]);
  const[loading,setLoading]=useState(true);
@@ -34,7 +36,7 @@ export default function WinolsIntegrationPanel({language,canManage,onError,order
  useEffect(()=>{let cancelled=false;
    Promise.all([api('/winols/status'),api(orderId?'/winols/orders/'+encodeURIComponent(orderId)+'/matches':'/winols/jobs')])
     .then(([configuration,results])=>{if(!cancelled){setStatus(configuration);setJobs(Array.isArray(results)?results:[]);}})
-    .catch(error=>{if(!cancelled)onError(error);})
+    .catch(error=>{if(!cancelled)onErrorRef.current(error);})
     .finally(()=>{if(!cancelled)setLoading(false);});
    return()=>{cancelled=true;};
  },[orderId]);
