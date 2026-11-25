@@ -12,6 +12,7 @@ from operations import dashboard_appointments,unread_conversation_summary,_day_w
 from role_admin_policy import roles_requiring_super_admin
 from email_delivery import smtp_configured
 from storage import scanner_configured
+from operations_dashboard_policy import registration_review_query,shop_orders_to_prepare_query
 
 router=APIRouter()
 
@@ -78,19 +79,12 @@ async def dashboard_visit(user=Depends(current_user)):
     registrations_new=None
     if staff(user) and bool(roles&{'admin','super_admin'}) and (
             {'customer.read','customer.write','customer.settings.write'} <= (grants-denied)):
-        registrations_new=await db.customers.count_documents({
-            'source':'website','registration_review_state':'pending','created_at':created})
+        registrations_new=await db.customers.count_documents(registration_review_query(created))
     shop_new=None
     if staff(user) and 'shop.orders.view' in grants and 'shop.orders.view' not in denied:
         from shop_policy import order_scope
         order_vis=await order_scope(user,'shop.orders.view')
-        shop_new=await db.checkout_orders.count_documents({'$and':[
-            order_vis,{'payment_status':'paid','verified_source':'provider_api'},
-            {'fulfilment_status':{'$in':['not_started','pending','processing',
-                'partially_fulfilled',None]}},
-            {'status':{'$nin':['cancelled','canceled','expired','review_required']}},
-            {'verified_at':created}
-        ]})
+        shop_new=await db.checkout_orders.count_documents(shop_orders_to_prepare_query(order_vis,created))
     # Commit only after every authorised count succeeds. A temporary database
     # failure must not silently advance the checkpoint and lose missed work.
     # $max prevents concurrent dashboard visits moving the timestamp backwards.
@@ -239,7 +233,7 @@ async def operations(user=Depends(current_user)):
     registration_reviewer=(staff(user) and bool(roles&{'admin','super_admin'}) and
         {'customer.read','customer.write','customer.settings.write'}.issubset(perms-denied))
     if registration_reviewer:
-        review_query={'source':'website','registration_review_state':'pending'}
+        review_query=registration_review_query()
         pending_registrations=await db.customers.count_documents(review_query)
         recent_registrations=await db.customers.find(review_query,{
             '_id':0,'id':1,'business_name':1,'name':1,'customer_type':1,
@@ -249,10 +243,7 @@ async def operations(user=Depends(current_user)):
     if staff(user) and 'shop.orders.view' in perms and 'shop.orders.view' not in denied:
         from shop_policy import order_scope
         shop_scope=await order_scope(user,'shop.orders.view')
-        ready={'$and':[shop_scope,{'payment_status':'paid','verified_source':'provider_api'},
-            {'fulfilment_status':{'$in':['not_started','pending','processing',
-                'partially_fulfilled',None]}},
-            {'status':{'$nin':['cancelled','canceled','expired','review_required']}}]}
+        ready=shop_orders_to_prepare_query(shop_scope)
         shop_orders_ready=await db.checkout_orders.count_documents(ready)
         recent_shop_orders=await db.checkout_orders.find(ready,{
             '_id':0,'id':1,'order_no':1,'customer_name':1,'created_at':1,
