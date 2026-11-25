@@ -81,7 +81,7 @@ async def gather_metrics(moment=None):
     }
     from storage import scanner_configured
     return {
-        'scanner_unavailable':not scanner_configured(),
+        'scanner_unavailable':not await asyncio.to_thread(scanner_configured),
         'failed_file_scans':await db.file_scan_jobs.count_documents({'state':'failed'}),
         'api_errors': sum(int(row.get('count') or 0) for row in buckets),
         'auth_failures': auth_failures,
@@ -118,7 +118,7 @@ def active_alerts(metrics, moment=None):
     if metrics.get('scanner_unavailable'):
         results.append({
             'alert_key':'malware_scanner_unavailable','title':'Malware scanner unavailable',
-            'summary':'Private uploads remain quarantined until scanning is restored.',
+            'summary':'Private uploads remain quarantined until the scanner responds with current signatures.',
             'observed_value':1,'threshold':0,'window_minutes':None,
             'action_path':'/workspace/settings?tab=integrations&integration=file_scans',
         })
