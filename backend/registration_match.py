@@ -211,7 +211,8 @@ async def decide_match(request_id:str,body:MatchDecision,user=Depends(current_us
         'registration_review_state':{'$nin':['pending','rejected','linked']}},
         {'_id':0,'id':1,'customer_type':1,'business_approval_state':1,'name':1})
     if not target:fail(409,'TARGET_UNAVAILABLE','The matching customer is unavailable.')
-    if await db.users.find_one({'email':case['email']},{'_id':0,'id':1}):
+    existing_email_query={'$regex':'^'+re.escape(case['email'])+'$','$options':'i'}
+    if await db.users.find_one({'email':existing_email_query},{'_id':0,'id':1}):
         fail(409,'ACCOUNT_ALREADY_EXISTS','Use the existing account sign-in/recovery workflow.')
     # Never create a password on behalf of the applicant.
     # Reserve an inactive passwordless portal user and a one-use email token.
@@ -235,7 +236,7 @@ async def decide_match(request_id:str,body:MatchDecision,user=Depends(current_us
     if not (hello.get('setName') or hello.get('msg')=='isdbgrid'):
         fail(503,'TRANSACTIONS_REQUIRED','First-time account linking requires transaction-capable MongoDB.')
     async def commit(tx):
-        existing=await db.users.find_one({'email':case['email']},
+        existing=await db.users.find_one({'email':existing_email_query},
                                          {'_id':0,'id':1},session=tx)
         if existing:fail(409,'ACCOUNT_ALREADY_EXISTS','An account already exists.')
         result=await db.registration_match_requests.update_one(
