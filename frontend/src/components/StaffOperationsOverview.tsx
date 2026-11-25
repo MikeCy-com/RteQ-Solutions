@@ -111,7 +111,7 @@ export default function StaffOperationsOverview({
   {id:'licenses',label:tr('Licences','Άδειες'),path:'/workspace/customers?license_expiry_days=30',icon:Wrench,
    show:has('licenses.read')&&has('customer.read')},
   {id:'shop',label:tr('Shop','Κατάστημα'),path:'/workspace/shop',icon:Wallet,
-   show:has('shop.manage')||has('shop.orders.read')||has('catalogue.read')},
+   show:has('shop.view')||has('shop.orders.view')||has('shop.products.view')||has('catalog.read')},
  ].filter(item=>item.show);
  const pulse=[
   {id:'customers',label:tr('Active customers','Ενεργοί πελάτες'),value:d?.customers,show:has('customer.read')},
