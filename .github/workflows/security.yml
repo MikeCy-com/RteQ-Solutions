@@ -120,6 +120,7 @@ jobs:
             test -s package-lock.json || { echo "::error::Missing committed package-lock.json"; exit 1; }
             git ls-files --error-unmatch package-lock.json >/dev/null
             npm audit --package-lock-only --ignore-scripts --audit-level=high --json --registry=https://registry.npmjs.org >"$report" || rc=$?
+            python3 "$GITHUB_WORKSPACE/deployment/security_finding_metadata.py" npm "$report"
             python3 "$GITHUB_WORKSPACE/deployment/security_scan_summary.py" npm "$report" "$rc"
           fi
 
@@ -166,6 +167,7 @@ jobs:
             -v "$RUNNER_TEMP/rteq-candidate.tar:/candidate.tar:ro" \
             -e GRYPE_DB_VALIDATE_AGE=true -e GRYPE_DB_MAX_ALLOWED_BUILT_AGE=120h \
             "$scanner" docker-archive:/candidate.tar --fail-on high -o json >"$report" || rc=$?
+          python3 deployment/security_finding_metadata.py grype "$report"
           python3 deployment/security_scan_summary.py grype "$report" "$rc"
 
   security-release-gate:
