@@ -23,24 +23,35 @@ jobs:
         run: |
           set -euo pipefail
           test "$(docker image inspect --format '{{.Config.User}}' rteq-frontend-candidate)" = node
-          docker run -d --name rteq-frontend-candidate --cap-drop ALL --security-opt no-new-privileges -p 127.0.0.1:13000:3000 rteq-frontend-candidate
+          docker run -d --name rteq-frontend-candidate -e REACT_APP_BACKEND_URL=https://example.invalid --cap-drop ALL --security-opt no-new-privileges -p 127.0.0.1:13000:3000 rteq-frontend-candidate
           trap 'docker rm -f rteq-frontend-candidate >/dev/null 2>&1 || true' EXIT
           for i in $(seq 1 30); do
-            if curl --fail --silent --max-time 3 http://127.0.0.1:13000/ -o "$RUNNER_TEMP/home.html"; then
+            if curl --fail --silent --max-time 3 -D "$RUNNER_TEMP/headers" http://127.0.0.1:13000/login -o "$RUNNER_TEMP/home.html"; then
               test -s "$RUNNER_TEMP/home.html"
+              grep -qi "^content-security-policy:" "$RUNNER_TEMP/headers"
+              grep -qi "^x-robots-tag: noindex" "$RUNNER_TEMP/headers"
+              test "$(docker exec rteq-frontend-candidate id -u)" != 0
               exit 0
             fi
             sleep 2
           done
+          docker inspect --format 'state={{.State.Status}} exit={{.State.ExitCode}}' rteq-frontend-candidate
+          docker logs --tail 30 rteq-frontend-candidate
           exit 1
   clamav-alpine:
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [clamav/clamav:1.4, clamav/clamav-debian:1.4]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
       - name: Start candidate with existing scanner resource and safety limits
+        env:
+          SCANNER_IMAGE: ${{ matrix.image }}
         run: |
           set -euo pipefail
           docker run -d --name rteq-clamav-candidate --security-opt no-new-privileges \
@@ -48,7 +59,7 @@ jobs:
             -e TZ=Etc/UTC -e CLAMAV_NO_FRESHCLAMD=false -e CLAMAV_NO_MILTERD=true \
             -e FRESHCLAM_CHECKS=12 -e CLAMD_CONF_MaxThreads=2 -e CLAMD_CONF_MaxQueue=8 \
             -e CLAMD_CONF_StreamMaxLength=25M -e CLAMD_CONF_MaxFileSize=25M -e CLAMD_CONF_MaxScanSize=100M \
-            -e CLAMD_CONF_AlertExceedsMax=yes -e CLAMD_CONF_AlertEncrypted=yes clamav/clamav:1.4
+            -e CLAMD_CONF_AlertExceedsMax=yes -e CLAMD_CONF_AlertEncrypted=yes "$SCANNER_IMAGE"
       - name: Verify freshness and clean versus EICAR test-file decisions using application client
         env:
           PYTHONPATH: backend
@@ -61,7 +72,9 @@ jobs:
               try:
                   check_health(address)
                   break
-              except ScannerUnavailable:
+              except ScannerUnavailable as exc:
+                  if attempt % 12 == 0:
+                      print(f"Readiness attempt {attempt}: {exc}", flush=True)
                   time.sleep(5)
           else:
               raise SystemExit('Candidate scanner unavailable or stale')
@@ -70,6 +83,11 @@ jobs:
           assert scan_remote(address,eicar) == 'rejected'
           print('Candidate scanner enforces clean/rejected decisions with fresh signatures')
           PY
+      - name: Diagnose disposable scanner failure
+        if: failure()
+        run: |
+          docker inspect --format 'state={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}' rteq-clamav-candidate
+          docker logs --tail 80 rteq-clamav-candidate 2>&1 | python3 -c 'import sys; s=sys.stdin.read().lower(); print({k:s.count(k) for k in ("error","warning","freshclam","rate limit","403","429","permission denied","database","socket","clamd")})'
       - name: Clean up disposable candidate
         if: always()
         run: docker rm -f rteq-clamav-candidate >/dev/null 2>&1 || true
