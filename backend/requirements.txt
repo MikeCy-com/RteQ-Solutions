@@ -19,7 +19,6 @@ click==8.5.0
 cryptography==50.0.2
 distro==1.9.0
 dnspython==2.9.2
-ecdsa==0.19.2
 email-validator==2.3.0
 execnet==2.1.2
 fastapi==0.110.1
@@ -92,7 +91,6 @@ pytest==9.1.1
 pytest-xdist==3.8.0
 python-dateutil==2.9.0.post0
 python-dotenv==1.2.4
-python-jose==3.5.0
 python-multipart==0.0.32
 pytokens==0.4.1
 PyYAML==6.0.3
