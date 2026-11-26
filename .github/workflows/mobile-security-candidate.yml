@@ -1,0 +1,50 @@
+name: Mobile dependency remediation candidate
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/mobile-security-candidate.yml'
+      - 'mobile/package.json'
+      - 'mobile/package-lock.json'
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.13.0'
+      - name: Resolve candidate patches without lifecycle scripts
+        run: |
+          npm pkg set 'overrides.node-forge=1.4.3' 'overrides.zod=4.6.6'
+          npm install --package-lock-only --ignore-scripts --registry=https://registry.npmjs.org
+          npm ci --ignore-scripts
+      - name: Require no high or critical dependency findings
+        run: |
+          set -euo pipefail
+          report="$(mktemp)"
+          trap 'rm -f "$report"' EXIT
+          rc=0
+          npm audit --package-lock-only --ignore-scripts --audit-level=high --json >"$report" || rc=$?
+          python3 "$GITHUB_WORKSPACE/deployment/security_finding_metadata.py" npm "$report"
+          python3 "$GITHUB_WORKSPACE/deployment/security_scan_summary.py" npm "$report" "$rc"
+      - run: npm test
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run export:android
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: verified-mobile-security-candidate
+          path: |
+            mobile/package.json
+            mobile/package-lock.json
+          if-no-files-found: error
+          retention-days: 3
