@@ -1,0 +1,56 @@
+name: Frontend dependency remediation candidate
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/frontend-security-candidate.yml'
+      - 'frontend/package.json'
+      - 'frontend/yarn.lock'
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Resolve scanner-recommended patches
+        run: |
+          node <<'JS'
+          const fs = require('fs');
+          const p = JSON.parse(fs.readFileSync('package.json','utf8'));
+          p.dependencies.axios='1.20.0';
+          p.dependencies.zod='4.6.6';
+          Object.assign(p.resolutions,{'follow-redirects':'1.16.2','shell-quote':'1.11.0','**/postcss-svgo/svgo':'2.8.4','svgo':'2.8.4','zod':'4.6.6'});
+          fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n');
+          JS
+          corepack yarn@1.22.22 install --ignore-scripts --non-interactive --registry https://registry.npmjs.org
+      - name: Require no high or critical audit findings
+        run: |
+          set -euo pipefail
+          report="$(mktemp)"
+          trap 'rm -f "$report"' EXIT
+          rc=0
+          corepack yarn@1.22.22 audit --json --registry https://registry.npmjs.org >"$report" || rc=$?
+          python3 "$GITHUB_WORKSPACE/deployment/security_finding_metadata.py" yarn "$report"
+          python3 "$GITHUB_WORKSPACE/deployment/security_scan_summary.py" yarn "$report" "$rc"
+      - run: corepack yarn@1.22.22 test --watchAll=false --runInBand
+        env:
+          CI: true
+      - run: corepack yarn@1.22.22 build
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: verified-frontend-security-candidate
+          path: |
+            frontend/package.json
+            frontend/yarn.lock
+          if-no-files-found: error
+          retention-days: 3
