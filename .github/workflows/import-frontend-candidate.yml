@@ -1,0 +1,50 @@
+name: Import verified frontend candidate (one-time)
+on:
+  push:
+    branches: [security/reconcile-48-current-main]
+    paths: ['.github/workflows/import-frontend-candidate.yml']
+permissions:
+  contents: read
+jobs:
+  import:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/security/reconcile-48-current-main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+      - name: Import exact tested artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git diff --exit-code b9e182b237d3caa4fa061d4c910a0b0916efdbd4 HEAD -- frontend/package.json frontend/yarn.lock
+          curl --fail --silent --show-error --location --header "Authorization: Bearer $GH_TOKEN" --header "Accept: application/vnd.github+json" "https://api.github.com/repos/MikeCy-com/RteQ-Solutions/actions/artifacts/15106392145/zip" -o "$RUNNER_TEMP/frontend.zip"
+          echo "9511634a691794fb570024361e97a36a1895661f4cc9a75501cb20c697107902  $RUNNER_TEMP/frontend.zip" | sha256sum --check
+          python3 - "$RUNNER_TEMP/frontend.zip" <<'PY'
+          import json, pathlib, sys, zipfile, re
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              entries = [n for n in z.namelist() if not n.endswith('/')]
+              assert len(entries) == 2
+              data = {}
+              for n in entries:
+                  assert n in ('package.json','yarn.lock','frontend/package.json','frontend/yarn.lock')
+                  data[pathlib.Path(n).name] = z.read(n)
+              original = json.loads(pathlib.Path('frontend/package.json').read_text())
+              original['dependencies'].update({'axios':'1.20.0','zod':'4.6.6'})
+              original['resolutions'].update({'follow-redirects':'1.16.2','shell-quote':'1.11.0','**/postcss-svgo/svgo':'2.8.4','svgo':'2.8.4','zod':'4.6.6'})
+              assert json.loads(data['package.json']) == original
+              for url in re.findall(r'^\s+resolved "([^"]+)"', data['yarn.lock'].decode(),re.M):
+                  assert url.startswith(('https://registry.npmjs.org/','https://registry.yarnpkg.com/'))
+              for name, value in data.items():
+                  pathlib.Path('frontend',name).write_bytes(value)
+          PY
+          git add frontend/package.json frontend/yarn.lock
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Promote verified frontend security dependency candidate'
+          git push origin HEAD:refs/heads/security/reconcile-48-current-main
