@@ -1,0 +1,52 @@
+name: Alternative container security candidates
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/container-security-candidates.yml'
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - node:22-trixie-slim
+          - node:22-alpine
+          - python:3.11-alpine
+          - python:3.11-slim-bookworm
+          - mongo:7.0
+          - mongo:8.0
+          - clamav/clamav:1.4
+          - clamav/clamav:stable
+          - alpine/git:latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Pull and inspect candidate without deployment secrets
+        env:
+          CANDIDATE: ${{ matrix.image }}
+        run: |
+          set -euo pipefail
+          docker pull "$CANDIDATE"
+          docker image inspect --format '{{.Id}} {{json .RepoDigests}}' "$CANDIDATE"
+          docker save -o "$RUNNER_TEMP/candidate.tar" "$CANDIDATE"
+          chmod 0644 "$RUNNER_TEMP/candidate.tar"
+      - name: Scan candidate without Docker socket
+        run: |
+          set -euo pipefail
+          scanner=ghcr.io/anchore/grype:v0.116.1@sha256:1316f97b106d10ee5d225a5bc189a982d4808cde3c2f727483e7888e62ae15d2
+          docker pull "$scanner"
+          report="$(mktemp)"
+          trap 'rm -f "$report"' EXIT
+          rc=0
+          docker run --rm --cap-drop ALL --security-opt no-new-privileges \
+            -v "$RUNNER_TEMP/candidate.tar:/candidate.tar:ro" \
+            -e GRYPE_DB_VALIDATE_AGE=true -e GRYPE_DB_MAX_ALLOWED_BUILT_AGE=120h \
+            "$scanner" docker-archive:/candidate.tar --fail-on high -o json >"$report" || rc=$?
+          python3 deployment/security_finding_metadata.py grype "$report"
+          python3 deployment/security_scan_summary.py grype "$report" "$rc"
