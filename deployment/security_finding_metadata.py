@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 def safe(value):
-    return value if isinstance(value, str) and re.fullmatch(r'[a-zA-Z0-9@._/+:-]{1,160}', value) else '?'
+    return value if isinstance(value, str) and re.fullmatch(r'[a-zA-Z0-9@._/+~:<>= -]{1,160}', value) else '?'
 
 def rows(tool, report):
     if tool == 'grype':
@@ -20,6 +20,10 @@ def rows(tool, report):
             if v.get('severity') in ('high', 'critical'):
                 fix = v.get('fixAvailable')
                 yield ' '.join(map(safe, [name, v.get('severity'), v.get('range'), fix.get('version') if isinstance(fix, dict) else None]))
+                for advisory in v.get('via', []):
+                    if isinstance(advisory, dict):
+                        source = advisory.get('source')
+                        yield ' '.join(map(safe, [name, str(source) if type(source) is int else None, advisory.get('range')]))
 
 def main():
     try:
