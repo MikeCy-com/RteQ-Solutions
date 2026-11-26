@@ -2,6 +2,7 @@ jest.mock('react-router-dom',()=>({useNavigate:jest.fn()}));
 jest.mock('../context',()=>({useApp:jest.fn()}));
 import {notificationDestination} from './StaffEventBell';
 test.each([
+ [{id:'event',kind:'event_registration.created',entity_id:'registration-id'},'/workspace/appointments?registration=registration-id'],
  [{id:'n1',kind:'registration.requested',entity_id:'new-id'},'/workspace/registrations/new-id'],
  [{id:'n2',kind:'shop.order_paid',entity_id:'order-id'},'/workspace/shop/orders?order=order-id'],
  [{id:'n3',kind:'website_chat.message',entity_id:'chat-id'},'/workspace/messages?tab=live&chat=chat-id'],

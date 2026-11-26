@@ -9,6 +9,7 @@ import './StaffEventBell.css';
 export function notificationDestination(event:any){
  const kind=String(event.kind||'');
  const id=encodeURIComponent(String(event.entity_id||''));
+ if(kind.startsWith('event_registration.')&&id)return '/workspace/appointments?registration='+id;
  if(kind.startsWith('registration.'))return id?'/workspace/registrations/'+id:'/workspace/registrations';
  if(kind.startsWith('website_chat.')||kind.startsWith('key_quote.'))return '/workspace/messages?tab=live'+(id?'&chat='+id:'');
  if(kind.startsWith('support.')||kind.startsWith('support_customer_reply'))return id?'/workspace/support/'+id:'/workspace/support';

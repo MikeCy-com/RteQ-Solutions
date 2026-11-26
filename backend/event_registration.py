@@ -206,6 +206,14 @@ async def register_event(slug: str, body: EventSignup, request: Request):
         contact_id=contact_id, kind='event_registration', source='event',
         source_id=record['id'], event_id=row['id'], summary='Registered for event',
         details={'event_slug': slug, 'session_id': body.session_id}))
+    try:
+        from notification_center import notify
+        await notify('event_registration.created',entity_id=record['id'],
+            summary='New event appointment registration',
+            source_event_id='event-registration:'+record['id'])
+    except Exception as exc:
+        import logging
+        logging.warning('event_staff_notification_failed type=%s',type(exc).__name__)
     # Queue only for an accepted registration, never from sample/marketing lists.
     try:
         from event_automations import schedule_registration
@@ -514,9 +522,9 @@ async def event_registration_staff(user):
 
 
 @router.get('/crm/event-registrations', response_model=list[Result])
-async def list_event_appointments(user=Depends(current_user)):
+async def list_event_appointments(user=Depends(current_user), registration_id: str | None = None):
     await event_registration_staff(user)
-    registrations = await db.event_registrations.find({}, {'_id':0,'id':1,'event_id':1,'event_slug':1,'contact_id':1,'status':1,'created_at':1,'session_snapshot':1,'contact_required':1,'viewed_by':1}
+    registrations = await db.event_registrations.find({'id':registration_id} if registration_id else {}, {'_id':0,'id':1,'event_id':1,'event_slug':1,'contact_id':1,'status':1,'created_at':1,'session_snapshot':1,'contact_required':1,'viewed_by':1}
         ).sort('created_at',-1).limit(300).to_list(300)
     if not registrations:return []
     event_ids=list({item['event_id'] for item in registrations})
