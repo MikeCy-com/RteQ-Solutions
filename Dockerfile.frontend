@@ -7,8 +7,8 @@ RUN apt-get update \
 WORKDIR /app/frontend
 
 RUN corepack enable && corepack prepare yarn@1.22.22 --activate
-COPY frontend/package.json ./package.json
-RUN yarn install --non-interactive
+COPY frontend/package.json frontend/yarn.lock ./
+RUN yarn install --frozen-lockfile --non-interactive
 
 COPY frontend/ ./
 ARG REACT_APP_BACKEND_URL
