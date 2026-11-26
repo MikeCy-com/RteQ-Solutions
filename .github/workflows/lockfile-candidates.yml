@@ -1,0 +1,35 @@
+name: Dependency lockfile candidates
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/lockfile-candidates.yml'
+      - 'frontend/package.json'
+      - 'desktop/pos-shell/package.json'
+permissions:
+  contents: read
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Generate frontend lock without lifecycle scripts
+        working-directory: frontend
+        run: corepack yarn@1.22.22 install --ignore-scripts --non-interactive --registry https://registry.npmjs.org
+      - name: Generate desktop lock without lifecycle scripts
+        working-directory: desktop/pos-shell
+        run: npm install --package-lock-only --ignore-scripts --registry=https://registry.npmjs.org
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: reviewed-lockfile-candidates
+          path: |
+            frontend/yarn.lock
+            desktop/pos-shell/package-lock.json
+          if-no-files-found: error
+          retention-days: 3
