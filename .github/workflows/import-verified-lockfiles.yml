@@ -1,0 +1,48 @@
+name: Import verified lockfiles (one-time)
+on:
+  push:
+    branches: [security/reconcile-48-current-main]
+    paths: ['.github/workflows/import-verified-lockfiles.yml']
+permissions:
+  contents: read
+jobs:
+  import:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/security/reconcile-48-current-main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+      - name: Import only the reviewed artifact from the exact generation run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git diff --exit-code dd75897b24285fe77740c1e326cc14535e465152 HEAD -- frontend/package.json desktop/pos-shell/package.json
+          curl --fail --silent --show-error --location --header "Authorization: Bearer $GH_TOKEN" --header "Accept: application/vnd.github+json" "https://api.github.com/repos/MikeCy-com/RteQ-Solutions/actions/artifacts/15090120720/zip" -o "$RUNNER_TEMP/verified-locks.zip"
+          echo "c33c6832241b903a8426473dc54045d9ad3d1a8d8a6e29844dd1bf0d4450f9f9  $RUNNER_TEMP/verified-locks.zip" | sha256sum --check
+          python3 - "$RUNNER_TEMP/verified-locks.zip" <<'PY'
+          import hashlib, pathlib, sys, zipfile
+          expected = {
+              'frontend/yarn.lock': '3ef2c0ff3ad8a7d2de1e533d3497baebd2200d8733fc3c08065ca40224208c58',
+              'desktop/pos-shell/package-lock.json': '204584f9d2250a3d15569320ee42661038f103d54db37b764ed2c48a0a56c99c',
+          }
+          with zipfile.ZipFile(sys.argv[1]) as archive:
+              if sorted(archive.namelist()) != sorted(expected):
+                  raise SystemExit('Unexpected archive entries')
+              for name, digest in expected.items():
+                  data = archive.read(name)
+                  if hashlib.sha256(data).hexdigest() != digest:
+                      raise SystemExit('Lockfile digest mismatch')
+                  pathlib.Path(name).write_bytes(data)
+          PY
+          git add -f frontend/yarn.lock desktop/pos-shell/package-lock.json
+          git diff --cached --stat
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Import verified CI-generated frontend and POS lockfiles'
+          git push origin HEAD:refs/heads/security/reconcile-48-current-main
