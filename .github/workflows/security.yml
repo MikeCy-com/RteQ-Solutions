@@ -35,14 +35,17 @@ jobs:
           log="$(mktemp)"
           trap 'rm -f "$log"' EXIT
           # No network, host Docker socket, write access to checkout, or credentials.
-          if ! docker run --rm --network none --read-only --cap-drop ALL \
+          rc=0
+          docker run --rm --network none --read-only --cap-drop ALL \
             --security-opt no-new-privileges --tmpfs /tmp \
             --user "$(id -u):$(id -g)" -e HOME=/tmp \
             -v "$GITHUB_WORKSPACE:/repo:ro" "$image" \
-            git /repo --log-opts=--all --redact=100 --no-banner >"$log" 2>&1; then
-            echo "::error::Secret scan found a potential leak or could not complete. Reproduce privately with redaction; never publish secret values."
-            exit 1
-          fi
+            git /repo --log-opts=--all --redact=100 --no-banner --exit-code 42 >"$log" 2>&1 || rc=$?
+          case "$rc" in
+            0) ;;
+            42) echo "::error::Secret scan detected potential credentials in history. Investigate privately and rotate any affected live credentials."; exit 1 ;;
+            *) echo "::error::Secret scanner execution failed (exit $rc). No scan output is published."; exit 1 ;;
+          esac
           echo "Secret history scan completed."
 
   python-security:
