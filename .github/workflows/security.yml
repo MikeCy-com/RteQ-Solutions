@@ -136,7 +136,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [backend, frontend, mongo-init, mongo, hostinger-python, hostinger-node, hostinger-source, scanner]
+        target: [backend, frontend, mongo-init, mongo, hostinger-python, hostinger-node, hostinger-source, scanner, private-files-init]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -155,6 +155,7 @@ jobs:
             hostinger-node) docker pull node:22-bookworm-slim; docker tag node:22-bookworm-slim rteq-security:candidate ;;
             hostinger-source) docker pull alpine/git:latest; docker tag alpine/git:latest rteq-security:candidate ;;
             scanner) docker pull clamav/clamav-debian:1.4; docker tag clamav/clamav-debian:1.4 rteq-security:candidate ;;
+            private-files-init) docker pull alpine:3.20; docker tag alpine:3.20 rteq-security:candidate ;;
             *) exit 1 ;;
           esac
           docker image inspect --format '{{.Id}} {{json .RepoDigests}}' rteq-security:candidate
