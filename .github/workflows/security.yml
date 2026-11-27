@@ -71,6 +71,14 @@ jobs:
           set -euo pipefail
           "$RUNNER_TEMP/security-venv/bin/python" -m pip_audit \
             --strict --no-deps --disable-pip -r backend/requirements.txt
+      - name: Resolve full runtime dependency graph in an isolated environment
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/runtime-venv"
+          "$RUNNER_TEMP/runtime-venv/bin/python" -m pip install --disable-pip-version-check --no-cache-dir -r backend/requirements.txt
+          "$RUNNER_TEMP/runtime-venv/bin/python" -m pip check
+          runtime_site="$("$RUNNER_TEMP/runtime-venv/bin/python" -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"
+          "$RUNNER_TEMP/security-venv/bin/python" -m pip_audit --strict --disable-pip --path "$runtime_site"
       - name: High-severity backend security findings
         if: always()
         run: |
