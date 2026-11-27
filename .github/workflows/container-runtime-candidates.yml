@@ -59,6 +59,11 @@ jobs:
             -e FRESHCLAM_CHECKS=12 -e CLAMD_CONF_MaxThreads=2 -e CLAMD_CONF_MaxQueue=8 \
             -e CLAMD_CONF_StreamMaxLength=25M -e CLAMD_CONF_MaxFileSize=25M -e CLAMD_CONF_MaxScanSize=100M \
             -e CLAMD_CONF_AlertExceedsMax=yes -e CLAMD_CONF_AlertEncrypted=yes "$SCANNER_IMAGE"
+      - name: Request signature update before readiness verification
+        run: |
+          set -euo pipefail
+          # The daemon owns the database; request its updater to check immediately.
+          docker exec rteq-clamav-candidate sh -ec 'if command -v pidof >/dev/null && pidof freshclam >/dev/null; then kill -USR1 $(pidof freshclam); else echo "Signature updater is not running"; fi'
       - name: Verify freshness and clean versus EICAR test-file decisions using application client
         env:
           PYTHONPATH: backend
