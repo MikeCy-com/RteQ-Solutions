@@ -152,7 +152,7 @@ jobs:
             mongo-init) docker build --pull -f Dockerfile.mongo-init -t rteq-security:candidate . ;;
             mongo) docker pull mongo:7.0; docker tag mongo:7.0 rteq-security:candidate ;;
             hostinger-python) docker pull python:3.11-slim; docker tag python:3.11-slim rteq-security:candidate ;;
-            hostinger-node) docker pull node:22-bookworm-slim; docker tag node:22-bookworm-slim rteq-security:candidate ;;
+            hostinger-node) docker pull node:22-trixie-slim@sha256:f0960f8dc047f358e3fb428f36ccba21732194fa5f0cac849f401e63e62fb9e6; docker tag node:22-trixie-slim@sha256:f0960f8dc047f358e3fb428f36ccba21732194fa5f0cac849f401e63e62fb9e6 rteq-security:candidate ;;
             hostinger-source) docker pull alpine/git:latest; docker tag alpine/git:latest rteq-security:candidate ;;
             scanner) docker pull clamav/clamav-debian:1.4; docker tag clamav/clamav-debian:1.4 rteq-security:candidate ;;
             private-files-init) docker pull alpine:3.20; docker tag alpine:3.20 rteq-security:candidate ;;
