@@ -23,6 +23,9 @@ jobs:
           - clamav/clamav:1.4
           - clamav/clamav:stable
           - alpine/git:latest
+          - alpine:3.23
+          - alpine:3.24
+          - alpine:3.20
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -33,6 +36,14 @@ jobs:
         run: |
           set -euo pipefail
           docker pull "$CANDIDATE"
+          case "$CANDIDATE" in
+            alpine:*)
+              printf 'FROM %s\nRUN apk upgrade --no-cache && apk add --no-cache git openssh-client\n' "$CANDIDATE" > "$RUNNER_TEMP/Dockerfile.git"
+              docker build --pull -f "$RUNNER_TEMP/Dockerfile.git" -t rteq-git-candidate "$RUNNER_TEMP"
+              docker run --rm --network none --entrypoint /bin/sh rteq-git-candidate -ec 'git --version; ssh -V; ssh-keygen -q -t ed25519 -N "" -f /tmp/test-key; test -s /tmp/test-key.pub'
+              CANDIDATE=rteq-git-candidate
+              ;;
+          esac
           docker image inspect --format '{{.Id}} {{json .RepoDigests}}' "$CANDIDATE"
           docker save -o "$RUNNER_TEMP/candidate.tar" "$CANDIDATE"
           chmod 0644 "$RUNNER_TEMP/candidate.tar"
