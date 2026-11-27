@@ -17,8 +17,7 @@ jobs:
       - name: Build application with candidate Node base
         run: |
           set -euo pipefail
-          sed 's/node:22-bookworm-slim/node:22-trixie-slim/g' Dockerfile.frontend > "$RUNNER_TEMP/Dockerfile.frontend"
-          docker build --pull -f "$RUNNER_TEMP/Dockerfile.frontend" --build-arg REACT_APP_BACKEND_URL=https://example.invalid -t rteq-frontend-candidate .
+          docker build --pull -f Dockerfile.frontend --build-arg REACT_APP_BACKEND_URL=https://example.invalid -t rteq-frontend-candidate .
       - name: Verify non-root runtime and HTTP response
         run: |
           set -euo pipefail
@@ -66,7 +65,8 @@ jobs:
         run: |
           python3 - <<'PY'
           import base64, time
-          from clamav_client import check_health, scan_remote, ScannerUnavailable
+          from datetime import datetime, timezone
+          from clamav_client import check_health, scan_remote, ScannerUnavailable, exchange, VERSION_PATTERN
           address = ('127.0.0.1', 13310)
           for attempt in range(120):
               try:
@@ -75,6 +75,13 @@ jobs:
               except ScannerUnavailable as exc:
                   if attempt % 12 == 0:
                       print(f"Readiness attempt {attempt}: {exc}", flush=True)
+                      try:
+                          match = VERSION_PATTERN.fullmatch(exchange(address,b"VERSION"))
+                          if match:
+                              stamp = datetime.strptime(match.group(2).decode("ascii"),"%a %b %d %H:%M:%S %Y").replace(tzinfo=timezone.utc)
+                              print(f"Signature age hours: {(datetime.now(timezone.utc)-stamp).total_seconds()/3600:.1f}", flush=True)
+                      except (ScannerUnavailable,ValueError):
+                          pass
                   time.sleep(5)
           else:
               raise SystemExit('Candidate scanner unavailable or stale')
