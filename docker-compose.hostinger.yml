@@ -261,7 +261,7 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
-    image: node:22-bookworm-slim
+    image: node:22-trixie-slim@sha256:f0960f8dc047f358e3fb428f36ccba21732194fa5f0cac849f401e63e62fb9e6
     user: "1000:1000"
     entrypoint: ["/bin/sh", "-ec"]
     command:
