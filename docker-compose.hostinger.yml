@@ -159,9 +159,11 @@ services:
           rm -rf /tmp/rteq-python-libs
           mkdir -p /tmp/rteq-python-libs
           PIP_CACHE_DIR=/tmp/rteq-pip-cache python -m pip install --quiet --upgrade --disable-pip-version-check --no-cache-dir --target /tmp/rteq-python-libs -r /src/backend/requirements.txt
+          PYTHONPATH=/tmp/rteq-python-libs python -m pip check
           cp /src/backend/requirements.txt /tmp/rteq-python-libs/.requirements-applied
         fi
         export HOME=/tmp/rteq-home PYTHONPATH=/tmp/rteq-python-libs PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+        python -m pip check
         exec python -m proxy_policy
     restart: unless-stopped
     depends_on:
