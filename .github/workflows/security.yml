@@ -41,7 +41,7 @@ jobs:
             --security-opt no-new-privileges --tmpfs /tmp \
             --user "$(id -u):$(id -g)" -e HOME=/tmp \
             -v "$GITHUB_WORKSPACE:/repo:ro" -v "$reportdir:/report:rw" "$image" \
-            git /repo --log-opts=--all --redact=100 --no-banner --exit-code 42 --report-format json --report-path /report/findings.json >"$log" 2>&1 || rc=$?
+            git /repo --log-opts=--all --gitleaks-ignore-path /repo/.gitleaksignore --ignore-gitleaks-allow --redact=100 --no-banner --exit-code 42 --report-format json --report-path /report/findings.json >"$log" 2>&1 || rc=$?
           case "$rc" in
             0) ;;
             42) python3 deployment/security_finding_metadata.py secrets "$reportdir/findings.json"; echo "::error::Secret scan detected potential credentials in history. Investigate privately and rotate any affected live credentials."; exit 1 ;;
