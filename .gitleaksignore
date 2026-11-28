@@ -1,0 +1,13 @@
+# Reviewed historical false positives only (2026-11-28).
+# Entries are scoped to one immutable commit, exact file, rule and line.
+# No broad path/rule exemptions; do not add real credentials or unresolved findings.
+# Inventory replay test: synthetic Idempotency-Key, not an authentication credential.
+074a85c978bc2b11efab58748e96aabfd5b3622e:backend/tests/test_shop_suppliers.py:generic-api-key:507
+# Public client-side browser-storage constant (not a credential).
+177fa1cab65a0383825c92c92dd9d44e7fa0e4bc:frontend/src/campaign-tracking.js:generic-api-key:3
+be4e87642080755c9504516bc0ab24b65988c846:frontend/src/campaign-tracking.js:generic-api-key:1
+# React prop refreshKey and EUR currency default, not an API key.
+386128773f218989f13773638a3e3539ee6abfde:frontend/src/components/sales/SalesTargetsPanel.tsx:generic-api-key:9
+# Explicit synthetic JWT used to assert log redaction; nonproduction signature test value.
+3ea1046b826af1161dc6c8ee34aec891c8329a85:backend/tests/test_sensitive_logging.py:jwt:27
+# Six findings in test_iteration11_ai_acceptance_paths.py remain unexempted pending provenance review.
