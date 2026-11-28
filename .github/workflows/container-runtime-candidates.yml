@@ -48,6 +48,17 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Update signed virus definitions in a disposable volume before daemon startup
+        timeout-minutes: 8
+        env:
+          SCANNER_IMAGE: ${{ matrix.image }}
+        run: |
+          set -euo pipefail
+          docker volume create rteq-clamav-candidate-db
+          docker run --rm --name rteq-clamav-signature-update --security-opt no-new-privileges \
+            --memory 4g --cpus 2 --pids-limit 128 \
+            -v rteq-clamav-candidate-db:/var/lib/clamav \
+            "$SCANNER_IMAGE" freshclam --foreground --stdout
       - name: Start candidate with existing scanner resource and safety limits
         env:
           SCANNER_IMAGE: ${{ matrix.image }}
@@ -55,15 +66,11 @@ jobs:
           set -euo pipefail
           docker run -d --name rteq-clamav-candidate --security-opt no-new-privileges \
             --memory 4g --cpus 2 --pids-limit 128 -p 127.0.0.1:13310:3310 \
+            -v rteq-clamav-candidate-db:/var/lib/clamav \
             -e TZ=Etc/UTC -e CLAMAV_NO_FRESHCLAMD=false -e CLAMAV_NO_MILTERD=true \
             -e FRESHCLAM_CHECKS=12 -e CLAMD_CONF_MaxThreads=2 -e CLAMD_CONF_MaxQueue=8 \
             -e CLAMD_CONF_StreamMaxLength=25M -e CLAMD_CONF_MaxFileSize=25M -e CLAMD_CONF_MaxScanSize=100M \
             -e CLAMD_CONF_AlertExceedsMax=yes -e CLAMD_CONF_AlertEncrypted=yes "$SCANNER_IMAGE"
-      - name: Request signature update before readiness verification
-        run: |
-          set -euo pipefail
-          # The daemon owns the database; request its updater to check immediately.
-          docker exec rteq-clamav-candidate sh -ec 'if command -v pidof >/dev/null && pidof freshclam >/dev/null; then kill -USR1 $(pidof freshclam); else echo "Signature updater is not running"; fi'
       - name: Verify freshness and clean versus EICAR test-file decisions using application client
         env:
           PYTHONPATH: backend
@@ -98,8 +105,14 @@ jobs:
       - name: Diagnose disposable scanner failure
         if: failure()
         run: |
+          if ! docker inspect rteq-clamav-candidate >/dev/null 2>&1; then
+            echo 'Candidate daemon did not start; inspect signature update step.'
+            exit 0
+          fi
           docker inspect --format 'state={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}' rteq-clamav-candidate
           docker logs --tail 80 rteq-clamav-candidate 2>&1 | python3 -c 'import sys; s=sys.stdin.read().lower(); print({k:s.count(k) for k in ("error","warning","freshclam","rate limit","403","429","permission denied","database","socket","clamd")})'
       - name: Clean up disposable candidate
         if: always()
-        run: docker rm -f rteq-clamav-candidate >/dev/null 2>&1 || true
+        run: |
+          docker rm -f rteq-clamav-candidate rteq-clamav-signature-update >/dev/null 2>&1 || true
+          docker volume rm rteq-clamav-candidate-db >/dev/null 2>&1 || true
