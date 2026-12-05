@@ -174,6 +174,8 @@ async def issue_shop_invoice(invoice_id, revision, actor, customer_ids):
         if not updated.modified_count:
             fail(409, 'PAYMENT_CHANGED', 'Order changed during invoice issue.')
         await db.payment_allocations.insert_one(allocation, session=session)
+        from shop_invoice_email import queue_shop_invoice_email
+        await queue_shop_invoice_email(invoice, session)
         await audit(actor, 'shop.invoice_issued', 'invoice', invoice_id,
             after={'invoice_no': number, 'allocation_id': allocation['id'], 'amount_minor': total}, session=session)
         return {'id': invoice_id, 'invoice_no': number, 'status': 'paid'}
