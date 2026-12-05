@@ -4,7 +4,6 @@ Never manufacture a vendor activation or a purchased tool. The immutable
 purchase snapshot defines the coverage; live ownership is rechecked at issue.
 """
 from datetime import datetime, timezone, timedelta
-from collections.abc import Mapping
 from pydantic import Field
 from core import Input, db, document, now, digest, fail, audit, event, transaction
 
@@ -54,7 +53,7 @@ async def snapshot_license_grants(lines):
             for coverage in (['customer','tool'] if scope=='both' else [scope]):
                 tool_bound=(coverage=='tool') if kind=='support' else requires_tool
                 grants.append({'key':str(index)+':'+definition['id']+':'+coverage,
-                    'product_id':line['product_id'],'definition_id':definition['id'],
+                    'line_index':index,'product_id':line['product_id'],'definition_id':definition['id'],
                     'definition_revision':definition.get('revision',1),'kind':kind,'name':title,
                     'duration_days':days,'requires_tool':tool_bound,'eligible_product_ids':eligible if tool_bound else [],
                     'support_scope':coverage,'categories':definition.get('categories') or [],
@@ -187,7 +186,7 @@ async def fulfil_paid_license(order_id, body, actor, scope, *, automatic=False):
         finished=len(all_receipts)==len(grants)
         # Do not mark mixed physical/digital orders completed without other fulfilment evidence.
         values={'license_fulfilment_status':'completed' if finished else 'partially_fulfilled'}
-        if finished and all(item.get('product_type') in PRODUCT_KINDS for item in order['items']):
+        if finished and {g['line_index'] for g in grants}==set(range(len(order['items']))):
             values['fulfilment_status']='completed'
         saved=await db.checkout_orders.update_one({'id':order_id,'payment_status':'paid',
             'license_fulfilments.grant_key':{'$ne':grant['key']}},
@@ -197,6 +196,7 @@ async def fulfil_paid_license(order_id, body, actor, scope, *, automatic=False):
         await audit(actor,'shop.license_fulfilled','checkout_order',order_id,
             after={'license_id':license_id,'definition_id':grant['definition_id'],'tool_id':body.tool_id,
                    'renewal':bool(body.renew_license_id)},session=session)
+        await event('licenses.updated',customer_id,license_id,session=session)
         return receipt
     return await transaction(commit)
 
