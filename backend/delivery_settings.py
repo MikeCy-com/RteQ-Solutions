@@ -206,8 +206,12 @@ async def verify_provider(provider:str,body:VerifyRequest,user=Depends(current_u
     return redact(await config(provider),provider)
 
 async def managed_smtp_settings():
-    row=await db.delivery_provider_settings.find_one({'id':'smtp','validated':True},{'_id':0})
-    if row:
+    row=await db.delivery_provider_settings.find_one({'id':'smtp'},{'_id':0})
+    # An explicitly saved profile is authoritative across all outbound mail.
+    # A new empty settings record may still use the legacy deployment relay.
+    if row and (row.get('host') or row.get('sender') or row.get('password_ciphertext') or row.get('validated')):
+        if row.get('validated') is not True:
+            return None
         try:
             await asyncio.wait_for(asyncio.to_thread(public_dns,row['host']),timeout=8)
             return SMTPSettings(row['host'],row['port'],row['security'],row['sender'],row.get('username',''),
