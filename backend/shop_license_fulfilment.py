@@ -199,3 +199,35 @@ async def fulfil_paid_license(order_id, body, actor, scope, *, automatic=False):
                    'renewal':bool(body.renew_license_id)},session=session)
         return receipt
     return await transaction(commit)
+
+
+async def auto_fulfil_paid_licenses(limit=10):
+    """Bounded internal support activation; external or ambiguous grants stay pending."""
+    approval=await db.launch_approvals.find_one({'gate':'shop_license_fulfilment','status':'approved',
+        'evidence_reference':{'$type':'string','$ne':''}},{'_id':0,'automatic_internal_support_ids':1})
+    ids=(approval or {}).get('automatic_internal_support_ids') or []
+    if not ids:
+        return
+    rows=await db.checkout_orders.find({'payment_status':'paid','livemode':True,'verified_source':'provider_api',
+        'license_fulfilment_status':{'$in':['awaiting_activation','partially_fulfilled']},
+        'license_grants':{'$elemMatch':{'kind':'support','definition_id':{'$in':ids},'requires_tool':False,
+            'activation_workflow':'manual','provider_adapter':''}},
+        'license_auto_reviewed':{'$ne':True}}, {'_id':0,'id':1,'license_grants':1,'license_fulfilments':1}
+        ).sort('verified_at',1).limit(limit).to_list(limit)
+    for row in rows:
+        completed={x['grant_key'] for x in row.get('license_fulfilments',[])}
+        for grant in row['license_grants']:
+            if (grant['key'] in completed or grant['kind']!='support' or grant['requires_tool']
+                    or grant['definition_id'] not in ids or grant.get('provider_adapter')
+                    or grant['activation_workflow']!='manual'):
+                continue
+            try:
+                await fulfil_paid_license(row['id'],LicenseFulfil(grant_key=grant['key'],reason='Approved internal support activation'),
+                    {'id':'system:shop-licenses','name':'Shop licence fulfilment'}, {}, automatic=True)
+            except Exception:
+                # A failed or conflicting automatic operation must be reviewed,
+                # not silently renewed, redirected, or repeatedly attempted.
+                await db.checkout_orders.update_one({'id':row['id'],'payment_status':'paid'},
+                    {'$set':{'license_auto_review_required':True}})
+        await db.checkout_orders.update_one({'id':row['id'],'payment_status':'paid'},
+            {'$set':{'license_auto_reviewed':True}})
