@@ -1334,7 +1334,8 @@ def test_purchase_order_partial_receipt_and_stock_are_atomic(run_api,monkeypatch
         await db.shop_supplier_products.insert_one({'id':'link-po','supplier_id':'org1',
             'product_id':'p1','variant_id':'v1','variant_key':'v1','supplier_sku':'V1',
             'supplier_sku_key':'v1','status':'active','revision':1,'minimum_order_quantity':1,
-            'quoted_cost_minor':500,'cost_currency':'EUR','request_key':'po-fixture'})
+            'quoted_cost_minor':500,'cost_currency':'EUR','request_key':'po-fixture','request_hash':'test-hash',
+            'created_at':'2026-12-05T00:00:00+00:00','updated_at':'2026-12-05T00:00:00+00:00'})
         body={'request_id':str(uuid4()),'supplier_revision':1,'location_id':'main',
             'lines':[{'supplier_product_id':'link-po','supplier_product_revision':1,'quantity':5}],
             'reason':'Approved procurement request'}
