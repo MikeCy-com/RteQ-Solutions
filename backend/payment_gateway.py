@@ -1,3 +1,4 @@
+import re
 """Provider-neutral contract; adding a provider never changes wallet business commands."""
 import os,asyncio,hashlib,hmac,json,uuid,time
 from urllib.parse import urlsplit
@@ -48,6 +49,19 @@ class StripeGateway(Gateway):
                 lines.append({'price_data':{'currency':'eur','unit_amount':net_minor,'product_data':{'name':title,'tax_code':'txcd_99999999'},'tax_behavior':'exclusive'},'quantity':1})
             else:
                 lines.append({'price_data':{'currency':'eur','unit_amount':item['price_minor'],'product_data':{'name':item['title'],'tax_code':'txcd_99999999'},'tax_behavior':'exclusive'},'quantity':item['quantity']})
+        shipping=order.get('shipping_quote') or {}
+        shipping_minor=order.get('shipping_minor',0)
+        if type(shipping_minor) is not int or shipping_minor<0 or (shipping_minor and shipping.get('shipping_minor')!=shipping_minor):
+            fail(409,'SHIPPING_QUOTE_INVALID','The delivery charge requires review.')
+        if shipping_minor:
+            product={'name':'Delivery — '+str(shipping.get('name_en') or shipping.get('code') or 'Shipping')[:150]}
+            if tax_mode=='calc_only':
+                code=shipping.get('stripe_tax_code')
+                if not isinstance(code,str) or not re.fullmatch(r'txcd_[0-9]{8}',code):
+                    fail(503,'SHIPPING_TAX_GATED','Configure an approved shipping tax classification.')
+                product['tax_code']=code
+            lines.append({'price_data':{'currency':order['currency'].lower(),'unit_amount':shipping_minor,
+                'product_data':product,'tax_behavior':'exclusive'},'quantity':1})
         kwargs={'api_key':self.key(),'line_items':lines,'mode':'payment','payment_method_types':['card'],
             'success_url':success_url,'cancel_url':cancel_url,'client_reference_id':order['id'],
             'metadata':{'rteq_order_id':order['id'],'customer_id':order['customer_id']},'idempotency_key':'checkout:'+order['id'],

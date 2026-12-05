@@ -34,6 +34,10 @@ class CartShippingAddress(Input):
 
 class Cart(Input):
     shipping_address:CartShippingAddress|None=None
+    shipping_country:str|None=Field(default=None,pattern=r'^[A-Z]{2}$')
+    shipping_method_id:str|None=Field(default=None,min_length=1,max_length=128)
+    shipping_quote_minor:int|None=Field(default=None,strict=True,ge=0,le=10000000)
+    shipping_settings_revision:int|None=Field(default=None,strict=True,ge=1)
     items:list[CartItem]=Field(min_length=1,max_length=30)
     coupon_code:str|None=Field(default=None,min_length=3,max_length=40,pattern=r'^[A-Za-z0-9_-]+$')
     campaign_session_id:UUID|None=None
@@ -212,14 +216,34 @@ async def customer_shipping_quote(body:Cart,user=Depends(current_user)):
     quote=quote_projection(lines,promotion)
     if not any(line.get('product_type') in SHIPPABLE_PRODUCT_TYPES for line in lines):
         return {'shipping_required':False,'options':[],'currency':quote['currency'],'tax_status':'pending_review'}
-    if not body.shipping_address:
-        fail(422,'SHIPPING_ADDRESS_REQUIRED','Enter your delivery destination.')
+    country=shipping_destination(body)
     settings=await db.shop_settings.find_one({'id':'shop'},{'_id':0,'shipping_methods':1,'revision':1}) or {}
-    options=shipping_rate_options(settings,body.shipping_address.country_code,quote['currency'].upper(),
-        quote['payable_subtotal_minor'])
+    options=shipping_rate_options(settings,country,quote['currency'].upper(),quote['payable_subtotal_minor'])
     return {'shipping_required':True,'options':options,'currency':quote['currency'],
         'settings_revision':settings.get('revision'),'tax_status':'pending_review',
-        'checkout_shipping_charge_enabled':False}
+        'checkout_shipping_charge_enabled':bool(options)}
+
+
+def shipping_destination(body):
+    country=body.shipping_country or (body.shipping_address.country_code if body.shipping_address else None)
+    if not country:
+        fail(422,'SHIPPING_ADDRESS_REQUIRED','Enter your delivery destination.')
+    if body.shipping_address and body.shipping_address.country_code!=country:
+        fail(409,'SHIPPING_COUNTRY_MISMATCH','Delivery address and selected country must match.')
+    return country
+
+
+def select_shipping_rate(body,settings,currency,merchandise_minor):
+    country=shipping_destination(body)
+    if not body.shipping_method_id or body.shipping_quote_minor is None or body.shipping_settings_revision is None:
+        fail(422,'SHIPPING_METHOD_REQUIRED','Choose a quoted delivery method before checkout.')
+    if body.shipping_settings_revision!=settings.get('revision'):
+        fail(409,'SHIPPING_QUOTE_CHANGED','Delivery rates changed. Refresh your quote.')
+    options=shipping_rate_options(settings,country,currency.upper(),merchandise_minor)
+    selected=next((x for x in options if x['id']==body.shipping_method_id),None)
+    if not selected or selected['shipping_minor']!=body.shipping_quote_minor:
+        fail(409,'SHIPPING_QUOTE_CHANGED','Delivery rates changed. Refresh your quote.')
+    return {**selected,'destination_country':country,'settings_revision':settings['revision']}
 
 
 def _shop_checkout_response(order, session):
@@ -307,6 +331,9 @@ async def checkout(body:Cart,user=Depends(current_user),idempotency_key:str=Head
     request_fields=body.model_dump(include={'items','coupon_code'})
     if body.shipping_address is not None:
         request_fields['shipping_address']=body.shipping_address.model_dump()
+    for field in ('shipping_country','shipping_method_id','shipping_quote_minor','shipping_settings_revision'):
+        value=getattr(body,field)
+        if value is not None:request_fields[field]=value
     request_hash=hashlib.sha256(json.dumps(request_fields,sort_keys=True).encode()).hexdigest()
     previous=await db.checkout_orders.find_one({'customer_id':cid,'idempotency_key':idempotency_key},{'_id':0})
     if previous:
@@ -325,16 +352,29 @@ async def checkout(body:Cart,user=Depends(current_user),idempotency_key:str=Head
     campaign_session_id=None
     if body.campaign_session_id and body.campaign_consent is True and body.campaign_consent_version=='v2':
         campaign_session_id=str(body.campaign_session_id)
-    shipping_countries=[]
-    if any(line.get('product_type') in SHIPPABLE_PRODUCT_TYPES for line in lines):
-        shop_settings=await db.shop_settings.find_one({'id':'shop'},{'_id':0,'shipping_methods':1}) or {}
-        shipping_countries=checkout_shipping_countries(shop_settings)
-        if not shipping_countries:
-            fail(503,'SHIPPING_NOT_CONFIGURED','Physical product checkout requires an enabled shipping method with supported destinations.')
     subtotal=sum(i['price_minor']*i['quantity'] for i in lines)
     discount=promotion.get('discount_minor',0)
+    shipping_countries=[]
+    shipping=None
+    if any(line.get('product_type') in SHIPPABLE_PRODUCT_TYPES for line in lines):
+        shop_settings=await db.shop_settings.find_one({'id':'shop'},{'_id':0,'shipping_methods':1,'revision':1}) or {}
+        shipping=select_shipping_rate(body,shop_settings,currency,subtotal-discount)
+        shipping_countries=[shipping['destination_country']]
+        if is_live or (provider.id=='stripe' and settings['tax_mode']=='calc_only' and shipping['shipping_minor']>0):
+            approval=await db.launch_approvals.find_one({'gate':'shop_shipping_checkout','status':'approved',
+                'evidence_reference':{'$type':'string','$ne':''}},{'_id':0})
+            if not approval:
+                fail(503,'SHIPPING_CHECKOUT_GATED','Shipping charges await approved delivery and tax policy.')
+            if provider.id=='stripe' and settings['tax_mode']=='calc_only' and shipping['shipping_minor']>0:
+                code=approval.get('stripe_shipping_tax_code')
+                if not isinstance(code,str) or not re.fullmatch(r'txcd_[0-9]{8}',code):
+                    fail(503,'SHIPPING_TAX_GATED','Configure an approved shipping tax classification.')
+                shipping['stripe_tax_code']=code
+    elif any(getattr(body,k) is not None for k in ('shipping_method_id','shipping_quote_minor','shipping_settings_revision','shipping_address','shipping_country')):
+        fail(422,'SHIPPING_NOT_REQUIRED','Digital-only orders do not need delivery.')
+    shipping_minor=shipping['shipping_minor'] if shipping else 0
     order=document(customer_id=cid,created_by=user['id'],dealer_org_id=dealer_org_id,items=lines,subtotal_minor=subtotal,
-        discount_minor=discount,checkout_subtotal_minor=subtotal-discount,
+        discount_minor=discount,checkout_subtotal_minor=subtotal-discount+shipping_minor,
         promotion_id=(promotion.get('promotion') or {}).get('id'),promotion_code=(promotion.get('promotion') or {}).get('code'),
         promotion_name=(promotion.get('promotion') or {}).get('name'),promotion_snapshot=promotion.get('promotion_snapshot'),currency=currency,
         provider=provider.id,status='initiated',payment_status='pending',idempotency_key=idempotency_key,request_hash=request_hash,tax_mode=settings['tax_mode'],livemode=is_live)
@@ -349,7 +389,9 @@ async def checkout(body:Cart,user=Depends(current_user),idempotency_key:str=Head
         if revolut_shipping['country_code'] not in shipping_countries:
             fail(409,'SHIPPING_COUNTRY_UNAVAILABLE','Delivery is not available for this country.')
         revolut_shipping['country']=revolut_shipping['country_code']
-    if shipping_countries:order['shipping_address_countries']=shipping_countries
+    if shipping_countries:
+        order.update(shipping_address_countries=shipping_countries,shipping_quote=shipping,
+                     shipping_minor=shipping_minor,shipping_method_id=shipping['id'])
     if revolut_shipping:
         order.update(shipping_address=revolut_shipping,shipping_address_verified=False,
                      shipping_address_source='customer_supplied',
