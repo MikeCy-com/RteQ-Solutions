@@ -12,6 +12,7 @@ from core import db, client, Input, Result, document, now, uid, fail, audit, req
 from shop_pricing import resolve_price
 from shop_inventory import stock_key, _stock_status
 from payment_gateway import gateway
+from pos_cash_sale import CashQuote,CashFinalize,cash_quote,finalize_cash
 
 router = APIRouter(prefix='/pos')
 
@@ -692,3 +693,28 @@ async def finalize_cart(cart_id: str, user=Depends(current_user)):
     gates = await release_gates()
     blockers = checkout_blockers(gates)
     fail(503, 'POS_RELEASE_GATED', 'POS sales cannot be finalized until Cyprus tax, devices, receipt archive, accounting and secure checkout gates are implemented and approved. ' + ', '.join(blockers))
+
+
+@router.post('/carts/{cart_id}/cash-quote',response_model=Result)
+async def quote_cash_sale(cart_id:str,body:CashQuote,user=Depends(current_user)):
+    await authorize(user,'pos.sell')
+    return await cash_quote(cart_id,body,user)
+
+
+@router.post('/carts/{cart_id}/finalize-cash',response_model=Result)
+async def finalize_cash_sale(cart_id:str,body:CashFinalize,user=Depends(current_user)):
+    from core import rate_limit
+    await authorize(user,'pos.sell')
+    await rate_limit('pos-cash:'+user['id'],30,60)
+    return await finalize_cash(cart_id,body,user)
+
+
+@router.get('/receipts/{receipt_id}',response_model=Result)
+async def get_sale_receipt(receipt_id:str,user=Depends(current_user)):
+    await authorize(user,'pos.read')
+    query={'id':receipt_id}
+    if not permissions(user)&{'pos.manage','pos.report.read'}:
+        query['cashier_user_id']=user['id']
+    receipt=await db.pos_receipts.find_one(query,{'_id':0})
+    if not receipt:fail(404,'POS_RECEIPT_NOT_FOUND','Receipt not found.')
+    return receipt
