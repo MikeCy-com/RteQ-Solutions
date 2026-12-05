@@ -1,12 +1,11 @@
 """Self-only profile and step-up account management for every authenticated role."""
-import secrets,hmac,hashlib,io,asyncio,os
+import secrets,hmac,hashlib,asyncio,os
 from datetime import datetime,timezone,timedelta
 from zoneinfo import ZoneInfo,ZoneInfoNotFoundError,available_timezones
 from fastapi import APIRouter,Depends,Response,UploadFile,File
 from pydantic import Field,EmailStr,field_validator
 from argon2.exceptions import VerificationError
 from pymongo.errors import DuplicateKeyError
-from PIL import Image,UnidentifiedImageError
 import pyotp
 from core import db,Input,Result,now,digest,fail,audit,rate_limit,document
 from auth import current_user,safe_user,hasher,crypto,issue_session,issue_mobile_session,TRUSTED_DEVICE_COOKIE,queue_verification_email
@@ -305,26 +304,24 @@ async def upload_avatar(file:UploadFile=File(...),user=Depends(current_user)):
     await rate_limit('profile-avatar:'+user['id'],8,300)
     raw=await file.read(5*1024*1024+1)
     if len(raw)>5*1024*1024:fail(422,'AVATAR_TOO_LARGE','Profile images must be under 5 MB.')
-    try:
-        with Image.open(io.BytesIO(raw)) as im:
-            if im.width*im.height>12000000:raise ValueError()
-            im.thumbnail((600,600));buf=io.BytesIO();im.convert('RGB').save(buf,format='WEBP',quality=86);clean=buf.getvalue()
-    except (UnidentifiedImageError,ValueError,OSError,Image.DecompressionBombError):fail(422,'INVALID_IMAGE','Choose a JPEG, PNG or WebP photograph.')
-    from storage import put_object
+    from media_image import sanitize_avatar, InvalidMediaImage
+    from avatar_media import store_avatar
+    try:clean,_,_=await asyncio.to_thread(sanitize_avatar,raw)
+    except InvalidMediaImage:fail(422,'INVALID_IMAGE','Choose a static JPEG, PNG or WebP photograph within the size limits.')
     version=secrets.token_hex(12)
-    try:stored=await asyncio.to_thread(put_object,f"{os.environ['STORAGE_APP_NAME']}/profiles/{user['id']}/{version}.webp",clean,'image/webp')
+    try:path=await asyncio.to_thread(store_avatar,user['id'],version,clean)
     except Exception:fail(503,'STORAGE_UNAVAILABLE','Profile image storage is temporarily unavailable.')
-    await db.users.update_one({'id':user['id']},{'$set':{'avatar_path':stored['path'],'avatar_version':version,'avatar_sha256':hashlib.sha256(clean).hexdigest()}})
+    await db.users.update_one({'id':user['id']},{'$set':{'avatar_path':path,'avatar_version':version,'avatar_sha256':hashlib.sha256(clean).hexdigest()}})
     await audit(user,'profile.avatar_updated','user',user['id'])
     fresh=await db.users.find_one({'id':user['id']},{'_id':0});return {'user':safe_user(fresh),'csrf':user['_session']['csrf']}
 
 @router.get('/avatar')
 async def avatar(user=Depends(current_user)):
     if not user.get('avatar_path'):fail(404,'NOT_FOUND','Profile image not found.')
-    from storage import get_object
-    try:data=await asyncio.to_thread(get_object,user['avatar_path'])
+    from avatar_media import load_avatar, AvatarIntegrityError
+    try:data=await asyncio.to_thread(load_avatar,user['avatar_path'],user.get('avatar_sha256'))
+    except AvatarIntegrityError:fail(503,'INTEGRITY_FAILED','Image integrity verification failed.')
     except Exception:fail(503,'STORAGE_UNAVAILABLE','Profile image is temporarily unavailable.')
-    if hashlib.sha256(data).hexdigest()!=user.get('avatar_sha256'):fail(503,'INTEGRITY_FAILED','Image integrity verification failed.')
     return Response(data,media_type='image/webp',headers={'Cache-Control':'private, no-store'})
 
 @router.delete('/avatar',response_model=Result)
