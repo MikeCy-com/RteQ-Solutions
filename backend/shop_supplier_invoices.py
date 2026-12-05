@@ -151,3 +151,88 @@ async def decide_bill(supplier_id,bill_id,body,user):
             after={'status':values['status'],'reason':body.reason},session=session)
         return bill_view({**bill,**values,'revision':body.revision+1})
     return await _write(commit)
+
+
+class SupplierPaymentRecord(Input):
+    request_id:UUID
+    revision:int=Field(strict=True,ge=1)
+    amount_minor:int=Field(strict=True,gt=0,le=1000000000000)
+    payment_date:date
+    payment_reference:str=Field(min_length=5,max_length=200)
+    evidence_reference:str=Field(min_length=5,max_length=500)
+
+
+class SupplierPaymentDecision(Input):
+    revision:int=Field(strict=True,ge=1)
+    decision:Literal['confirm','reject']
+    reason:str=Field(min_length=5,max_length=500)
+
+
+async def record_supplier_payment(supplier_id,bill_id,body,user):
+    """Record evidence of an already executed external payment; never initiate one."""
+    from shop_suppliers import _write
+    await bill_access(user,True)
+    if body.payment_date>date.today():fail(422,'INVALID_DATE','Payment date must not be in the future.')
+    key=digest('supplier-payment:'+user['id']+':'+str(body.request_id))
+    fingerprint=digest(supplier_id+':'+bill_id+':'+body.model_dump_json())
+    evidence_key=digest(unicodedata.normalize('NFKC',body.payment_reference).strip().casefold())
+    async def commit(session):
+        existing=await db.shop_supplier_payment_evidence.find_one({'request_key':key},{'_id':0},session=session)
+        if existing:
+            if existing['request_hash']!=fingerprint:fail(409,'REQUEST_CONFLICT','Payment evidence differs.')
+            return bill_view(existing)
+        if await db.shop_supplier_payment_evidence.find_one({'evidence_key':evidence_key},{'_id':0,'id':1},session=session):
+            fail(409,'SUPPLIER_PAYMENT_DUPLICATE','This payment reference is already recorded.')
+        bill=await db.shop_supplier_invoices.find_one({'id':bill_id,'supplier_id':supplier_id,'status':'approved',
+            'revision':body.revision},{'_id':0},session=session)
+        if not bill:fail(409,'VERSION_CONFLICT','Reload the approved supplier invoice.')
+        reserved=bill.get('pending_payment_minor',0)
+        if body.amount_minor>bill['gross_minor']-bill['paid_minor']-reserved:
+            fail(409,'SUPPLIER_PAYMENT_EXCEEDS_BALANCE','Payment exceeds the unallocated supplier balance.')
+        row=document(supplier_id=supplier_id,bill_id=bill_id,currency=bill['currency'],amount_minor=body.amount_minor,
+            payment_date=body.payment_date.isoformat(),payment_reference=body.payment_reference.strip(),
+            evidence_reference=body.evidence_reference,status='pending_approval',revision=1,created_by=user['id'],
+            evidence_key=evidence_key,request_key=key,request_hash=fingerprint)
+        await db.shop_supplier_payment_evidence.insert_one(row.copy(),session=session)
+        result=await db.shop_supplier_invoices.update_one({'id':bill_id,'revision':body.revision,'status':'approved'},
+            {'$inc':{'revision':1,'pending_payment_minor':body.amount_minor}},session=session)
+        if not result.modified_count:fail(409,'VERSION_CONFLICT','Supplier invoice changed.')
+        await audit(user,'shop.supplier_payment_recorded','shop_supplier_payment_evidence',row['id'],after={'bill_id':bill_id},session=session)
+        return bill_view(row)
+    async def replay():
+        row=await db.shop_supplier_payment_evidence.find_one({'request_key':key},{'_id':0})
+        return bill_view(row) if row and row.get('request_hash')==fingerprint else None
+    return await _write(commit,replay)
+
+
+async def decide_supplier_payment(supplier_id,bill_id,payment_id,body,user):
+    from shop_suppliers import _write
+    await bill_access(user)
+    await require(user,'finance.approve')
+    if not user.get('_session',{}).get('mfa_verified'):fail(403,'MFA_REQUIRED','MFA is required to review payment evidence.')
+    async def commit(session):
+        row=await db.shop_supplier_payment_evidence.find_one({'id':payment_id,'bill_id':bill_id,'supplier_id':supplier_id},{'_id':0},session=session)
+        if not row:fail(404,'SUPPLIER_PAYMENT_NOT_FOUND','Payment evidence not found.')
+        if row['status']!='pending_approval' or row['revision']!=body.revision:fail(409,'VERSION_CONFLICT','Payment evidence changed.')
+        if row['created_by']==user['id']:fail(403,'SELF_APPROVAL','A different Finance approver must review the payment.')
+        bill=await db.shop_supplier_invoices.find_one({'id':bill_id,'supplier_id':supplier_id,'status':'approved'},{'_id':0},session=session)
+        amount=row['amount_minor']
+        if not bill or row['currency']!=bill['currency'] or bill.get('pending_payment_minor',0)<amount or bill['paid_minor']+amount>bill['gross_minor']:
+            fail(409,'SUPPLIER_PAYMENT_REVIEW','Supplier payment balance requires review.')
+        if body.decision=='confirm':
+            gate=await db.launch_approvals.find_one({'gate':'shop_supplier_payment_review','status':'approved',
+                'evidence_reference':{'$type':'string','$ne':''}},{'_id':0,'gate':1},session=session)
+            if not gate:fail(503,'SUPPLIER_PAYMENT_GATED','Approved supplier settlement policy is required.')
+        inc={'revision':1,'pending_payment_minor':-amount}
+        if body.decision=='confirm':inc['paid_minor']=amount
+        changed=await db.shop_supplier_invoices.update_one({'id':bill_id,'revision':bill['revision'],'status':'approved'},
+            {'$inc':inc,'$set':{'updated_at':now()}},session=session)
+        if not changed.modified_count:fail(409,'VERSION_CONFLICT','Supplier invoice changed.')
+        values={'status':'confirmed' if body.decision=='confirm' else 'rejected','reviewed_by':user['id'],
+            'reviewed_at':now(),'review_reason':body.reason}
+        changed=await db.shop_supplier_payment_evidence.update_one({'id':payment_id,'revision':body.revision,'status':'pending_approval'},
+            {'$set':values,'$inc':{'revision':1}},session=session)
+        if not changed.modified_count:fail(409,'VERSION_CONFLICT','Payment evidence changed.')
+        await audit(user,'shop.supplier_payment_'+values['status'],'shop_supplier_payment_evidence',payment_id,after={'bill_id':bill_id,'reason':body.reason},session=session)
+        return bill_view({**row,**values,'revision':body.revision+1})
+    return await _write(commit)
