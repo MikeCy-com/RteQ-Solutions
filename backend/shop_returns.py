@@ -11,6 +11,8 @@ from auth import current_user
 from core import Input, Result, audit, client, db, document, fail, now, permissions, staff
 from shop_policy import action, order_record, order_scope
 from shop_refund_reconciliation import ReturnRefundAllocation, allocate_return_refund
+from shop_refund_execution import RefundCreate, RefundApproval, RefundExecute, RefundVerify, create_refund, approve_refund, execute_refund, verify_refund, prepare_refund_credit
+from core import rate_limit
 
 router = APIRouter(prefix='/shop')
 
@@ -523,3 +525,52 @@ async def close_return_without_refund(return_id: str, body: CloseReturn, user=De
         'status': 'closed', 'closed_by': user['id'], 'closed_without_refund_reason': body.reason.strip(),
     }, 'shop.return_closed_without_refund', body.reason)
     return staff_return_projection(row, user)
+
+
+async def _refund_command_scope(user, permission):
+    scope=await order_scope(user,permission)
+    if not user.get('_session',{}).get('mfa_verified'):
+        fail(403,'MFA_REQUIRED','A verified MFA session is required.')
+    await rate_limit('shop-refund-command:'+user['id'],20,60)
+    return scope
+
+
+@router.get('/management/orders/{order_id}/refund-operation',response_model=Result)
+async def refund_operation_detail(order_id:str,user=Depends(current_user)):
+    order=await order_record(user,order_id,'shop.refunds.view')
+    return {'operation':order.get('refund_operation'),'history':order.get('refund_operation_history',[]),
+        'remaining_minor':max(0,(order.get('amount_total_minor') or 0)-(order.get('refunded_minor') or 0)),
+        'eligible':order.get('livemode') is True and order.get('verified_source')=='provider_api'
+                   and order.get('payment_status') in ('paid','partially_refunded'),
+        'currency':order.get('currency','EUR').upper()}
+
+
+@router.post('/management/orders/{order_id}/refund-operation',response_model=Result)
+async def request_order_refund(order_id:str,body:RefundCreate,user=Depends(current_user)):
+    return await create_refund(order_id,body,user,await _refund_command_scope(user,'shop.refunds.create'))
+
+
+@router.post('/management/orders/{order_id}/refund-operation/approval',response_model=Result)
+async def review_order_refund(order_id:str,body:RefundApproval,user=Depends(current_user)):
+    return await approve_refund(order_id,body,user,await _refund_command_scope(user,'shop.refunds.approve'))
+
+
+@router.post('/management/orders/{order_id}/refund-operation/execute',response_model=Result)
+async def execute_order_refund(order_id:str,body:RefundExecute,user=Depends(current_user)):
+    return await execute_refund(order_id,body,user,await _refund_command_scope(user,'shop.refunds.approve'))
+
+
+@router.post('/management/orders/{order_id}/refund-operation/verify',response_model=Result)
+async def verify_order_refund(order_id:str,body:RefundVerify,user=Depends(current_user)):
+    return await verify_refund(order_id,body,user,await _refund_command_scope(user,'shop.refunds.approve'))
+
+
+@router.post('/management/orders/{order_id}/refund-operation/credit-note',response_model=Result)
+async def prepare_order_refund_credit(order_id:str,body:RefundExecute,user=Depends(current_user)):
+    from customer360_policy import authorize
+    scope=await _refund_command_scope(user,'shop.refunds.approve')
+    order=await db.checkout_orders.find_one({'$and':[scope,{'id':order_id}]},{'_id':0,'customer_id':1})
+    if not order:
+        fail(404,'NOT_FOUND','Order not found.')
+    await authorize(user,order['customer_id'],'finance.write')
+    return await prepare_refund_credit(order_id,body,user,{'$and':[scope,{'customer_id':order['customer_id']}]})

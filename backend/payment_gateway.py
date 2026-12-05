@@ -76,6 +76,41 @@ class StripeGateway(Gateway):
     async def retrieve(self,session_id):
         s=await asyncio.to_thread(stripe.checkout.Session.retrieve,session_id,api_key=self.key())
         return s.to_dict_recursive()
+    async def refund_order(self,session_id,amount_minor,currency,request_id):
+        live=self.is_live()
+        session=await self.retrieve(session_id)
+        intent=session.get('payment_intent')
+        if (session.get('id')!=session_id or session.get('livemode') is not live
+                or session.get('payment_status')!='paid' or session.get('currency')!=currency.lower()
+                or not isinstance(intent,str) or not re.fullmatch(r'pi_[A-Za-z0-9_]{1,197}',intent)
+                or type(amount_minor) is not int or not 0<amount_minor<=session.get('amount_total',0)):
+            fail(409,'REFUND_ORDER_MISMATCH','The original payment is not eligible for refund.')
+        refund=await asyncio.to_thread(stripe.Refund.create,payment_intent=intent,amount=amount_minor,
+            metadata={'rteq_refund_id':request_id},idempotency_key='rteq-refund:'+request_id,api_key=self.key())
+        if not isinstance(refund.id,str) or not re.fullmatch(r're_[A-Za-z0-9_]{1,197}',refund.id):
+            raise PaymentProviderError('Invalid Stripe refund reference')
+        return {'provider_refund_id':refund.id,'status':'processing'}
+
+    async def retrieve_refund(self,refund_id):
+        self.is_live()
+        if not isinstance(refund_id,str) or not re.fullmatch(r're_[A-Za-z0-9_]{1,197}',refund_id):
+            fail(422,'REFUND_REFERENCE_INVALID','Invalid refund reference.')
+        refund=await asyncio.to_thread(stripe.Refund.retrieve,refund_id,api_key=self.key())
+        result=refund.to_dict_recursive()
+        if result.get('id')!=refund_id:
+            fail(409,'REFUND_ORDER_MISMATCH','Provider refund identity mismatch.')
+        return result
+
+    async def retrieve_payment_charge(self,intent_id):
+        self.is_live()
+        if not isinstance(intent_id,str) or not re.fullmatch(r'pi_[A-Za-z0-9_]{1,197}',intent_id):
+            fail(422,'REFUND_REFERENCE_INVALID','Invalid payment reference.')
+        intent=await asyncio.to_thread(stripe.PaymentIntent.retrieve,intent_id,api_key=self.key())
+        raw=intent.to_dict_recursive()
+        if raw.get('id')!=intent_id or raw.get('status')!='succeeded':
+            fail(409,'REFUND_ORDER_MISMATCH','Original payment is not confirmed.')
+        return await self.retrieve_refunded_charge(raw.get('latest_charge'))
+
     async def retrieve_refunded_charge(self,charge_id):
         """Retrieve the current cumulative refund evidence, never trust webhook totals alone."""
         self.is_live()
@@ -91,11 +126,14 @@ class StripeGateway(Gateway):
             fail(409,'REFUND_REVIEW_REQUIRED','Refund history requires manual verification.')
         seen=set()
         succeeded=0
+        pending=False
         for refund in page['data']:
             ref=refund.get('id')
             if not isinstance(ref,str) or not ref.startswith('re_') or ref in seen or refund.get('charge')!=charge_id or refund.get('currency')!=result.get('currency'):
                 fail(409,'REFUND_ORDER_MISMATCH','Provider refund history does not match the charge.')
             seen.add(ref)
+            if refund.get('status') not in ('succeeded','failed','canceled'):
+                pending=True
             if refund.get('status')=='succeeded':
                 amount=refund.get('amount')
                 if type(amount) is not int or amount<=0:
@@ -104,6 +142,7 @@ class StripeGateway(Gateway):
         if type(result.get('amount_refunded')) is not int or succeeded>result['amount_refunded']:
             fail(409,'REFUND_AMOUNT_UNVERIFIED','Provider refund history does not reconcile.')
         result['amount_refunded']=succeeded
+        result['refunds_pending']=pending
         return result
 
     async def expire(self,session_id):

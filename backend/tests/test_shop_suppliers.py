@@ -1100,3 +1100,89 @@ def test_stripe_refund_requires_matching_original_charge_and_successful_amount()
                     {'amount_refunded': True}, {'paid': False}):
         with pytest.raises(HTTPException):
             verified_stripe_refund_amount({**charge, **changes}, order, 'ch_test')
+
+
+def test_shop_refund_execution_requires_dual_approval_and_exact_settlement(run_api, monkeypatch):
+    import core
+    import shop_refund_execution as refunds
+
+    async def check(http, db, principal):
+        monkeypatch.setattr(core, 'db', db)
+        monkeypatch.setattr(core, 'client', db.client)
+        monkeypatch.setattr(refunds, 'db', db)
+        await db.launch_approvals.insert_many([
+            {'gate': gate, 'status': 'approved', 'evidence_reference': 'test-only'}
+            for gate in ('wallet_policy', 'tax_policy', 'lawful_catalog', 'shop_refund_execution')])
+        await db.credit_notes.create_index('request_key', unique=True, sparse=True)
+        session_id, provider_id, request_id = str(uuid4()), str(uuid4()), uuid4()
+        order = {'id': 'refund-execution-order', 'customer_id': 'buyer', 'provider': 'revolut',
+                 'provider_session_id': session_id, 'payment_intent': session_id, 'currency': 'eur',
+                 'livemode': True, 'amount_total_minor': 1000, 'payment_status': 'paid',
+                 'verified_source': 'provider_api', 'invoice_id': 'invoice-refund'}
+        await db.checkout_orders.insert_one(order.copy())
+        await db.invoices.insert_one({'id': 'invoice-refund', 'customer_id': 'buyer',
+            'shop_order_id': order['id'], 'invoice_no': 'INV-TEST', 'status': 'paid',
+            'tax_status': 'approved', 'amount_total_minor': 1000, 'currency': 'EUR'})
+        creator={'id':'requester','name':'Requester'}
+        approver={'id':'approver','name':'Approver'}
+        body=refunds.RefundCreate(request_id=request_id,amount_minor=400,reason='Approved customer refund')
+        op=await refunds.create_refund(order['id'],body,creator,{})
+        assert await refunds.create_refund(order['id'],body,creator,{}) == op
+        with pytest.raises(HTTPException) as error:
+            await refunds.approve_refund(order['id'],refunds.RefundApproval(request_id=request_id,
+                decision='approve',reason='Reviewed refund'),creator,{})
+        assert error.value.detail['code']=='SELF_APPROVAL'
+        await refunds.approve_refund(order['id'],refunds.RefundApproval(request_id=request_id,
+            decision='approve',reason='Reviewed refund'),approver,{})
+        provider_calls=[]
+        state={'status':'processing','refunded':0}
+        class Provider:
+            def is_live(self):return True
+            async def retrieve(self,ref):
+                if ref==session_id:
+                    return {'id':session_id,'client_reference_id':order['id'],'metadata':{'customer_id':'buyer'},
+                        'payment_intent':session_id,'livemode':True,'payment_status':'paid','currency':'eur',
+                        'amount_total':1000,'refunded_amount':state['refunded']}
+                return {'id':provider_id,'metadata':{'rteq_refund_id':op['provider_request_id']},
+                    'currency':'eur','provider_type':'refund','related_order_id':session_id,
+                    'livemode':True,'amount_total':400,'provider_state':state['status']}
+            async def refund_order(self,*args):
+                provider_calls.append(args)
+                return {'provider_refund_id':provider_id,'status':'processing'}
+        monkeypatch.setattr(refunds,'gateway',lambda _:Provider())
+        command=refunds.RefundExecute(request_id=request_id)
+        with pytest.raises(HTTPException):
+            await refunds.execute_refund(order['id'],command,creator,{})
+        submitted=await refunds.execute_refund(order['id'],command,approver,{})
+        assert submitted['state']=='processing'
+        assert (await refunds.execute_refund(order['id'],command,approver,{}))['state']=='processing'
+        assert len(provider_calls)==1 and provider_calls[0][3]==op['provider_request_id']
+        verify=refunds.RefundVerify(request_id=request_id)
+        assert (await refunds.verify_refund(order['id'],verify,approver,{}))['state']=='processing'
+        assert (await db.checkout_orders.find_one({'id':order['id']}))['payment_status']=='paid'
+        with pytest.raises(HTTPException):
+            await refunds.prepare_refund_credit(order['id'],command,approver,{})
+        state.update(status='completed',refunded=400)
+        assert (await refunds.verify_refund(order['id'],verify,approver,{}))['state']=='settled'
+        assert (await db.checkout_orders.find_one({'id':order['id']}))['refunded_minor']==400
+        first=await refunds.prepare_refund_credit(order['id'],command,approver,{})
+        assert await refunds.prepare_refund_credit(order['id'],command,approver,{})==first
+        draft=await db.credit_notes.find_one({'id':first['id']})
+        assert draft['status']=='draft' and draft['amount_minor']==400
+        assert draft['tax_minor'] is None and draft['credit_note_no'] is None
+        assert await db.credit_notes.count_documents({})==1
+
+    run_api(check)
+
+
+def test_refund_evidence_must_match_the_exact_approved_request():
+    from shop_refund_execution import verified_refund_state
+    order={'payment_intent':'pi_test','currency':'eur'}
+    operation={'provider_request_id':'bound-request','amount_minor':300}
+    evidence={'id':'re_test','metadata':{'rteq_refund_id':'bound-request'},'currency':'eur',
+        'payment_intent':'pi_test','amount':300,'status':'succeeded'}
+    assert verified_refund_state('stripe',order,operation,'re_test',evidence)=='settled'
+    assert verified_refund_state('stripe',order,operation,'re_test',{**evidence,'status':'pending'})=='processing'
+    for changes in ({'amount':301},{'payment_intent':'pi_other'},{'metadata':{'rteq_refund_id':'other'}}):
+        with pytest.raises(HTTPException):
+            verified_refund_state('stripe',order,operation,'re_test',{**evidence,**changes})

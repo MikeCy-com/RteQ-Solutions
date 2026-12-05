@@ -227,6 +227,8 @@ async def _editable_credit_note(user, credit_note_id):
         fail(404, 'CREDIT_NOTE_DRAFT_NOT_FOUND', 'Credit note draft not found.')
     if row.get('created_by') != user['id'] and 'finance.approve' not in permissions(user):
         fail(404, 'CREDIT_NOTE_DRAFT_NOT_FOUND', 'Credit note draft not found.')
+    if row.get('shop_refund_id'):
+        fail(409,'SHOP_CREDIT_NOTE_IMMUTABLE','Use the dedicated Shop credit note review workflow.')
     return row
 
 
