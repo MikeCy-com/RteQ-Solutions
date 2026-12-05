@@ -9,12 +9,13 @@ from urllib.parse import urlsplit
 import stripe
 from pymongo.errors import DuplicateKeyError
 from auth import current_user
-from core import db,Input,Result,document,now,fail,require,audit,customer_record,customer_scope,scoped_rows,ORIGIN,transaction,rate_limit,permissions,staff,digest
+from core import db,client,Input,Result,document,now,fail,require,audit,customer_record,customer_scope,scoped_rows,ORIGIN,transaction,rate_limit,permissions,staff,digest
 from payment_gateway import gateway,GATEWAYS,PaymentProviderError
 from payment_status_policy import (claim_provider_poll,valid_public_session_id,status_client_key,
                                    PUBLIC_STATUS_IP_LIMIT,PROVIDER_STATUS_LIMIT)
 from shop_pricing import resolve_price
 from shop_promotions import apply_coupon, reserve_coupon, set_claim_status, release_expired_claims
+from shop_stock_reservations import reserve_checkout_stock, settle_checkout_stock
 
 router=APIRouter();webhook_router=APIRouter()
 class CartItem(Input):
@@ -209,6 +210,51 @@ def _replay_shop_checkout(previous, request_hash):
     fail(409,'CHECKOUT_PENDING','This checkout is being prepared. Retry shortly.')
 
 
+async def _checkout_stock_transaction(callback):
+    # This operation records a reservation, not financial posting. Existing
+    # payment-provider and finance approvals remain independently enforced.
+    hello=await client.admin.command('hello')
+    if not hello.get('setName') and hello.get('msg')!='isdbgrid':
+        fail(503,'TRANSACTIONS_REQUIRED','Stock and coupon checkout requires a transaction-capable database.')
+    async with await client.start_session() as tx:
+        return await tx.with_transaction(callback)
+
+
+async def _create_checkout_order(order,user):
+    physical=any(line.get('product_type') in SHIPPABLE_PRODUCT_TYPES for line in order['items'])
+    if not physical and not order.get('promotion_id'):
+        await db.checkout_orders.insert_one(order.copy())
+        return
+    async def commit(tx):
+        await db.checkout_orders.insert_one(order.copy(),session=tx)
+        if physical:
+            await reserve_checkout_stock(order['id'],user,tx)
+        if order.get('promotion_id'):
+            await reserve_coupon(order['promotion_id'],order['customer_id'],order['id'],session=tx)
+    await _checkout_stock_transaction(commit)
+
+
+async def _verified_order_transition(order,values):
+    """Apply provider-confirmed status, coupon use and stock in one transaction."""
+    async def commit(tx):
+        result=await db.checkout_orders.update_one(
+            {'id':order['id'],'payment_status':'pending'}, {'$set':values},session=tx)
+        if not result.modified_count:
+            return False
+        paid=values['payment_status']=='paid'
+        if order.get('stock_reservation'):
+            await settle_checkout_stock(order['id'],{'id':'system:payment-provider'},
+                'capture' if paid else 'release',tx)
+        if order.get('promotion_id'):
+            await set_claim_status(order['id'],'redeemed' if paid else 'released',session=tx)
+        return True
+    if order.get('stock_reservation') or order.get('promotion_id'):
+        return await _checkout_stock_transaction(commit)
+    result=await db.checkout_orders.update_one(
+        {'id':order['id'],'payment_status':'pending'},{'$set':values})
+    return bool(result.modified_count)
+
+
 @router.post('/payments/checkout',response_model=Result)
 async def checkout(body:Cart,user=Depends(current_user),idempotency_key:str=Header(...,alias='Idempotency-Key')):
     if len(idempotency_key)<8 or len(idempotency_key)>120:fail(422,'INVALID_IDEMPOTENCY_KEY','Invalid checkout request identifier.')
@@ -267,7 +313,7 @@ async def checkout(body:Cart,user=Depends(current_user),idempotency_key:str=Head
                      shipping_address_issue='warehouse_review_required')
     # Persist identity and immutable quote BEFORE the external provider call; SDK retries use this ID.
     try:
-        await db.checkout_orders.insert_one(order.copy())
+        await _create_checkout_order(order,user)
     except DuplicateKeyError:
         # A concurrent request won the unique customer/idempotency-key index.
         # Never create a second hosted provider session for that request.
@@ -275,12 +321,6 @@ async def checkout(body:Cart,user=Depends(current_user),idempotency_key:str=Head
         if previous:
             return _replay_shop_checkout(previous,request_hash)
         raise
-    if order.get('promotion_id'):
-        try:
-            await reserve_coupon(order['promotion_id'], cid, order['id'])
-        except Exception:
-            await db.checkout_orders.delete_one({'id':order['id'],'status':'initiated','payment_status':'pending'})
-            raise
     if campaign_session_id:
         try:
             consented_session=await db.campaign_sessions.find_one({
@@ -298,12 +338,12 @@ async def checkout(body:Cart,user=Depends(current_user),idempotency_key:str=Head
             logging.warning('campaign_order_attribution_capture_failed')
     try:
         session=await provider.checkout(order,ORIGIN+'/payment/success?session_id={CHECKOUT_SESSION_ID}',ORIGIN+'/cart?cancelled=1',settings['tax_mode'])
-    except (stripe.StripeError,PaymentProviderError) as exc:
-        if campaign_session_id:
-            await db.campaign_order_attributions.delete_one({'order_id':order['id']})
-        await db.checkout_orders.update_one({'id':order['id']},{'$set':{'status':'setup_required','provider_error_code':'PROVIDER_REQUEST_FAILED' if isinstance(exc,PaymentProviderError) else getattr(exc,'code',None)}})
-        await set_claim_status(order['id'],'released')
-        fail(503,'PAYMENT_SETUP_REQUIRED','Payment provider setup is incomplete. Check the tax settings and account configuration.')
+    except (stripe.StripeError,PaymentProviderError,HTTPException):
+        # The request may have reached the provider even if the response was lost.
+        # Never release the reservation or coupon without authoritative evidence.
+        await db.checkout_orders.update_one({'id':order['id'],'payment_status':'pending'},
+            {'$set':{'status':'review_required','provider_error_code':'PROVIDER_REQUEST_UNCERTAIN'}})
+        fail(503,'CHECKOUT_REVIEW_REQUIRED','Payment setup could not be confirmed. Contact support before trying another payment.')
     response=_shop_checkout_response(order,session)
     if response is None:
         # Provider may have created an order even when its response is invalid.
@@ -700,9 +740,8 @@ async def record_verified_session(provider_id,session):
             shipping_address=verified_checkout_shipping_address(session,order['shipping_address_countries'])
             update.update({'shipping_address':shipping_address,'shipping_address_verified':shipping_address is not None,
                 'shipping_address_source':provider_id+'_checkout','shipping_address_issue':None if shipping_address else 'missing_or_unverified'})
-        await set_claim_status(order['id'],'redeemed')
-        recorded=await db.checkout_orders.update_one({'id':order['id'],'payment_status':'pending'},{'$set':update})
-        if getattr(recorded,'modified_count',0):
+        recorded=await _verified_order_transition(order,update)
+        if recorded:
             try:
                 from notification_center import notify
                 await notify('shop.order_paid',order['id'],customer_id=order.get('customer_id'),
@@ -712,10 +751,9 @@ async def record_verified_session(provider_id,session):
             except Exception:
                 logging.warning('shop_paid_staff_alert_failed order_id=%s',order['id'])
     elif session.get('status')=='expired':
-        result=await db.checkout_orders.update_one({'id':order['id'],'payment_status':'pending'},{'$set':{'status':'expired','payment_status':'expired'}})
-        if result.modified_count:
+        recorded=await _verified_order_transition(order,{'status':'expired','payment_status':'expired'})
+        if recorded:
             await db.campaign_order_attributions.delete_one({'order_id':order['id']})
-            await set_claim_status(order['id'],'released')
 
 async def _refresh_public_payment(collection,row,state_key,allowed_states):
     if not await claim_provider_poll(collection,row,state_key,allowed_states):
