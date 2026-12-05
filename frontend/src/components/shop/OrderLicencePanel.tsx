@@ -9,7 +9,7 @@ export default function OrderLicencePanel({order,onChanged}:{order:any;onChanged
  const t=(en:string,gr:string)=>el?gr:en;
  const [data,setData]=useState<any>(null),[grantKey,setGrantKey]=useState(''),[tool,setTool]=useState(''),[renew,setRenew]=useState(''),[reference,setReference]=useState(''),[reason,setReason]=useState(''),[busy,setBusy]=useState(false),[problem,setProblem]=useState('');
  const path='/shop/management/orders/'+encodeURIComponent(order.id)+'/license-grants';
- const load=()=>api(path).then(setData).catch((e:any)=>setProblem(e.message));
+ const load=()=>api(path).then(d=>{setData(d);return d;}).catch((e:any)=>{setProblem(e.message);return null;});
  useEffect(()=>{setData(null);setGrantKey('');setTool('');setRenew('');setReference('');setReason('');setProblem('');void load();},[order.id]);
  const grants=data?.license_grants||[],receipts=data?.license_fulfilments||[];
  const selected=grants.find((g:any)=>g.key===grantKey);
@@ -22,7 +22,7 @@ export default function OrderLicencePanel({order,onChanged}:{order:any;onChanged
   <div className="sales-quote-item-list">{grants.map((grant:any)=>{const done=receipts.find((r:any)=>r.grant_key===grant.key);return <div key={grant.key}><strong>{grant.name}</strong><small>{grant.kind} · {grant.duration_days} {t('days','ημέρες')} · {grant.requires_tool?t('Tool-specific','Συγκεκριμένο εργαλείο'):t('Customer coverage','Κάλυψη πελάτη')}</small>{done?<span>{t('Activated','Ενεργοποιήθηκε')} · {done.ends_at?.slice(0,10)} <Link to={'/workspace/customers/'+encodeURIComponent(data.customer_id)}>Customer360</Link></span>:<Button type="button" variant="secondary small" disabled={data.payment_status!=='paid'||busy} onClick={()=>{setGrantKey(grant.key);setTool('');setRenew('');setReference('');setReason('');}}>{t('Review activation','Έλεγχος ενεργοποίησης')}</Button>}</div>})}</div>
   {selected&&<form onSubmit={async e=>{e.preventDefault();if(busy)return;setBusy(true);try{
    await api(path+'/fulfil','POST',{grant_key:grantKey,tool_id:tool||null,renew_license_id:renew.trim()||null,activation_reference:reference.trim(),reason:reason.trim()});
-   setGrantKey('');await load();onChanged({license_fulfilment_status:'updated'});
+   setGrantKey('');const refreshed=await load();if(refreshed)onChanged({license_fulfilment_status:refreshed.license_fulfilment_status,license_fulfilments:refreshed.license_fulfilments});
   }catch(e){error(e);}finally{setBusy(false);}}}>
    <Notice>{t('Confirm the real provider activation or approved internal coverage before granting access. An existing license can only be renewed if its definition and tool match.','Επιβεβαιώστε την πραγματική ενεργοποίηση παρόχου ή την εγκεκριμένη εσωτερική κάλυψη. Η ανανέωση απαιτεί αντίστοιχη άδεια και εργαλείο.')}</Notice>
    {selected.requires_tool&&<Field label={t('Compatible purchased tool','Συμβατό αγορασμένο εργαλείο')}><select required value={tool} onChange={e=>setTool(e.target.value)}><option value="">{t('Select tool','Επιλέξτε εργαλείο')}</option>{eligible.map((row:any)=><option key={row.id} value={row.id}>{row.name} · {row.serial_number}</option>)}</select></Field>}
