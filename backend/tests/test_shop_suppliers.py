@@ -766,3 +766,74 @@ def test_periodic_shop_reconciliation_expires_stock_once(run_api, monkeypatch):
         assert (account['on_hand'], account['reserved'], account['revision']) == (2, 0, 3)
 
     run_api(check)
+
+
+def test_shop_finance_handoff_is_gated_atomic_and_idempotent(run_api, monkeypatch):
+    import core
+    import shop_finance as finance
+
+    async def check(http, db, principal):
+        monkeypatch.setattr(core, 'db', db)
+        monkeypatch.setattr(core, 'client', db.client)
+        monkeypatch.setattr(finance, 'db', db)
+        await db.customers.insert_one({'id': 'finance-customer', 'full_name': 'Shop customer'})
+        await db.invoices.create_index('id', unique=True)
+        await db.payments.create_index('id', unique=True)
+        await db.checkout_orders.create_index('id', unique=True)
+        order = {'id': 'finance-order', 'customer_id': 'finance-customer',
+                 'payment_status': 'paid', 'verified_source': 'provider_api', 'livemode': True,
+                 'provider': 'stripe', 'provider_session_id': 'cs_live_finance',
+                 'payment_intent': 'pi_finance', 'currency': 'eur', 'tax_mode': 'calc_only',
+                 'subtotal_minor': 2000, 'checkout_subtotal_minor': 1800,
+                 'amount_total_minor': 2142, 'tax_minor': 342,
+                 'items': [{'title': 'Diagnostic tool', 'quantity': 2, 'price_minor': 1000,
+                            'discount_minor': 200, 'currency': 'eur'}]}
+        session = {'id': 'cs_live_finance', 'payment_intent': 'pi_finance', 'amount_total': 2142,
+                   'total_details': {'amount_tax': 342},
+                   'automatic_tax': {'enabled': True, 'status': 'complete'}}
+        order['payment_evidence'] = finance.provider_tax_evidence('stripe', session, order)
+        assert order['payment_evidence']['tax_evidence_status'] == 'provider_calculated'
+        await db.checkout_orders.insert_one(order.copy())
+        with pytest.raises(HTTPException) as error:
+            await finance.prepare_shop_finance(order['id'])
+        assert error.value.detail['code'] == 'FINANCE_APPROVAL_REQUIRED'
+        assert await db.invoices.count_documents({}) == 0
+        assert await db.payments.count_documents({}) == 0
+        await db.launch_approvals.insert_many([
+            {'gate': gate, 'status': 'approved', 'evidence_reference': 'test-only'}
+            for gate in ('wallet_policy', 'tax_policy', 'lawful_catalog')])
+        sandbox = {**order, 'id': 'finance-test', 'livemode': False}
+        await db.checkout_orders.insert_one(sandbox)
+        with pytest.raises(HTTPException) as error:
+            await finance.prepare_shop_finance(sandbox['id'])
+        assert error.value.detail['code'] == 'TEST_PAYMENT'
+        first, second = await asyncio.gather(finance.prepare_shop_finance(order['id']),
+                                              finance.prepare_shop_finance(order['id']))
+        assert first == second and first['state'] == 'prepared'
+        assert await db.invoices.count_documents({}) == 1
+        assert await db.payments.count_documents({}) == 1
+        invoice = await db.invoices.find_one({'id': first['invoice_id']})
+        payment = await db.payments.find_one({'id': first['payment_id']})
+        assert invoice['status'] == 'draft' and invoice['invoice_no'] is None
+        assert invoice['amount_total_minor'] is None and invoice['tax_status'] == 'pending_review'
+        assert invoice['lines'][0]['subtotal_minor'] == 1800
+        assert invoice['lines'][0]['tax_minor'] is None
+        assert invoice['provider_tax_evidence']['provider_tax_minor'] == 342
+        assert payment['amount_minor'] == 2142 and payment['allocated_minor'] == 0
+        assert await db.payment_allocations.count_documents({}) == 0
+        stored = await db.checkout_orders.find_one({'id': order['id']})
+        assert stored['invoice_id'] == invoice['id'] and stored['payment_id'] == payment['id']
+
+    run_api(check)
+
+
+def test_shop_finance_does_not_infer_external_vat():
+    import shop_finance as finance
+    order = {'currency': 'eur', 'tax_mode': 'diy', 'subtotal_minor': 1000}
+    session = {'id': 'revolut-ref', 'payment_intent': 'revolut-ref', 'amount_total': 1000,
+               'total_details': {'amount_tax': 0}}
+    result = finance.provider_tax_evidence('revolut', session, order)
+    assert result['tax_evidence_status'] == 'external_tax_review_required'
+    with pytest.raises(HTTPException) as error:
+        finance.provider_tax_evidence('revolut', {**session, 'amount_total': 1001}, order)
+    assert error.value.detail['code'] == 'TAX_EVIDENCE_INVALID'
