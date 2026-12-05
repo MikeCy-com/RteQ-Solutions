@@ -82,7 +82,7 @@ async def create_refund(order_id,body,actor,scope):
             fail(409,'REFUND_AMOUNT_EXCEEDS_BALANCE','Refund exceeds the remaining payment.')
         if len(order.get('refund_operation_history',[]))>=100:
             fail(409,'REFUND_HISTORY_REVIEW','Refund history requires manual review.')
-        new={'id':request_id,'state':'requested','amount_minor':body.amount_minor,'currency':order['currency'].upper(),
+        new={'id':request_id,'provider_request_id':digest('shop-refund:'+order_id+':'+request_id),'state':'requested','amount_minor':body.amount_minor,'currency':order['currency'].upper(),
             'reason':body.reason,'requested_by':actor['id'],'requested_at':now()}
         update={'$set':{'refund_operation':new},'$inc':{'refund_execution_revision':1}}
         if op:
@@ -166,7 +166,7 @@ async def execute_refund(order_id,body,actor,scope):
     if not result.modified_count:
         fail(409,'REFUND_STATE_CHANGED','Refund operation changed.')
     try:
-        submitted=await provider.refund_order(order['provider_session_id'],op['amount_minor'],op['currency'],op['id'])
+        submitted=await provider.refund_order(order['provider_session_id'],op['amount_minor'],op['currency'],op['provider_request_id'])
         ref=submitted.get('provider_refund_id')
         if not isinstance(ref,str) or not ref:
             raise ValueError('Missing provider reference')
@@ -180,7 +180,7 @@ async def execute_refund(order_id,body,actor,scope):
 
 
 def verified_refund_state(provider,order,op,ref,evidence):
-    if (evidence.get('id')!=ref or (evidence.get('metadata') or {}).get('rteq_refund_id')!=op['id']
+    if (evidence.get('id')!=ref or (evidence.get('metadata') or {}).get('rteq_refund_id')!=op['provider_request_id']
             or evidence.get('currency')!=order['currency']):
         fail(409,'REFUND_ORDER_MISMATCH','Provider refund identity does not match the approved request.')
     if provider=='stripe':
