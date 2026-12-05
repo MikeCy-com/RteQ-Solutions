@@ -20,8 +20,8 @@ export default function DeliveryProviderSettings(){
  const confirm=async(e:React.FormEvent)=>{
   e.preventDefault();if(!data)return;setBusy(true);setMessage('');
   try{
-   if(action==='smtp')await api('/settings/delivery/smtp','PUT',{...smtp,revision:data.smtp.revision,...proof});
-   else if(action==='twilio')await api('/settings/delivery/twilio','PUT',{...twilio,revision:data.twilio.revision,...proof});
+   if(action==='smtp')await api('/settings/delivery/smtp','PUT',{...smtp,password:smtp.password||null,revision:data.smtp.revision,...proof});
+   else if(action==='twilio')await api('/settings/delivery/twilio','PUT',{...twilio,auth_token:twilio.auth_token||null,revision:data.twilio.revision,...proof});
    else if(action==='verify-smtp'||action==='verify-twilio'){const key=action.split('-')[1];await api('/settings/delivery/'+key+'/verify','POST',{revision:data[key].revision,...proof});}
    else if(action==='smtp-test')await api('/settings/delivery/smtp/test-email','POST',{revision:data.smtp.revision,...proof});
    else if(action==='enable'||action==='disable')await api('/settings/delivery/events/email','PUT',{revision:data.event_email.revision,enabled:action==='enable',...proof});
@@ -35,6 +35,9 @@ export default function DeliveryProviderSettings(){
   <p>{el?'Τα μυστικά κρυπτογραφούνται στον διακομιστή και δεν επιστρέφονται στο πρόγραμμα περιήγησης.':'Provider secrets are encrypted on the server and never returned to the browser.'}</p>
   <div className="integration-directory">
    <article><h3>SMTP · Email</h3><Badge value={data.smtp.validated?'verified':'pending'}/>
+    <div className="delivery-settings-actions"><Button type="button" variant="secondary" data-testid="smtp-hostinger-preset" onClick={()=>setSmtp((previous:any)=>({...previous,host:"smtp.hostinger.com",port:465,security:"ssl",username:previous.sender||previous.username,password:"",clear_password:false}))}>Hostinger Email · SSL 465</Button><Button type="button" variant="secondary" onClick={()=>setSmtp((previous:any)=>({...previous,host:"smtp.hostinger.com",port:587,security:"starttls",username:previous.sender||previous.username,password:"",clear_password:false}))}>STARTTLS 587</Button></div>
+    <p>{el?"Για Hostinger χρησιμοποιήστε την πλήρη διεύθυνση του γραμματοκιβωτίου ως αποστολέα και όνομα χρήστη. Αποθηκεύστε, επαληθεύστε και στείλτε δοκιμαστικό email.":"For Hostinger use the full mailbox address as sender and username. Save, verify the connection, then send a test email."}</p>
+    {data.smtp.test_sent_at&&<p>{el?"Τελευταία επιτυχής δοκιμή":"Last successful test"}: {new Date(data.smtp.test_sent_at).toLocaleString()}</p>
     <Field label="SMTP hostname"><input data-testid="smtp-host" value={smtp.host} onChange={e=>setSmtp({...smtp,host:e.target.value})} placeholder="smtp.example.com"/></Field>
     <Field label="Port"><input type="number" value={smtp.port} min={1} max={65535} onChange={e=>setSmtp({...smtp,port:Number(e.target.value)})}/></Field>
     <Field label="TLS security"><select value={smtp.security} onChange={e=>setSmtp({...smtp,security:e.target.value})}><option value="starttls">STARTTLS</option><option value="ssl">SSL</option></select></Field>
