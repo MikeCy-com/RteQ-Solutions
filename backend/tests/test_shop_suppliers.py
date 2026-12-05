@@ -837,3 +837,81 @@ def test_shop_finance_does_not_infer_external_vat():
     with pytest.raises(HTTPException) as error:
         finance.provider_tax_evidence('revolut', {**session, 'amount_total': 1001}, order)
     assert error.value.detail['code'] == 'TAX_EVIDENCE_INVALID'
+
+
+def test_shop_invoice_review_and_issue_are_gated_and_transactional(run_api, monkeypatch):
+    import core
+    import shop_finance as finance
+    import shop_invoice_issue as issuance
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    async def check(http, db, principal):
+        monkeypatch.setattr(core, 'db', db)
+        monkeypatch.setattr(core, 'client', db.client)
+        monkeypatch.setattr(finance, 'db', db)
+        monkeypatch.setattr(issuance, 'db', db)
+        await db.customers.insert_one({'id': 'buyer', 'legal_name': 'Buyer Ltd',
+            'billing_address': '10 Test Street', 'city': 'Limassol', 'postal_code': '3000',
+            'country_code': 'CY', 'vat_number': 'CYTEST'})
+        await db.invoices.create_index('id', unique=True)
+        await db.payments.create_index('id', unique=True)
+        await db.payment_allocations.create_index('request_key', unique=True)
+        await db.checkout_orders.create_index('id', unique=True)
+        await db.invoice_sequences.create_index('series_id', unique=True)
+        await db.launch_approvals.insert_many([
+            {'gate': gate, 'status': 'approved', 'evidence_reference': 'test-only'}
+            for gate in ('wallet_policy', 'tax_policy', 'lawful_catalog')])
+        order = {'id': 'invoice-order', 'customer_id': 'buyer', 'payment_status': 'paid',
+                 'verified_source': 'provider_api', 'livemode': True, 'provider': 'stripe',
+                 'provider_session_id': 'cs_live_invoice', 'payment_intent': 'pi_invoice',
+                 'currency': 'eur', 'tax_mode': 'calc_only', 'subtotal_minor': 1000,
+                 'amount_total_minor': 1190, 'tax_minor': 190,
+                 'items': [{'title': 'Tool', 'quantity': 1, 'price_minor': 1000, 'currency': 'eur'}]}
+        order['payment_evidence'] = finance.provider_tax_evidence('stripe', {
+            'id': 'cs_live_invoice', 'payment_intent': 'pi_invoice', 'amount_total': 1190,
+            'total_details': {'amount_tax': 190}, 'automatic_tax': {'enabled': True, 'status': 'complete'}}, order)
+        await db.checkout_orders.insert_one(order.copy())
+        prepared = await finance.prepare_shop_finance(order['id'])
+        invoice_id = prepared['invoice_id']
+        reviewer, issuer = {'id': 'finance-reviewer'}, {'id': 'finance-issuer'}
+        scope = ['buyer']
+        def review(tax):
+            return issuance.ShopInvoiceTaxReview(revision=1, lines=[
+                {'tax_minor': tax, 'tax_treatment': 'reviewed test treatment'}],
+                evidence_reference='test evidence')
+        with pytest.raises(HTTPException) as error:
+            await issuance.review_shop_invoice(invoice_id, review(189), reviewer, scope)
+        assert error.value.detail['code'] == 'TAX_TOTAL_MISMATCH'
+        with pytest.raises(HTTPException) as error:
+            await issuance.review_shop_invoice(invoice_id, review(190), reviewer, ['other'])
+        assert error.value.status_code == 404
+        result = await issuance.review_shop_invoice(invoice_id, review(190), reviewer, scope)
+        assert result['revision'] == 2 and result['tax_status'] == 'approved'
+        with pytest.raises(HTTPException) as error:
+            await issuance.issue_shop_invoice(invoice_id, 2, reviewer, scope)
+        assert error.value.detail['code'] == 'SELF_APPROVAL'
+        with pytest.raises(HTTPException) as error:
+            await issuance.issue_shop_invoice(invoice_id, 2, issuer, scope)
+        assert error.value.detail['code'] == 'INVOICE_ISSUANCE_GATED'
+        assert await db.payment_allocations.count_documents({}) == 0
+        assert (await db.invoices.find_one({'id': invoice_id}))['invoice_no'] is None
+        year = datetime.now(ZoneInfo('Europe/Nicosia')).year
+        await db.invoice_sequences.insert_one({'series_id': f'INV-{year}', 'year': year,
+            'prefix': 'INV', 'number_width': 6, 'next_sequence': 1, 'status': 'active'})
+        await db.launch_approvals.insert_one({'gate': 'shop_invoice_issuance', 'status': 'approved',
+            'evidence_reference': 'test-only invoice policy', 'issuer_snapshot': {
+                'legal_name': 'Test issuer', 'address': 'Test address', 'country_code': 'CY', 'vat_number': 'CYTEST2'}})
+        first, second = await asyncio.gather(
+            issuance.issue_shop_invoice(invoice_id, 2, issuer, scope),
+            issuance.issue_shop_invoice(invoice_id, 2, issuer, scope))
+        assert first == second and first['invoice_no'] == f'INV-{year}-000001'
+        invoice = await db.invoices.find_one({'id': invoice_id})
+        payment = await db.payments.find_one({'id': prepared['payment_id']})
+        assert invoice['status'] == 'paid' and invoice['paid_minor'] == 1190
+        assert invoice['billing_snapshot']['legal_name'] == 'Buyer Ltd'
+        assert payment['invoice_id'] == invoice_id and payment['allocated_minor'] == 1190
+        assert await db.payment_allocations.count_documents({'invoice_id': invoice_id}) == 1
+        assert (await db.invoice_sequences.find_one({'series_id': f'INV-{year}'}))['next_sequence'] == 2
+
+    run_api(check)
