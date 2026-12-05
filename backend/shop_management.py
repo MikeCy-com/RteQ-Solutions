@@ -271,7 +271,7 @@ class ShippingMethod(Input):
     enabled:bool=False
     flat_rate_minor:int|None=Field(default=None,strict=True,ge=0,le=10000000)
     free_shipping_from_minor:int|None=Field(default=None,strict=True,gt=0,le=1000000000)
-    rate_currency:str=Field(default='EUR',pattern=r'^[A-Z]{3}
+    rate_currency:str=Field(default='EUR',pattern=r'^[A-Z]{3}$')
     @model_validator(mode='after')
     def validate_shipping_method(self):
         if self.free_shipping_from_minor is not None and self.flat_rate_minor is None:
