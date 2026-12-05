@@ -843,6 +843,8 @@ def test_shop_invoice_review_and_issue_are_gated_and_transactional(run_api, monk
     import core
     import shop_finance as finance
     import shop_invoice_issue as issuance
+    import shop_invoice_email as delivery
+    import auth
     from datetime import datetime
     from zoneinfo import ZoneInfo
 
@@ -851,9 +853,18 @@ def test_shop_invoice_review_and_issue_are_gated_and_transactional(run_api, monk
         monkeypatch.setattr(core, 'client', db.client)
         monkeypatch.setattr(finance, 'db', db)
         monkeypatch.setattr(issuance, 'db', db)
-        await db.customers.insert_one({'id': 'buyer', 'legal_name': 'Buyer Ltd',
+        monkeypatch.setattr(delivery, 'db', db)
+        monkeypatch.setattr(auth, 'db', db)
+        await db.customers.insert_one({'id': 'buyer', 'status': 'active', 'legal_name': 'Buyer Ltd',
             'billing_address': '10 Test Street', 'city': 'Limassol', 'postal_code': '3000',
             'country_code': 'CY', 'vat_number': 'CYTEST'})
+        await db.account_email_outbox.create_index('delivery_key', unique=True)
+        await db.users.insert_one({'id': 'billing-user', 'status': 'active', 'roles': ['customer'],
+            'email_verified': True, 'email': 'billing@example.test', 'customer_ids': ['buyer'],
+            'notification_preferences': {'email': True}, 'language': 'el'})
+        await db.customer_contacts.insert_one({'id': 'billing-contact', 'customer_id': 'buyer',
+            'billing': True, 'portal_enabled': True, 'transactional_email': True,
+            'portal_user_id': 'billing-user', 'portal_permissions': ['finance.read'], 'email': 'billing@example.test'})
         await db.invoices.create_index('id', unique=True)
         await db.payments.create_index('id', unique=True)
         await db.payment_allocations.create_index('request_key', unique=True)
@@ -913,6 +924,24 @@ def test_shop_invoice_review_and_issue_are_gated_and_transactional(run_api, monk
         assert payment['invoice_id'] == invoice_id and payment['allocated_minor'] == 1190
         assert await db.payment_allocations.count_documents({'invoice_id': invoice_id}) == 1
         assert (await db.invoice_sequences.find_one({'series_id': f'INV-{year}'}))['next_sequence'] == 2
+        assert await db.account_email_outbox.count_documents({'invoice_id': invoice_id}) == 1
+        job = await db.account_email_outbox.find_one({'invoice_id': invoice_id}, {'_id': 0})
+        assert job['state'] == 'pending' and job['user_id'] == 'billing-user'
+        assert 'email' not in job and 'token_ciphertext' not in job
+        sent = []
+        async def send(recipient, subject, plain, html, pdf, filename):
+            sent.append((recipient, filename, pdf[:5]))
+        monkeypatch.setattr(delivery, 'send_invoice_email', send)
+        assert await delivery.deliver_shop_invoice_email(job)
+        assert sent == [('billing@example.test', first['invoice_no'] + '.pdf', b'%PDF-')]
+        await db.customer_contacts.update_one({'id': 'billing-contact'}, {'$set': {'transactional_email': False}})
+        assert not await delivery.deliver_shop_invoice_email(job)
+        assert len(sent) == 1
+        await db.account_email_outbox.update_one({'id': job['id']}, {'$set': {'state': 'sending', 'lease_token': 'test-lease'}})
+        await auth._retry_account_email_job(job, 'EmailDeliveryError', 'test-lease')
+        stored = await db.account_email_outbox.find_one({'id': job['id']})
+        assert stored['state'] == 'dead' and stored['last_error'] == 'SMTP_ACCEPTANCE_UNCERTAIN'
+        assert 'purge_at' not in stored
 
     run_api(check)
 
