@@ -91,6 +91,45 @@ class StripeGateway(Gateway):
             raise PaymentProviderError('Invalid Stripe refund reference')
         return {'provider_refund_id':refund.id,'status':'processing'}
 
+    async def pos_location(self,location_id):
+        self.is_live()
+        if not isinstance(location_id,str) or not re.fullmatch(r'tml_[A-Za-z0-9_]{1,197}',location_id):
+            fail(422,'POS_LOCATION_INVALID','Invalid Stripe Terminal location.')
+        location=await asyncio.to_thread(stripe.terminal.Location.retrieve,location_id,api_key=self.key())
+        raw=location.to_dict_recursive()
+        if raw.get('id')!=location_id or (raw.get('address') or {}).get('country')!='CY':
+            fail(409,'POS_LOCATION_INVALID','Use a verified Cyprus Stripe Terminal location.')
+        return {'id':location_id,'name':str(raw.get('display_name') or '')[:100]}
+
+    async def create_pos_payment_intent(self,sale):
+        live=self.is_live()
+        if sale.get('status')!='pending_provider_payment' or sale.get('tax_status')!='approved' or sale.get('provider')!='stripe' or sale.get('currency')!='EUR':
+            fail(409,'POS_AMOUNT_INVALID','A locked approved Stripe POS sale is required.')
+        amount=sale.get('amount_total_minor')
+        if type(amount) is not int or not 0<amount<=10000000000:
+            fail(409,'POS_AMOUNT_INVALID','Invalid approved sale amount.')
+        intent=await asyncio.to_thread(stripe.PaymentIntent.create,amount=amount,currency='eur',
+            payment_method_types=['card_present'],capture_method='automatic',
+            metadata={'rteq_pos_sale_id':sale['id'],'rteq_pos_location_id':sale['provider_location_id']},
+            idempotency_key='rteq-pos-intent:'+sale['id'],api_key=self.key())
+        raw=intent.to_dict_recursive()
+        if raw.get('livemode') is not live or raw.get('amount')!=amount or raw.get('currency')!='eur':
+            raise PaymentProviderError('Stripe POS intent does not match the sale')
+        return raw
+
+    async def pos_connection_token(self,location_id):
+        await self.pos_location(location_id)
+        token=await asyncio.to_thread(stripe.terminal.ConnectionToken.create,location=location_id,api_key=self.key())
+        secret=getattr(token,'secret',None)
+        if not isinstance(secret,str) or not secret:raise PaymentProviderError('Invalid Stripe Terminal token')
+        return secret
+
+    async def cancel_pos_payment_intent(self,intent_id,request_id):
+        await self.retrieve_pos_payment_intent(intent_id)
+        intent=await asyncio.to_thread(stripe.PaymentIntent.cancel,intent_id,
+            idempotency_key='rteq-pos-cancel:'+request_id,api_key=self.key())
+        return intent.to_dict_recursive()
+
     async def retrieve_pos_payment_intent(self,intent_id):
         live=self.is_live()
         if not isinstance(intent_id,str) or not re.fullmatch(r'pi_[A-Za-z0-9_]{1,197}',intent_id):
