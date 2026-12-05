@@ -22,7 +22,8 @@ from auth import current_user
 from core import db, Input, Result, document, fail, require, customer_scope, audit, now, digest, permissions, transaction, rate_limit
 from customer360_models import InvoiceDraft
 from shop_invoice_issue import ShopInvoiceTaxReview, ShopInvoiceIssue, review_shop_invoice, issue_shop_invoice
-from shop_invoice_pdf import invoice_pdf_response
+from shop_invoice_pdf import invoice_pdf_response, credit_note_pdf_response
+from shop_credit_note_issue import CreditReview, CreditIssue, linked_credit, review_credit, issue_credit
 
 router = APIRouter()
 
@@ -33,7 +34,7 @@ RECORDS = {
     'invoices': ('invoices', ('id', 'invoice_no', 'customer_id', 'customer_name', 'currency', 'subtotal_minor', 'amount_total_minor', 'total_minor', 'paid_minor', 'status', 'due_date', 'lines', 'notes', 'tax_status', 'revision', 'voided_at', 'voided_by', 'void_reason', 'created_at', 'issued_at', 'shop_order_id', 'tax_minor')),
     'payments': ('payments', ('id', 'customer_id', 'customer_name', 'amount_minor', 'allocated_minor', 'currency', 'status', 'payment_date', 'method', 'reference', 'invoice_id', 'created_at', 'verified_at', 'verified_by', 'reviewed_by', 'verification_reference', 'verification_reason', 'rejected_at', 'provider', 'provider_session_id', 'payment_link_id', 'verified_source')),
     'allocations': ('payment_allocations', ('id', 'customer_id', 'customer_name', 'amount_minor', 'currency', 'status', 'reference', 'invoice_id', 'payment_id', 'created_at')),
-    'credit_notes': ('credit_notes', ('id', 'credit_note_no', 'invoice_id', 'invoice_no', 'customer_id', 'customer_name', 'amount_minor', 'subtotal_minor', 'amount_total_minor', 'currency', 'status', 'reason', 'tax_status', 'revision', 'voided_at', 'void_reason', 'created_at', 'issued_at')),
+    'credit_notes': ('credit_notes', ('id', 'credit_note_no', 'invoice_id', 'invoice_no', 'customer_id', 'customer_name', 'amount_minor', 'subtotal_minor', 'amount_total_minor', 'currency', 'status', 'reason', 'tax_status', 'revision', 'voided_at', 'void_reason', 'created_at', 'issued_at', 'shop_refund_id', 'tax_minor', 'lines')),
     'expenses': ('expenses', ('id', 'expense_no', 'customer_id', 'vendor_name', 'category', 'description', 'amount_minor', 'currency', 'status', 'reference', 'expense_date', 'notes', 'tax_status', 'amount_basis', 'revision', 'submitted_at', 'reviewed_at', 'review_reason', 'voided_at', 'voided_by', 'void_reason', 'created_at')),
     'funding_requests': ('funding_requests', ('id', 'customer_id', 'customer_name', 'amount_minor', 'amount_tokens', 'currency', 'method', 'reference', 'status', 'payment_status', 'transaction_date', 'created_at')),
     'refund_requests': ('refund_requests', ('id', 'customer_id', 'customer_name', 'amount_minor', 'amount_tokens', 'currency', 'reference', 'reason', 'status', 'created_at')),
@@ -451,6 +452,8 @@ async def create_credit_note_draft(body: AccountingCreditNoteDraft, key: str | N
         fail(404, 'INVOICE_NOT_FOUND', 'Invoice not found for this customer.')
     if body.currency != invoice.get('currency', 'EUR'):
         fail(422, 'CURRENCY_MISMATCH', 'The credit note currency must match its invoice.')
+    if invoice.get('shop_order_id'):
+        fail(409,'SHOP_CREDIT_NOTE_REQUIRED','Prepare a credit note from the verified Shop refund.')
     await _validate_credit_note_amount(invoice, body.amount_minor)
     payload = _credit_note_payload(body)
     request_key = digest(user['id'] + ':credit-note:' + key)
@@ -478,6 +481,41 @@ async def create_credit_note_draft(body: AccountingCreditNoteDraft, key: str | N
         'customer_id': body.customer_id, 'invoice_id': invoice['id'], 'amount_minor': body.amount_minor,
     })
     return {k: v for k, v in row.items() if k not in ('request_key', 'request_hash')}
+
+
+@router.get('/finance/accounting/credit-notes/{note_id}/shop-review')
+async def shop_credit_review_details(note_id:str,user=Depends(current_user)):
+    await require(user,'finance.approve')
+    note,order,invoice=await linked_credit(note_id,await _customer_ids(user),None)
+    return {'id':note_id,'revision':note['revision'],'amount_minor':note['amount_minor'],'currency':note['currency'],
+        'lines':[{k:line.get(k) for k in ('description','subtotal_minor','tax_minor','tax_treatment')} for line in invoice.get('lines',[])],
+        'reviewed_lines':note.get('lines',[])}
+
+
+@router.post('/finance/accounting/credit-notes/{note_id}/shop-tax-review',response_model=Result)
+async def shop_credit_review(note_id:str,body:CreditReview,user=Depends(current_user)):
+    await require(user,'finance.approve')
+    if not user.get('_session',{}).get('mfa_verified'):
+        fail(403,'MFA_REQUIRED','MFA is required to review credit tax.')
+    await rate_limit('shop-credit-review:'+user['id'],20,60)
+    return await review_credit(note_id,body,user,await _customer_ids(user))
+
+
+@router.post('/finance/accounting/credit-notes/{note_id}/shop-issue',response_model=Result)
+async def shop_credit_issue(note_id:str,body:CreditIssue,user=Depends(current_user)):
+    await require(user,'finance.approve')
+    if not user.get('_session',{}).get('mfa_verified'):
+        fail(403,'MFA_REQUIRED','MFA is required to issue credit notes.')
+    await rate_limit('shop-credit-issue:'+user['id'],20,60)
+    return await issue_credit(note_id,body,user,await _customer_ids(user))
+
+
+@router.get('/finance/accounting/credit-notes/{note_id}/pdf')
+async def shop_credit_pdf(note_id:str,language:Literal['en','el']='en',user=Depends(current_user)):
+    await rate_limit('credit-pdf:'+user['id'],30,60)
+    row=await db.credit_notes.find_one({'id':note_id,'customer_id':{'$in':await _customer_ids(user)}},{'_id':0})
+    if not row:fail(404,'CREDIT_NOTE_NOT_FOUND','Credit note not found.')
+    return credit_note_pdf_response(row,language)
 
 
 @router.put('/finance/accounting/credit-notes/{credit_note_id}/draft', response_model=Result)

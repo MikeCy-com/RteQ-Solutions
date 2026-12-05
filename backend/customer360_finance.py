@@ -5,7 +5,7 @@ from auth import current_user
 from core import db,Result,document,now,fail,audit,digest,staff
 from customer360_policy import authorize
 from customer360_models import InvoiceDraft,WalletRequest,PaymentRequest
-from shop_invoice_pdf import invoice_pdf_response
+from shop_invoice_pdf import invoice_pdf_response, credit_note_pdf_response
 
 router=APIRouter(prefix='/customers/{cid}/360/finance')
 
@@ -54,6 +54,16 @@ async def customer_invoice_pdf(cid: str, invoice_id: str, language: str='en', us
     return invoice_pdf_response(row, language)
 
 
+@router.get('/credit-notes/{note_id}/pdf')
+async def customer_credit_note_pdf(cid:str,note_id:str,language:str='en',user=Depends(current_user)):
+    await authorize(user,cid,'finance.read')
+    from core import rate_limit
+    await rate_limit('credit-pdf:'+user['id'],30,60)
+    row=await db.credit_notes.find_one({'id':note_id,'customer_id':cid,'status':'issued'},{'_id':0})
+    if not row:fail(404,'CREDIT_NOTE_NOT_FOUND','Credit note not found.')
+    return credit_note_pdf_response(row,language)
+
+
 @router.get('',response_model=Result)
 async def finance(cid:str,user=Depends(current_user)):
     await authorize(user,cid,'finance.read')
@@ -67,7 +77,9 @@ async def finance(cid:str,user=Depends(current_user)):
                 query['status']={'$in':['issued','paid','partially_paid','overdue']}
                 projection.update(tax_review=0,provider_tax_evidence=0,issued_by=0)
             if name=='payments':query['status']={'$in':['posted','confirmed']}
-            if name=='credit_notes':query['status']='issued'
+            if name=='credit_notes':
+                query['status']='issued'
+                projection.update(tax_review=0,provider_refund_id=0,issued_by=0,shop_refund_id=0)
         rows[name]=await db[name].find(query,projection).sort('created_at',-1).limit(200).to_list(200)
     invoice_ids=[item['id'] for item in rows.get('invoices',[])]
     if invoice_ids:
