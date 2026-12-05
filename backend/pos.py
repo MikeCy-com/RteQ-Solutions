@@ -192,7 +192,7 @@ async def release_gates():
         {'id': 'financial_approvals', 'ready': {'wallet_policy', 'tax_policy', 'lawful_catalog'}.issubset(approved), 'description': 'Existing signed finance, tax and lawful catalogue approvals'},
         {'id': 'checkout_implementation', 'ready': False, 'description': 'Central idempotent sale, tender, stock movement and receipt posting implementation'},
     ]
-    return {'sales_finalization_enabled': False, 'cash_finalization_enabled': transaction_db and CASH_GATES.issubset(approved), 'card_finalization_enabled': transaction_db and (CASH_GATES|{'pos_revolut_checkout'}).issubset(approved), 'offline_sales_enabled': False, 'gates': gates}
+    return {'sales_finalization_enabled': False, 'cash_finalization_enabled': transaction_db and CASH_GATES.issubset(approved), 'card_finalization_enabled': transaction_db and (CASH_GATES|{'pos_revolut_checkout'}).issubset(approved), 'stripe_card_finalization_enabled': transaction_db and (CASH_GATES|{'pos_stripe_terminal_checkout','pos_stripe_native_acceptance'}).issubset(approved), 'offline_sales_enabled': False, 'gates': gates}
 
 
 @router.get('/bootstrap', response_model=Result)
@@ -1029,8 +1029,8 @@ async def stripe_collection_credentials(sale_id:str,user=Depends(current_user)):
     from core import rate_limit
     from fastapi.responses import JSONResponse
     await authorize(user,'pos.sell')
-    if not user.get('_session',{}).get('mfa_verified'):
-        fail(403,'MFA_REQUIRED','MFA is required to obtain Stripe Terminal collection credentials.')
+    if user.get('_session',{}).get('client_type')!='mobile' or not user.get('_session',{}).get('mfa_verified'):
+        fail(403,'MFA_REQUIRED','An authenticated MFA mobile session is required for Stripe Terminal collection.')
     await rate_limit('pos-stripe-collection:'+user['id'],10,60)
     result=await mobile_collection(sale_id,user)
     return JSONResponse(result,headers={'Cache-Control':'no-store','Pragma':'no-cache'})
