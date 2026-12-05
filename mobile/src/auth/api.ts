@@ -709,3 +709,42 @@ export function newMobileRequestKey() {
   return `mobile-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
 }
 
+
+
+// Staff POS uses its own short-lived bearer credential, never the customer session.
+export type PosStaffSession = {
+  access_token: string;
+  expires_at: string;
+  expires_in: number;
+  user: { id: string; name: string; language?: 'en' | 'el' };
+};
+export type PosPendingSale = {
+  id: string;
+  cart_id: string;
+  provider: 'stripe';
+  status: string;
+  payment_status: string;
+  provider_phase: string;
+  amount_total_minor: number;
+  currency: string;
+  receipt_id?: string | null;
+};
+export function posStaffLogin(email: string, password: string) {
+  return requestJson<{mfa_required: true; challenge: string}>('/pos/mobile/login', {
+    method: 'POST', body: {email: email.trim().toLowerCase(), password},
+  });
+}
+export function posStaffMfa(challenge: string, code: string) {
+  return requestJson<PosStaffSession>('/pos/mobile/mfa', {
+    method: 'POST', body: {challenge, code},
+  });
+}
+export function posStaffSales(token: string) {
+  return requestJson<PosPendingSale[]>('/pos/mobile/sales', {token});
+}
+export function posStaffVerifySale(token: string, saleId: string) {
+  return requestJson<PosPendingSale>(`/pos/mobile/sales/${encodeURIComponent(saleId)}/verify`, {method: 'POST', token});
+}
+export function posStaffLogout(token: string) {
+  return requestJson<{ok: true}>('/pos/mobile/logout', {method: 'POST', token});
+}
