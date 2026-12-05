@@ -2359,6 +2359,8 @@ def test_provider_settlement_evidence_preserves_original_provider_and_no_ledger_
         monkeypatch.setattr(settlement,'rate_limit',no_limit)
         principal['roles']=['super_admin']
         principal['_session']={'mfa_verified':True}
+        for gate in ('wallet_policy','tax_policy','lawful_catalog'):
+            await db.launch_approvals.insert_one({'gate':gate,'status':'approved','evidence_reference':'test-only'})
         original=str(uuid4())
         refund=str(uuid4())
         report=str(uuid4())
