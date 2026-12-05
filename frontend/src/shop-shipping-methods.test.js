@@ -29,3 +29,10 @@ test('shipping method payload contains operational configuration without rates o
     enabled: true,
   });
 });
+
+
+test('shipping rate configuration distinguishes missing and explicitly free shipping', () => {
+  const base = {flat_rate_text: '', free_shipping_text: '', rate_currency: 'EUR'};
+  expect(toShippingMethodPayload(base)).toMatchObject({flat_rate_minor:null, free_shipping_from_minor:null, rate_currency:'EUR'});
+  expect(toShippingMethodPayload({...base, flat_rate_text:'0', free_shipping_text:'10000'})).toMatchObject({flat_rate_minor:0, free_shipping_from_minor:10000});
+});
