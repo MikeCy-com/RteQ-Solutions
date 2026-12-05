@@ -481,14 +481,25 @@ class RevolutGateway(Gateway):
         return {'id':payout_id,'status':raw.get('state'),'amount_minor':raw.get('amount'),
             'currency':raw.get('currency'),'created':raw.get('created_at'),'destination_type':raw.get('destination_type')}
 
-    async def settlement_report(self,report_id):
-        """Fetch an existing completed report from a fixed Merchant API route."""
+    async def settlement_report_status(self,report_id):
+        """Read a report's authoritative lifecycle state without trusting file URLs."""
         if self.is_live() is not True:
             fail(409,'SETTLEMENT_MODE_MISMATCH','Live provider evidence required.')
         try:report_id=str(uuid.UUID(report_id))
-        except (ValueError,TypeError):fail(422,'SETTLEMENT_REPORT_INVALID','Use a Merchant report UUID.')
+        except (ValueError,TypeError,AttributeError):fail(422,'SETTLEMENT_REPORT_INVALID','Use a Merchant report UUID.')
         details=await asyncio.to_thread(self._request,'GET','/report-runs/'+report_id)
-        if details.get('report_run_id')!=report_id or details.get('status')!='completed':
+        if (not isinstance(details,dict) or details.get('report_run_id')!=report_id
+                or details.get('status') not in ('processing','completed','failed','expired')):
+            fail(409,'SETTLEMENT_REPORT_INVALID','Merchant report identity or status differs.')
+        return {'report_run_id':report_id,'status':details['status']}
+
+    async def settlement_report(self,report_id):
+        """Fetch an existing completed report from a fixed Merchant API route."""
+        details=await self.settlement_report_status(report_id)
+        report_id=details['report_run_id']
+        if details['status'] in ('failed','expired'):
+            fail(409,'SETTLEMENT_REPORT_UNAVAILABLE','Merchant report failed or expired; generate a new report.')
+        if details['status']!='completed':
             fail(409,'SETTLEMENT_REPORT_PENDING','A completed Merchant settlement report is required.')
         def download():
             headers={'Authorization':'Bearer '+self.key(),'Revolut-Api-Version':self.API_VERSION,'Accept':'text/csv'}
