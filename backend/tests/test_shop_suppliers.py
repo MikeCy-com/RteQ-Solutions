@@ -1186,3 +1186,69 @@ def test_refund_evidence_must_match_the_exact_approved_request():
     for changes in ({'amount':301},{'payment_intent':'pi_other'},{'metadata':{'rteq_refund_id':'other'}}):
         with pytest.raises(HTTPException):
             verified_refund_state('stripe',order,operation,'re_test',{**evidence,**changes})
+
+
+def test_shop_credit_issuance_preserves_invoice_and_refund_evidence(run_api, monkeypatch):
+    import core
+    import shop_credit_note_issue as credit
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from shop_invoice_pdf import credit_note_pdf_response
+
+    async def check(http, db, principal):
+        monkeypatch.setattr(core,'db',db)
+        monkeypatch.setattr(core,'client',db.client)
+        monkeypatch.setattr(credit,'db',db)
+        await db.launch_approvals.insert_many([
+            {'gate':gate,'status':'approved','evidence_reference':'test-only'}
+            for gate in ('wallet_policy','tax_policy','lawful_catalog','shop_credit_note_issuance')])
+        year=datetime.now(ZoneInfo('Europe/Nicosia')).year
+        await db.invoice_sequences.insert_one({'series_id':f'CN-{year}','year':year,'status':'active',
+            'prefix':'CN','number_width':6,'next_sequence':1})
+        await db.credit_notes.create_index('credit_note_no',unique=True,partialFilterExpression={'credit_note_no':{'$type':'string'}})
+        invoice={'id':'original','invoice_no':f'INV-{year}-000001','customer_id':'buyer','shop_order_id':'order',
+            'currency':'EUR','status':'paid','tax_status':'approved','amount_total_minor':1190,
+            'billing_snapshot':{'legal_name':'Buyer','address':'Address','country_code':'CY'},
+            'issuer_snapshot':{'legal_name':'Issuer','address':'Address','country_code':'CY','vat_number':'TEST'},
+            'lines':[{'description':'Tool','subtotal_minor':1000,'tax_minor':190,'tax_treatment':'reviewed'}]}
+        await db.invoices.insert_one(invoice.copy())
+        await db.checkout_orders.insert_one({'id':'order','invoice_id':'original','customer_id':'buyer',
+            'livemode':True,'verified_source':'provider_api','payment_status':'partially_refunded','refunded_minor':595,
+            'refund_operation':{'id':'refund','state':'settled','credit_note_id':'credit','amount_minor':595,
+                'provider_refund_id':'ref'}})
+        await db.credit_notes.insert_one({'id':'credit','invoice_id':'original','invoice_no':invoice['invoice_no'],
+            'customer_id':'buyer','shop_order_id':'order','shop_refund_id':'refund','provider_refund_id':'ref',
+            'currency':'EUR','amount_minor':595,'status':'draft','tax_status':'pending_review','revision':1})
+        reviewer={'id':'reviewer','name':'Reviewer'}
+        issuer={'id':'issuer','name':'Issuer'}
+        def review(net,tax):
+            return credit.CreditReview(revision=1,lines=[{'line_index':0,'net_minor':net,'tax_minor':tax}],
+                evidence_reference='Test accountant evidence')
+        with pytest.raises(HTTPException) as error:
+            await credit.review_credit('credit',review(394,201),reviewer,['buyer'])
+        assert error.value.detail['code']=='CREDIT_EXCEEDS_LINE'
+        with pytest.raises(HTTPException):
+            await credit.review_credit('credit',review(500,94),reviewer,['buyer'])
+        with pytest.raises(HTTPException):
+            await credit.review_credit('credit',review(500,95),reviewer,['other'])
+        result=await credit.review_credit('credit',review(500,95),reviewer,['buyer'])
+        assert result['revision']==2
+        command=credit.CreditIssue(revision=2)
+        with pytest.raises(HTTPException) as error:
+            await credit.issue_credit('credit',command,reviewer,['buyer'])
+        assert error.value.detail['code']=='SELF_APPROVAL'
+        a,b=await asyncio.gather(credit.issue_credit('credit',command,issuer,['buyer']),
+            credit.issue_credit('credit',command,issuer,['buyer']))
+        assert a==b and a['credit_note_no']==f'CN-{year}-000001'
+        row=await db.credit_notes.find_one({'id':'credit'})
+        assert row['amount_total_minor']==595 and row['tax_minor']==95
+        assert credit_note_pdf_response(row,'el').body.startswith(b'%PDF')
+        assert (await db.invoice_sequences.find_one({'series_id':f'CN-{year}'}))['next_sequence']==2
+        original=await db.invoices.find_one({'id':'original'})
+        assert original['amount_total_minor']==1190 and original['status']=='paid'
+        assert (await db.checkout_orders.find_one({'id':'order'}))['refunded_minor']==595
+        assert await db.payments.count_documents({})==0
+        with pytest.raises(HTTPException):
+            credit.credit_lines(invoice,[credit.CreditLine(line_index=0,net_minor=501,tax_minor=0)],[row],501)
+
+    run_api(check)
