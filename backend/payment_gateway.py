@@ -101,6 +101,16 @@ class StripeGateway(Gateway):
             fail(409,'REFUND_ORDER_MISMATCH','Provider refund identity mismatch.')
         return result
 
+    async def retrieve_payment_charge(self,intent_id):
+        self.is_live()
+        if not isinstance(intent_id,str) or not re.fullmatch(r'pi_[A-Za-z0-9_]{1,197}',intent_id):
+            fail(422,'REFUND_REFERENCE_INVALID','Invalid payment reference.')
+        intent=await asyncio.to_thread(stripe.PaymentIntent.retrieve,intent_id,api_key=self.key())
+        raw=intent.to_dict_recursive()
+        if raw.get('id')!=intent_id or raw.get('status')!='succeeded':
+            fail(409,'REFUND_ORDER_MISMATCH','Original payment is not confirmed.')
+        return await self.retrieve_refunded_charge(raw.get('latest_charge'))
+
     async def retrieve_refunded_charge(self,charge_id):
         """Retrieve the current cumulative refund evidence, never trust webhook totals alone."""
         self.is_live()
@@ -116,11 +126,14 @@ class StripeGateway(Gateway):
             fail(409,'REFUND_REVIEW_REQUIRED','Refund history requires manual verification.')
         seen=set()
         succeeded=0
+        pending=False
         for refund in page['data']:
             ref=refund.get('id')
             if not isinstance(ref,str) or not ref.startswith('re_') or ref in seen or refund.get('charge')!=charge_id or refund.get('currency')!=result.get('currency'):
                 fail(409,'REFUND_ORDER_MISMATCH','Provider refund history does not match the charge.')
             seen.add(ref)
+            if refund.get('status') not in ('succeeded','failed','canceled'):
+                pending=True
             if refund.get('status')=='succeeded':
                 amount=refund.get('amount')
                 if type(amount) is not int or amount<=0:
@@ -129,6 +142,7 @@ class StripeGateway(Gateway):
         if type(result.get('amount_refunded')) is not int or succeeded>result['amount_refunded']:
             fail(409,'REFUND_AMOUNT_UNVERIFIED','Provider refund history does not reconcile.')
         result['amount_refunded']=succeeded
+        result['refunds_pending']=pending
         return result
 
     async def expire(self,session_id):
