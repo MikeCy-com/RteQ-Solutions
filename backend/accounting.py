@@ -35,7 +35,7 @@ RECORDS = {
     'payments': ('payments', ('id', 'customer_id', 'customer_name', 'amount_minor', 'allocated_minor', 'currency', 'status', 'payment_date', 'method', 'reference', 'invoice_id', 'created_at', 'verified_at', 'verified_by', 'reviewed_by', 'verification_reference', 'verification_reason', 'rejected_at', 'provider', 'provider_session_id', 'payment_link_id', 'verified_source')),
     'allocations': ('payment_allocations', ('id', 'customer_id', 'customer_name', 'amount_minor', 'currency', 'status', 'reference', 'invoice_id', 'payment_id', 'created_at')),
     'credit_notes': ('credit_notes', ('id', 'credit_note_no', 'invoice_id', 'invoice_no', 'customer_id', 'customer_name', 'amount_minor', 'subtotal_minor', 'amount_total_minor', 'currency', 'status', 'reason', 'tax_status', 'revision', 'voided_at', 'void_reason', 'created_at', 'issued_at', 'shop_refund_id', 'tax_minor', 'lines')),
-    'expenses': ('expenses', ('id', 'expense_no', 'customer_id', 'vendor_name', 'category', 'description', 'amount_minor', 'currency', 'status', 'reference', 'expense_date', 'notes', 'tax_status', 'amount_basis', 'revision', 'submitted_at', 'reviewed_at', 'review_reason', 'voided_at', 'voided_by', 'void_reason', 'created_at')),
+    'expenses': ('expenses', ('id', 'expense_no', 'customer_id', 'vendor_name', 'category', 'description', 'amount_minor', 'currency', 'status', 'reference', 'expense_date', 'notes', 'tax_status', 'amount_basis', 'revision', 'submitted_at', 'reviewed_at', 'review_reason', 'voided_at', 'voided_by', 'void_reason', 'created_at', 'shop_supplier_invoice_id', 'supplier_id', 'purchase_order_id')),
     'funding_requests': ('funding_requests', ('id', 'customer_id', 'customer_name', 'amount_minor', 'amount_tokens', 'currency', 'method', 'reference', 'status', 'payment_status', 'transaction_date', 'created_at')),
     'refund_requests': ('refund_requests', ('id', 'customer_id', 'customer_name', 'amount_minor', 'amount_tokens', 'currency', 'reference', 'reason', 'status', 'created_at')),
 }
@@ -198,6 +198,8 @@ async def _editable_expense(user, expense_id):
     row = await db.expenses.find_one({'id': expense_id, 'owner_org_id': 'rteq'}, {'_id': 0})
     if not row or row.get('status') not in ('draft', 'rejected'):
         fail(404, 'EXPENSE_DRAFT_NOT_FOUND', 'Expense draft not found.')
+    if row.get('shop_supplier_invoice_id'):
+        fail(409,'SUPPLIER_ACCOUNTING_REVIEW','Inventory procurement requires approved accounting classification before posting.')
     if row.get('created_by') != user['id'] and 'finance.approve' not in permissions(user):
         fail(404, 'EXPENSE_DRAFT_NOT_FOUND', 'Expense draft not found.')
     return row
