@@ -278,7 +278,9 @@ async def cancel_card(sale_id,body,user, *, manager=False):
     verify_order(sale,order)
     if intent.get('state')=='completed' or order.get('provider_state') in ('authorised','completed'):
         fail(409,'POS_PAYMENT_REVIEW','Verify or resolve the existing payment; it may already be authorised.')
-    if intent.get('state') not in ('pending','processing','failed','cancelled') or order.get('provider_state') not in ('pending','processing','failed','cancelled'):
+    if intent.get('state')=='processing' or order.get('provider_state')=='processing':
+        fail(409,'POS_CANCEL_UNVERIFIED','Terminal payment is processing; verify the final state before cancellation.')
+    if intent.get('state') not in ('pending','failed','cancelled') or order.get('provider_state') not in ('pending','failed','cancelled'):
         fail(409,'POS_CANCEL_UNVERIFIED','Provider state requires review.')
     # A previous ambiguous cancellation can be verified, but never resubmitted blindly.
     if sale['provider_phase']=='cancelling':
@@ -292,7 +294,7 @@ async def cancel_card(sale_id,body,user, *, manager=False):
                      'cancel_reason':body.reason}})
         if not claimed.modified_count:fail(409,'POS_PAYMENT_CHANGED','Sale changed; reload.')
         try:
-            if intent['state'] in ('pending','processing'):
+            if intent['state']=='pending':
                 await provider.cancel_pos_intent(sale['provider_intent_id'])
             intent=await provider.pos_intent_status(sale['provider_intent_id'])
             verify_intent(sale,intent)
@@ -300,8 +302,10 @@ async def cancel_card(sale_id,body,user, *, manager=False):
                 fail(409,'POS_CANCEL_UNVERIFIED','Terminal intent is not terminally unpaid.')
             order=await provider.retrieve(sale['provider_order_id'])
             verify_order(sale,order)
-            if order['provider_state'] in ('pending','processing','failed'):
+            if order['provider_state']=='pending':
                 await provider.expire(sale['provider_order_id'])
+            elif order['provider_state']!='cancelled':
+                fail(409,'POS_CANCEL_UNVERIFIED','Provider order requires cancellation review.')
         except Exception:
             # Remain cancelling. Operator must verify, not issue another payment.
             await db.pos_transactions.update_one({**scope,'provider_phase':'cancelling'},
