@@ -419,6 +419,11 @@ async def account_email_worker():
                 await _set_notification_delivery(expired,'expired')
                 await _set_sales_quote_delivery(expired,'expired')
                 continue
+            # SMTP cannot guarantee exactly-once delivery after a lost response.
+            # Never reclaim an expired fiscal invoice lease for another send.
+            await collection.update_many({'kind':'shop_invoice','state':'sending','lease_expires_at':{'$lte':current}},
+                {'$set':{'state':'dead','last_error':'SMTP_ACCEPTANCE_UNCERTAIN','updated_at':current},
+                 '$unset':{'lease_expires_at':'','lease_token':''}})
             from delivery_settings import smtp_delivery_ready
             if not await smtp_delivery_ready():
                 await asyncio.sleep(5)
@@ -426,11 +431,20 @@ async def account_email_worker():
             lease_token=secrets.token_urlsafe(18)
             job=await collection.find_one_and_update({'$or':[
                 {'state':{'$in':['pending','retry']},'next_attempt_at':{'$lte':current}},
-                {'state':'sending','lease_expires_at':{'$lte':current}},
+                {'state':'sending','kind':{'$ne':'shop_invoice'},'lease_expires_at':{'$lte':current}},
             ]},{'$set':{'state':'sending','lease_token':lease_token,'lease_expires_at':(datetime.now(timezone.utc)+timedelta(seconds=120)).isoformat(),'updated_at':current},
                 '$inc':{'attempts':1}},sort=[('created_at',1)],return_document=ReturnDocument.AFTER,projection={'_id':0})
             if not job:
                 await asyncio.sleep(1)
+                continue
+            if job['kind']=='shop_invoice':
+                from shop_invoice_email import deliver_shop_invoice_email
+                delivered=await deliver_shop_invoice_email(job)
+                fields={'state':'sent' if delivered else 'dead','updated_at':now()}
+                if delivered:fields['sent_at']=now()
+                else:fields['last_error']='BILLING_RECIPIENT_REVIEW_REQUIRED'
+                await collection.update_one({'id':job['id'],'state':'sending','lease_token':lease_token},
+                    {'$set':fields,'$unset':{'lease_expires_at':'','lease_token':''}})
                 continue
             await _set_notification_delivery(job,'sending',attempts=job.get('attempts',1))
             token=''
@@ -496,6 +510,11 @@ async def _retry_account_email_job(job,error_type,lease_token):
     if not job:return
     attempts=job.get('attempts',1)
     current=now()
+    if job.get('kind')=='shop_invoice':
+        await db.account_email_outbox.update_one({'id':job['id'],'state':'sending','lease_token':lease_token},
+            {'$set':{'state':'dead','last_error':'SMTP_ACCEPTANCE_UNCERTAIN','updated_at':current},
+             '$unset':{'lease_expires_at':'','lease_token':''}})
+        return
     if retries_exhausted(attempts):
         changes={'state':'dead','last_error':error_type,'updated_at':current,
             'purge_at':datetime.now(timezone.utc)+timedelta(days=30)}
