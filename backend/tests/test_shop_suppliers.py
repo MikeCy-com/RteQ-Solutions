@@ -2237,3 +2237,64 @@ def test_stripe_terminal_reservation_and_verified_settlement(run_api,monkeypatch
             assert (await db.pos_shifts.find_one({'id':'shift'}))['card_sales_minor']==total
             assert await db.inventory_movements.count_documents({})==1
     run_api(check)
+
+
+def test_staff_pos_mobile_auth_isolated_mfa_and_own_sales(run_api,monkeypatch):
+    import auth
+    import pos_mobile_auth as mobile
+    import pyotp
+    from fastapi import Depends
+
+    async def check(http,db,principal):
+        monkeypatch.setattr(mobile,'db',db)
+        monkeypatch.setattr(auth,'db',db)
+        async def no_limit(*args,**kwargs):pass
+        monkeypatch.setattr(mobile,'rate_limit',no_limit)
+        monkeypatch.setattr(auth,'rate_limit',no_limit)
+        await db.sessions.create_index('token_hash',unique=True)
+        await db.auth_challenges.create_index('token_hash',unique=True)
+        await db.mfa_replays.create_index('key',unique=True)
+        secret=pyotp.random_base32()
+        user={'id':'cashier','email':'cashier@example.com','name':'Cashier','roles':['super_admin'],
+            'status':'active','mfa_enabled':True,'mfa_secret':auth.crypto.encrypt(secret.encode()).decode(),
+            'password_hash':auth.hasher.hash('test-password-123'),'security_version':1,'customer_ids':[]}
+        await db.users.insert_many([user,{**user,'id':'customer','email':'customer@example.com','roles':['customer']}])
+        await db.pos_transactions.insert_many([
+            {'id':'mine','cashier_user_id':'cashier','provider':'stripe','status':'pending_provider_payment','amount_total_minor':100},
+            {'id':'other','cashier_user_id':'other','provider':'stripe','status':'pending_provider_payment','amount_total_minor':200},
+            {'id':'revolut','cashier_user_id':'cashier','provider':'revolut','status':'pending_provider_payment','amount_total_minor':300}])
+        app=FastAPI()
+        app.include_router(mobile.router)
+        @app.get('/general')
+        async def general(user=Depends(auth.current_user)):
+            return {'id':user['id']}
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url='https://test') as api:
+            path='/pos/mobile'
+            bad=await api.post(path+'/login',json={'email':'customer@example.com','password':'test-password-123'})
+            assert bad.status_code==401,bad.text
+            login=await api.post(path+'/login',json={'email':'cashier@example.com','password':'test-password-123'})
+            assert login.status_code==200,login.text
+            challenge=login.json()['challenge']
+            assert 'access_token' not in login.json()
+            assert login.headers['cache-control']=='no-store'
+            code=pyotp.TOTP(secret).now()
+            mfa=await api.post(path+'/mfa',json={'challenge':challenge,'code':code})
+            assert mfa.status_code==200,mfa.text
+            token=mfa.json()['access_token']
+            assert mfa.json()['expires_in']==900
+            headers={'Authorization':'Bearer '+token}
+            assert (await api.post(path+'/mfa',json={'challenge':challenge,'code':code})).status_code==401
+            assert (await api.get('/general',headers=headers)).status_code==401
+            assert (await api.get('/general',headers={'Cookie':auth.COOKIE+'='+token})).status_code==401
+            assert (await api.get(path+'/me',headers={'Cookie':auth.COOKIE+'='+token})).status_code==401
+            rows=await api.get(path+'/sales',headers=headers)
+            assert rows.status_code==200,rows.text
+            assert [row['id'] for row in rows.json()]==['mine']
+            assert rows.headers['cache-control']=='no-store'
+            assert (await api.post(path+'/sales/other/verify',headers=headers)).status_code==404
+            assert (await api.post(path+'/sales/revolut/verify',headers=headers)).status_code==404
+            saved=await db.sessions.find_one({'user_id':'cashier'})
+            assert saved['client_type']=='pos_mobile' and saved['token_hash']!=token
+            await db.users.update_one({'id':'cashier'},{'$set':{'security_version':2}})
+            assert (await api.get(path+'/me',headers=headers)).status_code==401
+    run_api(check)
