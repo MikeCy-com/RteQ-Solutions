@@ -71,7 +71,7 @@ def render_shop_invoice(row, language='en'):
     story = [p(tr('INVOICE', 'ΤΙΜΟΛΟΓΙΟ'), header),
         p(row['invoice_no']), p(tr('Issued: ', 'Έκδοση: ') + str(row['issued_at'])[:10]), Spacer(1, 16)]
     parties = Table([[party(tr('SUPPLIER', 'ΠΡΟΜΗΘΕΥΤΗΣ'), issuer), party(tr('BILL TO', 'ΠΕΛΑΤΗΣ'), buyer)]],
-        colWidths=[261, 262], hAlign='LEFT')
+        colWidths=[255, 255], hAlign='LEFT')
     parties.setStyle(TableStyle([('VALIGN', (0,0), (-1,-1), 'TOP'),
         ('LEFTPADDING', (0,0), (-1,-1), 0), ('RIGHTPADDING', (0,0), (-1,-1), 12)]))
     story.extend([parties, Spacer(1, 17)])
@@ -83,7 +83,7 @@ def render_shop_invoice(row, language='en'):
               ('unit_price_minor', 'discount_minor', 'subtotal_minor', 'tax_minor', 'total_minor')]])
         # Tax treatment is stored from approved review, not inferred from amount.
         data[-1][0] = [data[-1][0], p(line.get('tax_treatment'), small)]
-    table = Table(data, colWidths=[153, 27, 68, 68, 68, 68, 71], repeatRows=1, hAlign='LEFT')
+    table = Table(data, colWidths=[145, 25, 67, 67, 67, 67, 72], repeatRows=1, hAlign='LEFT')
     table.setStyle(TableStyle([('BACKGROUND', (0,0), (-1,0), ink),
         ('ROWBACKGROUNDS', (0,1), (-1,-1), [colors.white, colors.HexColor('#F2F5F8')]),
         ('VALIGN', (0,0), (-1,-1), 'TOP'), ('BOTTOMPADDING', (0,0), (-1,-1), 8),
