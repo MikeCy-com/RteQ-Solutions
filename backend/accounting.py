@@ -21,6 +21,7 @@ from pymongo.errors import DuplicateKeyError
 from auth import current_user
 from core import db, Input, Result, document, fail, require, customer_scope, audit, now, digest, permissions, transaction, rate_limit
 from customer360_models import InvoiceDraft
+from shop_invoice_issue import ShopInvoiceTaxReview, ShopInvoiceIssue, review_shop_invoice, issue_shop_invoice
 
 router = APIRouter()
 
@@ -28,7 +29,7 @@ ACCOUNTING_EXPORT_MAX_ROWS = 10000
 ACCOUNTING_EXPORT_MAX_BYTES = 8 * 1024 * 1024
 
 RECORDS = {
-    'invoices': ('invoices', ('id', 'invoice_no', 'customer_id', 'customer_name', 'currency', 'subtotal_minor', 'amount_total_minor', 'total_minor', 'paid_minor', 'status', 'due_date', 'lines', 'notes', 'tax_status', 'revision', 'voided_at', 'voided_by', 'void_reason', 'created_at', 'issued_at')),
+    'invoices': ('invoices', ('id', 'invoice_no', 'customer_id', 'customer_name', 'currency', 'subtotal_minor', 'amount_total_minor', 'total_minor', 'paid_minor', 'status', 'due_date', 'lines', 'notes', 'tax_status', 'revision', 'voided_at', 'voided_by', 'void_reason', 'created_at', 'issued_at', 'shop_order_id', 'tax_minor')),
     'payments': ('payments', ('id', 'customer_id', 'customer_name', 'amount_minor', 'allocated_minor', 'currency', 'status', 'payment_date', 'method', 'reference', 'invoice_id', 'created_at', 'verified_at', 'verified_by', 'reviewed_by', 'verification_reference', 'verification_reason', 'rejected_at', 'provider', 'provider_session_id', 'payment_link_id', 'verified_source')),
     'allocations': ('payment_allocations', ('id', 'customer_id', 'customer_name', 'amount_minor', 'currency', 'status', 'reference', 'invoice_id', 'payment_id', 'created_at')),
     'credit_notes': ('credit_notes', ('id', 'credit_note_no', 'invoice_id', 'invoice_no', 'customer_id', 'customer_name', 'amount_minor', 'subtotal_minor', 'amount_total_minor', 'currency', 'status', 'reason', 'tax_status', 'revision', 'voided_at', 'void_reason', 'created_at', 'issued_at')),
@@ -210,6 +211,8 @@ async def _editable_invoice(user, invoice_id):
         fail(404, 'INVOICE_DRAFT_NOT_FOUND', 'Invoice draft not found.')
     if row.get('created_by') != user['id'] and 'finance.approve' not in permissions(user):
         fail(404, 'INVOICE_DRAFT_NOT_FOUND', 'Invoice draft not found.')
+    if row.get('shop_order_id'):
+        fail(409, 'SHOP_INVOICE_IMMUTABLE', 'Use the dedicated Shop invoice tax review workflow.')
     return row
 
 
@@ -361,6 +364,24 @@ async def create_accounting_invoice_draft(body: AccountingInvoiceDraft, key: str
         'customer_id': body.customer_id, 'line_count': len(lines), 'subtotal_minor': row['subtotal_minor'],
     })
     return {k: v for k, v in row.items() if k not in ('request_key', 'request_hash')}
+
+
+@router.post('/finance/accounting/invoices/{invoice_id}/shop-tax-review', response_model=Result)
+async def shop_invoice_tax_review(invoice_id: str, body: ShopInvoiceTaxReview, user=Depends(current_user)):
+    await require(user, 'finance.approve')
+    if not user.get('_session', {}).get('mfa_verified'):
+        fail(403, 'MFA_REQUIRED', 'MFA is required to review invoice tax.')
+    await rate_limit('shop-invoice-review:' + user['id'], 20, 60)
+    return await review_shop_invoice(invoice_id, body, user, await _customer_ids(user))
+
+
+@router.post('/finance/accounting/invoices/{invoice_id}/shop-issue', response_model=Result)
+async def shop_invoice_issue(invoice_id: str, body: ShopInvoiceIssue, user=Depends(current_user)):
+    await require(user, 'finance.approve')
+    if not user.get('_session', {}).get('mfa_verified'):
+        fail(403, 'MFA_REQUIRED', 'MFA is required to issue invoices.')
+    await rate_limit('shop-invoice-issue:' + user['id'], 20, 60)
+    return await issue_shop_invoice(invoice_id, body.revision, user, await _customer_ids(user))
 
 
 @router.put('/finance/accounting/invoices/{invoice_id}/draft', response_model=Result)
