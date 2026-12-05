@@ -207,6 +207,31 @@ class OnlineQuotePricingTests(unittest.TestCase):
         self.assertEqual([(x['id'], x['shipping_minor']) for x in options], [('free', 0), ('standard', 0)])
         self.assertTrue(all(x['tax_status'] == 'pending_review' for x in options))
 
+    def test_shipping_selection_rejects_stale_and_modified_quotes(self):
+        settings = {'revision': 7, 'shipping_methods': [{'id': 'courier', 'enabled': True,
+            'countries': ['CY'], 'rate_currency': 'EUR', 'flat_rate_minor': 500}]}
+        values = {'items': [{'product_id': 'product', 'quantity': 1}], 'shipping_country': 'CY',
+            'shipping_method_id': 'courier', 'shipping_quote_minor': 500, 'shipping_settings_revision': 7}
+        selected = payments.select_shipping_rate(Cart(**values), settings, 'eur', 1000)
+        self.assertEqual(selected['shipping_minor'], 500)
+        self.assertEqual(selected['destination_country'], 'CY')
+        for change in ({'shipping_quote_minor': 0}, {'shipping_settings_revision': 6}, {'shipping_country': 'GR'}):
+            with self.assertRaises(HTTPException) as error:
+                payments.select_shipping_rate(Cart(**{**values, **change}), settings, 'eur', 1000)
+            self.assertEqual(error.exception.detail['code'], 'SHIPPING_QUOTE_CHANGED')
+
+    def test_finance_keeps_shipping_outside_merchandise_stock_lines(self):
+        from shop_finance import invoice_draft_lines
+        order = {'currency': 'eur', 'shipping_minor': 500,
+            'shipping_quote': {'shipping_minor': 500, 'currency': 'EUR', 'name_en': 'Courier'},
+            'items': [{'title': 'Tool', 'price_minor': 1000, 'quantity': 1, 'currency': 'EUR'}],
+            'payment_evidence': {'net_minor': 1500}}
+        lines = invoice_draft_lines(order)
+        self.assertEqual(len(lines), 2)
+        self.assertEqual(lines[1]['line_type'], 'shipping')
+        self.assertEqual(lines[1]['subtotal_minor'], 500)
+        self.assertIsNone(lines[1]['tax_minor'])
+
     def test_physical_checkout_destinations_use_only_enabled_shipping_methods(self):
         countries = payments.checkout_shipping_countries({'shipping_methods': [
             {'enabled': False, 'countries': ['US']},
