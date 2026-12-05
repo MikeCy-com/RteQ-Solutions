@@ -725,6 +725,7 @@ export type PosPendingSale = {
   status: string;
   payment_status: string;
   provider_phase: string;
+  provider_intent_id?: string | null;
   amount_total_minor: number;
   currency: string;
   receipt_id?: string | null;
