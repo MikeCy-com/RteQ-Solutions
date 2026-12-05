@@ -65,8 +65,10 @@ async def execute_card_refund(return_id,body,user):
         current=await original_sale(row,session)
         if current.get('refunded_minor',0)!=baseline:
             fail(409,'REFUND_BALANCE_CHANGED','Original sale changed.')
-        if not await db.pos_shifts.find_one({'id':row['shift_id'],'status':'open'},{'_id':1},session=session):
-            fail(409,'POS_SHIFT_CHANGED','Return shift must remain open.')
+        shift=await db.pos_shifts.find_one({'id':row['shift_id'],'status':'open','cashier_user_id':row['cashier_user_id']},{'_id':0},session=session)
+        if not shift:fail(409,'POS_SHIFT_CHANGED','Return shift must remain open before submission.')
+        locked=await db.pos_shifts.update_one({'id':shift['id'],'status':'open','revision':shift['revision']},{'$inc':{'revision':1}},session=session)
+        if not locked.modified_count:fail(409,'POS_SHIFT_CHANGED','Return shift changed.')
         changed=await db.pos_returns.update_one({'id':return_id,'status':'approved','revision':body.revision},
             {'$set':{'status':'submitting','provider_request_id':request_id,'baseline_refunded_minor':baseline,
                 'submitted_at':now()},'$inc':{'revision':1}},session=session)
@@ -92,7 +94,7 @@ def verify_refund_evidence(row,sale,ref,evidence):
         fail(409,'REFUND_ORDER_MISMATCH','Refund identity or request metadata differs.')
     if sale['provider']=='stripe':
         if (evidence.get('payment_intent')!=sale['provider_intent_id'] or evidence.get('charge')!=sale['provider_payment_id']
-                or evidence.get('amount')!=row['amount_total_minor']):
+                or type(evidence.get('amount')) is not int or evidence.get('amount')!=row['amount_total_minor']):
             fail(409,'REFUND_ORDER_MISMATCH','Stripe refund differs from the original charge.')
         state=evidence.get('status')
         return 'completed' if state=='succeeded' else 'failed' if state in ('failed','canceled') else 'processing'
@@ -136,7 +138,7 @@ async def verify_card_refund(return_id,body,user):
             changed=await db.pos_transactions.update_one({'id':original['id'],'status':'completed'},
                 {'$set':{'refunded_minor':cumulative},'$inc':{'return_revision':1}},session=session)
             if not changed.modified_count:fail(409,'POS_RETURN_CHANGED','Original sale changed.')
-            changed=await db.pos_shifts.update_one({'id':current['shift_id'],'status':'open','cashier_user_id':current['cashier_user_id']},
+            changed=await db.pos_shifts.update_one({'id':current['shift_id'],'status':{'$in':['open','closed']},'cashier_user_id':current['cashier_user_id']},
                 {'$inc':{'card_refunds_minor':current['amount_total_minor'],'revision':1}},session=session)
             if not changed.modified_count:fail(409,'POS_SHIFT_CHANGED','Return shift requires review.')
             values.update(completed_at=stamp,accounting_status='review_required',fiscal_correction_status='review_required')
