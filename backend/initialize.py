@@ -289,6 +289,7 @@ async def initialize():
     await db.pos_receipts.create_index([('transaction_id',1)],unique=True,sparse=True)
     await db.pos_returns.create_index('id',unique=True)
     await db.pos_returns.create_index('request_key',unique=True)
+    await db.pos_returns.create_index([('provider',1),('provider_refund_id',1)],unique=True,partialFilterExpression={'provider_refund_id':{'$type':'string'}})
     await db.pos_returns.create_index([('receipt_id',1),('status',1)])
     await db.pos_returns.create_index([('shift_id',1),('created_at',-1)])
     await db.inventory_movements.create_index('request_key',unique=True,sparse=True)
