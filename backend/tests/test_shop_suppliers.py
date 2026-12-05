@@ -1601,3 +1601,99 @@ def test_pos_card_reserves_then_settles_only_captured_payment(run_api,monkeypatc
         assert await db.pos_receipts.count_documents({})==1
         assert await db.inventory_movements.count_documents({})==1
     run_api(check)
+
+
+def test_pos_card_cancellation_releases_only_confirmed_unpaid_stock(run_api,monkeypatch):
+    import pos_cash_sale as pos
+    import pos_card_sale as card
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    async def check(http,db,principal):
+        monkeypatch.setattr(core,'client',db.client)
+        monkeypatch.setattr(pos,'db',db)
+        monkeypatch.setattr(card,'db',db)
+        monkeypatch.setenv('REVOLUT_PARITY_LIVE_APPROVED','1')
+        await db.pos_transactions.create_index('cart_id',unique=True)
+        await db.pos_receipts.create_index('transaction_id',unique=True)
+        for gate in pos.CASH_GATES|{'pos_revolut_checkout'}:
+            row={'gate':gate,'status':'approved','evidence_reference':'test-only'}
+            if gate=='pos_cyprus_vat':
+                row.update(pos_tax_rules={'standard':{'rate_basis_points':1900,
+                    'price_includes_tax':False,'treatment':'Test VAT'}},
+                    rounding='line_half_up',effective_from='2000-01-01',effective_until='2099-12-31')
+            if gate=='pos_receipt_archive':
+                row['issuer_snapshot']={'legal_name':'Test Issuer','address':'Test Address','vat_number':'TEST','country_code':'CY'}
+            await db.launch_approvals.insert_one(row)
+        year=datetime.now(ZoneInfo('Europe/Nicosia')).year
+        await db.invoice_sequences.insert_one({'series_id':f'POS-{year}','year':year,'status':'active',
+            'prefix':'POS','number_width':6,'next_sequence':1})
+        await db.products.update_one({'id':'p1'},{'$set':{'status':'published','purchase_mode':'purchase',
+            'price_minor':1000,'currency':'EUR','tax_category_id':'standard','price_includes_tax':False,
+            'publication':{'purchase_mode':'purchase','stock_tracking':True,'price_minor':1000}}})
+        await db.inventory_accounts.insert_one({'id':'stock','stock_key':'p1:base','location_id':'main',
+            'product_id':'p1','variant_id':None,'on_hand':3,'reserved':1,'revision':1})
+        await db.pos_terminals.insert_one({'id':'terminal','name':'Counter','status':'active','inventory_location_id':'main','payment_provider':'revolut',
+            'revolut_terminal_id':'device','revolut_location_id':'location'})
+        await db.pos_shifts.insert_one({'id':'shift','terminal_id':'terminal','cashier_user_id':principal['id'],
+            'status':'open','revision':1,'cash_sales_minor':0})
+        line={'id':'line','product_id':'p1','variant_id':None,'name':'Tool','quantity':2,
+            'unit_price_minor':1000,'price_source':'retail','price_rule_id':None,'discount_minor':0,
+            'price_includes_tax':False,'tax_category_id':'standard'}
+        await db.pos_carts.insert_one({'id':'cart','terminal_id':'terminal','shift_id':'shift',
+            'cashier_user_id':principal['id'],'status':'draft','revision':1,'currency':'EUR','lines':[line]})
+        quote=await pos.cash_quote('cart',pos.CashQuote(revision=1),principal)
+        assert quote['amount_total_minor']==2380
+        body=card.CardStart(revision=1,request_id=uuid4(),quote_fingerprint=quote['quote_fingerprint'],
+            expected_total_minor=2380)
+        calls=[]
+        state={'intent':'pending','order':'pending','uncertain':True}
+        class Provider:
+            def is_live(self):return True
+            async def create_pos_merchant_order(self,sale,location):
+                calls.append('order')
+                return {'order_id':'merchant','livemode':True}
+            async def push_pos_payment(self,order,terminal,amount):
+                calls.append('intent')
+                return {'id':'intent','order_id':order,'terminal_id':terminal,'amount_minor':amount}
+            async def pos_intent_status(self,ref):
+                return {'id':ref,'state':state['intent'],'order_id':'merchant','terminal_id':'device',
+                    'amount_minor':2380,'currency':'EUR','payment_id':'payment'}
+            async def retrieve(self,ref):
+                saved=await db.pos_transactions.find_one({'cart_id':'cart'})
+                return {'id':ref,'livemode':True,'provider_type':'payment','currency':'eur','amount_total':2380,
+                    'metadata':{'rteq_pos_sale_id':saved['id']},'provider_state':state['order']}
+            async def cancel_pos_intent(self,ref):
+                calls.append('cancel-intent')
+                state['intent']='cancelled'
+                if state['uncertain']:raise RuntimeError('Lost cancellation response')
+                return {'id':ref,'state':'cancelled'}
+            async def expire(self,ref):
+                calls.append('cancel-order')
+                state['order']='cancelled'
+                return await self.retrieve(ref)
+        monkeypatch.setattr(card,'gateway',lambda _:Provider())
+        started=await card.start_card('cart',body,principal)
+        command=card.CardCancel(reason='Customer cancelled payment')
+        state['order']='authorised'
+        with pytest.raises(HTTPException):
+            await card.cancel_card(started['id'],command,principal)
+        assert calls==['order','intent']
+        state['order']='pending'
+        with pytest.raises(RuntimeError):
+            await card.cancel_card(started['id'],command,principal)
+        assert (await db.inventory_accounts.find_one({'id':'stock'}))['reserved']==3
+        assert (await db.pos_transactions.find_one({'id':started['id']}))['provider_phase']=='cancelling'
+        with pytest.raises(HTTPException):
+            await card.cancel_card(started['id'],command,principal)
+        assert calls==['order','intent','cancel-intent']
+        state['order']='cancelled'
+        a,b=await asyncio.gather(card.cancel_card(started['id'],command,principal),
+            card.cancel_card(started['id'],command,principal))
+        assert a==b and a['status']=='cancelled'
+        stock=await db.inventory_accounts.find_one({'id':'stock'})
+        assert stock['on_hand']==3 and stock['reserved']==1
+        assert (await db.pos_carts.find_one({'id':'cart'}))['status']=='abandoned'
+        assert await db.pos_receipts.count_documents({})==0
+        assert await db.inventory_movements.count_documents({})==0
+        assert (await db.pos_shifts.find_one({'id':'shift'}))['cash_sales_minor']==0
+    run_api(check)
