@@ -180,6 +180,48 @@ async def customer_quote(body:Cart,user=Depends(current_user)):
     lines,promotion=await apply_coupon(lines,body.coupon_code,cid,customer_type,dealer_org_id)
     return quote_projection(lines,promotion)
 
+def shipping_rate_options(settings, country, currency, merchandise_minor):
+    """Quote only explicit rates; missing prices never imply free delivery."""
+    options=[]
+    if type(merchandise_minor) is not int or merchandise_minor<0:
+        fail(409,'SHIPPING_QUOTE_INVALID','The merchandise total requires review.')
+    for method in settings.get('shipping_methods',[]):
+        if not isinstance(method,dict) or method.get('enabled') is not True:
+            continue
+        if country not in (method.get('countries') or []) or method.get('rate_currency')!=currency:
+            continue
+        rate=method.get('flat_rate_minor')
+        threshold=method.get('free_shipping_from_minor')
+        if type(rate) is not int or not 0<=rate<=10000000 or not method.get('id'):
+            continue
+        if threshold is not None and (type(threshold) is not int or threshold<=0):
+            continue
+        charge=0 if threshold is not None and merchandise_minor>=threshold else rate
+        options.append({**{k:method.get(k) for k in ('id','code','name_en','name_el','carrier','service_level')},
+            'shipping_minor':charge,'currency':currency,'free_shipping_from_minor':threshold,
+            'tax_status':'pending_review'})
+    return sorted(options,key=lambda row:(row['shipping_minor'],row['id']))
+
+
+@router.post('/payments/shipping-quote',response_model=Result)
+async def customer_shipping_quote(body:Cart,user=Depends(current_user)):
+    await rate_limit('shop-shipping-quote:'+user['id'],20,300)
+    cid,customer,dealer_org_id,customer_type=await checkout_customer_context(user)
+    lines=await quote_items(body.items,cid,dealer_org_id)
+    lines,promotion=await apply_coupon(lines,body.coupon_code,cid,customer_type,dealer_org_id)
+    quote=quote_projection(lines,promotion)
+    if not any(line.get('product_type') in SHIPPABLE_PRODUCT_TYPES for line in lines):
+        return {'shipping_required':False,'options':[],'currency':quote['currency'],'tax_status':'pending_review'}
+    if not body.shipping_address:
+        fail(422,'SHIPPING_ADDRESS_REQUIRED','Enter your delivery destination.')
+    settings=await db.shop_settings.find_one({'id':'shop'},{'_id':0,'shipping_methods':1,'revision':1}) or {}
+    options=shipping_rate_options(settings,body.shipping_address.country_code,quote['currency'].upper(),
+        quote['payable_subtotal_minor'])
+    return {'shipping_required':True,'options':options,'currency':quote['currency'],
+        'settings_revision':settings.get('revision'),'tax_status':'pending_review',
+        'checkout_shipping_charge_enabled':False}
+
+
 def _shop_checkout_response(order, session):
     """Only hand off to a known hosted checkout in the order's original mode."""
     if not isinstance(session, Mapping):
