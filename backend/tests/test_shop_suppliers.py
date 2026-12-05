@@ -1390,3 +1390,62 @@ def test_purchase_order_partial_receipt_and_stock_are_atomic(run_api,monkeypatch
         assert 'subtotal_minor' not in public and 'unit_cost_minor' not in public['lines'][0]
 
     run_api(check)
+
+
+def test_supplier_invoice_matches_received_quantity_and_payment_evidence(run_api,monkeypatch):
+    import shop_supplier_invoices as bills
+    async def check(http,db,principal):
+        monkeypatch.setattr(bills,'db',db)
+        principal['roles']=['super_admin']
+        principal['grants']=['shop.suppliers.view','shop.cost.view','finance.read','finance.write','finance.approve']
+        principal['_session']={'mfa_verified':True}
+        await db.organizations.update_one({'id':'org1'},{'$set':{'supplier_profile':{'code':'supplier','status':'active','revision':1}}})
+        await db.shop_purchase_orders.insert_one({'id':'po-bill','supplier_id':'org1','supplier_name':'Supplier',
+            'purchase_no':'PO-TEST','currency':'EUR','revision':1,'status':'partially_received',
+            'lines':[{'id':'line','product_id':'p1','variant_id':'v1','product_name':'Tool','unit_cost_minor':1000,
+                'currency':'EUR','ordered_quantity':5,'received_quantity':2}]})
+        await db.launch_approvals.insert_many([
+            {'gate':gate,'status':'approved','evidence_reference':'test-only'}
+            for gate in ('shop_supplier_invoice_review','shop_supplier_payment_review')])
+        url='/shop/management/suppliers/org1/invoices'
+        body={'request_id':str(uuid4()),'purchase_order_id':'po-bill','purchase_revision':1,
+            'supplier_invoice_no':'BILL-1','invoice_date':'2026-01-01','due_date':'2026-02-01',
+            'lines':[{'purchase_line_id':'line','quantity':2,'tax_minor':380}],
+            'freight_minor':100,'freight_tax_minor':19,'gross_minor':2499,'evidence_reference':'Test invoice evidence'}
+        bad=await http.post(url,json={**body,'gross_minor':2500})
+        assert bad.status_code==409,bad.text
+        assert (await db.shop_purchase_orders.find_one({'id':'po-bill'}))['revision']==1
+        response=await http.post(url,json=body)
+        assert response.status_code==200,response.text
+        bill=response.json()
+        assert (await http.post(url,json=body)).json()['id']==bill['id']
+        excess=await http.post(url,json={**body,'request_id':str(uuid4()),'supplier_invoice_no':'BILL-2','purchase_revision':2})
+        assert excess.status_code==409,excess.text
+        decision=url+'/'+bill['id']+'/decision'
+        approve={'revision':1,'decision':'approve','reason':'Reviewed invoice evidence'}
+        assert (await http.post(decision,json=approve)).status_code==403
+        principal['id']='independent-approver'
+        reviewed=await http.post(decision,json=approve)
+        assert reviewed.status_code==200,reviewed.text
+        expense=await db.expenses.find_one({'shop_supplier_invoice_id':bill['id']})
+        assert expense['status']=='draft' and expense['amount_minor']==2499
+        principal['id']='payment-recorder'
+        path=url+'/'+bill['id']+'/payments'
+        payment={'request_id':str(uuid4()),'revision':2,'amount_minor':1000,'payment_date':'2026-01-15',
+            'payment_reference':'BANK-TEST-1','evidence_reference':'Bank statement evidence'}
+        result=await http.post(path,json=payment)
+        assert result.status_code==200,result.text
+        evidence=result.json()
+        assert (await http.post(path,json=payment)).json()['id']==evidence['id']
+        assert (await db.shop_supplier_invoices.find_one({'id':bill['id']}))['paid_minor']==0
+        confirm=path+'/'+evidence['id']+'/decision'
+        command={'revision':1,'decision':'confirm','reason':'Verified bank evidence'}
+        assert (await http.post(confirm,json=command)).status_code==403
+        principal['id']='independent-approver'
+        confirmed=await http.post(confirm,json=command)
+        assert confirmed.status_code==200,confirmed.text
+        listing=await http.get(url)
+        assert listing.json()['balances'][0]['outstanding_minor']==1499
+        assert await db.expenses.count_documents({'shop_supplier_invoice_id':bill['id']})==1
+        assert await db.inventory_movements.count_documents({})==0
+    run_api(check)
