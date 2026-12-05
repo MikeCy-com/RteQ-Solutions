@@ -1191,6 +1191,7 @@ def test_refund_evidence_must_match_the_exact_approved_request():
 def test_shop_credit_issuance_preserves_invoice_and_refund_evidence(run_api, monkeypatch):
     import core
     import shop_credit_note_issue as credit
+    import shop_invoice_email as delivery
     from datetime import datetime
     from zoneinfo import ZoneInfo
     from shop_invoice_pdf import credit_note_pdf_response
@@ -1199,6 +1200,8 @@ def test_shop_credit_issuance_preserves_invoice_and_refund_evidence(run_api, mon
         monkeypatch.setattr(core,'db',db)
         monkeypatch.setattr(core,'client',db.client)
         monkeypatch.setattr(credit,'db',db)
+        monkeypatch.setattr(delivery,'db',db)
+        await db.account_email_outbox.create_index('delivery_key',unique=True)
         await db.launch_approvals.insert_many([
             {'gate':gate,'status':'approved','evidence_reference':'test-only'}
             for gate in ('wallet_policy','tax_policy','lawful_catalog','shop_credit_note_issuance')])
@@ -1242,6 +1245,11 @@ def test_shop_credit_issuance_preserves_invoice_and_refund_evidence(run_api, mon
         assert a==b and a['credit_note_no']==f'CN-{year}-000001'
         row=await db.credit_notes.find_one({'id':'credit'})
         assert row['amount_total_minor']==595 and row['tax_minor']==95
+        job=await db.account_email_outbox.find_one({'delivery_key':'shop-credit-note:credit'})
+        assert job['kind']=='shop_credit_note' and job['credit_note_id']=='credit'
+        assert job['state']=='dead'
+        assert await db.account_email_outbox.count_documents({'credit_note_id':'credit'})==1
+
         assert credit_note_pdf_response(row,'el').body.startswith(b'%PDF')
         assert (await db.invoice_sequences.find_one({'series_id':f'CN-{year}'}))['next_sequence']==2
         original=await db.invoices.find_one({'id':'original'})
@@ -1251,4 +1259,47 @@ def test_shop_credit_issuance_preserves_invoice_and_refund_evidence(run_api, mon
         with pytest.raises(HTTPException):
             credit.credit_lines(invoice,[credit.CreditLine(line_index=0,net_minor=501,tax_minor=0)],[row],501)
 
+    run_api(check)
+
+
+def test_full_refund_corrects_only_exact_unchanged_licence(run_api,monkeypatch):
+    import core
+    import shop_license_refund as correction
+
+    async def check(http,db,principal):
+        monkeypatch.setattr(core,'db',db)
+        monkeypatch.setattr(core,'client',db.client)
+        monkeypatch.setattr(correction,'db',db)
+        await db.launch_approvals.insert_many([
+            {'gate':gate,'status':'approved','evidence_reference':'test-only'}
+            for gate in ('wallet_policy','tax_policy','lawful_catalog','shop_license_refund_correction')])
+        receipt={'grant_key':'g','kind':'updates','license_id':'lic','tool_id':'tool',
+            'issued_record_version':1,'ends_at':'2030-01-01T00:00:00+00:00'}
+        order={'id':'order-correction','customer_id':'buyer','livemode':True,'verified_source':'provider_api',
+            'payment_status':'partially_refunded','refund_verified_source':'stripe_charge_api',
+            'amount_total_minor':1000,'refunded_minor':500,'invoice_id':'original',
+            'issued_credit_note_ids':['credit'],'license_fulfilments':[receipt],
+            'license_grants':[{'key':'g','kind':'updates','definition_id':'def'}]}
+        await db.checkout_orders.insert_one(order.copy())
+        await db.credit_notes.insert_one({'id':'credit','shop_order_id':order['id'],'invoice_id':'original',
+            'customer_id':'buyer','status':'issued','tax_status':'approved','amount_total_minor':1000})
+        await db.update_licenses.insert_one({'id':'lic','customer_id':'buyer','license_definition_id':'def',
+            'tool_id':'tool','record_version':1,'ends_at':receipt['ends_at'],'purchase_reference':order['id'],
+            'shop_order_id':order['id'],'status':'active','active_key':'key'})
+        body=correction.LicenceCorrection(grant_key='g',reason='Reviewed full refund',activation_reference='Confirmed vendor correction')
+        actor={'id':'operator','name':'Operator'}
+        with pytest.raises(HTTPException) as error:
+            await correction.correct_refunded_licence(order['id'],body,actor,{})
+        assert error.value.detail['code']=='FULL_REFUND_REQUIRED'
+        await db.checkout_orders.update_one({'id':order['id']},{'$set':{'payment_status':'refunded','refunded_minor':1000}})
+        await db.update_licenses.update_one({'id':'lic'},{'$set':{'record_version':2}})
+        with pytest.raises(HTTPException) as error:
+            await correction.correct_refunded_licence(order['id'],body,actor,{})
+        assert error.value.detail['code']=='LICENSE_CHANGED'
+        await db.update_licenses.update_one({'id':'lic'},{'$set':{'record_version':1}})
+        a,b=await asyncio.gather(correction.correct_refunded_licence(order['id'],body,actor,{}),
+            correction.correct_refunded_licence(order['id'],body,actor,{}))
+        assert a==b and a['status']=='cancelled'
+        row=await db.update_licenses.find_one({'id':'lic'})
+        assert row['status']=='cancelled' and 'active_key' not in row and row['record_version']==2
     run_api(check)
