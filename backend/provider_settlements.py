@@ -1,5 +1,6 @@
 """Read-only, original-provider financial evidence. No ledger posting or bank payout inference."""
 import csv,io,re
+import stripe
 from uuid import UUID
 from typing import Literal
 from pydantic import Field
@@ -32,7 +33,7 @@ def source_query(channel):
     if channel=='online_shop':
         return {**base,'verified_source':'provider_api','livemode':True,'payment_status':{'$in':['paid','partially_refunded','refunded']}}
     if channel=='issued_invoices':
-        return {**base,'livemode':True,'payment_status':'paid','status':'paid','verified_at':{'$type':'string'}}
+        return {**base,'provider_livemode':True,'payment_status':'paid','status':'paid','verified_at':{'$type':'string'}}
     return {**base,'payment_method':'card','payment_status':'paid','status':'completed'}
 
 def source_view(channel,row):
@@ -163,7 +164,7 @@ async def refresh(body:Refresh,user=Depends(current_user)):
         else:
             if not body.report_id:fail(422,'SETTLEMENT_REPORT_REQUIRED','Enter a completed Merchant settlement report UUID.')
             entries=revolut_entries(await adapter.settlement_report(str(body.report_id)),ref,summary['gross_minor'],summary['refunded_minor'])
-    except PaymentProviderError:
+    except (PaymentProviderError,stripe.StripeError):
         fail(503,'SETTLEMENT_PROVIDER_UNAVAILABLE','Provider evidence could not be retrieved.')
     evidence={**summary,'provider_reference':ref,'entries':entries,
         'fee_minor':sum(x['fee_minor'] for x in entries),'provider_net_minor':sum(x['net_minor'] for x in entries),
@@ -173,8 +174,13 @@ async def refresh(body:Refresh,user=Depends(current_user)):
     key=digest(body.channel+':'+body.source_id)
     async def commit(session):
         fresh=await collection.find_one({**source_query(body.channel),'id':body.source_id},{'_id':0},session=session)
-        if not fresh or source_view(body.channel,fresh)!=summary:
+        if (not fresh or source_view(body.channel,fresh)!=summary
+                or any(fresh.get(k)!=row.get(k) for k in ('provider_session_id','payment_intent','provider_order_id','provider_intent_id','provider_payment_id','customer_id','invoice_id'))):
             fail(409,'SETTLEMENT_BALANCE_CHANGED','Collection changed during verification.')
+        # Serialize evidence refresh against provider payment/refund changes.
+        changed=await collection.update_one({'id':row['id'],'provider':row['provider']},
+            {'$inc':{'settlement_evidence_revision':1}},session=session)
+        if not changed.modified_count:fail(409,'SETTLEMENT_BALANCE_CHANGED','Collection changed during verification.')
         # All evidence is one latest snapshot for this source, not a financial posting.
         await db.provider_settlement_evidence.update_one({'id':key},{'$set':evidence,'$setOnInsert':{'id':key,'created_at':now()}},upsert=True,session=session)
         await audit(user,'finance.provider_settlement_verified','provider_settlement_evidence',key,
