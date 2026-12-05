@@ -582,10 +582,12 @@ async def close_shift(shift_id: str, body: ShiftClose, user=Depends(current_user
     pending = await db.pos_carts.find_one({'shift_id': shift_id, 'status': {'$in':['draft','payment_pending']}}, {'_id': 0, 'id': 1})
     if pending:
         fail(409, 'POS_DRAFTS_REMAIN', 'Resume or abandon this cashier’s open sale drafts before closing the shift.')
+    if await db.pos_returns.find_one({'shift_id':shift_id,'status':{'$in':['requested','approved']}},{'_id':1}):
+        fail(409,'POS_RETURNS_REMAIN','Resolve pending returns before closing this shift.')
     movements = await db.pos_cash_movements.find({'shift_id': shift_id}, {'_id': 0, 'direction': 1, 'amount_minor': 1}).to_list(10000)
     cash_in = sum(r['amount_minor'] for r in movements if r['direction'] == 'in')
     cash_out = sum(r['amount_minor'] for r in movements if r['direction'] == 'out')
-    expected = expected_cash(shift['opening_float_minor'], shift.get('cash_sales_minor', 0), cash_in, cash_out)
+    expected = expected_cash(shift['opening_float_minor'], shift.get('cash_sales_minor', 0), cash_in, cash_out)-shift.get('cash_refunds_minor',0)
     variance = body.counted_cash_minor - expected
     reason = body.reason.strip()
     if variance != 0 and len(reason) < 3:
@@ -918,3 +920,53 @@ async def manager_cancel_card(sale_id:str,body:CardCancel,user=Depends(current_u
     await _card_manager(user)
     await rate_limit('pos-card-recovery:'+user['id'],20,60)
     return await cancel_card(sale_id,body,user,manager=True)
+
+
+from pos_cash_returns import CashReturnRequest,CashReturnReview,CashReturnConfirm,request_cash_return,review_cash_return,confirm_cash_return,view as return_view
+
+
+@router.get('/return-receipts',response_model=list[Result])
+async def return_receipts(shift_id:str,q:str=Query(...,min_length=3,max_length=100),user=Depends(current_user)):
+    from core import rate_limit
+    await authorize(user,'pos.sell')
+    await rate_limit('pos-return-search:'+user['id'],30,60)
+    shift=await owned_shift(user,shift_id)
+    if shift['cashier_user_id']!=user['id']:fail(403,'POS_SHIFT_CHANGED','Use your own open cashier shift.')
+    rows=await db.pos_receipts.find({'terminal_id':shift['terminal_id'],'receipt_no':q.strip(),'payment_method':'cash'},
+        {'_id':0,'id':1,'receipt_no':1,'issued_at':1,'amount_total_minor':1,'currency':1,
+         'lines.id':1,'lines.name':1,'lines.quantity':1,'lines.total_minor':1}).limit(5).to_list(5)
+    return rows
+
+
+@router.post('/receipts/{receipt_id}/cash-return',response_model=Result)
+async def create_cash_return(receipt_id:str,body:CashReturnRequest,user=Depends(current_user)):
+    from core import rate_limit
+    await authorize(user,'pos.sell')
+    await rate_limit('pos-return:'+user['id'],20,60)
+    return await request_cash_return(receipt_id,body,user)
+
+
+@router.get('/cash-returns',response_model=list[Result])
+async def list_cash_returns(shift_id:str,user=Depends(current_user)):
+    await authorize(user,'pos.sell')
+    rows=await db.pos_returns.find({'shift_id':shift_id,'cashier_user_id':user['id']},{'_id':0}).sort('created_at',-1).limit(100).to_list(100)
+    return [return_view(row) for row in rows]
+
+
+@router.get('/cash-returns/review',response_model=list[Result])
+async def pending_cash_returns(user=Depends(current_user)):
+    await _card_manager(user)
+    rows=await db.pos_returns.find({'status':'requested'},{'_id':0}).sort('created_at',1).limit(100).to_list(100)
+    return [return_view(row) for row in rows]
+
+
+@router.post('/cash-returns/{return_id}/review',response_model=Result)
+async def decide_cash_return(return_id:str,body:CashReturnReview,user=Depends(current_user)):
+    await _card_manager(user)
+    return await review_cash_return(return_id,body,user)
+
+
+@router.post('/cash-returns/{return_id}/confirm',response_model=Result)
+async def settle_cash_return(return_id:str,body:CashReturnConfirm,user=Depends(current_user)):
+    await authorize(user,'pos.sell')
+    return await confirm_cash_return(return_id,body,user)
