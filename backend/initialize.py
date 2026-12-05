@@ -290,6 +290,7 @@ async def initialize():
     await db.provider_payouts.create_index('id',unique=True)
     await db.provider_payouts.create_index([('provider',1),('provider_payout_id',1)],unique=True)
     await db.provider_payouts.create_index('bank_transaction_key',unique=True,partialFilterExpression={'bank_transaction_key':{'$type':'string'}})
+    await db.provider_payouts.create_index([('provider',1),('components.id',1)],unique=True,partialFilterExpression={'components.id':{'$type':'string'}})
     await db.provider_settlement_evidence.create_index('id',unique=True)
     await db.provider_settlement_evidence.create_index([('channel',1),('source_id',1)],unique=True)
     await db.pos_returns.create_index('id',unique=True)
