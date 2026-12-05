@@ -351,9 +351,13 @@ async def checkout(body:Cart,user=Depends(current_user),idempotency_key:str=Head
         await db.checkout_orders.update_one({'id':order['id'],'payment_status':'pending'},
             {'$set':{'status':'review_required','provider_error_code':'PROVIDER_SESSION_INVALID'}})
         fail(503,'CHECKOUT_REVIEW_REQUIRED','The provider returned an invalid payment session. Contact support before trying another payment.')
-    await db.checkout_orders.update_one({'id':order['id']},{'$set':{
+    saved=await db.checkout_orders.update_one({'id':order['id'],'payment_status':'pending',
+        '$or':[{'provider_session_id':{'$exists':False}},{'provider_session_id':None},
+               {'provider_session_id':response['session_id']}]},{'$set':{
         'session_id':response['session_id'],'checkout_url':response['checkout_url'],
         'provider_session_id':response['session_id']}})
+    if not saved.matched_count:
+        fail(409,'CHECKOUT_REVIEW_REQUIRED','The order payment state changed. Check your order history.')
     await audit(user,'checkout.created','checkout_order',order['id'])
     return {**response,'livemode':is_live}
 
@@ -722,14 +726,72 @@ async def _record_payment_link_session_if_present(provider_id,session):
     await _record_verified_payment_link_session(provider_id,session,row)
     return True
 
+def _validate_shop_provider_session(provider_id,session,order):
+    metadata=session.get('metadata')
+    session_id=session.get('id')
+    valid_id=(provider_id=='stripe' and isinstance(session_id,str)
+              and bool(re.fullmatch(r'cs_[A-Za-z0-9_]{1,197}',session_id))) or (
+              provider_id=='revolut' and valid_revolut_uuid(session_id))
+    if (not valid_id or provider_id!=order.get('provider') or session.get('mode')!='payment'
+        or (provider_id=='revolut' and session.get('provider_type')!='payment')
+        or not isinstance(metadata,Mapping) or metadata.get('rteq_order_id')!=order['id']
+        or metadata.get('customer_id')!=order['customer_id']
+        or session.get('client_reference_id')!=order['id']
+        or session.get('currency')!=order['currency']
+        or type(session.get('livemode')) is not bool or session['livemode'] is not order.get('livemode')
+        or (order.get('provider_session_id') and order['provider_session_id']!=session_id)):
+        fail(409,'PAYMENT_MISMATCH','Payment does not match the order.')
+    expected_subtotal=order.get('checkout_subtotal_minor',order['subtotal_minor'])
+    if type(session.get('amount_subtotal')) is not int or session['amount_subtotal']!=expected_subtotal:
+        fail(409,'PAYMENT_MISMATCH','The verified payment subtotal differs from the approved quote.')
+    if session.get('payment_status')=='paid':
+        total=session.get('amount_total')
+        tax=(session.get('total_details') or {}).get('amount_tax',0)
+        if type(total) is not int or type(tax) is not int or tax<0 or total!=expected_subtotal+tax:
+            fail(409,'PAYMENT_MISMATCH','The verified payment total requires reconciliation.')
+
+
+async def _recover_shop_provider_session(provider_id,session,expected_order_id=None):
+    """Attach an existing provider session; never create another payment on retry."""
+    metadata=session.get('metadata')
+    if not isinstance(metadata,Mapping):
+        return None
+    order_id=metadata.get('rteq_order_id')
+    if not isinstance(order_id,str) or not valid_public_session_id(order_id):
+        return None
+    if expected_order_id is not None and order_id!=expected_order_id:
+        fail(409,'PAYMENT_MISMATCH','Payment does not match the requested order.')
+    order=await db.checkout_orders.find_one({'id':order_id,'provider':provider_id},{'_id':0})
+    if not order:
+        return None
+    _validate_shop_provider_session(provider_id,session,order)
+    if order.get('provider_session_id'):
+        return order
+    if order.get('payment_status')!='pending' or order.get('status') not in ('initiated','review_required','setup_required'):
+        fail(409,'PAYMENT_MISMATCH','This order cannot recover a payment session.')
+    values={'provider_session_id':session['id'],'session_id':session['id'],
+            'provider_session_recovered_at':now()}
+    if session.get('status')=='open' and session.get('payment_status')!='paid':
+        url=_verified_checkout_url(session.get('url'),provider_id)
+        if url:
+            values.update(checkout_url=url,status='initiated')
+    result=await db.checkout_orders.update_one(
+        {'id':order_id,'provider':provider_id,'payment_status':'pending',
+         '$or':[{'provider_session_id':{'$exists':False}},{'provider_session_id':None}]},
+        {'$set':values})
+    current=await db.checkout_orders.find_one({'id':order_id,'provider':provider_id},{'_id':0})
+    if not current or current.get('provider_session_id')!=session['id']:
+        fail(409,'PAYMENT_MISMATCH','The order already has a different payment session.')
+    return current
+
+
 async def record_verified_session(provider_id,session):
     if await _record_payment_link_session_if_present(provider_id,session):return
     order=await db.checkout_orders.find_one({'provider':provider_id,'provider_session_id':session['id']},{'_id':0})
+    if not order:
+        order=await _recover_shop_provider_session(provider_id,session)
     if not order:return
-    if session.get('client_reference_id')!=order['id'] or session.get('metadata',{}).get('customer_id')!=order['customer_id'] or session.get('currency')!=order['currency'] or bool(session.get('livemode'))!=order['livemode']:
-        fail(409,'PAYMENT_MISMATCH','Payment does not match the order.')
-    expected_subtotal=order.get('checkout_subtotal_minor',order['subtotal_minor'])
-    if session.get('amount_subtotal')!=expected_subtotal:fail(409,'PAYMENT_MISMATCH','The verified payment subtotal differs from the approved quote.')
+    _validate_shop_provider_session(provider_id,session,order)
     # Complete is not enough: asynchronous or unpaid sessions must not fulfill.
     if provider_id=='revolut' and session.get('provider_state')!='completed' and session.get('status')!='expired':
         return
@@ -982,6 +1044,68 @@ async def run_payment_event(event):
         logging.warning('payment_event_processing_failed event_id=%s error_code=%s',event['event_id'],update['last_error_code'])
         return False
 
+async def reconcile_pending_shop_orders(limit=3):
+    """Bounded worker sweep with a shared database cooldown; no provider create calls."""
+    moment=datetime.now(timezone.utc)
+    rows=await db.checkout_orders.find({
+        'payment_status':'pending','provider':{'$in':['stripe','revolut']},
+        'provider_session_id':{'$type':'string','$ne':''},
+        'created_at':{'$lte':(moment-timedelta(minutes=2)).isoformat()},
+        '$or':[{'status_poll_after':{'$exists':False}},{'status_poll_after':{'$lte':moment}}],
+    },{'_id':0}).sort([('status_poll_after',1),('created_at',1)]).limit(limit).to_list(limit)
+    async def reconcile(row):
+        if not await claim_provider_poll(db.checkout_orders,row,'payment_status',('pending',)):
+            return
+        try:
+            provider=gateway(row['provider'])
+            if provider.is_live() is not row.get('livemode'):
+                fail(409,'PAYMENT_MODE_MISMATCH','Stored order payment mode differs from configured provider.')
+            session=await provider.retrieve(row['provider_session_id'])
+            await record_verified_session(row['provider'],session)
+        except Exception as exc:
+            await db.checkout_orders.update_one({'id':row['id'],'payment_status':'pending'},
+                {'$set':{'reconciliation_error_code':_event_error_code(exc),
+                         'status_poll_after':datetime.now(timezone.utc)+timedelta(minutes=5)}})
+            logging.warning('shop_order_reconciliation_failed order_id=%s',row['id'])
+        else:
+            await db.checkout_orders.update_one({'id':row['id']},
+                {'$set':{'reconciled_at':now()},'$unset':{'reconciliation_error_code':''}})
+    await asyncio.gather(*(reconcile(row) for row in rows))
+
+
+class ShopPaymentRecovery(Input):
+    provider_session_id:str=Field(min_length=1,max_length=200)
+
+
+@router.post('/admin/shop/payment-reconciliation/{order_id}',response_model=Result)
+async def recover_shop_order_payment(order_id:str,body:ShopPaymentRecovery,user=Depends(current_user)):
+    await require(user,'payments.events.retry')
+    await rate_limit('shop-payment-recovery:'+user['id'],10,60)
+    order=await db.checkout_orders.find_one({'id':order_id},{'_id':0})
+    if not order:
+        fail(404,'ORDER_NOT_FOUND','Order not found.')
+    provider_id=order.get('provider')
+    if not ((provider_id=='stripe' and re.fullmatch(r'cs_[A-Za-z0-9_]{1,197}',body.provider_session_id))
+            or (provider_id=='revolut' and valid_revolut_uuid(body.provider_session_id))):
+        fail(422,'INVALID_PAYMENT_REFERENCE','Enter a valid payment provider reference.')
+    if order.get('provider_session_id') and order['provider_session_id']!=body.provider_session_id:
+        fail(409,'PAYMENT_MISMATCH','The order already has a different payment session.')
+    provider=gateway(provider_id)
+    if provider.is_live() is not order.get('livemode'):
+        fail(409,'PAYMENT_MODE_MISMATCH','Stored order payment mode differs from configured provider.')
+    session=await provider.retrieve(body.provider_session_id)
+    if session.get('id')!=body.provider_session_id:
+        fail(409,'PAYMENT_MISMATCH','The provider returned a different payment reference.')
+    _validate_shop_provider_session(provider_id,session,order)
+    recovered=await _recover_shop_provider_session(provider_id,session,order_id)
+    if not recovered:
+        fail(409,'PAYMENT_MISMATCH','Payment cannot be associated with the order.')
+    await record_verified_session(provider_id,session)
+    current=await db.checkout_orders.find_one({'id':order_id},{'_id':0,'status':1,'payment_status':1})
+    await audit(user,'shop.payment_reconciled','checkout_order',order_id,after={'payment_status':current['payment_status']})
+    return {'order_id':order_id,'status':current['status'],'payment_status':current['payment_status']}
+
+
 async def payment_event_worker():
     """Process persisted events; the database claim is safe across app replicas."""
     last_promotion_claim_sweep=0.0
@@ -989,6 +1113,7 @@ async def payment_event_worker():
         try:
             current_time=asyncio.get_running_loop().time()
             if current_time-last_promotion_claim_sweep>=60:
+                await reconcile_pending_shop_orders()
                 await release_expired_claims()
                 last_promotion_claim_sweep=current_time
             stamp=now()

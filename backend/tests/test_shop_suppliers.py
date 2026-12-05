@@ -669,3 +669,100 @@ def test_checkout_integration_commits_order_stock_and_coupon_together(run_api, m
         assert (account['on_hand'], account['reserved'], account['revision']) == (2, 0, 5)
 
     run_api(check)
+
+
+def test_lost_provider_session_recovery_is_verified_and_idempotent(run_api, monkeypatch):
+    import payments
+    import shop_stock_reservations as stock
+
+    async def check(http, db, principal):
+        monkeypatch.setattr(payments, 'db', db)
+        monkeypatch.setattr(payments, 'client', db.client)
+        monkeypatch.setattr(stock, 'db', db)
+        product = await db.products.find_one({'id': 'p1'})
+        await db.products.update_one({'id': 'p1'}, {'$set': {
+            'publication': {'purchase_mode': 'purchase', 'stock_tracking': True, 'variants': product['variants']}}})
+        await db.inventory_accounts.insert_one(core.document(
+            stock_key='p1:variant:v1', location_id='main', product_id='p1',
+            variant_id='v1', on_hand=3, reserved=0, revision=1))
+        order = {'id': 'order-recover', 'customer_id': 'customer-1',
+                 'status': 'initiated', 'payment_status': 'pending',
+                 'provider': 'stripe', 'livemode': False, 'currency': 'eur', 'subtotal_minor': 1000,
+                 'items': [{'product_id': 'p1', 'variant_id': 'v1', 'quantity': 1, 'product_type': 'physical'}]}
+        await payments._create_checkout_order(order, principal)
+        await db.checkout_orders.update_one({'id': order['id']}, {'$set': {'status': 'review_required'}})
+        verified = {'id': 'cs_test_recovery', 'mode': 'payment', 'status': 'complete',
+                    'payment_status': 'paid', 'client_reference_id': order['id'],
+                    'metadata': {'rteq_order_id': order['id'], 'customer_id': 'customer-1'},
+                    'livemode': False, 'currency': 'eur', 'amount_subtotal': 1000,
+                    'amount_total': 1190, 'total_details': {'amount_tax': 190},
+                    'payment_intent': 'pi_test_recovery'}
+        for change in (
+            {'livemode': True}, {'currency': 'usd'}, {'amount_subtotal': 999},
+            {'amount_total': 1189}, {'mode': 'subscription'},
+            {'metadata': {'rteq_order_id': order['id'], 'customer_id': 'other'}},
+        ):
+            with pytest.raises(HTTPException) as error:
+                await payments.record_verified_session('stripe', {**verified, **change})
+            assert error.value.detail['code'] == 'PAYMENT_MISMATCH'
+        stored = await db.checkout_orders.find_one({'id': order['id']})
+        assert not stored.get('provider_session_id')
+        assert stored['stock_reservation']['state'] == 'reserved'
+        await payments.record_verified_session('stripe', verified)
+        await payments.record_verified_session('stripe', verified)
+        stored = await db.checkout_orders.find_one({'id': order['id']})
+        assert stored['provider_session_id'] == verified['id']
+        assert stored['payment_status'] == 'paid'
+        assert stored['stock_reservation']['state'] == 'captured'
+        account = await db.inventory_accounts.find_one({'stock_key': 'p1:variant:v1'})
+        assert (account['on_hand'], account['reserved'], account['revision']) == (2, 0, 3)
+        with pytest.raises(HTTPException) as error:
+            await payments.record_verified_session('stripe', {**verified, 'id': 'cs_test_duplicate'})
+        assert error.value.detail['code'] == 'PAYMENT_MISMATCH'
+
+    run_api(check)
+
+
+def test_periodic_shop_reconciliation_expires_stock_once(run_api, monkeypatch):
+    import payments
+    import shop_stock_reservations as stock
+    from datetime import datetime, timezone, timedelta
+
+    async def check(http, db, principal):
+        monkeypatch.setattr(payments, 'db', db)
+        monkeypatch.setattr(payments, 'client', db.client)
+        monkeypatch.setattr(stock, 'db', db)
+        product = await db.products.find_one({'id': 'p1'})
+        await db.products.update_one({'id': 'p1'}, {'$set': {
+            'publication': {'purchase_mode': 'purchase', 'stock_tracking': True, 'variants': product['variants']}}})
+        await db.inventory_accounts.insert_one(core.document(
+            stock_key='p1:variant:v1', location_id='main', product_id='p1',
+            variant_id='v1', on_hand=2, reserved=0, revision=1))
+        old = (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat()
+        order = {'id': 'order-expiry', 'customer_id': 'customer-1',
+                 'created_at': old, 'status': 'initiated', 'payment_status': 'pending',
+                 'provider': 'stripe', 'livemode': False, 'currency': 'eur', 'subtotal_minor': 1000,
+                 'provider_session_id': 'cs_test_expiry',
+                 'items': [{'product_id': 'p1', 'variant_id': 'v1', 'quantity': 1, 'product_type': 'physical'}]}
+        await payments._create_checkout_order(order, principal)
+        retrieved = []
+        class Provider:
+            def is_live(self):
+                return False
+            async def retrieve(self, session_id):
+                retrieved.append(session_id)
+                return {'id': session_id, 'mode': 'payment', 'status': 'expired',
+                        'payment_status': 'unpaid', 'client_reference_id': order['id'],
+                        'metadata': {'rteq_order_id': order['id'], 'customer_id': 'customer-1'},
+                        'livemode': False, 'currency': 'eur', 'amount_subtotal': 1000}
+        monkeypatch.setattr(payments, 'gateway', lambda provider: Provider())
+        await asyncio.gather(payments.reconcile_pending_shop_orders(), payments.reconcile_pending_shop_orders())
+        await payments.reconcile_pending_shop_orders()
+        assert retrieved == ['cs_test_expiry']
+        stored = await db.checkout_orders.find_one({'id': order['id']})
+        assert stored['payment_status'] == 'expired'
+        assert stored['stock_reservation']['state'] == 'released'
+        account = await db.inventory_accounts.find_one({'stock_key': 'p1:variant:v1'})
+        assert (account['on_hand'], account['reserved'], account['revision']) == (2, 0, 3)
+
+    run_api(check)
