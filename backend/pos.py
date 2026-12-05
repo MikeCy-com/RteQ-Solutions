@@ -571,7 +571,7 @@ async def close_shift(shift_id: str, body: ShiftClose, user=Depends(current_user
     pending = await db.pos_carts.find_one({'shift_id': shift_id, 'status': {'$in':['draft','payment_pending']}}, {'_id': 0, 'id': 1})
     if pending:
         fail(409, 'POS_DRAFTS_REMAIN', 'Resume or abandon this cashier’s open sale drafts before closing the shift.')
-    if await db.pos_returns.find_one({'shift_id':shift_id,'status':{'$in':['requested','approved','submitting','processing','review_required']}},{'_id':1}):
+    if await db.pos_returns.find_one({'shift_id':shift_id,'status':{'$in':['requested','approved']}},{'_id':1}):
         fail(409,'POS_RETURNS_REMAIN','Resolve pending returns before closing this shift.')
     movements = await db.pos_cash_movements.find({'shift_id': shift_id}, {'_id': 0, 'direction': 1, 'amount_minor': 1}).to_list(10000)
     cash_in = sum(r['amount_minor'] for r in movements if r['direction'] == 'in')
