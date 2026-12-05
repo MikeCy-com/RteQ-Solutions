@@ -204,7 +204,10 @@ async def bootstrap(terminal_id: str = '', user=Depends(current_user)):
         shift = await db.pos_shifts.find_one({'terminal_id': terminal['id'], 'cashier_user_id': user['id'], 'status': 'open'}, {'_id': 0})
     if 'pos.sell' in user_permissions:
         available = await db.pos_terminals.find({'status': 'active'}, {'_id': 0, 'id': 1, 'name': 1, 'location_name': 1, 'location_country': 1, 'timezone': 1, 'receipt_width_mm': 1, 'inventory_location_id': 1}).sort('location_name', 1).limit(100).to_list(100)
+    pending_card=bool(shift and await db.pos_transactions.find_one({'shift_id':shift['id'],'cashier_user_id':user['id'],
+        'payment_method':'card','status':'pending_provider_payment'},{'_id':1}))
     return {
+        'pending_card_sale':pending_card,
         'country': 'CY', 'timezone': 'Europe/Nicosia', 'currency': 'EUR',
         'terminal': terminal, 'available_terminals': available, 'shift': shift, 'gates': await release_gates(),
         'offline_policy': 'No offline sale finalization. Drafts are stored centrally and require connectivity.',
