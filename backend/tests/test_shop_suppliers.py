@@ -1974,3 +1974,62 @@ def test_pos_manual_discount_requires_independent_approval_and_exact_revision(ru
         assert await db.pos_receipts.count_documents({})==1
         assert await db.shop_promotion_claims.count_documents({})==0
     run_api(check)
+
+
+def test_pos_cash_return_partial_allocation_and_exact_once_restock(run_api,monkeypatch):
+    import pos_cash_returns as returns
+
+    async def check(http,db,principal):
+        monkeypatch.setattr(core,'client',db.client)
+        monkeypatch.setattr(returns,'db',db)
+        for gate in ('wallet_policy','tax_policy','lawful_catalog','pos_cash_returns'):
+            await db.launch_approvals.insert_one({'gate':gate,'status':'approved','evidence_reference':'test-only'})
+        await db.pos_returns.create_index('request_key',unique=True)
+        await db.pos_terminals.insert_one({'id':'terminal','name':'Counter','status':'active','inventory_location_id':'main'})
+        await db.pos_shifts.insert_one({'id':'shift','terminal_id':'terminal','cashier_user_id':principal['id'],
+            'status':'open','revision':1,'opening_float_minor':5000,'cash_sales_minor':0})
+        await db.inventory_accounts.insert_one({'id':'stock','stock_key':'p1:base','location_id':'main',
+            'product_id':'p1','variant_id':None,'on_hand':1,'reserved':1,'revision':1})
+        await db.pos_transactions.insert_one({'id':'original','receipt_id':'receipt','status':'completed',
+            'payment_status':'paid','payment_method':'cash','amount_total_minor':1001,
+            'inventory_location_id':'main','customer_id':'buyer'})
+        receipt={'id':'receipt','receipt_no':'POS-TEST','transaction_id':'original','terminal_id':'terminal',
+            'currency':'EUR','payment_method':'cash','amount_total_minor':1001,
+            'lines':[{'id':'line','product_id':'p1','variant_id':None,'name':'Tool','quantity':3,
+                'subtotal_minor':841,'tax_minor':160,'total_minor':1001}]}
+        await db.pos_receipts.insert_one(receipt.copy())
+        def request(quantity,disposition='restock'):
+            return returns.CashReturnRequest(request_id=uuid4(),shift_id='shift',reason='Customer return',
+                lines=[{'line_id':'line','quantity':quantity,'disposition':disposition,'condition_note':'Inspected condition'}])
+        first=await returns.request_cash_return('receipt',request(1),principal)
+        assert first['amount_total_minor']==333
+        with pytest.raises(HTTPException):
+            await returns.request_cash_return('receipt',request(1),principal)
+        review=returns.CashReturnReview(revision=1,decision='approve',reason='Reviewed returned product')
+        with pytest.raises(HTTPException):
+            await returns.review_cash_return(first['id'],review,principal)
+        manager={'id':'independent-manager','name':'Manager'}
+        await returns.review_cash_return(first['id'],review,manager)
+        with pytest.raises(HTTPException):
+            await returns.confirm_cash_return(first['id'],returns.CashReturnConfirm(revision=2,confirmed_cash_minor=334),principal)
+        body=returns.CashReturnConfirm(revision=2,confirmed_cash_minor=333)
+        a,b=await asyncio.gather(returns.confirm_cash_return(first['id'],body,principal),
+            returns.confirm_cash_return(first['id'],body,principal))
+        assert a==b and a['status']=='completed'
+        stock=await db.inventory_accounts.find_one({'id':'stock'})
+        assert stock['on_hand']==2 and stock['reserved']==1
+        with pytest.raises(HTTPException):
+            await returns.request_cash_return('receipt',request(3),principal)
+        last=await returns.request_cash_return('receipt',request(2,'do_not_restock'),principal)
+        assert last['amount_total_minor']==668
+        await returns.review_cash_return(last['id'],review,manager)
+        await returns.confirm_cash_return(last['id'],returns.CashReturnConfirm(revision=2,confirmed_cash_minor=668),principal)
+        assert (await db.pos_transactions.find_one({'id':'original'}))['refunded_minor']==1001
+        assert (await db.pos_shifts.find_one({'id':'shift'}))['cash_refunds_minor']==1001
+        assert (await db.inventory_accounts.find_one({'id':'stock'}))['on_hand']==2
+        assert await db.inventory_movements.count_documents({})==1
+        assert await db.pos_receipts.count_documents({})==1
+        assert await db.credit_notes.count_documents({})==0
+        with pytest.raises(HTTPException):
+            await returns.request_cash_return('receipt',request(1),principal)
+    run_api(check)
