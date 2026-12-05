@@ -859,10 +859,13 @@ async def verify_card_sale(sale_id:str,user=Depends(current_user)):
 
 
 @router.get('/card-sales',response_model=list[Result])
-async def pending_card_sales(shift_id:str=Query(...,min_length=1,max_length=100),user=Depends(current_user)):
+async def pending_card_sales(shift_id:str=Query(...,min_length=1,max_length=100),include_completed:bool=False,user=Depends(current_user)):
     await authorize(user,'pos.sell')
-    rows=await db.pos_transactions.find({'shift_id':shift_id,'cashier_user_id':user['id'],
-        'payment_method':'card','status':'pending_provider_payment'},{'_id':0}).sort('created_at',-1).limit(100).to_list(100)
+    scope={'shift_id':shift_id,'cashier_user_id':user['id'],'payment_method':'card'}
+    rows=await db.pos_transactions.find({**scope,'status':'pending_provider_payment'},{'_id':0}).sort('created_at',-1).limit(100).to_list(100)
+    if include_completed:
+        recent=await db.pos_transactions.find({**scope,'provider':'stripe','status':'completed','receipt_id':{'$type':'string'}},{'_id':0}).sort('paid_at',-1).limit(10).to_list(10)
+        rows+=recent
     return [public_sale(row) for row in rows]
 
 
