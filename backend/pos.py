@@ -267,7 +267,7 @@ async def bind_revolut_terminal(terminal_id: str, body: RevolutTerminalBinding, 
         {'$set':{'payment_provider':'revolut','revolut_location_id':location,
                  'revolut_terminal_id':provider_terminal,'revolut_terminal_name':device['name'],
                  'revolut_terminal_online':device['online'],
-                 'payment_terminal_verified_at':now(),'updated_at':now()},'$inc':{'revision':1}})
+                 'payment_terminal_verified_at':now(),'updated_at':now()},'$unset':{'stripe_location_id':'','stripe_location_name':''},'$inc':{'revision':1}})
     if not changed.modified_count:
         fail(409,'VERSION_CONFLICT','Register configuration changed. Reload and retry.')
     await audit(user,'pos.revolut_terminal_bound','pos_terminal',terminal_id,
@@ -281,6 +281,7 @@ async def unbind_revolut_terminal(terminal_id:str,body:RevolutTerminalUnbind,use
     if not user.get('_session',{}).get('mfa_verified'):
         fail(403,'MFA_REQUIRED','MFA is required to unpair card terminals.')
     current=await get_terminal(terminal_id,include_disabled=True)
+    if current.get('payment_provider')!='revolut':fail(409,'POS_PROVIDER_MISMATCH','This register is not configured for Revolut.')
     if await db.pos_shifts.find_one({'terminal_id':terminal_id,'status':'open'},{'_id':1}):
         fail(409,'POS_SHIFT_OPEN','Close the cashier shift before unpairing a terminal.')
     changed=await db.pos_terminals.update_one({'id':terminal_id,'revision':body.revision},
