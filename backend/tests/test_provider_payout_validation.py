@@ -88,3 +88,42 @@ def test_empty_settlement_evidence_rejected():
     with pytest.raises(HTTPException) as exc:
         check_totals([],0,0)
     assert exc.value.status_code==409
+
+
+@pytest.mark.parametrize('status',['processing','completed','failed','expired'])
+def test_revolut_report_status_lifecycle(monkeypatch,status):
+    from payment_gateway import RevolutGateway
+    from uuid import uuid4
+    report_id=str(uuid4())
+    adapter=RevolutGateway()
+    monkeypatch.setattr(adapter,'is_live',lambda:True)
+    calls=[]
+    def request(method,path):
+        calls.append((method,path))
+        return {'report_run_id':report_id,'status':status,'file_url':'https://untrusted.invalid/file'}
+    monkeypatch.setattr(adapter,'_request',request)
+    assert asyncio.run(adapter.settlement_report_status(report_id))=={'report_run_id':report_id,'status':status}
+    assert calls==[('GET','/report-runs/'+report_id)]
+
+@pytest.mark.parametrize('status',['processing','failed','expired'])
+def test_revolut_unavailable_report_never_downloaded(monkeypatch,status):
+    from payment_gateway import RevolutGateway
+    from uuid import uuid4
+    report_id=str(uuid4())
+    adapter=RevolutGateway()
+    monkeypatch.setattr(adapter,'is_live',lambda:True)
+    monkeypatch.setattr(adapter,'_request',lambda *args:{'report_run_id':report_id,'status':status})
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(adapter.settlement_report(report_id))
+    assert exc.value.status_code==409
+
+@pytest.mark.parametrize('response',[None,{}, {'status':'completed','report_run_id':'wrong'}])
+def test_revolut_report_identity_mismatch(monkeypatch,response):
+    from payment_gateway import RevolutGateway
+    from uuid import uuid4
+    adapter=RevolutGateway()
+    monkeypatch.setattr(adapter,'is_live',lambda:True)
+    monkeypatch.setattr(adapter,'_request',lambda *args:response)
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(adapter.settlement_report_status(str(uuid4())))
+    assert exc.value.status_code==409
