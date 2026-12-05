@@ -93,9 +93,11 @@ async def retrieve(body:PayoutLookup,user=Depends(current_user)):
         if existing:
             if any(existing.get(k)!=v for k,v in evidence.items()):
                 fail(409,'PAYOUT_CHANGED','Recorded payout differs; Finance exception review required.')
-            return existing
+            if components is None:return existing
         matches=[]
         for component in components or []:
+            if await db.provider_payouts.find_one({'id':{'$ne':key},'provider':'stripe','components.id':component['id']},{'_id':1},session=session):
+                fail(409,'PAYOUT_COMPONENT_MISMATCH','Balance entry already belongs to another payout.')
             found=await db.provider_settlement_evidence.find({'provider':'stripe','entries.id':component['id']},
                 {'_id':0,'channel':1,'source_id':1,'entries':1},session=session).limit(2).to_list(2)
             matches_exact=[row for row in found if any(entry['id']==component['id']
@@ -106,9 +108,20 @@ async def retrieve(body:PayoutLookup,user=Depends(current_user)):
             if matches_exact:
                 matches.append({**component,'channel':matches_exact[0]['channel'],'source_id_internal':matches_exact[0]['source_id']})
             else:matches.append(component)
+        unmatched=sum('source_id_internal' not in x for x in matches) if components is not None else None
+        if existing:
+            old_entries=[{k:v for k,v in entry.items() if k not in ('channel','source_id_internal')} for entry in existing.get('components',[])]
+            if old_entries!=components:
+                fail(409,'PAYOUT_CHANGED','Previously verified components differ; Finance exception review required.')
+            if existing.get('components')==matches:return existing
+            values={'components':matches,'unmatched_components':unmatched,'provider_verified_at':now(),'provider_verified_by':user['id']}
+            changed=await db.provider_payouts.update_one({'id':key,'revision':existing['revision']},{'$set':values,'$inc':{'revision':1}},session=session)
+            if not changed.modified_count:fail(409,'PAYOUT_CHANGED','Payout changed.')
+            await audit(user,'finance.payout_components_rematched','provider_payout',key,after={'unmatched_components':unmatched},session=session)
+            return {**existing,**values,'revision':existing['revision']+1}
         row=document(**evidence,id=key,revision=1,provider_verified_at=now(),provider_verified_by=user['id'],
             component_status='verified' if components is not None else 'review_required',
-            components=matches,unmatched_components=sum('source_id_internal' not in x for x in matches),
+            components=matches,unmatched_components=unmatched,
             bank_status='unmatched',accounting_status='review_required')
         await db.provider_payouts.insert_one(row.copy(),session=session)
         await audit(user,'finance.payout_retrieved','provider_payout',key,
