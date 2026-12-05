@@ -47,6 +47,8 @@ def _remaining(order):
             or order.get('payment_status') not in REFUND_STATES
             or type(total) is not int or type(refunded) is not int or not 0<=refunded<=total):
         fail(409,'REFUND_ORDER_UNVERIFIED','Only verified live payment orders can be refunded.')
+    if refunded and order.get('refund_verified_source') not in ('stripe_charge_api','revolut_merchant_api'):
+        fail(409,'REFUND_BALANCE_UNVERIFIED','Reconcile historical refund evidence before executing a new refund.')
     return total-refunded
 
 
