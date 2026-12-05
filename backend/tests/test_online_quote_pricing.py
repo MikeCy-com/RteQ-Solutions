@@ -189,6 +189,24 @@ class OnlineQuotePricingTests(unittest.TestCase):
              {'$set': {'status': 'review_required', 'provider_error_code': 'PROVIDER_REQUEST_UNCERTAIN'}}),
         ])
 
+    def test_shipping_quote_requires_explicit_rate_and_matches_country_currency(self):
+        methods = [
+            {'id': 'standard', 'enabled': True, 'countries': ['CY'], 'rate_currency': 'EUR',
+             'flat_rate_minor': 500, 'free_shipping_from_minor': 10000},
+            {'id': 'free', 'enabled': True, 'countries': ['CY'], 'rate_currency': 'EUR',
+             'flat_rate_minor': 0},
+            {'id': 'unpriced', 'enabled': True, 'countries': ['CY'], 'rate_currency': 'EUR'},
+            {'id': 'wrong-country', 'enabled': True, 'countries': ['GR'], 'rate_currency': 'EUR', 'flat_rate_minor': 100},
+            {'id': 'wrong-currency', 'enabled': True, 'countries': ['CY'], 'rate_currency': 'USD', 'flat_rate_minor': 100},
+            {'id': 'disabled', 'enabled': False, 'countries': ['CY'], 'rate_currency': 'EUR', 'flat_rate_minor': 100},
+            {'id': 'invalid', 'enabled': True, 'countries': ['CY'], 'rate_currency': 'EUR', 'flat_rate_minor': True},
+        ]
+        options = payments.shipping_rate_options({'shipping_methods': methods}, 'CY', 'EUR', 9999)
+        self.assertEqual([(x['id'], x['shipping_minor']) for x in options], [('free', 0), ('standard', 500)])
+        options = payments.shipping_rate_options({'shipping_methods': methods}, 'CY', 'EUR', 10000)
+        self.assertEqual([(x['id'], x['shipping_minor']) for x in options], [('free', 0), ('standard', 0)])
+        self.assertTrue(all(x['tax_status'] == 'pending_review' for x in options))
+
     def test_physical_checkout_destinations_use_only_enabled_shipping_methods(self):
         countries = payments.checkout_shipping_countries({'shipping_methods': [
             {'enabled': False, 'countries': ['US']},
