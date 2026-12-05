@@ -1,11 +1,12 @@
 import React,{useState} from 'react';
+import {toast} from 'sonner';
 import {api} from '../api';
 import {useApp} from '../context';
 import {Button,Field,Notice,Modal} from './Elements';
 import {desktopPrintingAvailable,printArchivedReceipt} from './posReceiptPrinting';
 
 export default function PosReceiptArchive({terminal,shifts}:{terminal:any;shifts:any[]}){
- const {language,error,toast}=useApp(),el=language==='el',t=(en:string,gr:string)=>el?gr:en;
+ const {language,error}=useApp(),el=language==='el',t=(en:string,gr:string)=>el?gr:en;
  const [shift,setShift]=useState(''),[rows,setRows]=useState<any[]>([]),[loaded,setLoaded]=useState(false),[selected,setSelected]=useState<any>(null),[busy,setBusy]=useState(false);
  const money=(minor:number)=>(minor/100).toFixed(2)+' EUR';
  const load=async()=>{if(!shift||busy)return;setBusy(true);try{setRows(await api('/pos/receipts?shift_id='+encodeURIComponent(shift)));setLoaded(true);}catch(e){error(e);}finally{setBusy(false);}};
