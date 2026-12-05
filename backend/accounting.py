@@ -1153,6 +1153,17 @@ async def accounting_records(
     rows = rows[:limit]
     if kind == 'invoices' and rows:
         await annotate_verified_invoice_payments(rows)
+        shop_rows = [row for row in rows if row.get('shop_order_id') and row.get('invoice_no')]
+        if shop_rows:
+            keys = ['shop-invoice:' + row['id'] for row in shop_rows]
+            jobs = await db.account_email_outbox.find({'kind': 'shop_invoice', 'delivery_key': {'$in': keys}},
+                {'_id': 0, 'invoice_id': 1, 'state': 1, 'sent_at': 1}).limit(len(keys)).to_list(len(keys))
+            states = {job['invoice_id']: job for job in jobs}
+            for row in shop_rows:
+                job = states.get(row['id']) or {}
+                row['invoice_email_status'] = job.get('state', 'not_queued')
+                if job.get('sent_at'):
+                    row['invoice_email_sent_at'] = job['sent_at']
     if kind == 'payments' and rows:
         payment_ids = [row['id'] for row in rows]
         allocation_totals = await db.payment_allocations.aggregate([
