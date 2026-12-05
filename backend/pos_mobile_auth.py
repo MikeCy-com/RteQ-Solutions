@@ -130,6 +130,17 @@ async def collection(sale_id:str,response:Response,user=Depends(pos_mobile_user)
     no_cache(response)
     await rate_limit('pos-stripe-collection:'+user['id'],10,60)
     from pos_stripe_terminal import mobile_collection
+    # Revalidate and claim one collection session before exposing credentials.
+    sale=await db.pos_transactions.find_one({'id':sale_id,'cashier_user_id':user['id'],'provider':'stripe',
+        'status':'pending_provider_payment','provider_phase':'awaiting_capture'},{'_id':0})
+    if not sale:fail(404,'POS_SALE_NOT_FOUND','Pending Stripe sale not found.')
+    session_id=user['_session']['id']
+    claim=await db.pos_transactions.update_one({'id':sale_id,'cashier_user_id':user['id'],'provider':'stripe',
+        'status':'pending_provider_payment','provider_phase':'awaiting_capture',
+        '$or':[{'collector_session_id':{'$exists':False}},{'collector_session_id':session_id}]},
+        {'$set':{'collector_session_id':session_id,'collection_authorized_at':now()}})
+    if not claim.matched_count:
+        fail(409,'POS_COLLECTION_ALREADY_CLAIMED','Another mobile session claimed this payment. Verify or cancel before starting again.')
     return await mobile_collection(sale_id,user)
 
 
@@ -141,3 +152,22 @@ async def verify(sale_id:str,response:Response,user=Depends(pos_mobile_user)):
     if not sale:fail(404,'POS_SALE_NOT_FOUND','Sale not found.')
     from pos_card_sale import check_card
     return await check_card(sale_id,user)
+
+
+@router.post('/sales/{sale_id}/connection-token',response_model=Result)
+async def connection_token(sale_id:str,response:Response,user=Depends(pos_mobile_user)):
+    no_cache(response)
+    await rate_limit('pos-stripe-token:'+user['id'],20,60)
+    sale=await db.pos_transactions.find_one({'id':sale_id,'cashier_user_id':user['id'],'provider':'stripe',
+        'collector_session_id':user['_session']['id'],'status':'pending_provider_payment',
+        'provider_phase':'awaiting_capture'},{'_id':0})
+    if not sale:fail(409,'POS_COLLECTION_ALREADY_CLAIMED','Use the original authorized mobile collection session.')
+    from pos_stripe_terminal import stripe_ready,verify_intent
+    adapter=await stripe_ready()
+    intent=await adapter.retrieve_pos_payment_intent(sale['provider_intent_id'])
+    verify_intent(sale,intent)
+    if intent.get('status') not in ('requires_payment_method','requires_confirmation'):
+        fail(409,'POS_PAYMENT_REVIEW','Verify the existing payment.')
+    if not await db.pos_shifts.find_one({'id':sale['shift_id'],'status':'open','cashier_user_id':user['id']},{'_id':1}):
+        fail(409,'POS_SHIFT_CHANGED','The original cashier shift must remain open.')
+    return {'secret':await adapter.pos_connection_token(sale['provider_location_id'])}
