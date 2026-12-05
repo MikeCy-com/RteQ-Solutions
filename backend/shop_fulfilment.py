@@ -298,6 +298,8 @@ async def create_shipment(order_id: str, body: ShipmentCreate, user=Depends(curr
         country = _destination_country(current)
         if not country:
             fail(409, 'SHIPPING_ADDRESS_REQUIRED', 'A verified two-letter destination country is required before shipment tracking can be recorded.')
+        if current.get('shipping_method_id') and current['shipping_method_id'] != body.method_id:
+            fail(409, 'SHIPPING_METHOD_MISMATCH', 'Select the delivery method agreed at checkout.')
         settings = await db.shop_settings.find_one({'id': 'shop'}, {'_id': 0, 'shipping_methods': 1}, session=session) or {}
         method = next((row for row in settings.get('shipping_methods', [])
                        if row.get('id') == body.method_id and row.get('enabled')), None)
