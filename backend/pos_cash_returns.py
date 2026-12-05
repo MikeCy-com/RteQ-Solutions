@@ -92,7 +92,8 @@ async def request_cash_return(receipt_id,body,user):
             fail(404,'POS_RECEIPT_NOT_FOUND','Cash receipt not found on this terminal.')
         sale=await db.pos_transactions.find_one({'id':receipt['transaction_id'],'status':'completed',
             'payment_status':'paid','payment_method':'cash','receipt_id':receipt_id},{'_id':0},session=session)
-        if not sale or sale['amount_total_minor']!=receipt['amount_total_minor']:
+        if (not sale or sale['amount_total_minor']!=receipt['amount_total_minor']
+                or (sale.get('terminal_id') and sale['terminal_id']!=receipt['terminal_id'])):
             fail(409,'POS_RETURN_RECEIPT_INVALID','Original paid sale requires review.')
         if await db.pos_returns.find_one({'receipt_id':receipt_id,'status':{'$in':['requested','approved']}},{'_id':0,'id':1},session=session):
             fail(409,'POS_RETURN_PENDING','Resolve the existing return first.')
@@ -125,7 +126,10 @@ async def review_cash_return(return_id,body,user):
         row=await db.pos_returns.find_one({'id':return_id,'status':'requested','revision':body.revision},{'_id':0},session=session)
         if not row:fail(409,'POS_RETURN_CHANGED','Return request changed.')
         if row['cashier_user_id']==user['id']:fail(403,'SELF_APPROVAL','A different manager must review the return.')
-        if body.decision=='approve':await _policy(session)
+        if body.decision=='approve':
+            await _policy(session)
+            if not await db.pos_shifts.find_one({'id':row['shift_id'],'status':'open','cashier_user_id':row['cashier_user_id']},{'_id':1},session=session):
+                fail(409,'POS_SHIFT_CHANGED','The original return shift must remain open.')
         status='approved' if body.decision=='approve' else 'rejected'
         values={'status':status,'reviewed_by':user['id'],'reviewed_at':now(),'review_reason':body.reason}
         changed=await db.pos_returns.update_one({'id':return_id,'status':'requested','revision':body.revision},
@@ -167,7 +171,8 @@ async def confirm_cash_return(return_id,body,user):
             if line['disposition']!='restock':continue
             product=await db.products.find_one({'id':line['product_id'],'product_type':{'$in':['physical','accessory']}},{'_id':0},session=session)
             variant=next((x for x in (product or {}).get('variants',[]) if x.get('id')==line.get('variant_id')),None) if line.get('variant_id') else product
-            if not product or not variant or variant.get('stock_tracking') is not True:
+            if (not product or product.get('status') in ('archived','discontinued') or not variant
+                    or variant.get('status') in ('archived','discontinued') or variant.get('stock_tracking') is not True):
                 fail(409,'POS_RETURN_STOCK_REVIEW','Returned stock configuration requires review.')
             changed=await db.products.update_one({'id':product['id'],'revision':product.get('revision')},
                 {'$inc':{'inventory_revision':1}},session=session)
