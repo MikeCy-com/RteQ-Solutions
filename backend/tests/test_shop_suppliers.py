@@ -1894,3 +1894,83 @@ def test_pos_coupon_redemption_shares_online_limit_and_rolls_back_with_stock(run
         with pytest.raises(HTTPException):
             await promotions.reserve_coupon('promo','another-customer','online-order')
     run_api(check)
+
+
+def test_pos_manual_discount_requires_independent_approval_and_exact_revision(run_api,monkeypatch):
+    import pos_cash_sale as pos
+    import pos_manual_discount as discounts
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    async def check(http,db,principal):
+        monkeypatch.setattr(core,'client',db.client)
+        monkeypatch.setattr(pos,'db',db)
+        monkeypatch.setattr(discounts,'db',db)
+        await db.pos_transactions.create_index('cart_id',unique=True)
+        await db.pos_receipts.create_index('transaction_id',unique=True)
+        for gate in pos.CASH_GATES:
+            row={'gate':gate,'status':'approved','evidence_reference':'test-only'}
+            if gate=='pos_cyprus_vat':
+                row.update(pos_tax_rules={'standard':{'rate_basis_points':1900,
+                    'price_includes_tax':False,'treatment':'Test VAT'}},
+                    rounding='line_half_up',effective_from='2000-01-01',effective_until='2099-12-31')
+            if gate=='pos_receipt_archive':
+                row['issuer_snapshot']={'legal_name':'Test Issuer','address':'Test Address','vat_number':'TEST','country_code':'CY'}
+            await db.launch_approvals.insert_one(row)
+        year=datetime.now(ZoneInfo('Europe/Nicosia')).year
+        await db.invoice_sequences.insert_one({'series_id':f'POS-{year}','year':year,'status':'active',
+            'prefix':'POS','number_width':6,'next_sequence':1})
+        await db.products.update_one({'id':'p1'},{'$set':{'status':'published','purchase_mode':'purchase',
+            'price_minor':1000,'currency':'EUR','tax_category_id':'standard','price_includes_tax':False,
+            'publication':{'purchase_mode':'purchase','stock_tracking':True,'price_minor':1000}}})
+        await db.inventory_accounts.insert_one({'id':'stock','stock_key':'p1:base','location_id':'main',
+            'product_id':'p1','variant_id':None,'on_hand':3,'reserved':1,'revision':1})
+        await db.pos_terminals.insert_one({'id':'terminal','name':'Counter','status':'active','inventory_location_id':'main'})
+        await db.pos_shifts.insert_one({'id':'shift','terminal_id':'terminal','cashier_user_id':principal['id'],
+            'status':'open','revision':1,'cash_sales_minor':0})
+        line={'id':'line','product_id':'p1','variant_id':None,'name':'Tool','quantity':2,
+            'unit_price_minor':1000,'price_source':'retail','price_rule_id':None,'discount_minor':0,
+            'price_includes_tax':False,'tax_category_id':'standard'}
+        await db.pos_carts.insert_one({'id':'cart','terminal_id':'terminal','shift_id':'shift',
+            'cashier_user_id':principal['id'],'status':'draft','revision':1,'currency':'EUR','lines':[line]})
+        await db.launch_approvals.insert_one({'gate':'pos_manual_discount','status':'approved',
+            'evidence_reference':'test-only','discount_tax_basis':'before_tax_calculation',
+            'maximum_discount_basis_points':2000})
+        request=discounts.ManualRequest(revision=1,kind='unit_override',line_id='line',
+            value=900,reason='Approved customer accommodation')
+        row=await discounts.request_discount('cart',request,principal)
+        assert row['manual_discount']['discount_minor']==200
+        with pytest.raises(HTTPException):
+            await pos.cash_quote('cart',pos.CashQuote(revision=2),principal)
+        command=discounts.ManualReview(revision=2,decision='approve',reason='Reviewed price reduction')
+        with pytest.raises(HTTPException) as error:
+            await discounts.review_discount('cart',command,principal)
+        assert error.value.detail['code']=='SELF_APPROVAL'
+        manager={'id':'manager','name':'Manager'}
+        approved=await discounts.review_discount('cart',command,manager)
+        assert approved['revision']==3
+        quote=await pos.cash_quote('cart',pos.CashQuote(revision=3),principal)
+        assert quote['amount_total_minor']==2142 and quote['discount_minor']==200 and quote['tax_minor']==342
+        await db.pos_carts.update_one({'id':'cart'},{'$inc':{'revision':1}})
+        with pytest.raises(HTTPException) as error:
+            await pos.cash_quote('cart',pos.CashQuote(revision=4),principal)
+        assert error.value.detail['code']=='POS_DISCOUNT_APPROVAL_REQUIRED'
+        removed=await discounts.remove_discount('cart',discounts.ManualRemove(revision=4),principal)
+        assert removed['revision']==5
+        with pytest.raises(HTTPException):
+            await discounts.request_discount('cart',discounts.ManualRequest(revision=5,kind='percentage',
+                value=2500,reason='Exceeds policy maximum'),principal)
+        await discounts.request_discount('cart',discounts.ManualRequest(revision=5,kind='fixed',
+            value=200,reason='Reviewed fixed discount'),principal)
+        await discounts.review_discount('cart',discounts.ManualReview(revision=6,decision='approve',
+            reason='Independent approval'),manager)
+        quote=await pos.cash_quote('cart',pos.CashQuote(revision=7),principal)
+        body=pos.CashFinalize(revision=7,request_id=uuid4(),quote_fingerprint=quote['quote_fingerprint'],
+            expected_total_minor=2142,tendered_minor=3000)
+        first,second=await asyncio.gather(pos.finalize_cash('cart',body,principal),pos.finalize_cash('cart',body,principal))
+        assert first==second and first['discount_source']=='manual' and first['discount_minor']==200
+        assert first['change_minor']==858
+        sale=await db.pos_transactions.find_one({'cart_id':'cart'})
+        assert sale['manual_discount']['reviewed_by']=='manager'
+        assert await db.pos_receipts.count_documents({})==1
+        assert await db.shop_promotion_claims.count_documents({})==0
+    run_api(check)
