@@ -13,7 +13,7 @@ from shop_pricing import resolve_price
 from shop_inventory import stock_key, _stock_status
 from payment_gateway import gateway
 from pos_cash_sale import CASH_GATES,CashQuote,CashFinalize,cash_quote,finalize_cash
-from pos_card_sale import CardStart,start_card,check_card,public_sale
+from pos_card_sale import CardStart,start_card,check_card,public_sale,CardCancel,CardRecover,cancel_card,recover_card
 
 router = APIRouter(prefix='/pos')
 
@@ -755,3 +755,50 @@ async def pending_card_sales(shift_id:str=Query(...,min_length=1,max_length=100)
     rows=await db.pos_transactions.find({'shift_id':shift_id,'cashier_user_id':user['id'],
         'payment_method':'card','status':'pending_provider_payment'},{'_id':0}).sort('created_at',-1).limit(100).to_list(100)
     return [public_sale(row) for row in rows]
+
+
+async def _card_manager(user):
+    await authorize(user,'pos.manage')
+    if not user.get('_session',{}).get('mfa_verified'):
+        fail(403,'MFA_REQUIRED','MFA is required for manager payment recovery.')
+
+
+@router.post('/card-sales/{sale_id}/cancel',response_model=Result)
+async def cancel_card_sale(sale_id:str,body:CardCancel,user=Depends(current_user)):
+    from core import rate_limit
+    await authorize(user,'pos.sell')
+    await rate_limit('pos-card-cancel:'+user['id'],20,60)
+    return await cancel_card(sale_id,body,user)
+
+
+@router.get('/card-sales/recovery',response_model=list[Result])
+async def list_card_recovery(user=Depends(current_user)):
+    await _card_manager(user)
+    rows=await db.pos_transactions.find({'payment_method':'card','status':'pending_provider_payment'},
+        {'_id':0}).sort('created_at',1).limit(100).to_list(100)
+    return [{**public_sale(row),'terminal_id':row['terminal_id'],'terminal_name':row.get('terminal_name'),
+        'shift_id':row['shift_id'],'created_at':row.get('created_at')} for row in rows]
+
+
+@router.post('/card-sales/{sale_id}/recover',response_model=Result)
+async def recover_card_sale(sale_id:str,body:CardRecover,user=Depends(current_user)):
+    from core import rate_limit
+    await _card_manager(user)
+    await rate_limit('pos-card-recovery:'+user['id'],20,60)
+    return await recover_card(sale_id,body,user)
+
+
+@router.post('/card-sales/{sale_id}/manager-verify',response_model=Result)
+async def manager_verify_card(sale_id:str,user=Depends(current_user)):
+    from core import rate_limit
+    await _card_manager(user)
+    await rate_limit('pos-card-recovery:'+user['id'],20,60)
+    return await check_card(sale_id,user,manager=True)
+
+
+@router.post('/card-sales/{sale_id}/manager-cancel',response_model=Result)
+async def manager_cancel_card(sale_id:str,body:CardCancel,user=Depends(current_user)):
+    from core import rate_limit
+    await _card_manager(user)
+    await rate_limit('pos-card-recovery:'+user['id'],20,60)
+    return await cancel_card(sale_id,body,user,manager=True)
