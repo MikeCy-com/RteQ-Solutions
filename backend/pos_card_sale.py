@@ -1,5 +1,6 @@
 """Revolut terminal checkout: reserve stock before pushing payment, settle only after capture."""
 from uuid import UUID
+import os
 from pydantic import Field
 from core import Input,db,document,now,fail,audit,transaction,digest
 from payment_gateway import gateway
@@ -21,7 +22,7 @@ async def _card_gate(session=None):
 
 def public_sale(row):
     return {k:row.get(k) for k in ('id','cart_id','status','payment_status','amount_total_minor','currency',
-        'provider_order_id','provider_intent_id','receipt_id','error_code')}
+        'provider_order_id','provider_intent_id','receipt_id','error_code','provider_phase')}
 
 async def reserve_card(cart_id,body,user):
     key=digest('pos-card:'+cart_id+':'+user['id']+':'+str(body.request_id))
@@ -37,6 +38,8 @@ async def reserve_card(cart_id,body,user):
         cart,shift,terminal,location=await _cart_context(cart_id,user,body.revision,session)
         if terminal.get('payment_provider')!='revolut' or not terminal.get('revolut_terminal_id') or not terminal.get('revolut_location_id'):
             fail(409,'POS_TERMINAL_NOT_BOUND','Pair a Revolut Terminal before card checkout.')
+        if await db.pos_transactions.find_one({'terminal_id':terminal['id'],'status':'pending_provider_payment'}, {'_id':0,'id':1},session=session):
+            fail(409,'POS_CARD_PAYMENT_PENDING','Resolve the existing terminal payment first.')
         lines=await _priced_lines(cart,rules,session,lock=True)
         total=sum(x['total_minor'] for x in lines)
         if total!=body.expected_total_minor or body.quote_fingerprint!=_fingerprint(cart,lines,issuer,evidence):
@@ -72,7 +75,7 @@ async def reserve_card(cart_id,body,user):
 async def start_card(cart_id,body,user):
     await _card_gate()
     provider=gateway('revolut')
-    if not provider.is_live():fail(503,'POS_CARD_LIVE_REQUIRED','Live merchant configuration is required for sale settlement.')
+    if not provider.is_live() or os.environ.get('REVOLUT_PARITY_LIVE_APPROVED')!='1':fail(503,'POS_CARD_LIVE_REQUIRED','Certified live merchant configuration is required for sale settlement.')
     sale=await reserve_card(cart_id,body,user)
     # Claim the provider operation once. A lost response must not trigger a second terminal push.
     changed=await db.pos_transactions.update_one({'id':sale['id'],'status':'pending_provider_payment','provider_phase':'ready'},
@@ -106,6 +109,7 @@ def verify_order(sale,order):
 async def settle_card(sale,user,payment_id):
     async def commit(session):
         row=await db.pos_transactions.find_one({'id':sale['id'],'cashier_user_id':user['id']},{'_id':0},session=session)
+        if not row:fail(404,'POS_SALE_NOT_FOUND','Sale not found.')
         if row.get('status')=='completed':
             return public_sale(row)
         if row.get('status')!='pending_provider_payment' or row.get('provider_intent_id')!=sale['provider_intent_id']:
@@ -174,7 +178,7 @@ async def check_card(sale_id,user):
         payment=await provider.pos_payment_status(intent['payment_id'],sale['amount_total_minor'],'EUR')
         if payment.get('payment_id')!=intent['payment_id']:
             fail(409,'POS_PROVIDER_MISMATCH','Payment identity does not match the terminal intent.')
-        if payment.get('verified') is True and order.get('provider_state')=='completed':
+        if payment.get('verified') is True and payment.get('order_id')==sale['provider_order_id'] and order.get('provider_state')=='completed' and order.get('refunded_amount',0)==0:
             return await settle_card(sale,user,intent['payment_id'])
     # Do not release stock on ambiguous/failed intent alone; retain for verified cancellation review.
     return public_sale(sale)
