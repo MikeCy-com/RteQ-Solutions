@@ -17,6 +17,7 @@ from shop_pricing import resolve_price
 from shop_promotions import apply_coupon, reserve_coupon, set_claim_status, release_expired_claims
 from shop_stock_reservations import reserve_checkout_stock, settle_checkout_stock
 from shop_finance import provider_tax_evidence, prepare_shop_finance
+from shop_license_fulfilment import snapshot_license_grants, auto_fulfil_paid_licenses
 
 router=APIRouter();webhook_router=APIRouter()
 class CartItem(Input):
@@ -396,6 +397,13 @@ async def checkout(body:Cart,user=Depends(current_user),idempotency_key:str=Head
         order.update(shipping_address=revolut_shipping,shipping_address_verified=False,
                      shipping_address_source='customer_supplied',
                      shipping_address_issue='warehouse_review_required')
+    grants=await snapshot_license_grants(lines)
+    if grants:
+        if is_live:
+            approval=await db.launch_approvals.find_one({'gate':'shop_license_fulfilment','status':'approved',
+                'evidence_reference':{'$type':'string','$ne':''}},{'_id':0,'id':1})
+            if not approval:fail(503,'LICENSE_FULFILMENT_GATED','Licence fulfilment awaits approved operational policy.')
+        order.update(license_grants=grants,license_fulfilment_status='awaiting_payment',license_fulfilments=[])
     # Persist identity and immutable quote BEFORE the external provider call; SDK retries use this ID.
     try:
         await _create_checkout_order(order,user)
@@ -889,6 +897,8 @@ async def record_verified_session(provider_id,session):
             shipping_address=verified_checkout_shipping_address(session,order['shipping_address_countries'])
             update.update({'shipping_address':shipping_address,'shipping_address_verified':shipping_address is not None,
                 'shipping_address_source':provider_id+'_checkout','shipping_address_issue':None if shipping_address else 'missing_or_unverified'})
+        if order.get('license_grants'):
+            update['license_fulfilment_status']='awaiting_activation'
         recorded=await _verified_order_transition(order,update)
         if recorded:
             try:
@@ -1222,6 +1232,7 @@ async def payment_event_worker():
             if current_time-last_promotion_claim_sweep>=60:
                 await reconcile_pending_shop_orders()
                 await prepare_pending_shop_finance()
+                await auto_fulfil_paid_licenses()
                 await release_expired_claims()
                 last_promotion_claim_sweep=current_time
             stamp=now()
