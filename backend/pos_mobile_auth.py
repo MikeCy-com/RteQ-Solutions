@@ -129,7 +129,8 @@ async def pending_sales(response:Response,user=Depends(pos_mobile_user)):
 async def collection(sale_id:str,response:Response,user=Depends(pos_mobile_user)):
     no_cache(response)
     await rate_limit('pos-stripe-collection:'+user['id'],10,60)
-    from pos_stripe_terminal import mobile_collection
+    from pos_stripe_terminal import mobile_collection,stripe_ready
+    await stripe_ready()
     # Revalidate and claim one collection session before exposing credentials.
     sale=await db.pos_transactions.find_one({'id':sale_id,'cashier_user_id':user['id'],'provider':'stripe',
         'status':'pending_provider_payment','provider_phase':'awaiting_capture'},{'_id':0})
