@@ -9,6 +9,7 @@ from core import Result, customer_scope, db, now, rate_limit, fail
 from shop_policy import action, order_scope
 from customer360_policy import authorize
 from shop_license_fulfilment import LicenseFulfil, fulfil_paid_license
+from shop_license_refund import LicenceCorrection, correct_refunded_licence
 
 router = APIRouter(prefix='/shop/management')
 
@@ -126,7 +127,7 @@ async def order_license_grants(order_id:str,user=Depends(current_user)):
     scope=await order_scope(user,'shop.licenses.assign')
     order=await db.checkout_orders.find_one({'$and':[scope,{'id':order_id}]},{'_id':0,
         'customer_id':1,'license_grants':1,'license_fulfilments':1,'license_fulfilment_status':1,'payment_status':1,
-        'license_auto_review_required':1})
+        'license_auto_review_required':1,'license_refund_corrections':1})
     if not order:
         fail(404,'NOT_FOUND','Order not found.')
     await authorize(user,order['customer_id'],'licenses.write')
@@ -146,3 +147,15 @@ async def fulfil_order_license(order_id:str,body:LicenseFulfil,user=Depends(curr
         fail(403,'MFA_REQUIRED','A verified MFA session is required.')
     await rate_limit('shop-license-fulfil:'+user['id'],20,60)
     return await fulfil_paid_license(order_id,body,user,{'$and':[scope,{'customer_id':order['customer_id']}]})
+
+
+@router.post('/orders/{order_id}/license-grants/refund-correction',response_model=Result)
+async def correct_order_license(order_id:str,body:LicenceCorrection,user=Depends(current_user)):
+    scope=await order_scope(user,'shop.licenses.revoke')
+    order=await db.checkout_orders.find_one({'$and':[scope,{'id':order_id}]},{'_id':0,'customer_id':1})
+    if not order:fail(404,'NOT_FOUND','Order not found.')
+    await authorize(user,order['customer_id'],'licenses.write')
+    if not user.get('_session',{}).get('mfa_verified'):
+        fail(403,'MFA_REQUIRED','A verified MFA session is required.')
+    await rate_limit('shop-license-correction:'+user['id'],20,60)
+    return await correct_refunded_licence(order_id,body,user,{'$and':[scope,{'customer_id':order['customer_id']}]})
