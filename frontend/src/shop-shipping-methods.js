@@ -13,6 +13,7 @@ const toShippingMethodPayload = form => ({
   countries: normalizeShippingCountries(form.countries_text),
   tracking_url_template: String(form.tracking_url_template || '').trim(),
   enabled: Boolean(form.enabled),
+  ...(form.flat_rate_text !== undefined ? { flat_rate_minor: form.flat_rate_text.trim() === '' ? null : Number(form.flat_rate_text), free_shipping_from_minor: form.free_shipping_text.trim() === '' ? null : Number(form.free_shipping_text), rate_currency: form.rate_currency || 'EUR' } : {}),
 });
 
 module.exports = { normalizeShippingCountries, toShippingMethodPayload };
