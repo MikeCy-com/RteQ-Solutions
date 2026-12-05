@@ -2460,8 +2460,8 @@ def test_provider_payout_requires_independent_bank_statement_review(run_api,monk
                     'destination_type':'current_pocket'}
             async def payout_balance_entries(self,id):
                 return await self.retrieve_payout(id),[
-                    {'id':'txn_a','source':'ch_fixture','type':'charge','currency':'eur','amount':10000,'fee':100,'net':9900},
-                    {'id':'txn_b','source':'re_fixture','type':'refund','currency':'eur','amount':-2500,'fee':0,'net':-2500}]
+                    {'id':'txn_a' if id==ref else 'txn_c','source':'ch_fixture','type':'charge','currency':'eur','amount':10000,'fee':100,'net':9900},
+                    {'id':'txn_b' if id==ref else 'txn_d','source':'re_fixture','type':'refund','currency':'eur','amount':-2500,'fee':0,'net':-2500}]
         def gateway_for(id):
             assert id==provider_id
             return Provider()
