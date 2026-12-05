@@ -36,7 +36,7 @@ function Collection({token,sale,language,onVerified}:NativeTapToPayProps){
       initialized=true;
       if(init.reader||sdk.connectedReader){
         const disconnected=await sdk.disconnectReader();
-        if(disconnected.error)throw new Error('Disconnect failed');
+        if(disconnected?.error)throw new Error('Disconnect failed');
       }
       const clear=await sdk.clearCachedCredentials();
       if(clear.error)throw new Error('Credential cleanup failed');
