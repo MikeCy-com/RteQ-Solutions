@@ -91,6 +91,28 @@ class StripeGateway(Gateway):
             raise PaymentProviderError('Invalid Stripe refund reference')
         return {'provider_refund_id':refund.id,'status':'processing'}
 
+    async def retrieve_pos_payment_intent(self,intent_id):
+        live=self.is_live()
+        if not isinstance(intent_id,str) or not re.fullmatch(r'pi_[A-Za-z0-9_]{1,197}',intent_id):
+            fail(422,'REFUND_REFERENCE_INVALID','Invalid Stripe POS payment reference.')
+        intent=await asyncio.to_thread(stripe.PaymentIntent.retrieve,intent_id,api_key=self.key())
+        raw=intent.to_dict_recursive()
+        if raw.get('id')!=intent_id or raw.get('livemode') is not live:
+            fail(409,'REFUND_ORDER_MISMATCH','Stripe POS payment identity or mode differs.')
+        return raw
+
+    async def refund_pos_payment(self,intent_id,amount_minor,currency,request_id):
+        intent=await self.retrieve_pos_payment_intent(intent_id)
+        if (intent.get('status')!='succeeded' or intent.get('currency')!=currency.lower()
+                or type(intent.get('amount_received')) is not int or type(amount_minor) is not int
+                or not 0<amount_minor<=intent['amount_received']):
+            fail(409,'REFUND_ORDER_MISMATCH','The original Stripe POS payment is not eligible for refund.')
+        refund=await asyncio.to_thread(stripe.Refund.create,payment_intent=intent_id,amount=amount_minor,
+            metadata={'rteq_refund_id':request_id},idempotency_key='rteq-pos-refund:'+request_id,api_key=self.key())
+        if not isinstance(refund.id,str) or not re.fullmatch(r're_[A-Za-z0-9_]{1,197}',refund.id):
+            raise PaymentProviderError('Invalid Stripe POS refund reference')
+        return {'provider_refund_id':refund.id,'status':'processing'}
+
     async def retrieve_refund(self,refund_id):
         self.is_live()
         if not isinstance(refund_id,str) or not re.fullmatch(r're_[A-Za-z0-9_]{1,197}',refund_id):
