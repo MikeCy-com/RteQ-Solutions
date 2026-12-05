@@ -2033,3 +2033,95 @@ def test_pos_cash_return_partial_allocation_and_exact_once_restock(run_api,monke
         with pytest.raises(HTTPException):
             await returns.request_cash_return('receipt',request(1),principal)
     run_api(check)
+
+
+@pytest.mark.parametrize('provider_id',['stripe','revolut'])
+def test_pos_card_refund_routes_to_original_provider_and_reconciles_closed_shift(run_api,monkeypatch,provider_id):
+    import pos_cash_returns as returns
+    import pos_card_returns as card
+    async def check(http,db,principal):
+        monkeypatch.setattr(core,'client',db.client)
+        monkeypatch.setattr(returns,'db',db)
+        monkeypatch.setattr(card,'db',db)
+        for gate in ('wallet_policy','tax_policy','lawful_catalog','pos_card_returns'):
+            await db.launch_approvals.insert_one({'gate':gate,'status':'approved','evidence_reference':'test-only'})
+        await db.pos_returns.create_index('request_key',unique=True)
+        await db.pos_terminals.insert_one({'id':'terminal','name':'Counter','status':'active','inventory_location_id':'main'})
+        await db.pos_shifts.insert_one({'id':'shift','terminal_id':'terminal','cashier_user_id':principal['id'],
+            'status':'open','revision':1,'opening_float_minor':5000,'cash_sales_minor':0,'card_sales_minor':1001})
+        await db.inventory_accounts.insert_one({'id':'stock','stock_key':'p1:base','location_id':'main',
+            'product_id':'p1','variant_id':None,'on_hand':1,'reserved':1,'revision':1})
+        await db.payment_settings.insert_one({'id':'gateways','active_provider':'revolut' if provider_id=='stripe' else 'stripe'})
+        await db.pos_transactions.insert_one({'id':'original','receipt_id':'receipt','status':'completed',
+            'payment_status':'paid','payment_method':'card','provider':provider_id,
+            'provider_order_id':'order','provider_intent_id':'pi_original','provider_payment_id':'payment',
+            'amount_total_minor':1001,'inventory_location_id':'main','customer_id':'buyer'})
+        await db.pos_receipts.insert_one({'id':'receipt','receipt_no':'POS-TEST','transaction_id':'original',
+            'terminal_id':'terminal','currency':'EUR','payment_method':'card','provider':provider_id,'amount_total_minor':1001,
+            'lines':[{'id':'line','product_id':'p1','variant_id':None,'name':'Tool','quantity':3,
+                'subtotal_minor':841,'tax_minor':160,'total_minor':1001}]})
+        state={'amount':0,'request':None,'complete':False,'mismatch':False,'calls':0}
+        class Provider:
+            def is_live(self):return True
+            async def retrieve(self,ref):
+                if ref=='order':
+                    return {'id':ref,'provider_type':'payment','currency':'eur','livemode':True,'amount_total':1001,
+                        'metadata':{'rteq_pos_sale_id':'original'},'provider_state':'completed','refunded_amount':state['amount']}
+                return {'id':ref,'provider_type':'refund','currency':'eur','livemode':True,'amount_total':333,
+                    'related_order_id':'wrong' if state['mismatch'] else 'order',
+                    'metadata':{'rteq_refund_id':state['request']},'provider_state':'completed' if state['complete'] else 'processing'}
+            async def pos_payment_status(self,ref,amount,currency):
+                return {'verified':True,'payment_id':ref,'order_id':'order'}
+            async def retrieve_pos_payment_intent(self,ref):
+                return {'id':ref,'status':'succeeded','livemode':True,'currency':'eur','amount_received':1001,
+                    'latest_charge':'payment','metadata':{'rteq_pos_sale_id':'original'}}
+            async def retrieve_payment_charge(self,ref):
+                return {'id':'payment','payment_intent':ref,'livemode':True,'paid':True,'status':'succeeded',
+                    'currency':'eur','amount':1001,'amount_refunded':state['amount'],'refunds_pending':False}
+            async def refund_order(self,ref,amount,currency,request_id):
+                assert provider_id=='revolut' and ref=='order' and amount==333
+                state.update(request=request_id,calls=state['calls']+1)
+                return {'provider_refund_id':'refund'}
+            async def refund_pos_payment(self,ref,amount,currency,request_id):
+                assert provider_id=='stripe' and ref=='pi_original' and amount==333
+                state.update(request=request_id,calls=state['calls']+1)
+                return {'provider_refund_id':'refund'}
+            async def retrieve_refund(self,ref):
+                return {'id':ref,'currency':'eur','amount':333,'charge':'payment',
+                    'payment_intent':'wrong' if state['mismatch'] else 'pi_original',
+                    'metadata':{'rteq_refund_id':state['request']},'status':'succeeded' if state['complete'] else 'pending'}
+        def gateway_for(id):
+            assert id==provider_id
+            return Provider()
+        monkeypatch.setattr(card,'gateway',gateway_for)
+        request=returns.CashReturnRequest(request_id=uuid4(),shift_id='shift',reason='Customer card return',
+            lines=[{'line_id':'line','quantity':1,'disposition':'restock','condition_note':'Inspected condition'}])
+        row=await returns.request_cash_return('receipt',request,principal,method='card')
+        assert row['provider']==provider_id and row['amount_total_minor']==333
+        manager={'id':'independent-manager','name':'Manager'}
+        approved=await returns.review_cash_return(row['id'],returns.CashReturnReview(revision=1,decision='approve',
+            reason='Independent return approval'),manager)
+        command=card.CardRefundCommand(revision=approved['revision'])
+        submitted=await card.execute_card_refund(row['id'],command,manager)
+        assert submitted['status']=='processing'
+        assert (await card.execute_card_refund(row['id'],command,manager))['id']==row['id']
+        assert state['calls']==1
+        pending=await card.verify_card_refund(row['id'],card.CardRefundVerify(revision=submitted['revision']),manager)
+        assert pending['status']=='processing'
+        assert (await db.inventory_accounts.find_one({'id':'stock'}))['on_hand']==1
+        await db.pos_shifts.update_one({'id':'shift'},{'$set':{'status':'closed'}})
+        state.update(complete=True,amount=333,mismatch=True)
+        command=card.CardRefundVerify(revision=pending['revision'])
+        with pytest.raises(HTTPException):
+            await card.verify_card_refund(row['id'],command,manager)
+        state['mismatch']=False
+        first,second=await asyncio.gather(card.verify_card_refund(row['id'],command,manager),
+            card.verify_card_refund(row['id'],command,manager))
+        assert first['status']==second['status']=='completed'
+        assert (await db.pos_transactions.find_one({'id':'original'}))['refunded_minor']==333
+        shift=await db.pos_shifts.find_one({'id':'shift'})
+        assert shift['card_refunds_minor']==333 and shift.get('cash_refunds_minor',0)==0
+        assert (await db.inventory_accounts.find_one({'id':'stock'}))['on_hand']==2
+        assert await db.inventory_movements.count_documents({})==1
+        assert await db.pos_receipts.count_documents({})==1
+    run_api(check)
