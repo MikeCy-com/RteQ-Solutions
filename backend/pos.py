@@ -527,41 +527,30 @@ async def cash_movement(shift_id: str, body: CashMovement,
     shift = await owned_shift(user, shift_id)
     key = cash_movement_idempotency_key(user['id'], idempotency_key)
 
-    async def previous_movement():
-        old = await db.pos_cash_movements.find_one({'shift_id': shift_id, 'idempotency_key': key}, {'_id': 0})
-        if old and (old.get('direction') != body.direction or old.get('amount_minor') != body.amount_minor or old.get('reason') != body.reason):
-            fail(409, 'IDEMPOTENCY_KEY_REUSE', 'That request key was already used for a different cash movement.')
-        return old
-
-    async def ensure_movement_audit(movement_row):
-        action = 'pos.cash_movement_recorded'
-        if await db.audit_events.find_one({'action': action, 'entity_id': movement_row['id']}, {'_id': 1}):
-            return
-        try:
-            await audit(user, action, 'pos_cash_movement', movement_row['id'], after={
-                'shift_id': shift_id, 'direction': body.direction,
-                'amount_minor': body.amount_minor, 'reason': body.reason,
-            })
-        except DuplicateKeyError:
-            pass
-
-    old = await previous_movement()
-    if old:
-        await ensure_movement_audit(old)
-        return old
-    row = document(shift_id=shift_id, terminal_id=shift['terminal_id'], cashier_user_id=shift['cashier_user_id'],
-        idempotency_key=key,
-        direction=body.direction, amount_minor=body.amount_minor, reason=body.reason.strip(), created_by=user['id'])
-    try:
-        await db.pos_cash_movements.insert_one(row.copy())
-    except DuplicateKeyError:
-        old = await previous_movement()
+    async def commit(tx):
+        old=await db.pos_cash_movements.find_one({'shift_id':shift_id,'idempotency_key':key},{'_id':0},session=tx)
         if old:
-            await ensure_movement_audit(old)
+            if old.get('direction')!=body.direction or old.get('amount_minor')!=body.amount_minor or old.get('reason')!=body.reason.strip():
+                fail(409,'IDEMPOTENCY_KEY_REUSE','That request key was already used for a different cash movement.')
             return old
-        raise
-    await ensure_movement_audit(row)
-    return row
+        current=await db.pos_shifts.find_one({'id':shift_id,'status':'open','cashier_user_id':shift['cashier_user_id']},{'_id':0},session=tx)
+        if not current:fail(409,'POS_SHIFT_CHANGED','Cashier shift changed.')
+        changed=await db.pos_shifts.update_one({'id':shift_id,'status':'open','revision':current['revision']},
+            {'$inc':{'revision':1}},session=tx)
+        if not changed.modified_count:fail(409,'POS_SHIFT_CHANGED','Cashier shift changed.')
+        row=document(shift_id=shift_id,terminal_id=current['terminal_id'],cashier_user_id=current['cashier_user_id'],
+            idempotency_key=key,direction=body.direction,amount_minor=body.amount_minor,reason=body.reason.strip(),created_by=user['id'])
+        await db.pos_cash_movements.insert_one(row.copy(),session=tx)
+        await audit(user,'pos.cash_movement_recorded','pos_cash_movement',row['id'],after={
+            'shift_id':shift_id,'direction':body.direction,'amount_minor':body.amount_minor,'reason':body.reason.strip()},session=tx)
+        return row
+
+    # Serialize drawer changes against refund settlement and shift closure.
+    hello=await client.admin.command('hello')
+    if not hello.get('setName') and hello.get('msg')!='isdbgrid':
+        fail(503,'TRANSACTIONS_REQUIRED','Cash movements require a transaction-capable database.')
+    async with await client.start_session() as tx:
+        return await tx.with_transaction(commit)
 
 
 @router.get('/shifts/{shift_id}/cash-movements', response_model=list[Result])
