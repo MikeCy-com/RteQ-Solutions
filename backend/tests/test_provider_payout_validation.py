@@ -1,0 +1,70 @@
+"""Fail-closed provider payout and bank-review regressions."""
+import asyncio
+import os
+from datetime import date
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+from fastapi import HTTPException
+
+os.environ.setdefault('MONGO_URL','mongodb://127.0.0.1:27017')
+os.environ.setdefault('DB_NAME','rteq_payout_validation_tests')
+os.environ.setdefault('APP_ORIGIN','http://localhost')
+os.environ.setdefault('ENCRYPTION_KEY','AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')
+
+import provider_payouts as payouts
+from payment_gateway import PaymentProviderError
+
+PAYMENT={'id':'txn_payment','source':'ch_1','type':'charge','currency':'eur',
+         'amount':1050,'fee':50,'net':1000}
+DEBIT={'id':'txn_debit','source':'po_1','type':'payout','currency':'eur','net':-1000}
+
+def test_valid_stripe_payout_components():
+    result=payouts.stripe_components([PAYMENT,DEBIT],1000,'po_1')
+    assert len(result)==1 and result[0]['net_minor']==1000
+
+@pytest.mark.parametrize('entries',[
+    [PAYMENT,None],
+    [PAYMENT,DEBIT,{**DEBIT,'id':'txn_second_debit'}],
+    [{**PAYMENT,'amount':51,'net':1}, {**DEBIT,'net':-1.0}],
+])
+def test_malformed_payout_components_rejected(entries):
+    with pytest.raises(HTTPException) as exc:
+        payouts.stripe_components(entries,1 if entries[0]['net']==1 else 1000,'po_1')
+    assert exc.value.status_code==409
+
+@pytest.mark.parametrize('provider',['stripe','revolut'])
+def test_non_object_payout_rejected(provider):
+    with pytest.raises(HTTPException) as exc:
+        payouts.normalize_payout(provider,[], 'payout')
+    assert exc.value.status_code==409
+
+def test_blank_bank_reference_rejected_before_database(monkeypatch):
+    monkeypatch.setattr(payouts,'finance_scope',AsyncMock())
+    body=payouts.BankEvidence(revision=1,amount_minor=1000,statement_date=date.today(),
+        account_reference='   ',transaction_reference='valid',evidence_reference='statement-1')
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(payouts.submit_bank('payout',body,user={'id':'finance-user'}))
+    assert exc.value.status_code==422
+
+@pytest.mark.parametrize('provider',['stripe','revolut'])
+def test_failed_provider_recheck_never_commits_bank_review(monkeypatch,provider):
+    monkeypatch.setattr(payouts,'finance_scope',AsyncMock())
+    limiter=AsyncMock()
+    monkeypatch.setattr(payouts,'rate_limit',limiter)
+    collection=SimpleNamespace(find_one=AsyncMock(return_value={
+        'provider':provider,'provider_payout_id':'payout','bank_evidence':{'submitted_by':'submitter'}
+    }))
+    monkeypatch.setattr(payouts,'db',SimpleNamespace(provider_payouts=collection))
+    gateway=SimpleNamespace(retrieve_payout=AsyncMock(side_effect=PaymentProviderError('secret upstream error')))
+    monkeypatch.setattr(payouts,'gateway',lambda _:gateway)
+    transaction=AsyncMock()
+    monkeypatch.setattr(payouts,'transaction',transaction)
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(payouts.review_bank('payout',payouts.BankReview(revision=1,
+            decision='approve',reason='Checked statement'),user={'id':'reviewer'}))
+    assert exc.value.status_code==503
+    assert 'secret upstream error' not in str(exc.value.detail)
+    transaction.assert_not_awaited()
+    limiter.assert_awaited_once()
