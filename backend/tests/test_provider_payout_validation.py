@@ -68,3 +68,23 @@ def test_failed_provider_recheck_never_commits_bank_review(monkeypatch,provider)
     assert 'secret upstream error' not in str(exc.value.detail)
     transaction.assert_not_awaited()
     limiter.assert_awaited_once()
+
+
+def test_malformed_stripe_settlement_entry_rejected():
+    from provider_settlements import stripe_entries
+    with pytest.raises(HTTPException) as exc:
+        stripe_entries([None],1000,0)
+    assert exc.value.status_code==409
+
+def test_truncated_revolut_report_row_rejected_even_for_unrelated_order():
+    from provider_settlements import revolut_entries
+    header='transaction_id,order_id,original_order_id,type,state,amount,currency,settlement_amount,settlement_currency,fee_amount,fee_currency'
+    with pytest.raises(HTTPException) as exc:
+        revolut_entries(header+'\nother,other,other\n','target',1000,0)
+    assert exc.value.status_code==409
+
+def test_empty_settlement_evidence_rejected():
+    from provider_settlements import check_totals
+    with pytest.raises(HTTPException) as exc:
+        check_totals([],0,0)
+    assert exc.value.status_code==409
