@@ -1041,3 +1041,62 @@ def test_paid_shop_license_grants_bind_tool_and_renew_once(run_api, monkeypatch)
         assert await db.update_licenses.count_documents({}) == 1
 
     run_api(check)
+
+
+def test_verified_refund_balance_cannot_be_allocated_twice(run_api, monkeypatch):
+    import core
+    import shop_refund_reconciliation as refunds
+
+    async def check(http, db, principal):
+        monkeypatch.setattr(core, 'db', db)
+        monkeypatch.setattr(core, 'client', db.client)
+        monkeypatch.setattr(refunds, 'db', db)
+        await db.launch_approvals.insert_many([
+            {'gate': gate, 'status': 'approved', 'evidence_reference': 'test-only'}
+            for gate in ('wallet_policy', 'tax_policy', 'lawful_catalog')])
+        order = {'id': 'refund-order', 'customer_id': 'buyer', 'provider': 'stripe',
+                 'payment_intent': 'pi_test', 'currency': 'eur', 'livemode': True,
+                 'amount_total_minor': 1000, 'payment_status': 'paid',
+                 'verified_source': 'provider_api'}
+        await db.checkout_orders.insert_one(order.copy())
+        await refunds.record_shop_refund(order, 'stripe', 600, 'ch_test')
+        await refunds.record_shop_refund(order, 'stripe', 200, 'ch_test')
+        stored = await db.checkout_orders.find_one({'id': order['id']})
+        assert stored['refunded_minor'] == 600
+        assert stored['refund_review_status'] == 'review_required'
+        for ref in ('return-a', 'return-b'):
+            await db.shop_return_requests.insert_one({'id': ref, 'order_id': order['id'],
+                'customer_id': 'buyer', 'status': 'inspected', 'revision': 1})
+        body = refunds.ReturnRefundAllocation(revision=1, amount_minor=400, reason='Verified refund allocation')
+        actor = {'id': 'operator', 'name': 'Finance'}
+        results = await asyncio.gather(
+            refunds.allocate_return_refund('return-a', body, actor, {}),
+            refunds.allocate_return_refund('return-b', body, actor, {}),
+            return_exceptions=True)
+        assert sum(isinstance(x, dict) for x in results) == 1
+        error = next(x for x in results if isinstance(x, HTTPException))
+        assert error.detail['code'] == 'REFUND_ALLOCATION_EXCEEDS_BALANCE'
+        winner = next(x for x in results if isinstance(x, dict))
+        replay = await refunds.allocate_return_refund(winner['id'], body, actor, {})
+        assert replay['refund_allocation'] == winner['refund_allocation']
+        stored = await db.checkout_orders.find_one({'id': order['id']})
+        assert stored['return_refund_allocated_minor'] == 400
+        assert await db.credit_notes.count_documents({}) == 0
+        assert await db.shop_return_requests.count_documents({'status': 'closed'}) == 1
+
+    run_api(check)
+
+
+def test_stripe_refund_requires_matching_original_charge_and_successful_amount():
+    from shop_refund_reconciliation import verified_stripe_refund_amount
+    order = {'payment_intent': 'pi_test', 'currency': 'eur', 'livemode': True,
+             'amount_total_minor': 1000, 'payment_status': 'paid'}
+    charge = {'id': 'ch_test', 'payment_intent': 'pi_test', 'currency': 'eur',
+              'livemode': True, 'paid': True, 'status': 'succeeded',
+              'amount': 1000, 'amount_refunded': 300}
+    assert verified_stripe_refund_amount(charge, order, 'ch_test') == 300
+    for changes in ({'currency': 'usd'}, {'livemode': False}, {'amount': 999},
+                    {'payment_intent': 'pi_other'}, {'amount_refunded': 1001},
+                    {'amount_refunded': True}, {'paid': False}):
+        with pytest.raises(HTTPException):
+            verified_stripe_refund_amount({**charge, **changes}, order, 'ch_test')

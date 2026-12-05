@@ -76,6 +76,36 @@ class StripeGateway(Gateway):
     async def retrieve(self,session_id):
         s=await asyncio.to_thread(stripe.checkout.Session.retrieve,session_id,api_key=self.key())
         return s.to_dict_recursive()
+    async def retrieve_refunded_charge(self,charge_id):
+        """Retrieve the current cumulative refund evidence, never trust webhook totals alone."""
+        self.is_live()
+        if not isinstance(charge_id,str) or not re.fullmatch(r'ch_[A-Za-z0-9_]{1,197}',charge_id):
+            fail(422,'REFUND_REFERENCE_INVALID','Invalid charge reference.')
+        charge=await asyncio.to_thread(stripe.Charge.retrieve,charge_id,api_key=self.key())
+        result=charge.to_dict_recursive()
+        if result.get('id')!=charge_id:
+            fail(409,'REFUND_ORDER_MISMATCH','Provider charge reference mismatch.')
+        refunds=await asyncio.to_thread(stripe.Refund.list,charge=charge_id,limit=100,api_key=self.key())
+        page=refunds.to_dict_recursive()
+        if page.get('has_more') or not isinstance(page.get('data'),list):
+            fail(409,'REFUND_REVIEW_REQUIRED','Refund history requires manual verification.')
+        seen=set()
+        succeeded=0
+        for refund in page['data']:
+            ref=refund.get('id')
+            if not isinstance(ref,str) or not ref.startswith('re_') or ref in seen or refund.get('charge')!=charge_id or refund.get('currency')!=result.get('currency'):
+                fail(409,'REFUND_ORDER_MISMATCH','Provider refund history does not match the charge.')
+            seen.add(ref)
+            if refund.get('status')=='succeeded':
+                amount=refund.get('amount')
+                if type(amount) is not int or amount<=0:
+                    fail(409,'REFUND_AMOUNT_UNVERIFIED','Provider refund history contains invalid amounts.')
+                succeeded+=amount
+        if type(result.get('amount_refunded')) is not int or succeeded>result['amount_refunded']:
+            fail(409,'REFUND_AMOUNT_UNVERIFIED','Provider refund history does not reconcile.')
+        result['amount_refunded']=succeeded
+        return result
+
     async def expire(self,session_id):
         self.is_live()
         s=await asyncio.to_thread(stripe.checkout.Session.expire,session_id,api_key=self.key())

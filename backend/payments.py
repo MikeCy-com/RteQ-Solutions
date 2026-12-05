@@ -18,6 +18,7 @@ from shop_promotions import apply_coupon, reserve_coupon, set_claim_status, rele
 from shop_stock_reservations import reserve_checkout_stock, settle_checkout_stock
 from shop_finance import provider_tax_evidence, prepare_shop_finance
 from shop_license_fulfilment import snapshot_license_grants, auto_fulfil_paid_licenses
+from shop_refund_reconciliation import refund_values, verified_stripe_refund_amount
 
 router=APIRouter();webhook_router=APIRouter()
 class CartItem(Input):
@@ -1043,13 +1044,13 @@ async def reconcile_revolut_refund_order(refund_session):
                 or source.get('amount_total')!=order.get('amount_total_minor')
                 or bool(source.get('livemode'))!=bool(order.get('livemode'))):
             fail(409,'REFUND_ORDER_MISMATCH','Provider refund does not match the original RTEQ order.')
-        full=amount==order['amount_total_minor']
+        values=refund_values(order,'revolut',amount,original_id)
         await db.checkout_orders.update_one({
             'id':order['id'],'provider':'revolut',
             'payment_status':{'$in':['paid','partially_refunded','refunded']},
-            '$or':[{'refunded_minor':{'$exists':False}},{'refunded_minor':{'$lt':amount}}],
-        },{'$set':{'refunded_minor':amount,'payment_status':'refunded' if full else 'partially_refunded',
-                   'updated_at':now(),'refund_verified_source':'revolut_merchant_api'}})
+            '$or':[{'refunded_minor':{'$exists':False}},{'refunded_minor':{'$lt':amount}},
+                   {'refunded_minor':amount,'refund_verified_source':{'$ne':'revolut_merchant_api'}}],
+        },{'$set':values})
         return True
     link=await db.payment_links.find_one({'provider':'revolut','provider_session_id':original_id},{'_id':0})
     if link:
@@ -1092,12 +1093,21 @@ async def process_payment_event(event):
         # Retrieve authoritative provider state; signed event metadata alone cannot credit an order.
         await record_verified_session('stripe',await gateway('stripe').retrieve(data['object_id']))
     elif event_type=='charge.refunded' and data.get('payment_intent'):
-        orders=await db.checkout_orders.find({'provider':'stripe','payment_intent':data['payment_intent']},{'_id':0,'id':1,'refunded_minor':1,'amount_total_minor':1}).to_list(100)
-        for order in orders:
-            refunded=max(order.get('refunded_minor',0),data['amount_refunded'])
-            total=order.get('amount_total_minor')
-            payment_status='refunded' if isinstance(total,int) and refunded>=total else 'partially_refunded'
-            await db.checkout_orders.update_one({'id':order['id']},{'$set':{'refunded_minor':refunded,'payment_status':payment_status,'updated_at':now()}})
+        orders=await db.checkout_orders.find({'provider':'stripe','payment_intent':data['payment_intent']},{'_id':0}).limit(2).to_list(2)
+        if len(orders)>1:
+            fail(409,'REFUND_ORDER_MISMATCH','Multiple orders reference the same provider payment.')
+        if orders:
+            order=orders[0]
+            charge=await gateway('stripe').retrieve_refunded_charge(data['object_id'])
+            if charge.get('amount_refunded')==0:
+                fail(409,'REFUND_PENDING','No succeeded provider refund is available yet.')
+            amount=verified_stripe_refund_amount(charge,order,data['object_id'])
+            values=refund_values(order,'stripe',amount,data['object_id'])
+            await db.checkout_orders.update_one({'id':order['id'],'provider':'stripe',
+                'payment_status':{'$in':['paid','partially_refunded','refunded']},
+                '$or':[{'refunded_minor':{'$exists':False}},{'refunded_minor':{'$lt':amount}},
+                       {'refunded_minor':amount,'refund_verified_source':{'$ne':'stripe_charge_api'}}]},
+                {'$set':values})
     elif event_type=='charge.dispute.created':
         await db.financial_exceptions.update_one({'provider_ref':data['object_id']},{'$setOnInsert':document(
             provider='stripe',provider_ref=data['object_id'],kind='chargeback',status='review_required',payment_intent=data.get('payment_intent'))},upsert=True)
