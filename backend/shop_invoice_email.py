@@ -24,7 +24,7 @@ def _recipient_eligible(user, customer_id, contact):
         and notification_email_eligible(user, customer_id, [customer_id]))
 
 
-async def queue_shop_invoice_email(invoice, session):
+async def queue_shop_invoice_email(invoice, session, *, credit=False):
     """Called inside issuance; never perform SMTP or render a PDF in a transaction."""
     customer_id = invoice['customer_id']
     customer = await db.customers.find_one({'id': customer_id, 'status': 'active',
@@ -41,8 +41,9 @@ async def queue_shop_invoice_email(invoice, session):
             user = await db.users.find_one({'id': contact['portal_user_id']}, {'_id': 0}, session=session)
             if _recipient_eligible(user, customer_id, contact):
                 candidates.append((contact, user))
-    key = 'shop-invoice:' + invoice['id']
-    job = document(kind='shop_invoice', delivery_key=key, invoice_id=invoice['id'],
+    key = ('shop-credit-note:' if credit else 'shop-invoice:') + invoice['id']
+    job = document(kind='shop_credit_note' if credit else 'shop_invoice', delivery_key=key,
+        **({'credit_note_id':invoice['id']} if credit else {'invoice_id':invoice['id']}),
         customer_id=customer_id, state='dead', attempts=0,
         last_error='BILLING_RECIPIENT_REVIEW_REQUIRED')
     if candidates:
@@ -56,9 +57,11 @@ async def queue_shop_invoice_email(invoice, session):
 
 
 async def invoice_email_context(job):
-    invoice = await db.invoices.find_one({'id': job['invoice_id'], 'customer_id': job['customer_id'],
-        'status': {'$in': ISSUED_STATES}, 'shop_order_id': {'$type': 'string'},
-        'tax_status': 'approved'}, {'_id': 0})
+    credit=job.get('kind')=='shop_credit_note'
+    collection=db.credit_notes if credit else db.invoices
+    invoice = await collection.find_one({'id': job['credit_note_id' if credit else 'invoice_id'], 'customer_id': job['customer_id'],
+        'status': 'issued' if credit else {'$in': ISSUED_STATES}, 'shop_order_id': {'$type': 'string'},
+        'tax_status': 'approved', **({'shop_refund_id':{'$type':'string'}} if credit else {})}, {'_id': 0})
     if not invoice:
         return None
     customer = await db.customers.find_one({'id': job['customer_id'], 'status': 'active',
@@ -85,8 +88,11 @@ async def invoice_email_context(job):
     return invoice, user
 
 
-def invoice_email_content(language, link):
-    if language == 'el':
+def invoice_email_content(language, link, *, credit=False):
+    if credit:
+        subject='Το πιστωτικό σημείωμα RTEQ είναι διαθέσιμο' if language=='el' else 'Your RTEQ credit note is available'
+        body='Το πιστωτικό σας επισυνάπτεται. Μπορείτε επίσης να το κατεβάσετε από την ασφαλή πύλη πελατών RTEQ.' if language=='el' else 'Your credit note is attached. You can also download it from the secure RTEQ customer portal.'
+    elif language == 'el':
         subject = 'Το τιμολόγιο RTEQ είναι διαθέσιμο'
         body = 'Το τιμολόγιό σας επισυνάπτεται. Μπορείτε επίσης να το κατεβάσετε από την ασφαλή πύλη πελατών RTEQ.'
     else:
@@ -100,17 +106,19 @@ async def deliver_shop_invoice_email(job):
     if not context:
         return False
     invoice, user = context
-    number = invoice.get('invoice_no', '')
+    credit=job.get('kind')=='shop_credit_note'
+    number_field='credit_note_no' if credit else 'invoice_no'
+    number = invoice.get(number_field, '')
     if not re.fullmatch(r'[A-Z0-9]{1,12}-[0-9]{4}-[0-9]{1,20}', number):
         return False
     language = 'el' if user.get('language') == 'el' else 'en'
     # Render before attempting delivery; always use the issued snapshot.
-    pdf = render_shop_invoice(invoice, language)
+    pdf = render_shop_invoice(invoice, language, credit=True) if credit else render_shop_invoice(invoice, language)
     link = public_app_url() + '/portal'
-    subject, plain, html = invoice_email_content(language, link)
+    subject, plain, html = invoice_email_content(language, link, credit=credit)
     # Check live authorization again after rendering and before SMTP.
     refreshed = await invoice_email_context(job)
-    if not refreshed or refreshed[0].get('invoice_no') != number:
+    if not refreshed or refreshed[0].get(number_field) != number:
         return False
     await send_invoice_email(refreshed[1]['email'], subject, plain, html, pdf, number + '.pdf')
     return True

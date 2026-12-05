@@ -87,6 +87,8 @@ def order_projection(row,user):
         out.pop('refund_review_status',None)
     if 'shop.promotions.manage' not in permissions(user):
         out.pop('promotion_snapshot',None)
+    if 'license_fulfilments' in out:
+        out['license_fulfilments']=[{k:v for k,v in receipt.items() if k not in ('previous_coverage','issued_record_version')} for receipt in out['license_fulfilments']]
     if not staff(user):
         # Do not expose internal pricing decisions or cost metadata inside items.
         private_item_fields={'price_rule_id','price_source','pricing_trace','cost_price_minor','cost_minor','internal_supplier_notes'}

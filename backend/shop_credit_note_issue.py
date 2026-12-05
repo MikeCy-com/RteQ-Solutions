@@ -149,6 +149,8 @@ async def issue_credit(note_id,body,actor,customer_ids):
         lock=await db.checkout_orders.update_one({'id':order['id'],'payment_status':order['payment_status']},
             {'$inc':{'refund_review_revision':1},'$addToSet':{'issued_credit_note_ids':note_id}},session=session)
         if not lock.modified_count:fail(409,'REFUND_ORDER_CHANGED','Refund order changed.')
+        from shop_invoice_email import queue_shop_invoice_email
+        await queue_shop_invoice_email(note,session,credit=True)
         await audit(actor,'shop.credit_note_issued','credit_note',note_id,after={'credit_note_no':number,'amount_minor':net+tax},session=session)
         return {'id':note_id,'credit_note_no':number,'status':'issued'}
     return await transaction(commit)

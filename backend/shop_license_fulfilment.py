@@ -137,6 +137,7 @@ async def fulfil_paid_license(order_id, body, actor, scope, *, automatic=False):
         match={'customer_id':customer_id,'tool_id':body.tool_id,'license_definition_id':grant['definition_id']}
         history={'at':stamp,'actor_id':actor['id'],'actor_name':actor.get('name','Shop licence operator'),
             'action':'shop_renewal' if body.renew_license_id else 'shop_activation','reason':body.reason,'order_id':order_id}
+        previous_coverage=None
         if body.renew_license_id:
             existing=await collection.find_one({**match,'id':body.renew_license_id,'status':{'$in':['active','expired']}},
                 {'_id':0},session=session)
@@ -144,6 +145,7 @@ async def fulfil_paid_license(order_id, body, actor, scope, *, automatic=False):
                 fail(409,'LICENSE_RENEWAL_MISMATCH','Select the matching eligible existing entitlement.')
             if grant['renewal_behavior']=='manual':
                 fail(409,'LICENSE_MANUAL_REVIEW','This definition does not permit automatic term calculation.')
+            previous_coverage={k:existing.get(k) for k in ('ends_at','status','purchase_reference','renewal_date','activation_reference')}
             old_end=_expiry(existing['ends_at'])
             if grant['renewal_behavior']=='restart' and old_end>moment:
                 fail(409,'LICENSE_RENEWAL_REVIEW','Restarting must not discard remaining coverage.')
@@ -159,6 +161,7 @@ async def fulfil_paid_license(order_id, body, actor, scope, *, automatic=False):
             if not updated.modified_count:
                 fail(409,'VERSION_CONFLICT','The entitlement changed.')
             license_id=existing['id']
+            issued_version=existing.get('record_version',1)+1
         else:
             # Also block overlapping legacy records that have no definition ID.
             overlap=await collection.find_one({'customer_id':customer_id,'tool_id':body.tool_id,
@@ -180,8 +183,10 @@ async def fulfil_paid_license(order_id, body, actor, scope, *, automatic=False):
                 alert_days=[30,14,7],history=[history],created_by=actor['id'])
             await collection.insert_one(row,session=session)
             license_id=row['id']
+            issued_version=1
         receipt={'grant_key':grant['key'],'kind':grant['kind'],'license_id':license_id,
-            'tool_id':body.tool_id,'renew_license_id':body.renew_license_id,'ends_at':end,'fulfilled_at':stamp}
+            'tool_id':body.tool_id,'renew_license_id':body.renew_license_id,'ends_at':end,'fulfilled_at':stamp,
+            'issued_record_version':issued_version,'previous_coverage':previous_coverage}
         all_receipts=order.get('license_fulfilments',[])+[receipt]
         finished=len(all_receipts)==len(grants)
         # Do not mark mixed physical/digital orders completed without other fulfilment evidence.
