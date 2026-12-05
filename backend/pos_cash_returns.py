@@ -191,6 +191,8 @@ async def confirm_cash_return(return_id,body,user):
 
 async def restock_return(row,user,session,stamp):
     return_id=row['id']
+    if any(line['disposition']=='restock' for line in row['lines']) and not await db.inventory_locations.find_one({'id':row['inventory_location_id'],'status':'active'},{'_id':1},session=session):
+        fail(409,'POS_RETURN_LOCATION_CHANGED','Original inventory location is inactive.')
     for line in row['lines']:
         if line['disposition']!='restock':continue
         product=await db.products.find_one({'id':line['product_id'],'product_type':{'$in':['physical','accessory']}},{'_id':0},session=session)
