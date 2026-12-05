@@ -401,7 +401,7 @@ async def checkout(body:Cart,user=Depends(current_user),idempotency_key:str=Head
     if grants:
         if is_live:
             approval=await db.launch_approvals.find_one({'gate':'shop_license_fulfilment','status':'approved',
-                'evidence_reference':{'$type':'string','$ne':''}},{'_id':0,'id':1})
+                'evidence_reference':{'$type':'string','$ne':''}},{'_id':0,'gate':1})
             if not approval:fail(503,'LICENSE_FULFILMENT_GATED','Licence fulfilment awaits approved operational policy.')
         order.update(license_grants=grants,license_fulfilment_status='awaiting_payment',license_fulfilments=[])
     # Persist identity and immutable quote BEFORE the external provider call; SDK retries use this ID.
