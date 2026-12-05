@@ -1,4 +1,4 @@
-import React,{useEffect,useState} from 'react';
+import React,{useCallback,useEffect,useState} from 'react';
 import {Link} from 'react-router-dom';
 import {api} from '../../api';
 import {useApp} from '../../context';
@@ -9,8 +9,8 @@ export default function OrderLicencePanel({order,onChanged}:{order:any;onChanged
  const t=(en:string,gr:string)=>el?gr:en;
  const [data,setData]=useState<any>(null),[grantKey,setGrantKey]=useState(''),[tool,setTool]=useState(''),[renew,setRenew]=useState(''),[reference,setReference]=useState(''),[reason,setReason]=useState(''),[busy,setBusy]=useState(false),[problem,setProblem]=useState('');
  const path='/shop/management/orders/'+encodeURIComponent(order.id)+'/license-grants';
- const load=()=>api(path).then(d=>{setData(d);return d;}).catch((e:any)=>{setProblem(e.message);return null;});
- useEffect(()=>{setData(null);setGrantKey('');setTool('');setRenew('');setReference('');setReason('');setProblem('');void load();},[order.id]);
+ const load=useCallback(()=>api(path).then(d=>{setData(d);return d;}).catch((e:any)=>{setProblem(e.message);return null;}),[path]);
+ useEffect(()=>{setData(null);setGrantKey('');setTool('');setRenew('');setReference('');setReason('');setProblem('');void load();},[load]);
  const grants=data?.license_grants||[],receipts=data?.license_fulfilments||[];
  const selected=grants.find((g:any)=>g.key===grantKey);
  const eligible=(data?.eligible_tools||[]).filter((row:any)=>selected?.eligible_product_ids?.includes(row.product_id));
