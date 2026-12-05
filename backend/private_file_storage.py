@@ -12,8 +12,8 @@ from pathlib import Path
 from persistent_mount import is_persistent_mount
 
 PREFIX='private-local-v1/'
-EXTENSIONS=frozenset({'.bin','.ori','.mod','.txt','.csv','.log','.pdf','.png','.jpg','.jpeg'})
-OBJECT_NAME=re.compile(r'^[0-9a-f]{48}\.(?:bin|ori|mod|txt|csv|log|pdf|png|jpg|jpeg)$')
+EXTENSIONS=frozenset({'.bin','.ori','.mod','.txt','.csv','.log','.pdf','.png','.jpg','.jpeg','.webp'})
+OBJECT_NAME=re.compile(r'^[0-9a-f]{48}\.(?:bin|ori|mod|txt|csv|log|pdf|png|jpg|jpeg|webp)$')
 MAX_STORED_BYTES=20*1024*1024
 
 
