@@ -445,3 +445,26 @@ async def supplier_invoice_create(supplier_id:str,body:SupplierBillCreate,user=D
 @router.post('/{supplier_id}/invoices/{bill_id}/decision',response_model=Result)
 async def supplier_invoice_decision(supplier_id:str,bill_id:str,body:SupplierBillDecision,user=Depends(current_user)):
     return await decide_bill(supplier_id,bill_id,body,user)
+
+
+from shop_supplier_invoices import SupplierPaymentRecord,SupplierPaymentDecision,record_supplier_payment,decide_supplier_payment
+
+
+@router.get('/{supplier_id}/invoices/{bill_id}/payments',response_model=Result)
+async def supplier_invoice_payments(supplier_id:str,bill_id:str,page:int=Query(1,ge=1,le=10000),user=Depends(current_user)):
+    await bill_access(user)
+    if not await db.shop_supplier_invoices.find_one({'id':bill_id,'supplier_id':supplier_id},{'_id':0,'id':1}):
+        fail(404,'SUPPLIER_INVOICE_NOT_FOUND','Supplier invoice not found.')
+    query={'supplier_id':supplier_id,'bill_id':bill_id}
+    rows=await db.shop_supplier_payment_evidence.find(query,{'_id':0}).sort([('created_at',-1),('id',-1)]).skip((page-1)*25).limit(25).to_list(25)
+    return {'items':[bill_view(row) for row in rows],'total':await db.shop_supplier_payment_evidence.count_documents(query)}
+
+
+@router.post('/{supplier_id}/invoices/{bill_id}/payments',response_model=Result)
+async def supplier_payment_create(supplier_id:str,bill_id:str,body:SupplierPaymentRecord,user=Depends(current_user)):
+    return await record_supplier_payment(supplier_id,bill_id,body,user)
+
+
+@router.post('/{supplier_id}/invoices/{bill_id}/payments/{payment_id}/decision',response_model=Result)
+async def supplier_payment_decision(supplier_id:str,bill_id:str,payment_id:str,body:SupplierPaymentDecision,user=Depends(current_user)):
+    return await decide_supplier_payment(supplier_id,bill_id,payment_id,body,user)
