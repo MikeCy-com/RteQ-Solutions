@@ -56,6 +56,17 @@ def invoice_draft_lines(order):
             'unit_price_minor': price, 'discount_minor': discount,
             'subtotal_minor': qty * price - discount, 'tax_treatment': 'pending_review',
             'tax_minor': None, 'total_minor': None})
+    shipping_minor = order.get('shipping_minor', 0)
+    if type(shipping_minor) is not int or shipping_minor < 0:
+        fail(409, 'FINANCE_ORDER_INVALID', 'Delivery charge requires review.')
+    if shipping_minor:
+        shipping = order.get('shipping_quote') or {}
+        if shipping.get('shipping_minor') != shipping_minor or shipping.get('currency') != order['currency'].upper():
+            fail(409, 'FINANCE_ORDER_INVALID', 'Delivery quote requires review.')
+        result.append({'description': 'Delivery — ' + str(shipping.get('name_en') or shipping.get('code') or 'Shipping')[:150],
+            'quantity': 1, 'unit_price_minor': shipping_minor, 'discount_minor': 0,
+            'subtotal_minor': shipping_minor, 'tax_treatment': 'pending_review',
+            'tax_minor': None, 'total_minor': None, 'line_type': 'shipping'})
     if sum(line['subtotal_minor'] for line in result) != order['payment_evidence']['net_minor']:
         fail(409, 'FINANCE_ORDER_INVALID', 'Invoice lines do not reconcile to verified payment.')
     return result
