@@ -102,7 +102,7 @@ def _send(settings, recipient, subject, text_body, html_body, attachment=None):
         raise EmailDeliveryError(type(exc).__name__) from None
 
 
-async def send_account_email(recipient, subject, text_body, html_body, environ=None):
+async def send_account_email(recipient, subject, text_body, html_body, environ=None, *, attachment=None):
     if environ is None:
         from delivery_settings import managed_smtp_settings
         settings = await managed_smtp_settings()
@@ -110,15 +110,14 @@ async def send_account_email(recipient, subject, text_body, html_body, environ=N
         settings = smtp_settings(environ)
     if settings is None or not public_app_url(environ):
         raise EmailDeliveryError("SMTP relay is not configured")
-    await asyncio.to_thread(_send, settings, recipient, subject, text_body, html_body)
+    if attachment is None:
+        await asyncio.to_thread(_send, settings, recipient, subject, text_body, html_body)
+    else:
+        await asyncio.to_thread(_send, settings, recipient, subject, text_body, html_body, attachment)
 
 
 async def send_invoice_email(recipient, subject, text_body, html_body, pdf, filename):
-    from delivery_settings import managed_smtp_settings
-    settings = await managed_smtp_settings()
-    if settings is None or not public_app_url():
-        raise EmailDeliveryError('SMTP relay is not configured')
-    await asyncio.to_thread(_send, settings, recipient, subject, text_body, html_body, (pdf, filename))
+    await send_account_email(recipient, subject, text_body, html_body, attachment=(pdf, filename))
 
 
 def account_email_content(kind, name, link, language="en"):
