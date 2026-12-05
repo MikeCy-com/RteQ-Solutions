@@ -55,7 +55,8 @@ async def reserve_card(cart_id,body,user):
             tax_minor=sum(x['tax_minor'] for x in lines),amount_total_minor=total,tax_status='approved',
             issuer_snapshot=issuer,tax_evidence_reference=evidence,status='pending_provider_payment',
             payment_status='pending',provider_phase='ready',request_key=key,request_hash=fingerprint,
-            promotion_snapshot=promotion,discount_minor=sum(x.get('discount_minor',0) for x in lines))
+            promotion_snapshot=promotion,manual_discount=cart.get('manual_discount') if cart.get('manual_discount',{}).get('status')=='approved' else None,
+            discount_minor=sum(x.get('discount_minor',0) for x in lines))
         await reserve_pos_coupon(sale,session)
         for line in sorted(lines,key=lambda x:x['stock_key']):
             account=await db.inventory_accounts.find_one({'stock_key':line['stock_key'],'location_id':location['id']},{'_id':0},session=session)
@@ -161,7 +162,8 @@ async def settle_card(sale,user,payment_id, *, manager=False):
         changed=await db.pos_transactions.update_one({'id':row['id'],'status':'pending_provider_payment'},
             {'$set':values},session=session)
         if not changed.modified_count:fail(409,'POS_PAYMENT_CHANGED','Sale changed.')
-        receipt.update(discount_minor=row.get('discount_minor',0),promotion_code=(row.get('promotion_snapshot') or {}).get('code'))
+        receipt.update(discount_minor=row.get('discount_minor',0),promotion_code=(row.get('promotion_snapshot') or {}).get('code'),
+            discount_source='manual' if row.get('manual_discount') else 'coupon' if row.get('promotion_snapshot') else None)
         await settle_pos_coupon(row,'redeemed',session)
         await db.pos_receipts.insert_one(receipt.copy(),session=session)
         await audit(user,'pos.card_sale_completed','pos_transaction',row['id'],after={'receipt_no':number,'total_minor':row['amount_total_minor']},session=session)
