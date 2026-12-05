@@ -1,6 +1,6 @@
 import React,{useEffect,useState} from 'react';
 import {NavLink,Link,useParams,useNavigate,useSearchParams} from 'react-router-dom';
-import {ShoppingBag,ArrowRight,Save,ChevronUp,ChevronDown} from 'lucide-react';
+import {ShoppingBag,ArrowRight,Save,ChevronUp,ChevronDown,LayoutDashboard,Package,Tags,Layers,Bookmark,ListChecks,KeyRound,Coins,Percent,Boxes,Truck,ClipboardList,RotateCcw,ChartBar,Settings} from 'lucide-react';
 import {toast} from 'sonner';
 import {useApp} from '../context';
 import {api} from '../api';
@@ -25,11 +25,18 @@ import '../customer360.css';
 import '../shop-workspace.css';
 
 const sections=[['dashboard','shop.view'],['products','shop.products.view'],['categories','shop.products.view'],['collections','shop.products.view'],['brands','shop.products.view'],['specifications','shop.products.view'],['licenses','shop.licenses.view'],['pricing','shop.pricing.view'],['promotions','shop.promotions.manage'],['inventory','shop.inventory.view'],['suppliers','shop.suppliers.view'],['orders','shop.orders.view'],['returns','shop.returns.view'],['reports','shop.reports.view'],['settings','shop.settings.manage']];
+const shopNavGroups=[
+ {title:{en:'Overview',el:'Επισκόπηση'},items:['dashboard','reports']},
+ {title:{en:'Catalogue',el:'Κατάλογος'},items:['products','categories','collections','brands','specifications','licenses']},
+ {title:{en:'Commercial',el:'Εμπορική διαχείριση'},items:['pricing','promotions','inventory','suppliers']},
+ {title:{en:'Operations',el:'Λειτουργίες'},items:['orders','returns','settings']},
+];
+const shopNavIcons:Record<string,typeof ShoppingBag>={dashboard:LayoutDashboard,reports:ChartBar,products:Package,categories:Tags,collections:Layers,brands:Bookmark,specifications:ListChecks,licenses:KeyRound,pricing:Coins,promotions:Percent,inventory:Boxes,suppliers:Truck,orders:ClipboardList,returns:RotateCcw,settings:Settings};
 const FulfilmentBadge=({value,language}:{value:string;language:string})=><span className={`badge status-${value}`}><span/>{value==='pending'?(language==='el'?'Σε αναμονή εκτέλεσης':'Pending fulfilment'):shopLabel(value,language)}</span>;
 export default function ShopWorkspace(){
  const{section='dashboard'}=useParams();const{language,user}=useApp();const navigate=useNavigate();const L=(k:string)=>shopLabel(k,language);const allowed=sections.filter(([,p])=>user.permissions.includes(p));
  if(!allowed.some(([s])=>s===section))return <p data-testid="shop-access-denied">{language==='el'?'Δεν έχετε πρόσβαση σε αυτή την ενότητα.':'You do not have access to this section.'}</p>;
- return <div className="shop-workspace" data-testid="shop-workspace"><PageHeading title={language==='el'?'Κατάστημα':'Shop'} subtitle="RTEQ AUTOMOTIVE SOLUTIONS" action={<a className="btn secondary" data-testid="shop-view-storefront" href="/shop" target="_blank" rel="noreferrer">{language==='el'?'Κατάστημα πελατών':'Storefront'}<ArrowRight size={15}/></a>}/><div className="shop-layout"><nav className="shop-nav">{allowed.map(([s])=><NavLink key={s} data-testid={`shop-nav-${s}`} to={'/workspace/shop/'+s} className={section===s?'active':''}><ShoppingBag size={15}/>{L(s)}</NavLink>)}</nav><select className="shop-mobile-nav" data-testid="shop-section-select" value={section} onChange={e=>navigate('/workspace/shop/'+e.target.value)}>{allowed.map(([s])=><option key={s} value={s}>{L(s)}</option>)}</select><main className="shop-content">
+ return <div className="shop-workspace" data-testid="shop-workspace"><PageHeading title={language==='el'?'Κατάστημα':'Shop'} subtitle="RTEQ AUTOMOTIVE SOLUTIONS" action={<a className="btn secondary" data-testid="shop-view-storefront" href="/shop" target="_blank" rel="noreferrer">{language==='el'?'Κατάστημα πελατών':'Storefront'}<ArrowRight size={15}/></a>}/><div className="shop-layout"><nav className="shop-nav" aria-label={language==='el'?'Διαχείριση καταστήματος':'Shop administration'}>{shopNavGroups.map(group=>{const items=group.items.filter(s=>allowed.some(([key])=>key===s));return items.length?<div className="shop-nav-group" key={group.title.en}><span className="shop-nav-title">{language==='el'?group.title.el:group.title.en}</span>{items.map(s=>{const Icon=shopNavIcons[s]||ShoppingBag;return <NavLink key={s} data-testid={`shop-nav-${s}`} to={'/workspace/shop/'+s} className={section===s?'active':''} end><Icon size={16} aria-hidden="true"/>{L(s)}</NavLink>;})}</div>:null;})}</nav><select className="shop-mobile-nav" aria-label={language==='el'?'Ενότητα καταστήματος':'Shop section'} data-testid="shop-section-select" value={section} onChange={e=>navigate('/workspace/shop/'+e.target.value)}>{shopNavGroups.map(group=>{const items=group.items.filter(s=>allowed.some(([key])=>key===s));return items.length?<optgroup key={group.title.en} label={language==='el'?group.title.el:group.title.en}>{items.map(s=><option key={s} value={s}>{L(s)}</option>)}</optgroup>:null;})}</select><main className="shop-content">
  {['dashboard','reports'].includes(section)&&<ShopDashboard report={section==='reports'}/>}{section==='products'&&<ProductsPanel/>}{section==='specifications'&&<SpecificationsPanel/>}{['categories','collections','brands'].includes(section)&&<DirectoriesPanel kind={section}/>} {section==='licenses'&&<LicensesPanel/>}{section==='pricing'&&<PricingPanel/>}{section==='promotions'&&<PromotionsPanel/>}{section==='inventory'&&<InventoryPanel/>}{section==='suppliers'&&<SuppliersPanel/>}{section==='orders'&&<ShopOrders/>}{section==='returns'&&<ReturnsPanel/>}{section==='settings'&&<ShopSettings/>}
  </main></div></div>;
 }
