@@ -113,3 +113,31 @@ async def logout(response:Response,user=Depends(pos_mobile_user)):
     await db.sessions.update_one({'id':user['_session']['id'],'client_type':CLIENT},{'$set':{'revoked':True}})
     await audit(user,'auth.pos_mobile_logout','session',user['_session']['id'])
     return {'ok':True}
+
+
+@router.get('/sales',response_model=list[Result])
+async def pending_sales(response:Response,user=Depends(pos_mobile_user)):
+    no_cache(response)
+    from pos_card_sale import public_sale
+    # A mobile cashier may only resume their own locked Stripe sale.
+    rows=await db.pos_transactions.find({'cashier_user_id':user['id'],'provider':'stripe',
+        'status':'pending_provider_payment'},{'_id':0}).sort('created_at',-1).limit(30).to_list(30)
+    return [public_sale(row) for row in rows]
+
+
+@router.post('/sales/{sale_id}/collection',response_model=Result)
+async def collection(sale_id:str,response:Response,user=Depends(pos_mobile_user)):
+    no_cache(response)
+    await rate_limit('pos-stripe-collection:'+user['id'],10,60)
+    from pos_stripe_terminal import mobile_collection
+    return await mobile_collection(sale_id,user)
+
+
+@router.post('/sales/{sale_id}/verify',response_model=Result)
+async def verify(sale_id:str,response:Response,user=Depends(pos_mobile_user)):
+    no_cache(response)
+    await rate_limit('pos-mobile-verify:'+user['id'],30,60)
+    sale=await db.pos_transactions.find_one({'id':sale_id,'cashier_user_id':user['id'],'provider':'stripe'},{'_id':1})
+    if not sale:fail(404,'POS_SALE_NOT_FOUND','Sale not found.')
+    from pos_card_sale import check_card
+    return await check_card(sale_id,user)
