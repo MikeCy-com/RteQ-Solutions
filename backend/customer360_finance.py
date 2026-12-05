@@ -81,6 +81,12 @@ async def finance(cid:str,user=Depends(current_user)):
                 query['status']='issued'
                 projection.update(tax_review=0,provider_refund_id=0,issued_by=0,shop_refund_id=0)
         rows[name]=await db[name].find(query,projection).sort('created_at',-1).limit(200).to_list(200)
+    # Receipt history is read-only and separate from invoices, payments and ledger totals.
+    receipts=await db.pos_receipts.find({'customer_id':cid},{'_id':0,'id':1,'receipt_no':1,'issued_at':1,
+        'currency':1,'amount_total_minor':1,'tax_minor':1,'subtotal_minor':1,'payment_method':1,
+        'lines.name':1,'lines.quantity':1,'lines.unit_price_minor':1,'lines.total_minor':1}
+        ).sort('issued_at',-1).limit(100).to_list(100)
+    rows['pos_receipts']=receipts
     invoice_ids=[item['id'] for item in rows.get('invoices',[])]
     if invoice_ids:
         links=await db.payment_links.find({
