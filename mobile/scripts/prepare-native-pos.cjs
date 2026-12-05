@@ -22,4 +22,5 @@ if(process.env.RTEQ_POS_IOS_ENTITLEMENT_APPROVED==='1'){
 }
 fs.writeFileSync(configFile,JSON.stringify(config,null,2)+'\n');
 fs.copyFileSync(path.join(root,'native-pos','NativeTapToPay.tsx.template'),path.join(root,'src','pos','NativeTapToPay.tsx'));
+fs.writeFileSync(path.join(root,'src','app','index.tsx'),"import { Redirect } from 'expo-router';\nexport default function PosEntry(){return <Redirect href=\"/staff-pos\"/>;}\n");
 console.log('Native POS variant prepared. Install pinned SDK; do not activate live collection without device acceptance.');
