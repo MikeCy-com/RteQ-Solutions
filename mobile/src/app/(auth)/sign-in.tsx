@@ -236,6 +236,7 @@ export default function SignInScreen() {
         </Card>
 
         {!challenge ? <Text style={styles.footnote}>{text(locale, 'signInFoot')}</Text> : null}
+        {!challenge ? <QuietButton label={locale==='el'?'Σύνδεση προσωπικού POS':'Staff POS sign-in'} onPress={()=>{if(!busy)router.push('/staff-pos');}} /> : null}
         <View style={styles.bottomRule} />
         <Text style={styles.footer}>RTEQ SOLUTIONS · CYPRUS</Text>
       </KeyboardAvoidingView>
