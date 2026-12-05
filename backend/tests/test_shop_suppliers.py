@@ -975,3 +975,69 @@ def test_issued_shop_invoice_pdf_uses_immutable_snapshot_and_rejects_drafts():
     large = {**invoice, 'lines': invoice['lines'] * 80,
              'subtotal_minor': 80000, 'tax_minor': 15200, 'amount_total_minor': 95200}
     assert render_shop_invoice(large, 'el').startswith(b'%PDF-')
+
+
+def test_paid_shop_license_grants_bind_tool_and_renew_once(run_api, monkeypatch):
+    import core
+    import shop_license_fulfilment as licences
+    from datetime import datetime, timedelta
+
+    async def check(http, db, principal):
+        monkeypatch.setattr(core, 'db', db)
+        monkeypatch.setattr(core, 'client', db.client)
+        monkeypatch.setattr(licences, 'db', db)
+        await db.launch_approvals.insert_many([
+            {'gate': gate, 'status': 'approved', 'evidence_reference': 'test-only'}
+            for gate in ('wallet_policy', 'tax_policy', 'lawful_catalog', 'shop_license_fulfilment')])
+        await db.customers.insert_one({'id': 'buyer', 'status': 'active'})
+        await db.customer_tools.insert_many([
+            {'id': 'tool', 'customer_id': 'buyer', 'product_id': 'p1', 'status': 'active', 'record_version': 1},
+            {'id': 'other-tool', 'customer_id': 'other', 'product_id': 'p1', 'status': 'active', 'record_version': 1},
+            {'id': 'incompatible', 'customer_id': 'buyer', 'product_id': 'p2', 'status': 'active', 'record_version': 1}])
+        await db.update_licenses.create_index('active_key', unique=True, sparse=True)
+        await db.checkout_orders.create_index('id', unique=True)
+        await db.products.insert_one({'id': 'update', 'publication': {'license_definition_ids': ['annual'],
+            'eligible_tool_ids': ['p1']}})
+        await db.license_definitions.insert_one({'id': 'annual', 'revision': 1, 'status': 'active',
+            'title': {'en': 'Annual updates'}, 'entitlement_kind': 'updates', 'requires_tool': True,
+            'duration_days': 365, 'eligible_product_ids': ['p1'], 'activation_workflow': 'manual',
+            'renewal_behavior': 'extend'})
+        lines = [{'product_id': 'update', 'product_type': 'update_license', 'quantity': 1}]
+        grants = await licences.snapshot_license_grants(lines)
+        assert len(grants) == 1 and grants[0]['requires_tool']
+        await db.license_definitions.update_one({'id': 'annual'}, {'$set': {'duration_days': 7}})
+        order = {'id': 'license-order', 'customer_id': 'buyer', 'items': lines, 'currency': 'eur',
+            'payment_status': 'pending', 'livemode': True, 'verified_source': 'provider_api',
+            'license_grants': grants, 'license_fulfilments': []}
+        await db.checkout_orders.insert_one(order.copy())
+        def body(tool, renew=None):
+            return licences.LicenseFulfil(grant_key=grants[0]['key'], tool_id=tool, renew_license_id=renew,
+                activation_reference='verified test activation', reason='Approved test purchase')
+        actor = {'id': 'operator', 'name': 'Operator'}
+        with pytest.raises(HTTPException) as error:
+            await licences.fulfil_paid_license(order['id'], body('tool'), actor, {})
+        assert error.value.detail['code'] == 'LICENSE_PAYMENT_REQUIRED'
+        await db.checkout_orders.update_one({'id': order['id']}, {'$set': {'payment_status': 'paid'}})
+        for tool in ('other-tool', 'incompatible'):
+            with pytest.raises(HTTPException) as error:
+                await licences.fulfil_paid_license(order['id'], body(tool), actor, {})
+            assert error.value.detail['code'] == 'TOOL_NOT_ELIGIBLE'
+        first, replay = await asyncio.gather(
+            licences.fulfil_paid_license(order['id'], body('tool'), actor, {}),
+            licences.fulfil_paid_license(order['id'], body('tool'), actor, {}))
+        assert first == replay
+        assert await db.update_licenses.count_documents({}) == 1
+        row = await db.update_licenses.find_one({'id': first['license_id']})
+        assert row['customer_id'] == 'buyer' and row['tool_id'] == 'tool'
+        assert datetime.fromisoformat(row['ends_at']) - datetime.fromisoformat(row['starts_at']) == timedelta(days=365)
+        next_order = {**order, 'id': 'renewal-order', 'payment_status': 'paid'}
+        await db.checkout_orders.insert_one(next_order.copy())
+        with pytest.raises(HTTPException) as error:
+            await licences.fulfil_paid_license(next_order['id'], body('tool'), actor, {})
+        assert error.value.detail['code'] == 'LICENSE_RENEWAL_REQUIRED'
+        renewal = await licences.fulfil_paid_license(next_order['id'], body('tool', row['id']), actor, {})
+        assert renewal['license_id'] == row['id']
+        assert datetime.fromisoformat(renewal['ends_at']) - datetime.fromisoformat(row['ends_at']) == timedelta(days=365)
+        assert await db.update_licenses.count_documents({}) == 1
+
+    run_api(check)
