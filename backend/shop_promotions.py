@@ -168,7 +168,8 @@ def calculate_discount(lines, promotion):
     return result, discount
 
 
-async def _scope_match(promotion, line, dealer_org_id):
+async def _scope_match(promotion, line, dealer_org_id, *, session=None):
+    kw={'session':session} if session is not None else {}
     if line['product_id'] in promotion.get('excluded_product_ids', []):
         return False
     scope, target = promotion['scope'], promotion.get('target_id')
@@ -177,12 +178,12 @@ async def _scope_match(promotion, line, dealer_org_id):
     if scope == 'product':
         return line['product_id'] == target
     if scope == 'category':
-        category = await db.product_categories.find_one({'id': target, 'status': 'active'}, {'_id': 0, 'id': 1})
+        category = await db.product_categories.find_one({'id': target, 'status': 'active'}, {'_id': 0, 'id': 1}, **kw)
         return bool(category and target in line.get('category_ids', []))
     if scope == 'dealer':
         return dealer_org_id == target
     if scope == 'collection':
-        collection = await db.product_collections.find_one({'id': target, 'status': 'active'}, {'_id': 0})
+        collection = await db.product_collections.find_one({'id': target, 'status': 'active'}, {'_id': 0}, **kw)
         if not collection:
             return False
         if collection.get('mode') == 'manual':
@@ -197,11 +198,12 @@ async def _scope_match(promotion, line, dealer_org_id):
     return False
 
 
-async def apply_coupon(lines, code, customer_id=None, customer_type=None, dealer_org_id=None):
+async def apply_coupon(lines, code, customer_id=None, customer_type=None, dealer_org_id=None, *, session=None):
+    kw={'session':session} if session is not None else {}
     if not code:
         return lines, {'discount_minor': 0, 'promotion': None}
     normalized = code.strip().upper()
-    promotion = await db.shop_promotions.find_one({'code': normalized, 'status': 'active'}, {'_id': 0})
+    promotion = await db.shop_promotions.find_one({'code': normalized, 'status': 'active'}, {'_id': 0}, **kw)
     if not promotion:
         fail(422, 'COUPON_UNAVAILABLE', 'This coupon is invalid or is not currently available.')
     instant = datetime.now(timezone.utc).isoformat()
@@ -213,16 +215,16 @@ async def apply_coupon(lines, code, customer_id=None, customer_type=None, dealer
         fail(422, 'PROMOTION_CUSTOMER_INELIGIBLE', 'This coupon is not available for this customer account.')
     eligible_lines = []
     for line in lines:
-        eligible_lines.append({**line, 'promotion_eligible': await _scope_match(promotion, line, dealer_org_id)})
+        eligible_lines.append({**line, 'promotion_eligible': await _scope_match(promotion, line, dealer_org_id, **kw)})
     checked, discount = calculate_discount(eligible_lines, promotion)
     claims = {'promotion_id': promotion['id'], 'status': {'$in': ['reserved', 'redeemed']}}
     if promotion.get('total_usage_limit') is not None:
-        if await db.shop_promotion_claims.count_documents(claims) >= promotion['total_usage_limit']:
+        if await db.shop_promotion_claims.count_documents(claims, **kw) >= promotion['total_usage_limit']:
             fail(422, 'COUPON_USAGE_LIMIT', 'This coupon has reached its usage limit.')
     if promotion.get('per_customer_usage_limit') is not None:
         if not customer_id:
             fail(401, 'CUSTOMER_ACCOUNT_REQUIRED', 'Sign in before using this coupon.')
-        if await db.shop_promotion_claims.count_documents({**claims, 'customer_id': customer_id}) >= promotion['per_customer_usage_limit']:
+        if await db.shop_promotion_claims.count_documents({**claims, 'customer_id': customer_id}, **kw) >= promotion['per_customer_usage_limit']:
             fail(422, 'COUPON_CUSTOMER_LIMIT', 'This coupon has reached its use limit for this account.')
     snapshot = {key: promotion.get(key) for key in (
         'id', 'name', 'code', 'discount_type', 'value', 'currency', 'scope', 'target_id',
@@ -234,17 +236,19 @@ async def apply_coupon(lines, code, customer_id=None, customer_type=None, dealer
         'promotion_snapshot': snapshot}
 
 
-async def reserve_coupon(promotion_id, customer_id, order_id, session=None):
+async def reserve_coupon(promotion_id, customer_id, order_id, session=None, *, channel='online'):
     """Reserve a coupon in the caller's order transaction, or a standalone transaction."""
     async def commit(session):
         existing = await db.shop_promotion_claims.find_one({'order_id': order_id}, {'_id': 0}, session=session)
         if existing:
-            if existing['promotion_id'] != promotion_id or existing['customer_id'] != customer_id:
+            if existing['promotion_id'] != promotion_id or existing['customer_id'] != customer_id or existing.get('channel','online') != channel:
                 fail(409, 'PROMOTION_CLAIM_CONFLICT', 'The coupon claim does not match this order.')
             return existing
         promo = await db.shop_promotions.find_one({'id': promotion_id, 'status': 'active'}, {'_id': 0}, session=session)
         if not promo:
             fail(409, 'COUPON_UNAVAILABLE', 'This coupon is no longer available.')
+        if channel=='pos' and (not promo['starts_at'] <= now() < promo['ends_at'] or (promo.get('per_customer_usage_limit') is not None and not customer_id)):
+            fail(409,'COUPON_UNAVAILABLE','Coupon eligibility changed.')
         counts = {'promotion_id': promotion_id, 'status': {'$in': ['reserved', 'redeemed']}}
         total = await db.shop_promotion_claims.count_documents(counts, session=session)
         if promo.get('total_usage_limit') is not None and total >= promo['total_usage_limit']:
@@ -260,6 +264,9 @@ async def reserve_coupon(promotion_id, customer_id, order_id, session=None):
             fail(409, 'COUPON_CHANGED', 'This coupon changed. Refresh your cart and try again.')
         claim = document(promotion_id=promotion_id, customer_id=customer_id, order_id=order_id,
             status='reserved', created_at=now(), expires_at=(datetime.now(timezone.utc) + timedelta(hours=26)).isoformat())
+        if channel=='pos':
+            claim['channel']='pos'
+            claim.pop('expires_at',None)  # Only verified POS settlement/cancellation may release this claim.
         await db.shop_promotion_claims.insert_one(claim, session=session)
         return claim
     if session is not None:
@@ -299,7 +306,7 @@ async def set_claim_status(order_id, status, session=None):
 
 async def release_expired_claims(limit=50):
     stamp = datetime.now(timezone.utc).isoformat()
-    claims = await db.shop_promotion_claims.find({'status': 'reserved', 'expires_at': {'$lte': stamp}},
+    claims = await db.shop_promotion_claims.find({'status': 'reserved', 'channel': {'$ne':'pos'}, 'expires_at': {'$lte': stamp}},
         {'_id': 0, 'order_id': 1}).sort('expires_at', 1).limit(limit).to_list(limit)
     for claim in claims:
         order = await db.checkout_orders.find_one({'id': claim['order_id']},
