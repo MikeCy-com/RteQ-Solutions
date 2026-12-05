@@ -1094,6 +1094,8 @@ async def recover_shop_order_payment(order_id:str,body:ShopPaymentRecovery,user=
     if provider.is_live() is not order.get('livemode'):
         fail(409,'PAYMENT_MODE_MISMATCH','Stored order payment mode differs from configured provider.')
     session=await provider.retrieve(body.provider_session_id)
+    if session.get('id')!=body.provider_session_id:
+        fail(409,'PAYMENT_MISMATCH','The provider returned a different payment reference.')
     _validate_shop_provider_session(provider_id,session,order)
     recovered=await _recover_shop_provider_session(provider_id,session,order_id)
     if not recovered:
