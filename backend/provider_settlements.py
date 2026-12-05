@@ -49,6 +49,7 @@ def stripe_entries(entries,gross,refunds):
         fail(409,'SETTLEMENT_REVIEW','Provider entries require review.')
     result=[];seen=set();sources=set()
     for row in entries:
+        if not isinstance(row,dict):fail(409,'SETTLEMENT_REVIEW','Invalid provider balance entry.')
         ref=row.get('id');source=row.get('source_id')
         amount,fee,net=(row.get(k) for k in ('gross_minor','fee_minor','net_minor'))
         if (not isinstance(ref,str) or not isinstance(source,str) or ref in seen or source in sources
@@ -79,7 +80,8 @@ def revolut_entries(raw,order_id,gross,refunds):
         result=[];seen=set()
         for index,row in enumerate(reader):
             if index>=50000:fail(409,'SETTLEMENT_REPORT_INVALID','Use a smaller report period.')
-            if None in row:fail(409,'SETTLEMENT_REPORT_INVALID','Invalid report row.')
+            if None in row or any(row.get(k) is None for k in needed):
+                fail(409,'SETTLEMENT_REPORT_INVALID','Invalid report row.')
             if order_id not in (row['original_order_id'],row['order_id']):continue
             if row['original_order_id']!=order_id or row['type'] not in ('SETTLEMENT','REFUND') or row['state']!='COMPLETED':
                 fail(409,'SETTLEMENT_REVIEW','Chargeback or unsupported settlement requires manual review.')
@@ -105,7 +107,7 @@ def revolut_entries(raw,order_id,gross,refunds):
     return result
 
 def check_totals(entries,gross,refunds):
-    if (sum(x['gross_minor'] for x in entries if x['kind']=='payment')!=gross
+    if (not entries or sum(x['gross_minor'] for x in entries if x['kind']=='payment')!=gross
             or -sum(x['gross_minor'] for x in entries if x['kind']=='refund')!=refunds):
         fail(409,'SETTLEMENT_BALANCE_CHANGED','Provider evidence is incomplete or differs from recorded collections and refunds.')
 
