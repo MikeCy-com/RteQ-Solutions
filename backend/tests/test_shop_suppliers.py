@@ -2433,3 +2433,70 @@ def test_provider_settlement_rejects_mismatched_currencies_and_missing_refund():
     assert settlement.euro_minor('-12.3')==-1230
     with pytest.raises(HTTPException):
         settlement.euro_minor('0.001')
+
+
+@pytest.mark.parametrize('provider_id',['stripe','revolut'])
+def test_provider_payout_requires_independent_bank_statement_review(run_api,monkeypatch,provider_id):
+    import provider_payouts as payouts
+    from datetime import date
+    async def check(http,db,principal):
+        monkeypatch.setattr(core,'client',db.client)
+        monkeypatch.setattr(payouts,'db',db)
+        async def no_limit(*args,**kwargs):pass
+        monkeypatch.setattr(payouts,'rate_limit',no_limit)
+        principal['roles']=['super_admin']
+        principal['_session']={'mfa_verified':True}
+        for gate in ('wallet_policy','tax_policy','lawful_catalog'):
+            await db.launch_approvals.insert_one({'gate':gate,'status':'approved','evidence_reference':'test-only'})
+        await db.provider_payouts.create_index('id',unique=True)
+        await db.provider_payouts.create_index('bank_transaction_key',unique=True,partialFilterExpression={'bank_transaction_key':{'$type':'string'}})
+        ref='po_fixture' if provider_id=='stripe' else str(uuid4())
+        ref2='po_second' if provider_id=='stripe' else str(uuid4())
+        state={'status':'paid' if provider_id=='stripe' else 'completed'}
+        class Provider:
+            async def retrieve_payout(self,id):
+                return {'id':id,'currency':'EUR','status':state['status'],'amount_minor':7400,
+                    'created':'2020-01-01T10:00:00+00:00','automatic':True,'destination_id':'ba_fixture',
+                    'destination_type':'current_pocket'}
+            async def payout_balance_entries(self,id):
+                return await self.retrieve_payout(id),[
+                    {'id':'txn_a','source':'ch_fixture','type':'charge','currency':'eur','amount':10000,'fee':100,'net':9900},
+                    {'id':'txn_b','source':'re_fixture','type':'refund','currency':'eur','amount':-2500,'fee':0,'net':-2500}]
+        def gateway_for(id):
+            assert id==provider_id
+            return Provider()
+        monkeypatch.setattr(payouts,'gateway',gateway_for)
+        await db.provider_settlement_evidence.insert_one({'provider':'stripe','channel':'pos','source_id':'sale',
+            'entries':[{'id':'txn_a','source_id':'ch_fixture','gross_minor':10000,'fee_minor':100,'net_minor':9900}]})
+        body=payouts.PayoutLookup(provider=provider_id,payout_id=ref)
+        row=await payouts.retrieve(body,principal)
+        assert row['bank_status']=='unmatched' and row['amount_minor']==7400
+        assert (await payouts.retrieve(body,principal))['id']==row['id']
+        if provider_id=='stripe':
+            assert row['component_status']=='verified' and row['unmatched_components']==1
+            assert row['components'][0]['source_id_internal']=='sale'
+        else:
+            assert row['component_status']=='review_required'
+        evidence=payouts.BankEvidence(revision=1,amount_minor=7400,statement_date=date.today(),
+            account_reference='EUR operating',transaction_reference='BANK-CREDIT-001',
+            evidence_reference='Statement page 1')
+        with pytest.raises(HTTPException):
+            await payouts.submit_bank(row['id'],evidence.model_copy(update={'amount_minor':7399}),principal)
+        pending=await payouts.submit_bank(row['id'],evidence,principal)
+        assert pending['bank_status']=='pending_review'
+        other=await payouts.retrieve(payouts.PayoutLookup(provider=provider_id,payout_id=ref2),principal)
+        with pytest.raises(HTTPException):
+            await payouts.submit_bank(other['id'],evidence,principal)
+        review=payouts.BankReview(revision=2,decision='approve',reason='Checked actual bank credit')
+        with pytest.raises(HTTPException):
+            await payouts.review_bank(row['id'],review,principal)
+        manager={**principal,'id':'independent-manager'}
+        state['status']='failed'
+        with pytest.raises(HTTPException):
+            await payouts.review_bank(row['id'],review,manager)
+        state['status']='paid' if provider_id=='stripe' else 'completed'
+        confirmed=await payouts.review_bank(row['id'],review,manager)
+        assert confirmed['bank_status']=='statement_reviewed'
+        assert await db.payments.count_documents({})==0
+        assert await db.expenses.count_documents({})==0
+    run_api(check)
