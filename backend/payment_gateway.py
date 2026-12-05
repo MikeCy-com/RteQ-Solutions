@@ -85,6 +85,25 @@ class StripeGateway(Gateway):
         result=charge.to_dict_recursive()
         if result.get('id')!=charge_id:
             fail(409,'REFUND_ORDER_MISMATCH','Provider charge reference mismatch.')
+        refunds=await asyncio.to_thread(stripe.Refund.list,charge=charge_id,limit=100,api_key=self.key())
+        page=refunds.to_dict_recursive()
+        if page.get('has_more') or not isinstance(page.get('data'),list):
+            fail(409,'REFUND_REVIEW_REQUIRED','Refund history requires manual verification.')
+        seen=set()
+        succeeded=0
+        for refund in page['data']:
+            ref=refund.get('id')
+            if not isinstance(ref,str) or not ref.startswith('re_') or ref in seen or refund.get('charge')!=charge_id or refund.get('currency')!=result.get('currency'):
+                fail(409,'REFUND_ORDER_MISMATCH','Provider refund history does not match the charge.')
+            seen.add(ref)
+            if refund.get('status')=='succeeded':
+                amount=refund.get('amount')
+                if type(amount) is not int or amount<=0:
+                    fail(409,'REFUND_AMOUNT_UNVERIFIED','Provider refund history contains invalid amounts.')
+                succeeded+=amount
+        if type(result.get('amount_refunded')) is not int or succeeded>result['amount_refunded']:
+            fail(409,'REFUND_AMOUNT_UNVERIFIED','Provider refund history does not reconcile.')
+        result['amount_refunded']=succeeded
         return result
 
     async def expire(self,session_id):
