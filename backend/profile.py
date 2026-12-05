@@ -10,7 +10,6 @@ from PIL import Image,UnidentifiedImageError
 import pyotp
 from core import db,Input,Result,now,digest,fail,audit,rate_limit,document
 from auth import current_user,safe_user,hasher,crypto,issue_session,issue_mobile_session,TRUSTED_DEVICE_COOKIE,queue_verification_email
-from email_delivery import smtp_configured
 from notification_policy import notification_preferences
 from mobile_push import disable_user_push_devices, enable_push_preference, push_configured
 from mfa_recovery import generate_recovery_codes as new_mfa_recovery_codes, recovery_code_hash
@@ -222,7 +221,7 @@ async def change_email(body:EmailChange,response:Response,user=Depends(current_u
     updated_user=await db.users.find_one({'id':user['id']},{'_id':0})
     session=await rotate_after_change(user,response)
     session['email_verification_queued']=await queue_verification_email(updated_user)
-    session['email_verification_available']=smtp_configured()
+    session['email_verification_available']=await _smtp_delivery_ready()
     return session
 
 class PasswordChange(StepUp):
