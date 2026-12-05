@@ -6,6 +6,10 @@ const { pathToFileURL } = require('node:url');
 const { secureServerOrigin: serverOriginFor, verifiedUpdateUrl: updateUrlFor } = require('./origin-policy.cjs');
 const { isTrustedPosUrl, listSystemPrinters, resolvePrinterTest } = require('./printer-policy.cjs');
 
+const {resolveReceipt,receiptHtml}=require('./receipt-print.cjs');
+const activePrints=new Set();
+const originalAttempts=new Set();
+
 app.setAppUserModelId('com.rteqsolutions.pos');
 
 function readConfiguration() {
@@ -76,6 +80,31 @@ ipcMain.handle('pos:print-test', async (event, request) => {
       resolve({ success: false, reason: 'Print job failed.' });
     }
   });
+});
+ipcMain.handle('pos:print-receipt',async(event,request)=>{
+  if(!isTrustedPosPage(event)||event.senderFrame!==event.sender.mainFrame)return {success:false,reason:'POS page required.'};
+  let selection;
+  try{selection=resolveReceipt(await event.sender.getPrintersAsync(),request);}catch{return {success:false,reason:'Printer unavailable.'};}
+  if(!selection)return {success:false,reason:'Invalid receipt or printer selection.'};
+  const key=selection.receipt.id;
+  if(activePrints.size||(!selection.reprint&&originalAttempts.has(key)))return {success:false,reason:'Print already attempted; use a marked copy.'};
+  if(originalAttempts.size>=10000&&!selection.reprint)return {success:false,reason:'Restart POS before printing more originals.'};
+  activePrints.add(key);
+  if(!selection.reprint)originalAttempts.add(key);
+  let window;
+  try{
+    window=new BrowserWindow({show:false,webPreferences:{nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true}});
+    window.webContents.setWindowOpenHandler(()=>({action:'deny'}));
+    window.webContents.on('will-navigate',e=>e.preventDefault());
+    await window.loadURL('data:text/html;charset=utf-8,'+encodeURIComponent(receiptHtml(selection)));
+    if(!isTrustedPosPage(event))return {success:false,reason:'POS page changed.'};
+    return await new Promise(resolve=>{
+      window.webContents.print({silent:!selection.reprint,deviceName:selection.printerName,
+        usePrinterDefaultPageSize:true,margins:{marginType:'none'},printBackground:false},
+        (success,reason)=>resolve({success:Boolean(success),reason:success?'':reason||'Print job failed.'}));
+    });
+  }catch{return {success:false,reason:'Receipt print failed; review printer before reprinting.'};}
+  finally{activePrints.delete(key);if(window&&!window.isDestroyed())window.destroy();}
 });
 ipcMain.handle('pos:retry', async (event) => {
   if (!validateIpcSender(event) || !serverOrigin) return false;
