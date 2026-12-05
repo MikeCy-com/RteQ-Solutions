@@ -522,3 +522,94 @@ def test_manual_receipts_and_incomplete_supplier_references_are_independent(run_
         assert received.status_code == 200 and 'supplier_snapshot' not in received.json()
         assert (await db.inventory_accounts.find_one({'stock_key': 'p1:base'}))['on_hand'] == 2
     run_api(check)
+
+
+def test_checkout_stock_reservation_is_atomic_and_idempotent(run_api, monkeypatch):
+    import shop_stock_reservations as stock
+
+    async def check(http, db, principal):
+        monkeypatch.setattr(stock, 'db', db)
+        product = await db.products.find_one({'id': 'p1'})
+        publication = {'purchase_mode': 'purchase', 'stock_tracking': True,
+                       'variants': product['variants']}
+        await db.products.update_one({'id': 'p1'}, {'$set': {'publication': publication}})
+        await db.inventory_accounts.insert_one(core.document(
+            stock_key='p1:variant:v1', location_id='main', product_id='p1',
+            variant_id='v1', on_hand=5, reserved=0, revision=1))
+        line = {'product_id': 'p1', 'variant_id': 'v1', 'quantity': 4,
+                'product_type': 'physical', 'title': 'Diagnostic tool', 'variant_sku': 'RTEQ-PRO'}
+        await db.checkout_orders.insert_many([
+            {'id': 'order-a', 'status': 'initiated', 'payment_status': 'pending', 'items': [line]},
+            {'id': 'order-b', 'status': 'initiated', 'payment_status': 'pending', 'items': [line]},
+        ])
+        await db.checkout_orders.create_index('id', unique=True)
+
+        async def tx(callback):
+            async with await db.client.start_session() as session:
+                return await session.with_transaction(callback)
+
+        async def reserve(order_id):
+            try:
+                return await tx(lambda session: stock.reserve_checkout_stock(order_id, principal, session))
+            except HTTPException as error:
+                return error.detail['code']
+
+        outcomes = await asyncio.gather(reserve('order-a'), reserve('order-b'))
+        assert sorted(outcomes) == ['INSUFFICIENT_AVAILABLE_STOCK', 'reserved']
+        winner = 'order-a' if outcomes[0] == 'reserved' else 'order-b'
+        loser = 'order-b' if winner == 'order-a' else 'order-a'
+        assert await reserve(winner) == 'reserved'
+        account = await db.inventory_accounts.find_one({'stock_key': 'p1:variant:v1'})
+        assert (account['on_hand'], account['reserved'], account['revision']) == (5, 4, 2)
+        assert not (await db.checkout_orders.find_one({'id': loser})).get('stock_reservation')
+        assert await db.inventory_movements.count_documents({'order_id': winner}) == 1
+
+        # No capture or release while payment is pending.
+        for action in ('capture', 'release'):
+            with pytest.raises(HTTPException):
+                await tx(lambda session: stock.settle_checkout_stock(winner, principal, action, session))
+
+        async def settle(session, order_id, payment_status, action):
+            values = {'payment_status': payment_status}
+            if payment_status == 'paid':
+                values['verified_source'] = 'provider_api'
+            await db.checkout_orders.update_one({'id': order_id}, {'$set': values}, session=session)
+            return await stock.settle_checkout_stock(order_id, principal, action, session)
+
+        assert await tx(lambda session: settle(session, winner, 'expired', 'release')) == 'released'
+        assert await tx(lambda session: stock.settle_checkout_stock(winner, principal, 'release', session)) == 'released'
+        assert await reserve(loser) == 'reserved'
+        assert await tx(lambda session: settle(session, loser, 'paid', 'capture')) == 'captured'
+        assert await tx(lambda session: stock.settle_checkout_stock(loser, principal, 'capture', session)) == 'captured'
+        account = await db.inventory_accounts.find_one({'stock_key': 'p1:variant:v1'})
+        assert (account['on_hand'], account['reserved'], account['revision']) == (1, 0, 5)
+        assert await db.inventory_movements.count_documents({'order_id': {'$in': [winner, loser]}}) == 4
+
+    run_api(check)
+
+
+def test_checkout_stock_rolls_back_all_lines_on_insufficient_stock(run_api, monkeypatch):
+    import shop_stock_reservations as stock
+
+    async def check(http, db, principal):
+        monkeypatch.setattr(stock, 'db', db)
+        product = await db.products.find_one({'id': 'p1'})
+        await db.products.update_one({'id': 'p1'}, {'$set': {
+            'publication': {'purchase_mode': 'purchase', 'stock_tracking': True, 'variants': product['variants']}}})
+        await db.products.insert_one({'id': 'z2', 'revision': 1, 'product_type': 'physical',
+            'stock_tracking': True, 'publication': {'purchase_mode': 'purchase', 'stock_tracking': True}})
+        await db.inventory_accounts.insert_one(core.document(stock_key='p1:variant:v1',
+            location_id='main', product_id='p1', variant_id='v1', on_hand=5, reserved=0, revision=1))
+        await db.checkout_orders.insert_one({'id': 'multi', 'status': 'initiated', 'payment_status': 'pending', 'items': [
+            {'product_id': 'p1', 'variant_id': 'v1', 'quantity': 1, 'product_type': 'physical'},
+            {'product_id': 'z2', 'quantity': 1, 'product_type': 'physical'}]})
+        async with await db.client.start_session() as session:
+            with pytest.raises(HTTPException) as error:
+                await session.with_transaction(lambda s: stock.reserve_checkout_stock('multi', principal, s))
+        assert error.value.detail['code'] == 'INSUFFICIENT_AVAILABLE_STOCK'
+        balance = await db.inventory_accounts.find_one({'stock_key': 'p1:variant:v1'})
+        assert (balance['on_hand'], balance['reserved'], balance['revision']) == (5, 0, 1)
+        assert await db.inventory_movements.count_documents({'order_id': 'multi'}) == 0
+        assert 'stock_reservation' not in await db.checkout_orders.find_one({'id': 'multi'})
+
+    run_api(check)
