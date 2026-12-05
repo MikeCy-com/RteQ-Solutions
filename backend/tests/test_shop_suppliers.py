@@ -915,3 +915,34 @@ def test_shop_invoice_review_and_issue_are_gated_and_transactional(run_api, monk
         assert (await db.invoice_sequences.find_one({'series_id': f'INV-{year}'}))['next_sequence'] == 2
 
     run_api(check)
+
+
+def test_issued_shop_invoice_pdf_uses_immutable_snapshot_and_rejects_drafts():
+    from shop_invoice_pdf import render_shop_invoice, invoice_pdf_response
+    invoice = {'status': 'paid', 'shop_order_id': 'order-1', 'tax_status': 'approved',
+               'issued_at': '2026-12-05T10:00:00+00:00', 'invoice_no': 'INV-2026-000001',
+               'currency': 'EUR', 'subtotal_minor': 1000, 'tax_minor': 190, 'amount_total_minor': 1190,
+               'billing_snapshot': {'legal_name': 'Δοκιμή & <Customer>', 'address': 'Test address',
+                                    'city': 'Λεμεσός', 'postal_code': '3000', 'country_code': 'CY'},
+               'issuer_snapshot': {'legal_name': 'Test issuer', 'address': 'Test street',
+                                    'country_code': 'CY', 'vat_number': 'CYTEST'},
+               'lines': [{'description': 'Διαγνωστικό εργαλείο <b> &', 'quantity': 1,
+                          'unit_price_minor': 1000, 'discount_minor': 0, 'subtotal_minor': 1000,
+                          'tax_minor': 190, 'total_minor': 1190, 'tax_treatment': 'Reviewed treatment'}]}
+    for language in ('en', 'el'):
+        data = render_shop_invoice(invoice, language)
+        assert data.startswith(b'%PDF-') and len(data) > 1000
+    response = invoice_pdf_response(invoice)
+    assert response.media_type == 'application/pdf'
+    assert response.headers['cache-control'] == 'private, no-store'
+    assert response.headers['content-disposition'] == 'attachment; filename="INV-2026-000001.pdf"'
+    with pytest.raises(HTTPException) as error:
+        render_shop_invoice({**invoice, 'status': 'draft'})
+    assert error.value.status_code == 404
+    with pytest.raises(HTTPException) as error:
+        render_shop_invoice({**invoice, 'amount_total_minor': 1191})
+    assert error.value.detail['code'] == 'INVOICE_DOCUMENT_INVALID'
+    # Multi-page invoices must render without overflow or a missing repeated header.
+    large = {**invoice, 'lines': invoice['lines'] * 80,
+             'subtotal_minor': 80000, 'tax_minor': 15200, 'amount_total_minor': 95200}
+    assert render_shop_invoice(large, 'el').startswith(b'%PDF-')

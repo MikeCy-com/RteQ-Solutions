@@ -22,6 +22,7 @@ from auth import current_user
 from core import db, Input, Result, document, fail, require, customer_scope, audit, now, digest, permissions, transaction, rate_limit
 from customer360_models import InvoiceDraft
 from shop_invoice_issue import ShopInvoiceTaxReview, ShopInvoiceIssue, review_shop_invoice, issue_shop_invoice
+from shop_invoice_pdf import invoice_pdf_response
 
 router = APIRouter()
 
@@ -364,6 +365,16 @@ async def create_accounting_invoice_draft(body: AccountingInvoiceDraft, key: str
         'customer_id': body.customer_id, 'line_count': len(lines), 'subtotal_minor': row['subtotal_minor'],
     })
     return {k: v for k, v in row.items() if k not in ('request_key', 'request_hash')}
+
+
+@router.get('/finance/accounting/invoices/{invoice_id}/pdf')
+async def shop_invoice_pdf(invoice_id: str, language: Literal['en','el']='en', user=Depends(current_user)):
+    customer_ids = await _customer_ids(user)
+    await rate_limit('invoice-pdf:' + user['id'], 30, 60)
+    row = await db.invoices.find_one({'id': invoice_id, 'customer_id': {'$in': customer_ids}}, {'_id': 0})
+    if not row:
+        fail(404, 'INVOICE_DOCUMENT_NOT_FOUND', 'Issued invoice document not found.')
+    return invoice_pdf_response(row, language)
 
 
 @router.post('/finance/accounting/invoices/{invoice_id}/shop-tax-review', response_model=Result)
