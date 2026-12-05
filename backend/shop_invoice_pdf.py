@@ -15,7 +15,14 @@ def _money(minor, currency):
     return f'{minor // 100:,}.{minor % 100:02d} {currency}'
 
 
-def render_shop_invoice(row, language='en'):
+def render_shop_invoice(row, language='en', *, credit=False):
+    if credit:
+        if row.get('status')!='issued' or not row.get('shop_refund_id') or not row.get('invoice_no') or not row.get('credit_note_no'):
+            fail(404,'CREDIT_NOTE_NOT_FOUND','Issued Shop credit note not found.')
+        original_invoice=row['invoice_no']
+        row={**row,'invoice_no':row['credit_note_no']}
+    else:
+        original_invoice=None
     # No templates, paths, URLs, markup or remote images from customer input.
     if (row.get('status') not in ISSUED_STATES or not row.get('shop_order_id')
             or row.get('tax_status') != 'approved' or not row.get('issued_at')
@@ -67,9 +74,11 @@ def render_shop_invoice(row, language='en'):
             [p(tr('VAT number: ', 'Αρ. ΦΠΑ: ') + str(snapshot['vat_number']))] if snapshot.get('vat_number') else [])
     buf = io.BytesIO()
     doc = SimpleDocTemplate(buf, pagesize=A4, rightMargin=36, leftMargin=36, topMargin=36,
-        bottomMargin=42, title='Invoice ' + row['invoice_no'], author='RTEQ Solutions')
-    story = [p(tr('INVOICE', 'ΤΙΜΟΛΟΓΙΟ'), header),
+        bottomMargin=42, title=('Credit note ' if credit else 'Invoice ') + row['invoice_no'], author='RTEQ Solutions')
+    story = [p(tr('CREDIT NOTE','ΠΙΣΤΩΤΙΚΟ ΣΗΜΕΙΩΜΑ') if credit else tr('INVOICE', 'ΤΙΜΟΛΟΓΙΟ'), header),
         p(row['invoice_no']), p(tr('Issued: ', 'Έκδοση: ') + str(row['issued_at'])[:10]), Spacer(1, 16)]
+    if credit:
+        story.extend([p(tr('Original invoice: ','Αρχικό τιμολόγιο: ')+original_invoice),Spacer(1,8)])
     parties = Table([[party(tr('SUPPLIER', 'ΠΡΟΜΗΘΕΥΤΗΣ'), issuer), party(tr('BILL TO', 'ΠΕΛΑΤΗΣ'), buyer)]],
         colWidths=[255, 255], hAlign='LEFT')
     parties.setStyle(TableStyle([('VALIGN', (0,0), (-1,-1), 'TOP'),
@@ -91,7 +100,7 @@ def render_shop_invoice(row, language='en'):
     story.extend([table, Spacer(1, 16)])
     totals = [[p(tr('Net subtotal', 'Καθαρή αξία')), p(_money(row['subtotal_minor'], currency))],
         [p(tr('Tax', 'ΦΠΑ')), p(_money(row['tax_minor'], currency))],
-        [p(tr('Invoice total', 'Σύνολο τιμολογίου')), p(_money(row['amount_total_minor'], currency))]]
+        [p(tr('Credit total','Σύνολο πιστωτικού') if credit else tr('Invoice total', 'Σύνολο τιμολογίου')), p(_money(row['amount_total_minor'], currency))]]
     summary = Table(totals, colWidths=[154, 110], hAlign='RIGHT')
     summary.setStyle(TableStyle([('BACKGROUND', (0,2), (-1,2), colors.HexColor('#E4EAF0')),
         ('VALIGN', (0,0), (-1,-1), 'TOP')]))
@@ -109,3 +118,10 @@ def invoice_pdf_response(row, language='en'):
     return Response(content, media_type='application/pdf', headers={
         'Content-Disposition': 'attachment; filename="' + row['invoice_no'] + '.pdf"',
         'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff'})
+
+
+def credit_note_pdf_response(row, language='en'):
+    pdf=render_shop_invoice(row,language,credit=True)
+    return Response(pdf,media_type='application/pdf',headers={
+        'Content-Disposition': 'attachment; filename="'+row['credit_note_no']+'.pdf"',
+        'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'})
