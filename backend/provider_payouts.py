@@ -32,7 +32,7 @@ class BankReview(Input):
     reason:str=Field(min_length=5,max_length=500)
 
 def normalize_payout(provider,raw,ref):
-    if raw.get('id')!=ref or raw.get('currency')!='EUR':
+    if not isinstance(raw,dict) or raw.get('id')!=ref or raw.get('currency')!='EUR':
         fail(409,'PAYOUT_IDENTITY_MISMATCH','Only matching EUR payouts are supported.')
     amount=raw.get('amount_minor')
     if type(amount) is not int or amount<=0 or raw.get('status')!=('paid' if provider=='stripe' else 'completed'):
@@ -49,18 +49,22 @@ def normalize_payout(provider,raw,ref):
         'automatic':raw.get('automatic') if provider=='stripe' else None}
 
 def stripe_components(raw,amount,payout_ref):
-    rows=[];seen=set()
+    rows=[];seen=set();payout_debit_seen=False
     if not isinstance(raw,list) or not raw or len(raw)>1000:
         fail(409,'PAYOUT_REVIEW_REQUIRED','Complete payout components required.')
     for entry in raw:
+        if not isinstance(entry,dict):
+            fail(409,'PAYOUT_REVIEW_REQUIRED','Invalid balance entry.')
         ref=entry.get('id')
         if not isinstance(ref,str) or not re.fullmatch(r'txn_[A-Za-z0-9_]{1,197}',ref) or ref in seen:
             fail(409,'PAYOUT_REVIEW_REQUIRED','Duplicate or invalid balance entry.')
         seen.add(ref)
         # Exclude only the payout debit itself, not unrelated adjustments.
         if entry.get('type')=='payout' and entry.get('source')==payout_ref:
-            if entry.get('currency')!='eur' or entry.get('net')!=-amount:
+            if (payout_debit_seen or entry.get('currency')!='eur'
+                    or type(entry.get('net')) is not int or entry.get('net')!=-amount):
                 fail(409,'PAYOUT_REVIEW_REQUIRED','Payout debit does not match.')
+            payout_debit_seen=True
             continue
         gross,fee,net=(entry.get(k) for k in ('amount','fee','net'))
         if entry.get('currency')!='eur' or any(type(x) is not int for x in (gross,fee,net)) or gross-fee!=net:
@@ -136,7 +140,10 @@ async def submit_bank(payout_id:str,body:BankEvidence,user=Depends(current_user)
     # Stable bank transaction identity prevents allocating one credit twice.
     account=body.account_reference.strip().casefold()
     ref=body.transaction_reference.strip().casefold()
-    if any(ord(c)<32 for c in account+ref):fail(422,'BANK_REFERENCE_INVALID','Invalid statement reference.')
+    if (len(account)<3 or len(ref)<3 or any(ord(c)<32 or ord(c)==127 for c in account+ref)):
+        fail(422,'BANK_REFERENCE_INVALID','Invalid statement reference.')
+    if len(body.evidence_reference.strip())<5:
+        fail(422,'BANK_REFERENCE_INVALID','Statement evidence reference is required.')
     key=digest(account+':'+ref)
     async def commit(session):
         row=await db.provider_payouts.find_one({'id':payout_id,'revision':body.revision,
@@ -157,13 +164,17 @@ async def submit_bank(payout_id:str,body:BankEvidence,user=Depends(current_user)
 @router.post('/{payout_id}/bank-review',response_model=Result)
 async def review_bank(payout_id:str,body:BankReview,user=Depends(current_user)):
     await finance_scope(user,True)
+    await rate_limit('finance-payout-review:'+user['id'],20,60)
     initial=await db.provider_payouts.find_one({'id':payout_id,'revision':body.revision,'bank_status':'pending_review'},{'_id':0})
     if not initial:fail(409,'PAYOUT_CHANGED','Reload payout evidence.')
     if initial['bank_evidence']['submitted_by']==user['id']:
         fail(403,'SELF_APPROVAL','An independent Finance reviewer is required.')
     if body.decision=='approve':
-        raw=await gateway(initial['provider']).retrieve_payout(initial['provider_payout_id'])
-        latest=normalize_payout(initial['provider'],raw,initial['provider_payout_id'])
+        try:
+            raw=await gateway(initial['provider']).retrieve_payout(initial['provider_payout_id'])
+            latest=normalize_payout(initial['provider'],raw,initial['provider_payout_id'])
+        except (stripe.StripeError,PaymentProviderError):
+            fail(503,'PAYOUT_PROVIDER_UNAVAILABLE','Provider payout retrieval unavailable.')
         if any(initial.get(k)!=v for k,v in latest.items()):
             fail(409,'PAYOUT_CHANGED','Provider payout changed.')
     async def commit(session):
