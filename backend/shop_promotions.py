@@ -234,11 +234,8 @@ async def apply_coupon(lines, code, customer_id=None, customer_type=None, dealer
         'promotion_snapshot': snapshot}
 
 
-async def reserve_coupon(promotion_id, customer_id, order_id):
-    """Reserve a use transactionally so concurrent checkouts cannot exceed limits."""
-    hello = await client.admin.command('hello')
-    if not hello.get('setName') and hello.get('msg') != 'isdbgrid':
-        fail(503, 'TRANSACTIONS_REQUIRED', 'Coupon checkout requires a transaction-capable database.')
+async def reserve_coupon(promotion_id, customer_id, order_id, session=None):
+    """Reserve a coupon in the caller's order transaction, or a standalone transaction."""
     async def commit(session):
         existing = await db.shop_promotion_claims.find_one({'order_id': order_id}, {'_id': 0}, session=session)
         if existing:
@@ -265,28 +262,39 @@ async def reserve_coupon(promotion_id, customer_id, order_id):
             status='reserved', created_at=now(), expires_at=(datetime.now(timezone.utc) + timedelta(hours=26)).isoformat())
         await db.shop_promotion_claims.insert_one(claim, session=session)
         return claim
-    async with await client.start_session() as session:
-        return await session.with_transaction(commit)
+    if session is not None:
+        if not session.in_transaction:
+            raise ValueError('Coupon reservation requires an active transaction.')
+        return await commit(session)
+    hello = await client.admin.command('hello')
+    if not hello.get('setName') and hello.get('msg') != 'isdbgrid':
+        fail(503, 'TRANSACTIONS_REQUIRED', 'Coupon checkout requires a transaction-capable database.')
+    async with await client.start_session() as tx:
+        return await tx.with_transaction(commit)
 
 
-async def set_claim_status(order_id, status):
+async def set_claim_status(order_id, status, session=None):
     if status not in ('redeemed', 'released'):
         return
+    async def commit(tx):
+        claim = await db.shop_promotion_claims.find_one({'order_id': order_id}, {'_id': 0}, session=tx)
+        if not claim or claim['status'] == status:
+            return
+        if claim['status'] != 'reserved':
+            if claim['status'] == 'released' and status == 'redeemed':
+                fail(409, 'COUPON_CLAIM_RELEASED', 'The reserved coupon use has expired.')
+            return
+        await db.shop_promotion_claims.update_one({'id': claim['id'], 'status': 'reserved'},
+            {'$set': {'status': status, 'updated_at': now()}}, session=tx)
+        await db.shop_promotions.update_one({'id': claim['promotion_id']}, {'$inc': {'usage_revision': 1}}, session=tx)
+    if session is not None:
+        if not session.in_transaction:
+            raise ValueError('Coupon settlement requires an active transaction.')
+        return await commit(session)
     if not await db.shop_promotion_claims.find_one({'order_id': order_id}, {'_id': 0, 'id': 1}):
         return
-    async with await client.start_session() as session:
-        async def commit(tx):
-            claim = await db.shop_promotion_claims.find_one({'order_id': order_id}, {'_id': 0}, session=tx)
-            if not claim or claim['status'] == status:
-                return
-            if claim['status'] != 'reserved':
-                if claim['status'] == 'released' and status == 'redeemed':
-                    fail(409, 'COUPON_CLAIM_RELEASED', 'The reserved coupon use has expired.')
-                return
-            await db.shop_promotion_claims.update_one({'id': claim['id'], 'status': 'reserved'},
-                {'$set': {'status': status, 'updated_at': now()}}, session=tx)
-            await db.shop_promotions.update_one({'id': claim['promotion_id']}, {'$inc': {'usage_revision': 1}}, session=tx)
-        await session.with_transaction(commit)
+    async with await client.start_session() as tx:
+        await tx.with_transaction(commit)
 
 
 async def release_expired_claims(limit=50):

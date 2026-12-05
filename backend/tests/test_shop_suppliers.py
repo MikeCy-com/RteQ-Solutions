@@ -613,3 +613,59 @@ def test_checkout_stock_rolls_back_all_lines_on_insufficient_stock(run_api, monk
         assert 'stock_reservation' not in await db.checkout_orders.find_one({'id': 'multi'})
 
     run_api(check)
+
+
+def test_checkout_integration_commits_order_stock_and_coupon_together(run_api, monkeypatch):
+    import payments
+    import shop_promotions
+    import shop_stock_reservations as stock
+
+    async def check(http, db, principal):
+        for module in (payments, shop_promotions, stock):
+            monkeypatch.setattr(module, 'db', db)
+        monkeypatch.setattr(payments, 'client', db.client)
+        product = await db.products.find_one({'id': 'p1'})
+        await db.products.update_one({'id': 'p1'}, {'$set': {
+            'publication': {'purchase_mode': 'purchase', 'stock_tracking': True, 'variants': product['variants']}}})
+        await db.inventory_accounts.insert_one(core.document(
+            stock_key='p1:variant:v1', location_id='main', product_id='p1',
+            variant_id='v1', on_hand=3, reserved=0, revision=1))
+        await db.checkout_orders.create_index('id', unique=True)
+        await db.shop_promotion_claims.create_index('order_id', unique=True)
+        await db.shop_promotions.insert_one({'id': 'coupon', 'status': 'active', 'usage_revision': 0,
+            'total_usage_limit': 1})
+        order = {'id': 'order-1', 'customer_id': 'customer-1', 'status': 'initiated',
+                 'payment_status': 'pending', 'promotion_id': 'coupon',
+                 'items': [{'product_id': 'p1', 'variant_id': 'v1', 'quantity': 1, 'product_type': 'physical'}]}
+        await payments._create_checkout_order(order, principal)
+        stored = await db.checkout_orders.find_one({'id': 'order-1'})
+        assert stored['stock_reservation']['state'] == 'reserved'
+        assert (await db.shop_promotion_claims.find_one({'order_id': 'order-1'}))['status'] == 'reserved'
+        with pytest.raises(HTTPException) as error:
+            await payments._create_checkout_order({**order, 'id': 'order-2'}, principal)
+        assert error.value.detail['code'] == 'COUPON_USAGE_LIMIT'
+        assert await db.checkout_orders.count_documents({'id': 'order-2'}) == 0
+        account = await db.inventory_accounts.find_one({'stock_key': 'p1:variant:v1'})
+        assert (account['on_hand'], account['reserved'], account['revision']) == (3, 1, 2)
+        assert await db.inventory_movements.count_documents({'order_id': 'order-2'}) == 0
+
+        verified = {'payment_status': 'paid', 'status': 'paid_awaiting_fulfilment',
+                    'verified_source': 'provider_api'}
+        assert await payments._verified_order_transition(stored, verified)
+        assert not await payments._verified_order_transition(stored, verified)
+        assert (await db.shop_promotion_claims.find_one({'order_id': 'order-1'}))['status'] == 'redeemed'
+        assert (await db.checkout_orders.find_one({'id': 'order-1'}))['stock_reservation']['state'] == 'captured'
+        account = await db.inventory_accounts.find_one({'stock_key': 'p1:variant:v1'})
+        assert (account['on_hand'], account['reserved'], account['revision']) == (2, 0, 3)
+
+        unpaid = {**order, 'id': 'order-3', 'promotion_id': None}
+        await payments._create_checkout_order(unpaid, principal)
+        stored = await db.checkout_orders.find_one({'id': 'order-3'})
+        expired = {'payment_status': 'expired', 'status': 'expired'}
+        assert await payments._verified_order_transition(stored, expired)
+        assert not await payments._verified_order_transition(stored, expired)
+        assert (await db.checkout_orders.find_one({'id': 'order-3'}))['stock_reservation']['state'] == 'released'
+        account = await db.inventory_accounts.find_one({'stock_key': 'p1:variant:v1'})
+        assert (account['on_hand'], account['reserved'], account['revision']) == (2, 0, 5)
+
+    run_api(check)
