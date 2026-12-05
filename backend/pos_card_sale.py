@@ -170,7 +170,9 @@ async def check_card(sale_id,user):
     provider=gateway('revolut')
     if not provider.is_live():fail(503,'POS_CARD_LIVE_REQUIRED','Provider mode changed.')
     intent=await provider.pos_intent_status(sale['provider_intent_id'])
-    if intent.get('id')!=sale['provider_intent_id'] or intent.get('order_id')!=sale['provider_order_id']:
+    if (intent.get('id')!=sale['provider_intent_id'] or intent.get('order_id')!=sale['provider_order_id']
+            or intent.get('terminal_id')!=sale['provider_terminal_id'] or intent.get('amount_minor')!=sale['amount_total_minor']
+            or intent.get('currency')!='EUR'):
         fail(409,'POS_PROVIDER_MISMATCH','Terminal intent does not match the sale.')
     order=await provider.retrieve(sale['provider_order_id'])
     verify_order(sale,order)
