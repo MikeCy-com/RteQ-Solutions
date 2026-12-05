@@ -178,6 +178,37 @@ async def customer_quote(body:Cart,user=Depends(current_user)):
     lines,promotion=await apply_coupon(lines,body.coupon_code,cid,customer_type,dealer_org_id)
     return quote_projection(lines,promotion)
 
+def _shop_checkout_response(order, session):
+    """Only hand off to a known hosted checkout in the order's original mode."""
+    if not isinstance(session, Mapping):
+        return None
+    provider_id=order.get('provider')
+    session_id=session.get('session_id')
+    valid_id=(provider_id=='stripe' and isinstance(session_id,str)
+              and bool(re.fullmatch(r'cs_[A-Za-z0-9_]{1,197}',session_id))) or (
+              provider_id=='revolut' and valid_revolut_uuid(session_id))
+    url=_verified_checkout_url(session.get('checkout_url'),provider_id)
+    if not valid_id or not url or type(session.get('livemode')) is not bool or session['livemode'] is not order.get('livemode'):
+        return None
+    return {'checkout_url':url,'session_id':session_id,'order_id':order['id']}
+
+
+def _replay_shop_checkout(previous, request_hash):
+    if previous.get('request_hash')!=request_hash:
+        fail(409,'IDEMPOTENCY_CONFLICT','This checkout identifier belongs to a different cart.')
+    if previous.get('payment_status')!='pending':
+        fail(409,'CHECKOUT_CLOSED','This order is no longer awaiting payment. Review your order history.')
+    if previous.get('status') in ('setup_required','review_required'):
+        fail(409,'CHECKOUT_REVIEW_REQUIRED','This checkout requires review. Contact support before trying another payment.')
+    if previous.get('status')=='initiated' and previous.get('checkout_url'):
+        response=_shop_checkout_response(previous,{'checkout_url':previous.get('checkout_url'),
+            'session_id':previous.get('provider_session_id'),'livemode':previous.get('livemode')})
+        if response:
+            return response
+        fail(409,'CHECKOUT_REVIEW_REQUIRED','The saved payment session requires review.')
+    fail(409,'CHECKOUT_PENDING','This checkout is being prepared. Retry shortly.')
+
+
 @router.post('/payments/checkout',response_model=Result)
 async def checkout(body:Cart,user=Depends(current_user),idempotency_key:str=Header(...,alias='Idempotency-Key')):
     if len(idempotency_key)<8 or len(idempotency_key)>120:fail(422,'INVALID_IDEMPOTENCY_KEY','Invalid checkout request identifier.')
@@ -190,9 +221,7 @@ async def checkout(body:Cart,user=Depends(current_user),idempotency_key:str=Head
     request_hash=hashlib.sha256(json.dumps(request_fields,sort_keys=True).encode()).hexdigest()
     previous=await db.checkout_orders.find_one({'customer_id':cid,'idempotency_key':idempotency_key},{'_id':0})
     if previous:
-        if previous['request_hash']!=request_hash:fail(409,'IDEMPOTENCY_CONFLICT','This checkout identifier belongs to a different cart.')
-        if previous.get('checkout_url'):return {'checkout_url':previous['checkout_url'],'session_id':previous['provider_session_id'],'order_id':previous['id']}
-        fail(409,'CHECKOUT_PENDING','This checkout is being prepared. Retry shortly.')
+        return _replay_shop_checkout(previous,request_hash)
     settings=await db.payment_settings.find_one({'id':'gateways'},{'_id':0})
     if not settings or not settings['enabled']:fail(503,'CHECKOUT_NOT_ENABLED','Online checkout awaits payment and tax setup. Please request a quote.')
     provider=gateway(settings['active_provider'])
@@ -237,7 +266,15 @@ async def checkout(body:Cart,user=Depends(current_user),idempotency_key:str=Head
                      shipping_address_source='customer_supplied',
                      shipping_address_issue='warehouse_review_required')
     # Persist identity and immutable quote BEFORE the external provider call; SDK retries use this ID.
-    await db.checkout_orders.insert_one(order.copy())
+    try:
+        await db.checkout_orders.insert_one(order.copy())
+    except DuplicateKeyError:
+        # A concurrent request won the unique customer/idempotency-key index.
+        # Never create a second hosted provider session for that request.
+        previous=await db.checkout_orders.find_one({'customer_id':cid,'idempotency_key':idempotency_key},{'_id':0})
+        if previous:
+            return _replay_shop_checkout(previous,request_hash)
+        raise
     if order.get('promotion_id'):
         try:
             await reserve_coupon(order['promotion_id'], cid, order['id'])
@@ -267,9 +304,18 @@ async def checkout(body:Cart,user=Depends(current_user),idempotency_key:str=Head
         await db.checkout_orders.update_one({'id':order['id']},{'$set':{'status':'setup_required','provider_error_code':'PROVIDER_REQUEST_FAILED' if isinstance(exc,PaymentProviderError) else getattr(exc,'code',None)}})
         await set_claim_status(order['id'],'released')
         fail(503,'PAYMENT_SETUP_REQUIRED','Payment provider setup is incomplete. Check the tax settings and account configuration.')
-    await db.checkout_orders.update_one({'id':order['id']},{'$set':{**session,'provider_session_id':session['session_id']}})
+    response=_shop_checkout_response(order,session)
+    if response is None:
+        # Provider may have created an order even when its response is invalid.
+        # Retain the immutable order and coupon claim for reconciliation.
+        await db.checkout_orders.update_one({'id':order['id'],'payment_status':'pending'},
+            {'$set':{'status':'review_required','provider_error_code':'PROVIDER_SESSION_INVALID'}})
+        fail(503,'CHECKOUT_REVIEW_REQUIRED','The provider returned an invalid payment session. Contact support before trying another payment.')
+    await db.checkout_orders.update_one({'id':order['id']},{'$set':{
+        'session_id':response['session_id'],'checkout_url':response['checkout_url'],
+        'provider_session_id':response['session_id']}})
     await audit(user,'checkout.created','checkout_order',order['id'])
-    return {**session,'order_id':order['id']}
+    return {**response,'livemode':is_live}
 
 def valid_revolut_uuid(value):
     try:
@@ -283,6 +329,8 @@ def _payment_link_public(row):
         'currency','status','expires_at','provider','created_at','created_by','verified_at','review_code') if row.get(key) is not None}
 
 def _verified_checkout_url(value,provider_id='stripe'):
+    if not isinstance(value,str) or not value or any(ord(c)<33 or ord(c)==127 for c in value):
+        return None
     try:
         parsed=urlsplit(value or '')
         port=parsed.port
