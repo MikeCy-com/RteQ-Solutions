@@ -16,6 +16,7 @@ from payment_status_policy import (claim_provider_poll,valid_public_session_id,s
 from shop_pricing import resolve_price
 from shop_promotions import apply_coupon, reserve_coupon, set_claim_status, release_expired_claims
 from shop_stock_reservations import reserve_checkout_stock, settle_checkout_stock
+from shop_finance import provider_tax_evidence, prepare_shop_finance
 
 router=APIRouter();webhook_router=APIRouter()
 class CartItem(Input):
@@ -796,7 +797,9 @@ async def record_verified_session(provider_id,session):
     if provider_id=='revolut' and session.get('provider_state')!='completed' and session.get('status')!='expired':
         return
     if session.get('payment_status')=='paid':
-        update={'payment_status':'paid','status':'paid_awaiting_fulfilment','payment_intent':session.get('payment_intent'),'amount_total_minor':session.get('amount_total'),
+        evidence=provider_tax_evidence(provider_id,session,order)
+        update={'payment_status':'paid','status':'paid_awaiting_fulfilment','payment_evidence':evidence,
+            'payment_intent':session.get('payment_intent'),'amount_total_minor':session.get('amount_total'),
             'tax_minor':session.get('total_details',{}).get('amount_tax',0),'verified_at':now(),'verified_source':'provider_api'}
         if order.get('shipping_address_countries') and provider_id=='stripe':
             shipping_address=verified_checkout_shipping_address(session,order['shipping_address_countries'])
@@ -1106,6 +1109,26 @@ async def recover_shop_order_payment(order_id:str,body:ShopPaymentRecovery,user=
     return {'order_id':order_id,'status':current['status'],'payment_status':current['payment_status']}
 
 
+async def prepare_pending_shop_finance(limit=3):
+    """Retry Finance handoff independently of the already verified payment state."""
+    moment=datetime.now(timezone.utc)
+    rows=await db.checkout_orders.find({
+        'payment_status':'paid','livemode':True,'verified_source':'provider_api',
+        'payment_evidence':{'$type':'object'},'finance_handoff.state':{'$ne':'prepared'},
+        '$or':[{'finance_retry_after':{'$exists':False}},{'finance_retry_after':{'$lte':moment}}],
+    },{'_id':0,'id':1}).sort([('finance_retry_after',1),('verified_at',1)]).limit(limit).to_list(limit)
+    for row in rows:
+        try:
+            await prepare_shop_finance(row['id'])
+        except Exception as exc:
+            await db.checkout_orders.update_one(
+                {'id':row['id'],'payment_status':'paid','finance_handoff.state':{'$ne':'prepared'}},
+                {'$set':{'finance_handoff.state':'review_required',
+                         'finance_handoff.error_code':_event_error_code(exc),
+                         'finance_retry_after':datetime.now(timezone.utc)+timedelta(minutes=10)}})
+            logging.warning('shop_finance_preparation_failed order_id=%s',row['id'])
+
+
 async def payment_event_worker():
     """Process persisted events; the database claim is safe across app replicas."""
     last_promotion_claim_sweep=0.0
@@ -1114,6 +1137,7 @@ async def payment_event_worker():
             current_time=asyncio.get_running_loop().time()
             if current_time-last_promotion_claim_sweep>=60:
                 await reconcile_pending_shop_orders()
+                await prepare_pending_shop_finance()
                 await release_expired_claims()
                 last_promotion_claim_sweep=current_time
             stamp=now()

@@ -632,6 +632,23 @@ async def allocate_verified_payment(payment_id: str, body: PaymentAllocationRequ
             fail(409, 'INVOICE_NOT_PAYABLE', 'Select an issued invoice belonging to this customer.')
         if payment.get('currency', 'EUR') != invoice.get('currency', 'EUR'):
             fail(409, 'CURRENCY_MISMATCH', 'The payment currency must match the invoice.')
+        if payment.get('shop_order_id'):
+            # Shop collections are held for the exact order's approved fiscal
+            # invoice. Do not divert a Shop receipt to unrelated balances.
+            order = await db.checkout_orders.find_one({'id': payment['shop_order_id'],
+                'payment_id': payment_id, 'invoice_id': invoice['id'], 'payment_status': 'paid',
+                'livemode': True, 'verified_source': 'provider_api'},
+                {'_id': 0, 'id': 1}, session=session)
+            if (not order or invoice.get('shop_order_id') != payment['shop_order_id']
+                    or invoice.get('tax_status') not in ('approved', 'verified')
+                    or invoice.get('amount_total_minor') != payment_total):
+                # A changed fiscal total or unresolved tax status requires Finance review.
+                fail(409, 'SHOP_FINANCE_REVIEW_REQUIRED', 'Allocate this Shop receipt only to its reviewed issued invoice.')
+            locked_order = await db.checkout_orders.update_one(
+                {'id': order['id'], 'payment_status': 'paid', 'payment_id': payment_id, 'invoice_id': invoice['id']},
+                {'$inc': {'finance_allocation_revision': 1}}, session=session)
+            if not locked_order.modified_count:
+                fail(409, 'SHOP_FINANCE_REVIEW_REQUIRED', 'Shop payment changed during allocation.')
         total_allocations = await db.payment_allocations.aggregate([
             {'$match': {'payment_id': payment_id, 'customer_id': payment['customer_id'], 'status': {'$in': ['confirmed', 'posted']}}},
             {'$group': {'_id': None, 'total': {'$sum': '$amount_minor'}}},
