@@ -2298,3 +2298,52 @@ def test_staff_pos_mobile_auth_isolated_mfa_and_own_sales(run_api,monkeypatch):
             await db.users.update_one({'id':'cashier'},{'$set':{'security_version':2}})
             assert (await api.get(path+'/me',headers=headers)).status_code==401
     run_api(check)
+
+
+def test_stripe_mobile_collection_is_bound_to_one_staff_session(run_api,monkeypatch):
+    import pos_mobile_auth as mobile
+    import pos_stripe_terminal as terminal
+    from fastapi import Response
+
+    async def check(http,db,principal):
+        monkeypatch.setattr(mobile,'db',db)
+        async def no_limit(*args,**kwargs):pass
+        monkeypatch.setattr(mobile,'rate_limit',no_limit)
+        await db.pos_shifts.insert_one({'id':'shift','cashier_user_id':'cashier','status':'open'})
+        await db.pos_transactions.insert_one({'id':'sale','cashier_user_id':'cashier','provider':'stripe',
+            'status':'pending_provider_payment','provider_phase':'awaiting_capture','provider_intent_id':'pi_test',
+            'provider_location_id':'tml_test','amount_total_minor':1234,'shift_id':'shift'})
+        class Provider:
+            async def retrieve_pos_payment_intent(self,ref):
+                return {'id':ref,'livemode':True,'amount':1234,'currency':'eur','status':'requires_payment_method',
+                    'payment_method_types':['card_present'],'metadata':{'rteq_pos_sale_id':'sale',
+                        'rteq_pos_location_id':'tml_test'}}
+            async def pos_connection_token(self,location):
+                assert location=='tml_test'
+                return 'fixture-connection-secret'
+        async def ready():return Provider()
+        async def credentials(sale_id,user):
+            assert sale_id=='sale'
+            return {'sale_id':sale_id,'payment_intent_client_secret':'fixture-client-secret'}
+        monkeypatch.setattr(terminal,'stripe_ready',ready)
+        monkeypatch.setattr(terminal,'mobile_collection',credentials)
+        cashier={'id':'cashier','_session':{'id':'session-one'}}
+        second={'id':'cashier','_session':{'id':'session-two'}}
+        other={'id':'other','_session':{'id':'session-three'}}
+        with pytest.raises(HTTPException):
+            await mobile.collection('sale',Response(),other)
+        response=Response()
+        result=await mobile.collection('sale',response,cashier)
+        assert result['payment_intent_client_secret']=='fixture-client-secret'
+        assert response.headers['cache-control']=='no-store'
+        with pytest.raises(HTTPException):
+            await mobile.collection('sale',Response(),second)
+        with pytest.raises(HTTPException):
+            await mobile.connection_token('sale',Response(),second)
+        assert (await mobile.connection_token('sale',Response(),cashier))['secret']=='fixture-connection-secret'
+        saved=await db.pos_transactions.find_one({'id':'sale'})
+        assert saved['collector_session_id']=='session-one' and 'fixture-client-secret' not in str(saved)
+        await db.pos_transactions.update_one({'id':'sale'},{'$set':{'status':'completed'}})
+        with pytest.raises(HTTPException):
+            await mobile.connection_token('sale',Response(),cashier)
+    run_api(check)
