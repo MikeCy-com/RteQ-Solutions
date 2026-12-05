@@ -4,7 +4,7 @@ One open operation per order. An ambiguous external attempt is never
 automatically resubmitted. Exact provider identity and metadata are required
 before closing an operation or preparing fiscal documents.
 """
-from core import Input, db, document, now, fail, audit, transaction
+from core import Input, db, document, now, fail, audit, transaction, digest
 from pydantic import Field
 from typing import Literal
 from uuid import UUID
@@ -74,6 +74,8 @@ async def create_refund(order_id,body,actor,scope):
                 if previous.get('amount_minor')!=body.amount_minor or previous.get('reason')!=body.reason:
                     fail(409,'REFUND_REQUEST_CONFLICT','Request identifier has already been used.')
                 return previous
+        if op and op.get('state')=='settled' and op.get('credit_status')!='prepared':
+            fail(409,'REFUND_CREDIT_REVIEW_REQUIRED','Prepare the previous refund credit note before creating a new request.')
         if op and op.get('state') not in ('settled','rejected','failed'):
             fail(409,'REFUND_OPERATION_OPEN','Resolve the existing refund operation first.')
         if body.amount_minor>_remaining(order):
@@ -142,13 +144,24 @@ async def execute_refund(order_id,body,actor,scope):
     verify_original(order,original)
     if order['provider']=='revolut':
         actual=original.get('refunded_amount')
-        if type(actual) is not int or actual!=order.get('refunded_minor',0):
-            fail(409,'REFUND_BALANCE_CHANGED','Reconcile provider refund balance before executing.')
+    else:
+        charge=await provider.retrieve_payment_charge(order['payment_intent'])
+        if (charge.get('payment_intent')!=order['payment_intent'] or charge.get('currency')!=order['currency']
+                or charge.get('livemode') is not True or charge.get('amount')!=order['amount_total_minor']
+                or charge.get('paid') is not True or charge.get('status')!='succeeded'):
+            fail(409,'REFUND_ORDER_MISMATCH','Original charge does not match the order.')
+        actual=charge.get('amount_refunded')
+        if charge.get('refunds_pending') is not False:
+            fail(409,'REFUND_PENDING','Resolve pending provider refunds before submitting another.')
+    if type(actual) is not int or actual!=order.get('refunded_minor',0):
+        fail(409,'REFUND_BALANCE_CHANGED','Reconcile provider refund balance before executing.')
     # The durable claim is committed BEFORE the external side effect.
     result=await db.checkout_orders.update_one({'$and':[scope,{'id':order_id,'refund_operation.id':op['id'],
         'refund_operation.state':'approved','payment_status':order['payment_status'],
-        'refund_execution_revision':order['refund_execution_revision']}]},
-        {'$set':{'refund_operation.state':'submitting','refund_operation.submitted_at':now()},
+        'refund_execution_revision':order['refund_execution_revision'],
+        **({'refunded_minor':order['refunded_minor']} if 'refunded_minor' in order else {'refunded_minor':{'$exists':False}})}]},
+        {'$set':{'refund_operation.state':'submitting','refund_operation.submitted_at':now(),
+                 'refund_operation.baseline_refunded_minor':actual},
          '$inc':{'refund_execution_revision':1}})
     if not result.modified_count:
         fail(409,'REFUND_STATE_CHANGED','Refund operation changed.')
@@ -212,7 +225,8 @@ async def verify_refund(order_id,body,actor,scope):
             from shop_refund_reconciliation import verified_stripe_refund_amount
             charge=await provider.retrieve_refunded_charge(charge_id)
             cumulative=verified_stripe_refund_amount(charge,order,charge_id)
-        if type(cumulative) is not int or cumulative<op['amount_minor']:
+        baseline=op.get('baseline_refunded_minor')
+        if type(baseline) is not int or type(cumulative) is not int or cumulative<baseline+op['amount_minor']:
             fail(409,'REFUND_PENDING','Provider cumulative settlement is not confirmed.')
         refund_values(order,order['provider'],cumulative,ref)
     async def commit(session):
@@ -236,4 +250,57 @@ async def verify_refund(order_id,body,actor,scope):
             fail(409,'REFUND_STATE_CHANGED','Refund operation changed.')
         await audit(actor,'shop.refund_verified','checkout_order',order_id,after={'request_id':op['id'],'state':state},session=session)
         return {**saved,'state':state,'provider_refund_id':ref}
+    return await transaction(commit)
+
+
+async def prepare_refund_credit(order_id,body,actor,scope):
+    """Create one canonical, unissued gross-amount credit note draft."""
+    async def commit(session):
+        order=await _order(order_id,scope,session)
+        op=_operation(order,body.request_id)
+        if op.get('state')!='settled':
+            fail(409,'REFUND_NOT_SETTLED','Verify the provider refund before preparing a credit note.')
+        key=digest('shop-refund-credit:'+order_id+':'+op['id'])
+        existing=await db.credit_notes.find_one({'request_key':key},{'_id':0},session=session)
+        if existing:
+            if existing.get('id')!=op.get('credit_note_id') or existing.get('amount_minor')!=op['amount_minor']:
+                fail(409,'CREDIT_NOTE_REVIEW_REQUIRED','Existing credit note link requires review.')
+            return {'id':existing['id'],'status':existing['status']}
+        invoice=await db.invoices.find_one({'id':order.get('invoice_id'),'customer_id':order['customer_id'],
+            'shop_order_id':order_id,'status':{'$in':['issued','paid','partially_paid','overdue']}},
+            {'_id':0},session=session)
+        if not invoice or not invoice.get('invoice_no') or invoice.get('tax_status')!='approved':
+            fail(409,'INVOICE_NOT_ISSUED','An approved issued invoice is required for credit note preparation.')
+        total=invoice.get('amount_total_minor')
+        if type(total) is not int or total!=order['amount_total_minor']:
+            fail(409,'CREDIT_NOTE_REVIEW_REQUIRED','Invoice total does not match the original payment.')
+        # Serialize all Shop-generated credit drafts through the invoice.
+        lock=await db.invoices.update_one({'id':invoice['id'],'status':invoice['status']},
+            {'$inc':{'shop_credit_revision':1}},session=session)
+        if not lock.modified_count:
+            fail(409,'INVOICE_CHANGED','Invoice changed during credit note preparation.')
+        notes=await db.credit_notes.find({'invoice_id':invoice['id'],'status':{'$nin':['void','voided','cancelled']}},
+            {'_id':0,'amount_minor':1,'amount_total_minor':1}).limit(501).to_list(501)
+        if len(notes)>500:
+            fail(409,'CREDIT_NOTE_REVIEW_REQUIRED','Invoice credit history requires review.')
+        amounts=[row.get('amount_total_minor') if row.get('amount_total_minor') is not None else row.get('amount_minor') for row in notes]
+        if any(type(x) is not int or x<=0 for x in amounts) or sum(amounts)+op['amount_minor']>total:
+            fail(409,'CREDIT_EXCEEDS_INVOICE','Credit notes would exceed the original invoice.')
+        note=document(customer_id=order['customer_id'],customer_name=invoice.get('customer_name',''),
+            invoice_id=invoice['id'],invoice_no=invoice['invoice_no'],currency=invoice['currency'],
+            amount_minor=op['amount_minor'],subtotal_minor=None,tax_minor=None,amount_total_minor=None,
+            credit_note_no=None,amount_basis='verified_gross_refund',tax_status='pending_review',
+            status='draft',revision=1,reason=op['reason'],reference='Shop refund '+op['id'],
+            shop_order_id=order_id,shop_refund_id=op['id'],provider_refund_id=op['provider_refund_id'],
+            request_key=key,created_by=actor['id'],notes='Verified provider refund; VAT allocation requires Finance review.')
+        await db.credit_notes.insert_one(note,session=session)
+        updated=await db.checkout_orders.update_one({'id':order_id,'refund_operation.id':op['id'],'refund_operation.state':'settled',
+            'refund_operation.credit_note_id':{'$exists':False}},
+            {'$set':{'refund_operation.credit_note_id':note['id'],'refund_operation.credit_status':'prepared'},
+             '$inc':{'refund_execution_revision':1}},session=session)
+        if not updated.modified_count:
+            fail(409,'REFUND_STATE_CHANGED','Refund credit note link changed.')
+        await audit(actor,'shop.refund_credit_prepared','credit_note',note['id'],
+            after={'order_id':order_id,'refund_id':op['id'],'amount_minor':op['amount_minor']},session=session)
+        return {'id':note['id'],'status':'draft'}
     return await transaction(commit)
