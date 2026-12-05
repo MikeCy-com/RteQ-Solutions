@@ -15,6 +15,7 @@ from shop_inventory import stock_key, _stock_status
 from payment_gateway import gateway
 from pos_cash_sale import CASH_GATES,CashQuote,CashFinalize,cash_quote,finalize_cash
 from pos_card_sale import CardStart,start_card,check_card,public_sale,CardCancel,CardRecover,cancel_card,recover_card
+from pos_stripe_terminal import start_stripe_sale,mobile_collection
 
 router = APIRouter(prefix='/pos')
 
@@ -990,3 +991,46 @@ async def reconcile_card_refund(return_id:str,body:CardRefundVerify,user=Depends
     await require(user,'finance.approve')
     await rate_limit('pos-card-refund:'+user['id'],30,60)
     return await verify_card_refund(return_id,body,user)
+
+
+class StripeLocationBinding(Input):
+    revision:int=Field(strict=True,ge=1)
+    location_id:str=Field(pattern=r'^tml_[A-Za-z0-9_]{1,197}$')
+    reason:str=Field(min_length=5,max_length=500)
+
+
+@router.put('/terminals/{terminal_id}/stripe-binding',response_model=Result)
+async def bind_stripe_location(terminal_id:str,body:StripeLocationBinding,user=Depends(current_user)):
+    await _card_manager(user)
+    old=await get_terminal(terminal_id)
+    if await db.pos_shifts.find_one({'terminal_id':terminal_id,'status':'open'},{'_id':1}):
+        fail(409,'POS_SHIFT_OPEN','Close the cashier shift before switching terminal providers.')
+    location=await gateway('stripe').pos_location(body.location_id)
+    changed=await db.pos_terminals.update_one({'id':terminal_id,'status':'active','revision':body.revision},
+        {'$set':{'payment_provider':'stripe','stripe_location_id':location['id'],'stripe_location_name':location['name'],
+                 'updated_at':now()},'$unset':{'revolut_terminal_id':'','revolut_location_id':'','revolut_terminal_name':'',
+                 'revolut_terminal_online':''},'$inc':{'revision':1}})
+    if not changed.modified_count:fail(409,'VERSION_CONFLICT','Terminal changed.')
+    await audit(user,'pos.stripe_location_bound','pos_terminal',terminal_id,
+        before={'provider':old.get('payment_provider')},after={'provider':'stripe','location_id':location['id'],'reason':body.reason})
+    return await get_terminal(terminal_id)
+
+
+@router.post('/carts/{cart_id}/start-stripe',response_model=Result)
+async def start_stripe_card_sale(cart_id:str,body:CardStart,user=Depends(current_user)):
+    from core import rate_limit
+    await authorize(user,'pos.sell')
+    await rate_limit('pos-stripe-start:'+user['id'],20,60)
+    return await start_stripe_sale(cart_id,body,user)
+
+
+@router.post('/card-sales/{sale_id}/stripe-collection',response_model=Result)
+async def stripe_collection_credentials(sale_id:str,user=Depends(current_user)):
+    from core import rate_limit
+    from fastapi.responses import JSONResponse
+    await authorize(user,'pos.sell')
+    if not user.get('_session',{}).get('mfa_verified'):
+        fail(403,'MFA_REQUIRED','MFA is required to obtain Stripe Terminal collection credentials.')
+    await rate_limit('pos-stripe-collection:'+user['id'],10,60)
+    result=await mobile_collection(sale_id,user)
+    return JSONResponse(result,headers={'Cache-Control':'no-store','Pragma':'no-cache'})
