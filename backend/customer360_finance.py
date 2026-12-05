@@ -5,6 +5,7 @@ from auth import current_user
 from core import db,Result,document,now,fail,audit,digest,staff
 from customer360_policy import authorize
 from customer360_models import InvoiceDraft,WalletRequest,PaymentRequest
+from shop_invoice_pdf import invoice_pdf_response
 
 router=APIRouter(prefix='/customers/{cid}/360/finance')
 
@@ -42,6 +43,17 @@ async def prior_request(collection,cid,user,key,body):
     if old and old.get('request_hash')!=request_hash:fail(409,'REQUEST_CONFLICT','This request identifier was used for different details.')
     return old,request_key,request_hash
 
+@router.get('/invoices/{invoice_id}/pdf')
+async def customer_invoice_pdf(cid: str, invoice_id: str, language: str='en', user=Depends(current_user)):
+    await authorize(user, cid, 'finance.read')
+    from core import rate_limit
+    await rate_limit('invoice-pdf:' + user['id'], 30, 60)
+    row = await db.invoices.find_one({'id': invoice_id, 'customer_id': cid}, {'_id': 0})
+    if not row:
+        fail(404, 'INVOICE_DOCUMENT_NOT_FOUND', 'Issued invoice document not found.')
+    return invoice_pdf_response(row, language)
+
+
 @router.get('',response_model=Result)
 async def finance(cid:str,user=Depends(current_user)):
     await authorize(user,cid,'finance.read')
@@ -51,7 +63,9 @@ async def finance(cid:str,user=Depends(current_user)):
         if not staff(user):
             projection.update(notes=0,internal_notes=0,reason=0,created_by=0,reviewed_by=0)
             if name=='funding_requests':rows[name]=[];continue
-            if name=='invoices':query['status']={'$in':['issued','paid','partially_paid','overdue']}
+            if name=='invoices':
+                query['status']={'$in':['issued','paid','partially_paid','overdue']}
+                projection.update(tax_review=0,provider_tax_evidence=0,issued_by=0)
             if name=='payments':query['status']={'$in':['posted','confirmed']}
             if name=='credit_notes':query['status']='issued'
         rows[name]=await db[name].find(query,projection).sort('created_at',-1).limit(200).to_list(200)
