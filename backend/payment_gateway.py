@@ -172,6 +172,35 @@ class StripeGateway(Gateway):
             fail(409,'REFUND_ORDER_MISMATCH','Original payment is not confirmed.')
         return await self.retrieve_refunded_charge(raw.get('latest_charge'))
 
+    async def retrieve_payout(self,payout_id):
+        if self.is_live() is not True:fail(409,'SETTLEMENT_MODE_MISMATCH','Live provider evidence required.')
+        if not isinstance(payout_id,str) or not re.fullmatch(r'po_[A-Za-z0-9_]{1,197}',payout_id):
+            fail(422,'PAYOUT_REFERENCE_INVALID','Invalid Stripe payout reference.')
+        raw=(await asyncio.to_thread(stripe.Payout.retrieve,payout_id,api_key=self.key())).to_dict_recursive()
+        if raw.get('id')!=payout_id or raw.get('livemode') is not True:
+            fail(409,'PAYOUT_IDENTITY_MISMATCH','Payout identity or mode differs.')
+        return {'id':payout_id,'status':raw.get('status'),'amount_minor':raw.get('amount'),
+            'currency':str(raw.get('currency','')).upper(),'automatic':raw.get('automatic'),
+            'arrival_date':raw.get('arrival_date'),'created':raw.get('created'),'destination_id':raw.get('destination')}
+
+    async def payout_balance_entries(self,payout_id):
+        payout=await self.retrieve_payout(payout_id)
+        if payout.get('status')!='paid' or payout.get('automatic') is not True:
+            fail(409,'PAYOUT_REVIEW_REQUIRED','Only paid automatic payouts have supported transaction attribution.')
+        rows=[];cursor=None
+        for _ in range(10):
+            params={'payout':payout_id,'limit':100,'api_key':self.key()}
+            if cursor:params['starting_after']=cursor
+            page=(await asyncio.to_thread(stripe.BalanceTransaction.list,**params)).to_dict_recursive()
+            if not isinstance(page.get('data'),list):fail(409,'PAYOUT_REVIEW_REQUIRED','Invalid balance transaction page.')
+            for row in page['data']:
+                rows.append({k:row.get(k) for k in ('id','source','type','currency','amount','fee','net','status')})
+            if page.get('has_more') is False:return payout,rows
+            if not page['data'] or not page.get('has_more'):break
+            cursor=page['data'][-1].get('id')
+            if not cursor:break
+        fail(409,'PAYOUT_REVIEW_REQUIRED','Complete payout transaction history required.')
+
     async def settlement_transactions(self,intent_id):
         """Read charge and succeeded-refund ledger entries, not estimated fees."""
         if self.is_live() is not True:
@@ -442,6 +471,15 @@ class RevolutGateway(Gateway):
                 'related_order_id':raw.get('related_order_id'),
                 'refunded_amount':raw.get('refunded_amount',0),
                 'url':self.safe_checkout_url(raw.get('checkout_url'))}
+
+    async def retrieve_payout(self,payout_id):
+        if self.is_live() is not True:fail(409,'SETTLEMENT_MODE_MISMATCH','Live provider evidence required.')
+        try:payout_id=str(uuid.UUID(payout_id))
+        except (ValueError,TypeError):fail(422,'PAYOUT_REFERENCE_INVALID','Invalid Revolut payout reference.')
+        raw=await asyncio.to_thread(self._request,'GET','/payouts/'+payout_id)
+        if raw.get('id')!=payout_id:fail(409,'PAYOUT_IDENTITY_MISMATCH','Merchant payout identity differs.')
+        return {'id':payout_id,'status':raw.get('state'),'amount_minor':raw.get('amount'),
+            'currency':raw.get('currency'),'created':raw.get('created_at'),'destination_type':raw.get('destination_type')}
 
     async def settlement_report(self,report_id):
         """Fetch an existing completed report from a fixed Merchant API route."""
