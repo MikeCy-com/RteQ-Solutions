@@ -6,6 +6,8 @@ import re
 from pydantic import Field
 from core import Input,db,document,now,fail,audit,transaction,digest
 from shop_inventory import stock_key
+from pos_customer import customer_context
+from shop_pricing import resolve_price
 
 CASH_GATES={'pos_cyprus_vat','pos_hardware','pos_receipt_archive','pos_accounting','pos_cash_checkout',
     'wallet_policy','tax_policy','lawful_catalog'}
@@ -53,8 +55,12 @@ async def _configuration(session):
 async def _cart_context(cart_id,user,revision,session):
     cart=await db.pos_carts.find_one({'id':cart_id,'cashier_user_id':user['id'],'status':'draft','revision':revision},{'_id':0},session=session)
     if not cart:fail(409,'POS_CART_CHANGED','Reload the current sale draft.')
-    if not cart.get('lines') or cart.get('customer_id') or cart.get('currency')!='EUR':
-        fail(409,'POS_CASH_CART_UNSUPPORTED','Use a nonempty anonymous EUR retail cart.')
+    if not cart.get('lines') or cart.get('currency')!='EUR':
+        fail(409,'POS_CASH_CART_UNSUPPORTED','Use a nonempty EUR retail cart.')
+    if cart.get('customer_id'):
+        customer,dealer_id=await customer_context(user,cart['customer_id'],session,settle=True)
+        if customer!=cart.get('customer_snapshot') or dealer_id!=cart.get('dealer_org_id'):
+            fail(409,'POS_CUSTOMER_CHANGED','Select the customer again to refresh the account and pricing context.')
     shift=await db.pos_shifts.find_one({'id':cart['shift_id'],'terminal_id':cart['terminal_id'],
         'cashier_user_id':user['id'],'status':'open'},{'_id':0},session=session)
     terminal=await db.pos_terminals.find_one({'id':cart['terminal_id'],'status':'active'},{'_id':0},session=session)
@@ -78,17 +84,28 @@ async def _priced_lines(cart,rules,session,lock=False):
         published=next((v for v in publication.get('variants',[]) if v.get('id')==variant_id and v.get('status','active')=='active'),None) if variant_id else publication
         if not current or not published or current.get('stock_tracking') is not True or published.get('stock_tracking') is not True:
             fail(409,'POS_STOCK_REQUIRED','Only tracked stock can be finalized.')
-        unit=current.get('price_minor')
-        if (unit!=published.get('price_minor') or unit!=line.get('unit_price_minor') or line.get('price_rule_id')
-                or line.get('discount_minor',0)!=0 or line.get('price_source')!='retail'):
-            fail(409,'POS_PRICE_CHANGED','Refresh retail price; discounts and special price rules need a reviewed checkout path.')
-        if await db.price_rules.find_one({'status':'active','approved_by':{'$type':'string'},
-            'starts_at':{'$lte':now()},'ends_at':{'$gt':now()},'minimum_quantity':{'$lte':line['quantity']},
-            'currency':'EUR','scope':{'$nin':['customer','dealer','tier']},
-            '$and':[{'$or':[{'product_id':product['id']},{'product_id':None},{'product_id':''}]},
-                {'$or':[{'category_id':{'$in':product.get('category_ids',[])}},{'category_id':None},{'category_id':''}]}]},
-            {'_id':0,'id':1},session=session):
-            fail(409,'POS_PRICE_CHANGED','Active special pricing requires review before cash finalization.')
+        if cart.get('customer_id'):
+            if current.get('price_minor')!=published.get('price_minor'):
+                fail(409,'POS_PRICE_CHANGED','Published product price changed.')
+            price=await resolve_price(product,current if variant_id else None,line['quantity'],
+                cart['customer_id'],cart.get('dealer_org_id'),session=session)
+            unit=price['unit_price_minor']
+            if (price['currency']!='EUR' or type(unit) is not int or unit<=0
+                    or unit!=line.get('unit_price_minor') or price['price_source']!=line.get('price_source')
+                    or price.get('rule_id')!=line.get('price_rule_id') or line.get('discount_minor',0)!=0):
+                fail(409,'POS_PRICE_CHANGED','Refresh the approved customer price before collecting payment.')
+        else:
+            unit=current.get('price_minor')
+            if (unit!=published.get('price_minor') or unit!=line.get('unit_price_minor') or line.get('price_rule_id')
+                    or line.get('discount_minor',0)!=0 or line.get('price_source')!='retail'):
+                fail(409,'POS_PRICE_CHANGED','Refresh retail price; discounts and special price rules need a reviewed checkout path.')
+            if await db.price_rules.find_one({'status':'active','approved_by':{'$type':'string'},
+                'starts_at':{'$lte':now()},'ends_at':{'$gt':now()},'minimum_quantity':{'$lte':line['quantity']},
+                'currency':'EUR','scope':{'$nin':['customer','dealer','tier']},
+                '$and':[{'$or':[{'product_id':product['id']},{'product_id':None},{'product_id':''}]},
+                    {'$or':[{'category_id':{'$in':product.get('category_ids',[])}},{'category_id':None},{'category_id':''}]}]},
+                {'_id':0,'id':1},session=session):
+                fail(409,'POS_PRICE_CHANGED','Active special pricing requires review before cash finalization.')
         category=product.get('tax_category_id')
         rule=rules.get(category) if isinstance(category,str) else None
         inclusive=product.get('price_includes_tax',False)
@@ -109,7 +126,8 @@ async def _priced_lines(cart,rules,session,lock=False):
 
 def _fingerprint(cart,lines,issuer,evidence):
     import json
-    return digest(json.dumps({'id':cart['id'],'revision':cart['revision'],'lines':lines,'issuer':issuer,'tax_evidence':evidence},
+    return digest(json.dumps({'id':cart['id'],'revision':cart['revision'],'lines':lines,'issuer':issuer,'tax_evidence':evidence,
+        'customer_id':cart.get('customer_id'),'customer_snapshot':cart.get('customer_snapshot'),'dealer_org_id':cart.get('dealer_org_id')},
         sort_keys=True,separators=(',',':')))
 
 
@@ -144,7 +162,8 @@ async def finalize_cash(cart_id,body,user):
         if body.tendered_minor<total:fail(422,'POS_CASH_INSUFFICIENT','Received cash is less than the sale total.')
         stamp=now()
         sale=document(cart_id=cart_id,terminal_id=terminal['id'],shift_id=shift['id'],cashier_user_id=user['id'],
-            inventory_location_id=location['id'],customer_id=None,lines=lines,currency='EUR',payment_method='cash',
+            inventory_location_id=location['id'],customer_id=cart.get('customer_id'),customer_snapshot=cart.get('customer_snapshot'),
+            dealer_org_id=cart.get('dealer_org_id'),lines=lines,currency='EUR',payment_method='cash',
             subtotal_minor=sum(x['subtotal_minor'] for x in lines),tax_minor=sum(x['tax_minor'] for x in lines),
             amount_total_minor=total,tendered_minor=body.tendered_minor,change_minor=body.tendered_minor-total,
             status='completed',payment_status='paid',paid_at=stamp,request_key=key,request_hash=fingerprint,
@@ -175,6 +194,7 @@ async def finalize_cash(cart_id,body,user):
             {'$inc':{'next_sequence':1}},session=session)
         if not changed.modified_count:fail(409,'VERSION_CONFLICT','Receipt series changed.')
         receipt=document(transaction_id=sale['id'],cart_id=cart_id,receipt_no=number,issued_at=stamp,issuer_snapshot=issuer,
+            customer_id=cart.get('customer_id'),customer_snapshot=cart.get('customer_snapshot'),
             terminal_id=terminal['id'],terminal_name=terminal['name'],shift_id=shift['id'],cashier_user_id=user['id'],
             currency='EUR',lines=lines,subtotal_minor=sale['subtotal_minor'],tax_minor=sale['tax_minor'],
             amount_total_minor=total,payment_method='cash',tendered_minor=body.tendered_minor,change_minor=sale['change_minor'])
