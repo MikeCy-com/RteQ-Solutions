@@ -8,7 +8,6 @@ from uuid import UUID
 from pydantic import Field
 from core import Input,db,document,now,fail,audit,digest,permissions
 from shop_policy import action
-from shop_suppliers import _write,_supplier
 
 
 class PurchaseLine(Input):
@@ -42,6 +41,7 @@ def po_view(row,user):
 
 
 async def create_purchase(supplier_id,body,user):
+    from shop_suppliers import _write,_supplier
     await action(user,'shop.suppliers.manage')
     await action(user,'shop.cost.view')
     key=digest('shop-po:'+user['id']+':'+str(body.request_id))
@@ -110,6 +110,7 @@ async def create_purchase(supplier_id,body,user):
 
 
 async def decide_purchase(supplier_id,po_id,body,user):
+    from shop_suppliers import _write,_supplier
     await action(user,'shop.suppliers.manage')
     await action(user,'shop.cost.view')
     if body.decision=='approve':
