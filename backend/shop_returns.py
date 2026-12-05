@@ -567,5 +567,10 @@ async def verify_order_refund(order_id:str,body:RefundVerify,user=Depends(curren
 
 @router.post('/management/orders/{order_id}/refund-operation/credit-note',response_model=Result)
 async def prepare_order_refund_credit(order_id:str,body:RefundExecute,user=Depends(current_user)):
-    await action(user,'finance.write')
-    return await prepare_refund_credit(order_id,body,user,await _refund_command_scope(user,'shop.refunds.approve'))
+    from customer360_policy import authorize
+    scope=await _refund_command_scope(user,'shop.refunds.approve')
+    order=await db.checkout_orders.find_one({'$and':[scope,{'id':order_id}]},{'_id':0,'customer_id':1})
+    if not order:
+        fail(404,'NOT_FOUND','Order not found.')
+    await authorize(user,order['customer_id'],'finance.write')
+    return await prepare_refund_credit(order_id,body,user,{'$and':[scope,{'customer_id':order['customer_id']}]})
