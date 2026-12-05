@@ -1204,6 +1204,15 @@ async def accounting_records(
                 row['invoice_email_status'] = job.get('state', 'not_queued')
                 if job.get('sent_at'):
                     row['invoice_email_sent_at'] = job['sent_at']
+    if kind == 'credit_notes' and rows:
+        shop_rows=[row for row in rows if row.get('shop_refund_id') and row.get('credit_note_no')]
+        if shop_rows:
+            keys=['shop-credit-note:'+row['id'] for row in shop_rows]
+            jobs=await db.account_email_outbox.find({'kind':'shop_credit_note','delivery_key':{'$in':keys}},
+                {'_id':0,'credit_note_id':1,'state':1,'sent_at':1}).limit(len(keys)).to_list(len(keys))
+            states={job['credit_note_id']:job for job in jobs}
+            for row in shop_rows:
+                row['credit_email_status']=(states.get(row['id']) or {}).get('state','not_queued')
     if kind == 'payments' and rows:
         payment_ids = [row['id'] for row in rows]
         allocation_totals = await db.payment_allocations.aggregate([
