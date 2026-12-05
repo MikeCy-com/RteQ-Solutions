@@ -76,6 +76,17 @@ class StripeGateway(Gateway):
     async def retrieve(self,session_id):
         s=await asyncio.to_thread(stripe.checkout.Session.retrieve,session_id,api_key=self.key())
         return s.to_dict_recursive()
+    async def retrieve_refunded_charge(self,charge_id):
+        """Retrieve the current cumulative refund evidence, never trust webhook totals alone."""
+        self.is_live()
+        if not isinstance(charge_id,str) or not re.fullmatch(r'ch_[A-Za-z0-9_]{1,197}',charge_id):
+            fail(422,'REFUND_REFERENCE_INVALID','Invalid charge reference.')
+        charge=await asyncio.to_thread(stripe.Charge.retrieve,charge_id,api_key=self.key())
+        result=charge.to_dict_recursive()
+        if result.get('id')!=charge_id:
+            fail(409,'REFUND_ORDER_MISMATCH','Provider charge reference mismatch.')
+        return result
+
     async def expire(self,session_id):
         self.is_live()
         s=await asyncio.to_thread(stripe.checkout.Session.expire,session_id,api_key=self.key())
