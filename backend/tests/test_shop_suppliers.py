@@ -1202,6 +1202,13 @@ def test_shop_credit_issuance_preserves_invoice_and_refund_evidence(run_api, mon
         monkeypatch.setattr(credit,'db',db)
         monkeypatch.setattr(delivery,'db',db)
         await db.account_email_outbox.create_index('delivery_key',unique=True)
+        await db.customers.insert_one({'id':'buyer','status':'active'})
+        await db.users.insert_one({'id':'billing-user','status':'active','roles':['customer'],
+            'email_verified':True,'email':'billing@example.test','customer_ids':['buyer'],
+            'notification_preferences':{'email':True},'language':'el'})
+        await db.customer_contacts.insert_one({'id':'billing-contact','customer_id':'buyer','billing':True,
+            'portal_enabled':True,'transactional_email':True,'portal_user_id':'billing-user',
+            'portal_permissions':['finance.read'],'email':'billing@example.test'})
         await db.launch_approvals.insert_many([
             {'gate':gate,'status':'approved','evidence_reference':'test-only'}
             for gate in ('wallet_policy','tax_policy','lawful_catalog','shop_credit_note_issuance')])
@@ -1247,8 +1254,18 @@ def test_shop_credit_issuance_preserves_invoice_and_refund_evidence(run_api, mon
         assert row['amount_total_minor']==595 and row['tax_minor']==95
         job=await db.account_email_outbox.find_one({'delivery_key':'shop-credit-note:credit'})
         assert job['kind']=='shop_credit_note' and job['credit_note_id']=='credit'
-        assert job['state']=='dead'
+        assert job['state']=='pending'
         assert await db.account_email_outbox.count_documents({'credit_note_id':'credit'})==1
+        sent=[]
+        async def send(recipient,subject,plain,html,pdf,filename):
+            sent.append((recipient,subject,filename,pdf[:5]))
+        monkeypatch.setattr(delivery,'send_invoice_email',send)
+        assert await delivery.deliver_shop_invoice_email(job)
+        assert sent[0][0]=='billing@example.test' and 'πιστωτικό' in sent[0][1]
+        assert sent[0][2]==a['credit_note_no']+'.pdf' and sent[0][3]==b'%PDF-'
+        await db.customer_contacts.update_one({'id':'billing-contact'},{'$set':{'transactional_email':False}})
+        assert not await delivery.deliver_shop_invoice_email(job)
+        assert len(sent)==1
 
         assert credit_note_pdf_response(row,'el').body.startswith(b'%PDF')
         assert (await db.invoice_sequences.find_one({'series_id':f'CN-{year}'}))['next_sequence']==2
