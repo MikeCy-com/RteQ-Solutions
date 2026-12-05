@@ -142,6 +142,53 @@ class OnlineQuotePricingTests(unittest.TestCase):
             result = run_immediate_coroutine(payments.checkout(body, {'id': 'user-1'}, 'retry-key-1'))
         self.assertEqual(result['order_id'], 'winner')
 
+    def test_uncertain_provider_failure_keeps_order_for_reconciliation(self):
+        class Orders:
+            async def find_one(self, query, projection):
+                return None
+            async def update_one(self, query, update):
+                updates.append((query, update))
+        class Settings:
+            async def find_one(self, query, projection):
+                return {'enabled': True, 'active_provider': 'stripe', 'tax_mode': 'calc_only'}
+        class Provider:
+            id = 'stripe'
+            def is_live(self):
+                return False
+            async def checkout(self, *args):
+                raise payments.PaymentProviderError('response lost')
+        async def context(user):
+            return 'customer-1', {}, None, 'individual'
+        async def quote_lines(*args):
+            return [{'price_minor': 100, 'quantity': 1, 'currency': 'EUR', 'product_type': 'digital'}]
+        async def coupon(lines, *args):
+            return lines, {}
+        async def create(order, user):
+            orders.append(order)
+        async def no_rate_limit(*args):
+            pass
+        async def unexpected_release(*args, **kwargs):
+            raise AssertionError('Do not release reservations on uncertain provider outcomes')
+        orders, updates = [], []
+        with patch.object(payments, 'db', SimpleNamespace(checkout_orders=Orders(), payment_settings=Settings())), \
+             patch.object(payments, 'gateway', lambda _: Provider()), \
+             patch.object(payments, 'checkout_customer_context', context), \
+             patch.object(payments, 'quote_items', quote_lines), \
+             patch.object(payments, 'apply_coupon', coupon), \
+             patch.object(payments, '_create_checkout_order', create), \
+             patch.object(payments, 'set_claim_status', unexpected_release), \
+             patch.object(payments, 'rate_limit', no_rate_limit):
+            with self.assertRaises(HTTPException) as caught:
+                run_immediate_coroutine(payments.checkout(
+                    Cart(items=[CartItem(product_id='product-1', quantity=1)]),
+                    {'id': 'user-1'}, 'retry-key-1'))
+        self.assertEqual(caught.exception.detail['code'], 'CHECKOUT_REVIEW_REQUIRED')
+        self.assertEqual(len(orders), 1)
+        self.assertEqual(updates, [
+            ({'id': orders[0]['id'], 'payment_status': 'pending'},
+             {'$set': {'status': 'review_required', 'provider_error_code': 'PROVIDER_REQUEST_UNCERTAIN'}}),
+        ])
+
     def test_physical_checkout_destinations_use_only_enabled_shipping_methods(self):
         countries = payments.checkout_shipping_countries({'shipping_methods': [
             {'enabled': False, 'countries': ['US']},
