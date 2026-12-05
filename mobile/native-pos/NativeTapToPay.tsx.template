@@ -1,0 +1,71 @@
+import { useRef, useState } from 'react';
+import { AppState, Platform, Text } from 'react-native';
+import { StripeTerminalProvider, useStripeTerminal, requestNeededAndroidPermissions } from '@stripe/stripe-terminal-react-native';
+import { posStaffCollection, posStaffConnectionToken, posStaffVerifySale, type PosPendingSale } from '../auth/api';
+import { colors, PrimaryButton } from '../ui/brand';
+
+export type NativeTapToPayProps={token:string;sale:PosPendingSale;language:'en'|'el';onVerified:(sale:PosPendingSale)=>Promise<void>};
+export default function NativeTapToPay(props:NativeTapToPayProps){
+  return <StripeTerminalProvider tokenProvider={async()=> (await posStaffConnectionToken(props.token,props.sale.id)).secret} localeConfig={{type:'cardLanguagePreferenceIfAvailable'}}>
+    <Collection {...props}/>
+  </StripeTerminalProvider>;
+}
+function Collection({token,sale,language,onVerified}:NativeTapToPayProps){
+  const sdk=useStripeTerminal();
+  const running=useRef(false),attempted=useRef(false);
+  const [busy,setBusy]=useState(false),[locked,setLocked]=useState(false),[notice,setNotice]=useState('');
+  const el=language==='el',t=(en:string,gr:string)=>el?gr:en;
+  async function collect(){
+    if(running.current||attempted.current||sale.provider_phase!=='awaiting_capture'||sale.payment_status!=='pending')return;
+    if(Platform.OS!=='android'&&Platform.OS!=='ios'){setNotice(t('A compatible native phone is required.','Απαιτείται συμβατό κινητό.'));return;}
+    running.current=true;setBusy(true);setNotice('');
+    let initialized=false,connected=false;
+    try{
+      if(Platform.OS==='android'){
+        const permission=await requestNeededAndroidPermissions();
+        if(permission.error)throw new Error('Permission required');
+      }
+      if(AppState.currentState!=='active')throw new Error('Foreground required');
+      // Server owns the amount, location and intent. Once credentials have been requested,
+      // never automatically repeat collection after an ambiguous response.
+      attempted.current=true;setLocked(true);
+      const credentials=await posStaffCollection(token,sale.id);
+      if(credentials.sale_id!==sale.id||credentials.amount_total_minor!==sale.amount_total_minor||credentials.currency!=='EUR')throw new Error('Sale changed');
+      const init=await sdk.initialize();
+      if(init.error)throw new Error('Initialization failed');
+      initialized=true;
+      if(init.reader||sdk.connectedReader){
+        const disconnected=await sdk.disconnectReader();
+        if(disconnected.error)throw new Error('Disconnect failed');
+      }
+      const clear=await sdk.clearCachedCredentials();
+      if(clear.error)throw new Error('Credential cleanup failed');
+      const connection=await sdk.easyConnect({discoveryMethod:'tapToPay',simulated:false,locationId:credentials.location_id,autoReconnectOnUnexpectedDisconnect:false,merchantDisplayName:'RTEQ Solutions',tosAcceptancePermitted:true});
+      if(connection.error||!connection.reader||connection.reader.simulated===true||connection.reader.locationId!==credentials.location_id)throw new Error('Reader connection failed');
+      connected=true;
+      const retrieved=await sdk.retrievePaymentIntent(credentials.payment_intent_client_secret);
+      const intent=retrieved.paymentIntent;
+      if(retrieved.error||!intent||intent.id!==sale.provider_intent_id||intent.amount!==sale.amount_total_minor||intent.currency?.toLowerCase()!=='eur'||intent.livemode!==true||intent.status!=='requiresPaymentMethod')throw new Error('Intent review required');
+      if(AppState.currentState!=='active')throw new Error('Foreground required');
+      // Refresh staff authorization immediately before collecting the card.
+      const current=await posStaffCollection(token,sale.id);
+      if(current.payment_intent_client_secret!==credentials.payment_intent_client_secret||current.amount_total_minor!==intent.amount)throw new Error('Sale changed');
+      setNotice(t('Follow the Stripe Tap to Pay screen.','Ακολουθήστε την οθόνη Stripe Tap to Pay.'));
+      const result=await sdk.processPaymentIntent({paymentIntent:intent,skipTipping:true,skipDonation:true,requestDynamicCurrencyConversion:false});
+      if(result.error||!result.paymentIntent)throw new Error('Collection requires verification');
+      const verified=await posStaffVerifySale(token,sale.id);
+      await onVerified(verified);
+      setNotice(verified.payment_status==='paid'?t('Payment verified.','Η πληρωμή επαληθεύτηκε.'):t('Payment pending. Verify before collecting again.','Η πληρωμή εκκρεμεί. Επαληθεύστε πριν νέα είσπραξη.'));
+    }catch{
+      // Do not display SDK errors containing payment or connection credentials.
+      setNotice(attempted.current?t('Collection requires review. Verify or cancel the existing payment; do not charge again.','Απαιτείται έλεγχος. Επαληθεύστε ή ακυρώστε την υπάρχουσα πληρωμή.'):t('Device or permission check failed.','Ο έλεγχος συσκευής ή δικαιωμάτων απέτυχε.'));
+    }finally{
+      if(initialized){
+        if(connected){try{await sdk.disconnectReader();}catch{}}
+        try{await sdk.clearCachedCredentials();}catch{}
+      }
+      running.current=false;setBusy(false);
+    }
+  }
+  return <><PrimaryButton label={t('Collect with Tap to Pay','Είσπραξη Tap to Pay')} disabled={locked||sale.provider_phase!=='awaiting_capture'} busy={busy} onPress={()=>void collect()}/>{notice?<Text style={{color:colors.muted,marginTop:10}}>{notice}</Text>:null}</>;
+}
