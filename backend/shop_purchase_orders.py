@@ -161,4 +161,5 @@ async def receive_purchase_line(body,user,session):
     await audit(user,'shop.purchase_received','shop_purchase_order',po['id'],after={'line_id':line['id'],'quantity':body.quantity,'status':state},session=session)
     return {'purchase_order_id':po['id'],'purchase_no':po['purchase_no'],'purchase_line_id':line['id'],
         'organization_id':po['supplier_id'],'company_name':po['supplier_name'],'supplier_code':po['supplier_code'],
-        'supplier_product_id':line['id'],'supplier_sku':line['supplier_sku']}
+        'supplier_product_id':line['id'],'supplier_sku':line['supplier_sku'],
+        'supplier_revision':po['supplier_revision'],'supplier_product_revision':line['supplier_product_revision']}
