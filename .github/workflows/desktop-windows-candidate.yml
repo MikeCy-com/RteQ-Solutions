@@ -29,34 +29,51 @@ jobs:
         run: npm.cmd ci --no-audit --no-fund
       - name: Run Windows desktop tests
         run: npm.cmd test
-      - name: Build NSIS installer and verify both executable signatures
-        env:
-          ELECTRON_BUILDER_OFFLINE: 'true'
+      - name: Create disposable signing identity
+        timeout-minutes: 2
         run: |
           $ErrorActionPreference = 'Stop'
           $subject = "RTEQ POS CI $env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
-          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=$subject" `
-            -CertStoreLocation Cert:\CurrentUser\My -KeyExportPolicy NonExportable `
-            -NotAfter (Get-Date).AddDays(1)
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=$subject" -CertStoreLocation Cert:\CurrentUser\My -KeyExportPolicy NonExportable -NotAfter (Get-Date).AddDays(1)
+          "RTEQ_CI_SIGNER=$($cert.Thumbprint)" >> $env:GITHUB_ENV
+          "WINDOWS_CERT_SUBJECT=$subject" >> $env:GITHUB_ENV
+          Export-Certificate -Cert $cert -FilePath (Join-Path $env:RUNNER_TEMP 'rteq-pos-ci.cer') | Out-Null
+      - name: Build the x64 NSIS installer
+        timeout-minutes: 15
+        env:
+          ELECTRON_BUILDER_OFFLINE: 'true'
+        run: npm.cmd run dist:win -- --publish never
+      - name: Verify installer and application Authenticode signatures
+        timeout-minutes: 3
+        run: |
+          $ErrorActionPreference = 'Stop'
           $publicCert = Join-Path $env:RUNNER_TEMP 'rteq-pos-ci.cer'
-          try {
-            Export-Certificate -Cert $cert -FilePath $publicCert | Out-Null
-            $env:WINDOWS_CERT_SUBJECT = $subject
-            npm.cmd run dist:win -- --publish never
-            if ($LASTEXITCODE -ne 0) { throw "NSIS packaging failed with exit code $LASTEXITCODE." }
-
-            Import-Certificate -FilePath $publicCert -CertStoreLocation Cert:\CurrentUser\Root | Out-Null
-            $installers = @(Get-ChildItem -Path dist -Filter '*.exe' -File)
-            if ($installers.Count -ne 1) { throw "Expected one NSIS installer, found $($installers.Count)." }
-            $app = Get-Item -LiteralPath 'dist/win-unpacked/RTEQ POS.exe'
-            foreach ($file in @($installers[0], $app)) {
-              $signature = Get-AuthenticodeSignature -LiteralPath $file.FullName
-              if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Thumbprint -ne $cert.Thumbprint) {
-                throw "Unexpected Authenticode signature on $($file.Name): $($signature.Status)."
-              }
+          # CurrentUser\Root displays a Windows consent dialog. The isolated hosted
+          # runner can trust this public certificate in LocalMachine\Root without UI.
+          $trusted = Import-Certificate -FilePath $publicCert -CertStoreLocation Cert:\LocalMachine\Root -Confirm:$false
+          if ($trusted.Thumbprint -ne $env:RTEQ_CI_SIGNER) { throw 'Unexpected certificate imported.' }
+          $installers = @(Get-ChildItem -Path dist -Filter '*.exe' -File)
+          if ($installers.Count -ne 1) { throw "Expected one NSIS installer, found $($installers.Count)." }
+          $app = Get-Item -LiteralPath 'dist/win-unpacked/RTEQ POS.exe'
+          foreach ($file in @($installers[0], $app)) {
+            $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
+            $signature = Get-AuthenticodeSignature -LiteralPath $file.FullName
+            Write-Host "$($file.Name) SHA256=$hash Authenticode=$($signature.Status) signer=$($signature.SignerCertificate.Thumbprint)"
+            if ($signature.Status -ne 'Valid' -or $signature.SignatureType -ne 'Authenticode' -or
+                $signature.SignerCertificate.Thumbprint -ne $env:RTEQ_CI_SIGNER) {
+              throw "Signature verification failed for $($file.Name): $($signature.StatusMessage)"
             }
-          } finally {
-            Remove-Item "Cert:\CurrentUser\Root\$($cert.Thumbprint)" -ErrorAction SilentlyContinue
-            Remove-Item "Cert:\CurrentUser\My\$($cert.Thumbprint)" -DeleteKey -ErrorAction SilentlyContinue
-            Remove-Item -LiteralPath $publicCert -ErrorAction SilentlyContinue
           }
+      - name: Remove the disposable certificate and signing key
+        if: always()
+        timeout-minutes: 2
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RTEQ_CI_SIGNER -match '^[0-9A-Fa-f]{40}$') {
+            $rootEntry = "Cert:\LocalMachine\Root\$env:RTEQ_CI_SIGNER"
+            $keyEntry = "Cert:\CurrentUser\My\$env:RTEQ_CI_SIGNER"
+            if (Test-Path $rootEntry) { Remove-Item -LiteralPath $rootEntry -Confirm:$false }
+            if (Test-Path $keyEntry) { Remove-Item -LiteralPath $keyEntry -DeleteKey -Confirm:$false }
+          }
+          $publicCert = Join-Path $env:RUNNER_TEMP 'rteq-pos-ci.cer'
+          if (Test-Path $publicCert) { Remove-Item -LiteralPath $publicCert }
