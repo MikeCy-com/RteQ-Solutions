@@ -1,4 +1,4 @@
-import React,{useEffect,useRef,useState} from 'react';
+import React,{useEffect,useState} from 'react';
 import {Bell,Check,CheckCheck,MessageCircle,Settings2} from 'lucide-react';
 import {useNavigate} from 'react-router-dom';
 import {toast} from 'sonner';
@@ -34,10 +34,11 @@ export default function StaffEventBell(){
  const {language,user}=useApp(),greek=language==='el',navigate=useNavigate();
  const[items,setItems]=useState<StaffAlert[]>([]),[open,setOpen]=useState(false);
  const[unreadOnly,setUnreadOnly]=useState(false),[busy,setBusy]=useState(false);
- const seen=useRef<Set<string>|null>(null);
+ const accountId=user?.id;
  useEffect(()=>{
   let mounted=true,inFlight=false;
-  seen.current=null;setItems([]);setOpen(false);
+  let seen:Set<string>|null=null;
+  setItems(()=>[]);setOpen(false);
   const load=async()=>{
    if(inFlight)return;
    inFlight=true;
@@ -45,12 +46,12 @@ export default function StaffEventBell(){
     const result=await api<{items:StaffAlert[]}>('/staff/event-notifications');
     if(!mounted)return;
     const next=result.items||[];
-    if(seen.current){
-     const fresh=next.filter(row=>row.unread&&!seen.current?.has(row.id));
+    if(seen){
+     const fresh=next.filter(row=>row.unread&&!seen?.has(row.id));
      if(fresh.length)toast.info(greek?'Νέες ειδοποιήσεις στο RTEQ OS':'New RTEQ OS notifications',
       {description:fresh.length===1?fresh[0].summary:undefined});
     }
-    seen.current=new Set(next.map(row=>row.id));setItems(next);
+    seen=new Set(next.map(row=>row.id));setItems(next);
    }catch{/* A transient inbox outage must not interrupt the workspace. */}
    finally{inFlight=false;}
   };
@@ -59,7 +60,7 @@ export default function StaffEventBell(){
   const onVisible=()=>{if(document.visibilityState==='visible')void load();};
   document.addEventListener('visibilitychange',onVisible);
   return()=>{mounted=false;window.clearInterval(timer);document.removeEventListener('visibilitychange',onVisible);};
- },[greek,user?.id]);
+ },[greek,accountId]);
  const unread=items.filter(row=>row.unread).length;
  const visible=unreadOnly?items.filter(row=>row.unread):items;
  const markAll=async()=>{
