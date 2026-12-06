@@ -15,7 +15,7 @@ from shop_inventory import stock_key, _stock_status
 from payment_gateway import gateway
 from pos_cash_sale import CASH_GATES,CashQuote,CashFinalize,cash_quote,finalize_cash
 from pos_card_sale import CardStart,start_card,check_card,public_sale,CardCancel,CardRecover,cancel_card,recover_card
-from pos_stripe_terminal import start_stripe_sale,mobile_collection
+from pos_stripe_terminal import start_stripe_sale
 
 router = APIRouter(prefix='/pos')
 
@@ -1025,13 +1025,3 @@ async def start_stripe_card_sale(cart_id:str,body:CardStart,user=Depends(current
     return await start_stripe_sale(cart_id,body,user)
 
 
-@router.post('/card-sales/{sale_id}/stripe-collection',response_model=Result)
-async def stripe_collection_credentials(sale_id:str,user=Depends(current_user)):
-    from core import rate_limit
-    from fastapi.responses import JSONResponse
-    await authorize(user,'pos.sell')
-    if user.get('_session',{}).get('client_type')!='mobile' or not user.get('_session',{}).get('mfa_verified'):
-        fail(403,'MFA_REQUIRED','An authenticated MFA mobile session is required for Stripe Terminal collection.')
-    await rate_limit('pos-stripe-collection:'+user['id'],10,60)
-    result=await mobile_collection(sale_id,user)
-    return JSONResponse(result,headers={'Cache-Control':'no-store','Pragma':'no-cache'})

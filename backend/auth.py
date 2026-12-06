@@ -133,7 +133,7 @@ async def current_user(request: Request):
         fail(401, 'AUTH_REQUIRED', 'Please sign in to continue.')
     if is_mobile and session.get('client_type')!='mobile':
         fail(401,'AUTH_REQUIRED','Please sign in to continue.')
-    if not is_mobile and session.get('client_type')=='mobile':
+    if not is_mobile and session.get('client_type') in ('mobile','pos_mobile'):
         fail(401,'AUTH_REQUIRED','Please sign in to continue.')
     user = await db.users.find_one({'id': session['user_id'], 'status': 'active'}, {'_id': 0})
     if not user:
@@ -661,7 +661,7 @@ async def complete_mfa(body:MFA,request:Request,response:Response,client_type:st
     response.headers['Pragma']='no-cache'
     ip=request.client.host if request.client else 'unknown'
     await rate_limit('mfa:'+ip,20,300)
-    client_filter={'client_type':'mobile'} if client_type=='mobile' else {'client_type':{'$ne':'mobile'}}
+    client_filter={'client_type':'mobile'} if client_type=='mobile' else {'client_type':{'$nin':['mobile','pos_mobile']}}
     challenge = await db.auth_challenges.find_one_and_update({'token_hash': digest(body.challenge), 'used': False,
         'expires_at': {'$gt': now()}, 'attempts': {'$lt': 5},**client_filter},
         {'$inc': {'attempts': 1}}, projection={'_id': 0})

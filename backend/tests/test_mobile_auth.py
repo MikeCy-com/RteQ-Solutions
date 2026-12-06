@@ -76,7 +76,7 @@ class ChallengeCollection:
         if self.row.get('used') is not query.get('used'):
             return None
         client_type = query.get('client_type')
-        if isinstance(client_type, dict) and client_type.get('$ne') == self.row.get('client_type'):
+        if isinstance(client_type, dict) and (client_type.get('$ne') == self.row.get('client_type') or self.row.get('client_type') in client_type.get('$nin', [])):
             return None
         if isinstance(client_type, str) and client_type != self.row.get('client_type'):
             return None
@@ -209,7 +209,7 @@ def test_mobile_mfa_challenges_are_tagged_and_cannot_be_completed_as_web(fake_au
     with pytest.raises(HTTPException) as rejected:
         asyncio.run(auth.complete_mfa(body,request(),auth.Response(),'web'))
     assert rejected.value.status_code==401
-    assert challenges.query['client_type']=={'$ne':'mobile'}
+    assert challenges.query['client_type']=={'$nin':['mobile','pos_mobile']}
 
 
 def test_mobile_login_issues_a_bearer_session_only_for_portal_roles(fake_auth_db, monkeypatch):
