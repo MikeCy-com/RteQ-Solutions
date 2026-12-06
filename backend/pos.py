@@ -666,6 +666,42 @@ async def set_cart_customer(cart_id:str,body:CartCustomer,user=Depends(current_u
     return await db.pos_carts.find_one({'id':cart_id},{'_id':0})
 
 
+from pos_manual_discount import ManualRequest,ManualReview,ManualRemove,request_discount,review_discount,remove_discount
+
+
+@router.post('/carts/{cart_id}/manual-discount',response_model=Result)
+async def request_manual_discount(cart_id:str,body:ManualRequest,user=Depends(current_user)):
+    from core import rate_limit
+    await authorize(user,'pos.sell')
+    await rate_limit('pos-manual-discount:'+user['id'],20,60)
+    return await request_discount(cart_id,body,user)
+
+
+@router.post('/carts/{cart_id}/manual-discount/remove',response_model=Result)
+async def clear_manual_discount(cart_id:str,body:ManualRemove,user=Depends(current_user)):
+    await authorize(user,'pos.sell')
+    return await remove_discount(cart_id,body,user)
+
+
+@router.get('/manual-discounts/pending',response_model=list[Result])
+async def pending_manual_discounts(user=Depends(current_user)):
+    await _card_manager(user)
+    rows=await db.pos_carts.find({'status':'draft','manual_discount.status':'requested',
+        '$expr':{'$eq':['$revision','$manual_discount.bound_revision']}},
+        {'_id':0,'id':1,'revision':1,'terminal_id':1,'cashier_user_id':1,'subtotal_minor':1,
+         'manual_discount':1,'lines.name':1,'lines.quantity':1,'lines.id':1,'lines.unit_price_minor':1}
+        ).sort('manual_discount.requested_at',1).limit(100).to_list(100)
+    return rows
+
+
+@router.post('/carts/{cart_id}/manual-discount/review',response_model=Result)
+async def review_manual_discount(cart_id:str,body:ManualReview,user=Depends(current_user)):
+    from core import rate_limit
+    await _card_manager(user)
+    await rate_limit('pos-manual-review:'+user['id'],20,60)
+    return await review_discount(cart_id,body,user)
+
+
 class CartCoupon(Input):
     revision:int=Field(strict=True,ge=1)
     coupon_code:str|None=Field(default=None,min_length=3,max_length=40,pattern=r'^[A-Za-z0-9][A-Za-z0-9_-]{2,39}$')
