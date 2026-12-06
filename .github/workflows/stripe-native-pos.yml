@@ -71,7 +71,7 @@ jobs:
           timeout --signal=TERM --kill-after=60s 50m ./gradlew :app:assembleDebug -PreactNativeArchitectures=arm64-v8a --no-daemon --max-workers=2 --stacktrace --console=plain 2>&1 | tee "$RUNNER_TEMP/rteq-native-gradle.log"
       - name: Preserve Android build diagnostics
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: stripe-native-pos-build-diagnostics
           path: |
@@ -79,7 +79,7 @@ jobs:
             mobile/android/app/build/outputs/logs/manifest-merger-debug-report.txt
           if-no-files-found: warn
           retention-days: 7
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: stripe-native-pos-candidate-lock
