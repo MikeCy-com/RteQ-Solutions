@@ -1,9 +1,10 @@
-import React,{useEffect,useState} from 'react';
+import React,{useState} from 'react';
 import {Bell,Check,CheckCheck,MessageCircle,Settings2} from 'lucide-react';
 import {useNavigate} from 'react-router-dom';
 import {toast} from 'sonner';
 import {api} from '../api';
 import {useApp} from '../context';
+import {useResourceEffect} from '../hooks';
 import './StaffEventBell.css';
 
 type StaffAlert={id:string;kind:string;entity_id?:string;summary:string;created_at?:string;unread:boolean;category?:string;action_path?:string};
@@ -35,7 +36,7 @@ export default function StaffEventBell(){
  const[items,setItems]=useState<StaffAlert[]>([]),[open,setOpen]=useState(false);
  const[unreadOnly,setUnreadOnly]=useState(false),[busy,setBusy]=useState(false);
  const accountId=user?.id;
- useEffect(()=>{
+ useResourceEffect(()=>{
   let mounted=true,inFlight=false;
   let seen:Set<string>|null=null;
   setItems(()=>[]);setOpen(false);
@@ -60,7 +61,7 @@ export default function StaffEventBell(){
   const onVisible=()=>{if(document.visibilityState==='visible')void load();};
   document.addEventListener('visibilitychange',onVisible);
   return()=>{mounted=false;window.clearInterval(timer);document.removeEventListener('visibilitychange',onVisible);};
- },[greek,accountId]);
+ },[accountId,greek]);
  const unread=items.filter(row=>row.unread).length;
  const visible=unreadOnly?items.filter(row=>row.unread):items;
  const markAll=async()=>{
