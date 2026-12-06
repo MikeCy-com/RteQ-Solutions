@@ -17,6 +17,21 @@ jobs:
       run:
         working-directory: mobile
     steps:
+      - name: Reclaim unused runner disk space
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          df -h /
+          # This job builds Android only; keep Java, Android SDK/NDK and C++ tools.
+          for directory in /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android/sdk/system-images /usr/local/lib/android/sdk/emulator; do
+            if [ -d "$directory" ]; then sudo rm -rf -- "$directory"; fi
+          done
+          # The hosted runner's preloaded Docker images are not needed by Gradle.
+          if command -v docker >/dev/null && docker info >/dev/null 2>&1; then
+            docker image prune -a -f
+          fi
+          df -h /
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
@@ -41,9 +56,19 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          df -h /
+          # Remove disposable npm downloads after installing the locked dependencies.
+          npm cache clean --force
+          # Restrict the isolated debug candidate to actual supported phone architectures.
+          # The normal customer app configuration is unchanged.
+          available_kb=$(df -Pk . | awk 'NR==2 {print $4}')
+          if [ "$available_kb" -lt 15728640 ]; then
+            echo "::error::Insufficient build disk space (15 GiB minimum before Gradle)."
+            exit 1
+          fi
           cd android
           # Stop the build before the job deadline so the failure log can be uploaded.
-          timeout --signal=TERM --kill-after=60s 50m ./gradlew :app:assembleDebug --no-daemon --stacktrace --console=plain 2>&1 | tee "$RUNNER_TEMP/rteq-native-gradle.log"
+          timeout --signal=TERM --kill-after=60s 50m ./gradlew :app:assembleDebug -PreactNativeArchitectures=arm64-v8a --no-daemon --max-workers=2 --stacktrace --console=plain 2>&1 | tee "$RUNNER_TEMP/rteq-native-gradle.log"
       - name: Preserve Android build diagnostics
         if: always()
         uses: actions/upload-artifact@v4
