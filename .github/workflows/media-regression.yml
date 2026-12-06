@@ -15,11 +15,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Install isolated image test dependencies
-        run: python -m pip install pytest==9.1.1 pillow==12.3.0 requests==2.34.2
+        run: python -m pip install pytest==9.2.0 pillow==12.3.0 requests==2.34.2
       - name: Validate supported, corrupt, oversized and transparent images
         working-directory: backend
         run: python -m pytest -c tests/pytest_ai.ini -q tests/test_image_processing.py tests/test_media_migration.py

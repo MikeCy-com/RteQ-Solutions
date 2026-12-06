@@ -14,11 +14,11 @@
     "branding:refresh": "node scripts/generate-pos-icon.cjs"
   },
   "devDependencies": {
-    "electron": "44.9.3",
+    "electron": "45.6.1",
     "electron-builder": "26.17.0"
   },
   "dependencies": {
-    "electron-updater": "6.8.10"
+    "electron-updater": "6.8.11"
   },
   "overrides": {
     "cross-spawn": "7.1.1",

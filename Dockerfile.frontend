@@ -1,4 +1,14 @@
-FROM node:26-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS build
+# syntax=docker/dockerfile:1
+ARG TARGETARCH
+FROM node:26-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS yarn-classic
+ADD --checksum=sha256:c17d3797fb9a9115bf375e31bfd30058cac6bc9c3b8807a3d8cb2094794b51ca https://registry.npmjs.org/yarn/-/yarn-1.22.22.tgz /tmp/yarn.tgz
+RUN mkdir /opt/rteq-yarn \
+    && tar -xzf /tmp/yarn.tgz --strip-components=1 -C /opt/rteq-yarn \
+    && rm /tmp/yarn.tgz \
+    && test "$(node /opt/rteq-yarn/bin/yarn.js --version)" = 1.22.22
+
+FROM yarn-classic AS build
+ENV PATH=/opt/rteq-yarn/bin:$PATH
 
 RUN apt-get update \
     && apt-get upgrade -y --no-install-recommends \
@@ -6,7 +16,6 @@ RUN apt-get update \
 
 WORKDIR /app/frontend
 
-RUN corepack enable && corepack prepare yarn@1.22.22 --activate
 COPY frontend/package.json frontend/yarn.lock ./
 RUN yarn install --frozen-lockfile --non-interactive
 
@@ -17,17 +26,23 @@ ENV REACT_APP_BACKEND_URL=${REACT_APP_BACKEND_URL} \
     REACT_APP_GOOGLE_MAPS_API_KEY=${REACT_APP_GOOGLE_MAPS_API_KEY}
 RUN yarn build
 
-FROM node:25-alpine@sha256:bdf2cca6fe3dabd014ea60163eca3f0f7015fbd5c7ee1b0e9ccb4ced6eb02ef4 AS runtime-deps
+FROM node:26-alpine3.24@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f AS node-amd64
+FROM node-amd64 AS node-arm64
+# The upstream Node 26 Alpine image is available for amd64 and arm64.
+# Keep the supported s390x frontend on its existing musl runtime.
+FROM node:22-alpine@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694 AS node-s390x
+FROM node-${TARGETARCH} AS runtime-deps
+COPY --from=yarn-classic /opt/rteq-yarn /opt/rteq-yarn
 
 WORKDIR /app
 COPY frontend/yarn.lock ./yarn.lock
 COPY frontend/runtime-package.json ./package.json
-RUN corepack yarn@1.22.22 install --production=true --frozen-lockfile --ignore-scripts --non-interactive
+RUN node /opt/rteq-yarn/bin/yarn.js install --production=true --frozen-lockfile --ignore-scripts --non-interactive
 
 FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS runtime
 
 RUN apk upgrade --no-cache \
-    && apk add --no-cache ca-certificates libstdc++ \
+    && apk add --no-cache ca-certificates libatomic libstdc++ \
     && addgroup -g 1000 node \
     && adduser -D -u 1000 -G node node
 
@@ -41,6 +56,6 @@ COPY --from=build /app/frontend/website-server.cjs ./website-server.cjs
 COPY --from=build /app/frontend/seo-middleware.cjs ./seo-middleware.cjs
 
 USER node
-RUN node -e "if (process.versions.node.split('.')[0] !== '22') process.exit(1); require('express'); require('dotenv')"
+RUN node -e "if (process.versions.node.split('.')[0] !== (process.arch === 's390x' ? '22' : '26')) process.exit(1); require('express'); require('dotenv')"
 EXPOSE 3000
 CMD ["node", "website-server.cjs"]

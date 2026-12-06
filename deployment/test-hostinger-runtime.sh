@@ -39,7 +39,7 @@ for _ in $(seq 1 180); do
   if [[ "$(docker inspect --format '{{.State.Running}}' "$container")" != true ]]; then break; fi
   if docker exec "$container" node -e '
       (async () => {
-        if (process.getuid() !== 1000 || process.versions.node.split(".")[0] !== "22") throw Error("runtime identity");
+        if (process.getuid() !== 1000 || process.versions.node.split(".")[0] !== "26") throw Error("runtime identity");
         const response = await fetch("http://127.0.0.1:3000/login");
         if (!response.ok || !response.headers.has("content-security-policy") ||
             !response.headers.get("x-robots-tag")?.includes("noindex") ||
