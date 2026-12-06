@@ -81,6 +81,9 @@ class SupplierProductEdit(SupplierProductFields):
 
 
 async def initialize_suppliers():
+    await db.shop_purchase_orders.create_index('id',unique=True)
+    await db.shop_purchase_orders.create_index('request_key',unique=True)
+    await db.shop_purchase_orders.create_index([('supplier_id',1),('created_at',-1),('id',-1)])
     await db.organizations.create_index('supplier_identity_key', unique=True,
         partialFilterExpression={'supplier_identity_key': {'$type': 'string'}}, name='supplier_company_identity_unique')
     await db.organizations.create_index('supplier_profile.code', unique=True,
@@ -385,3 +388,27 @@ async def edit_supplier_product(supplier_id: str, link_id: str, body: SupplierPr
                 'revision': row['revision'], 'status': body.status, 'quoted_cost_changed': cost_changed, 'reason': body.reason}, session=session)
         return supplier_product_view(row, user)
     return await _write(commit)
+
+
+@router.get('/{supplier_id}/purchase-orders',response_model=Result)
+async def supplier_purchase_orders(supplier_id:str,page:int=Query(1,ge=1,le=10000),user=Depends(current_user)):
+    from shop_purchase_orders import po_view
+    await action(user,'shop.suppliers.view')
+    await _supplier(supplier_id)
+    query={'supplier_id':supplier_id}
+    rows=await db.shop_purchase_orders.find(query,{'_id':0}).sort([('created_at',-1),('id',-1)]).skip((page-1)*25).limit(25).to_list(25)
+    return {'items':[po_view(row,user) for row in rows],'total':await db.shop_purchase_orders.count_documents(query)}
+
+
+# Import after supplier helpers are defined; purchase-order service reuses them.
+from shop_purchase_orders import PurchaseCreate,PurchaseDecision,create_purchase,decide_purchase
+
+
+@router.post('/{supplier_id}/purchase-orders',response_model=Result)
+async def create_supplier_purchase(supplier_id:str,body:PurchaseCreate,user=Depends(current_user)):
+    return await create_purchase(supplier_id,body,user)
+
+
+@router.post('/{supplier_id}/purchase-orders/{po_id}/decision',response_model=Result)
+async def review_supplier_purchase(supplier_id:str,po_id:str,body:PurchaseDecision,user=Depends(current_user)):
+    return await decide_purchase(supplier_id,po_id,body,user)

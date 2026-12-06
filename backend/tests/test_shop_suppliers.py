@@ -1320,3 +1320,73 @@ def test_full_refund_corrects_only_exact_unchanged_licence(run_api,monkeypatch):
         row=await db.update_licenses.find_one({'id':'lic'})
         assert row['status']=='cancelled' and 'active_key' not in row and row['record_version']==2
     run_api(check)
+
+
+def test_purchase_order_partial_receipt_and_stock_are_atomic(run_api,monkeypatch):
+    import shop_purchase_orders as purchases
+
+    async def check(http,db,principal):
+        monkeypatch.setattr(purchases,'db',db)
+        principal['roles']=['super_admin']
+        principal['_session']={'mfa_verified':True}
+        await db.organizations.update_one({'id':'org1'},{'$set':{'supplier_profile':{
+            'code':'supplier','status':'active','revision':1}}})
+        await db.shop_supplier_products.insert_one({'id':'link-po','supplier_id':'org1',
+            'product_id':'p1','variant_id':'v1','variant_key':'v1','supplier_sku':'V1',
+            'supplier_sku_key':'v1','status':'active','revision':1,'minimum_order_quantity':1,
+            'quoted_cost_minor':500,'cost_currency':'EUR','request_key':'po-fixture','request_hash':'test-hash',
+            'created_at':'2026-12-05T00:00:00+00:00','updated_at':'2026-12-05T00:00:00+00:00'})
+        body={'request_id':str(uuid4()),'supplier_revision':1,'location_id':'main',
+            'lines':[{'supplier_product_id':'link-po','supplier_product_revision':1,'quantity':5}],
+            'reason':'Approved procurement request'}
+        url='/shop/management/suppliers/org1/purchase-orders'
+        response=await http.post(url,json=body)
+        assert response.status_code==200,response.text
+        po=response.json()
+        assert po['subtotal_minor']==2500 and po['status']=='draft'
+        replay=await http.post(url,json=body)
+        assert replay.json()['id']==po['id']
+        decision=url+'/'+po['id']+'/decision'
+        submitted=await http.post(decision,json={'revision':1,'decision':'submit','reason':'Submit for review'})
+        assert submitted.status_code==200,submitted.text
+        denied=await http.post(decision,json={'revision':2,'decision':'approve','reason':'Independent review'})
+        assert denied.status_code==403,denied.text
+        principal['id']='other-approver'
+        approved=await http.post(decision,json={'revision':2,'decision':'approve','reason':'Independent review'})
+        assert approved.status_code==200,approved.text
+        principal['id']='receiver'
+        receipt={'product_id':'p1','variant_id':'v1','location_id':'main','quantity':3,'revision':0,
+            'reason':'First delivery received','purchase_order_id':po['id'],'purchase_order_revision':3,
+            'purchase_line_id':'link-po'}
+        receive='/shop/management/inventory/receipts'
+        headers={'Idempotency-Key':'receipt-po-first'}
+        first=await http.post(receive,json=receipt,headers=headers)
+        assert first.status_code==200,first.text
+        duplicate=await http.post(receive,json=receipt,headers=headers)
+        assert duplicate.json()['id']==first.json()['id']
+        stored=await db.shop_purchase_orders.find_one({'id':po['id']})
+        assert stored['status']=='partially_received' and stored['lines'][0]['received_quantity']==3
+        bad=await http.post(receive,json={**receipt,'quantity':3,'revision':1,'purchase_order_revision':4},
+            headers={'Idempotency-Key':'receipt-po-over'})
+        assert bad.status_code==409,bad.text
+        stock=await db.inventory_accounts.find_one({'stock_key':inventory.stock_key('p1','v1'),'location_id':'main'})
+        assert stock['on_hand']==3
+        stale=await http.post(receive,json={**receipt,'quantity':2,'revision':0,'purchase_order_revision':4},
+            headers={'Idempotency-Key':'receipt-po-stale'})
+        assert stale.status_code==409,stale.text
+        assert (await db.shop_purchase_orders.find_one({'id':po['id']}))['lines'][0]['received_quantity']==3
+        last=await http.post(receive,json={**receipt,'quantity':2,'revision':1,'purchase_order_revision':4},
+            headers={'Idempotency-Key':'receipt-po-last'})
+        assert last.status_code==200,last.text
+        stored=await db.shop_purchase_orders.find_one({'id':po['id']})
+        assert stored['status']=='received' and stored['lines'][0]['received_quantity']==5
+        assert await db.inventory_receipts.count_documents({})==2
+        assert await db.inventory_movements.count_documents({})==2
+        principal['roles']=['warehouse']
+        principal['grants']=['shop.suppliers.view']
+        directory=await http.get(url)
+        assert directory.status_code==200,directory.text
+        public=directory.json()['items'][0]
+        assert 'subtotal_minor' not in public and 'unit_cost_minor' not in public['lines'][0]
+
+    run_api(check)
