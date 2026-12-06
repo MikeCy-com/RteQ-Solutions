@@ -131,6 +131,8 @@ def _movement_projection(row, user=None):
     result = {key: value for key, value in row.items() if key not in ('request_key', 'request_hash')}
     if 'shop.suppliers.view' not in permissions(user or {}):
         result.pop('supplier_snapshot', None)
+        for key in ('purchase_order_id','purchase_no','purchase_line_id'):
+            result.pop(key,None)
     return result
 
 
