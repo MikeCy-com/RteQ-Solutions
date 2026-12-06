@@ -9,11 +9,16 @@ WORKDIR /app
 RUN groupadd --system --gid 10001 rteq \
     && useradd --system --uid 10001 --gid rteq --home-dir /app --no-create-home rteq
 
+RUN apt-get update && apt-get install -y --no-install-recommends fonts-dejavu-core && rm -rf /var/lib/apt/lists/*
+
 COPY backend/requirements.txt ./requirements.txt
 RUN python -m pip install --no-cache-dir -r requirements.txt
 
 COPY --chown=rteq:rteq backend/ ./
 
+# Docker's named volume inherits this directory's ownership on first mount.
+RUN mkdir -p /var/lib/rteq/media && chown -R rteq:rteq /var/lib/rteq/media
+
 USER rteq
 EXPOSE 8000
-CMD ["uvicorn", "server:app", "--host", "0.0.0.0", "--port", "8000", "--forwarded-allow-ips", "172.16.0.0/12,127.0.0.1"]
+CMD ["python", "-m", "proxy_policy"]

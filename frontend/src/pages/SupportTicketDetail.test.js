@@ -1,9 +1,9 @@
 import React,{act} from 'react';
 import {createRoot} from 'react-dom/client';
-import {api,uploadFile} from '../api';
+import {api,uploadFileWithProgress} from '../api';
 import SupportTicketDetail from './SupportTicketDetail';
 
-jest.mock('../api',()=>({api:jest.fn(),download:jest.fn(),uploadFile:jest.fn()}));
+jest.mock('../api',()=>({api:jest.fn(),download:jest.fn(),uploadFile:jest.fn(),uploadFileWithProgress:jest.fn()}));
 jest.mock('../context',()=>({useApp:()=>({t:key=>key,error:jest.fn(),language:'en',user:{id:'manager-1',roles:['customer_support'],permissions:['support.read','support.write','support.assign']}})}));
 jest.mock('../hooks',()=>({useResourceEffect:(effect,deps)=>require('react').useEffect(effect,deps)}));
 jest.mock('react-router-dom',()=>{
@@ -81,9 +81,9 @@ test('uploads remaining valid support files if one attachment fails',async()=>{
  api.mockImplementation(path=>path==='/support/tickets/ticket-1'?Promise.resolve(ticket)
   :path==='/support/technicians'?Promise.resolve({technicians:[],skill_options:[]})
   :Promise.reject(new Error('Unexpected '+path)));
- uploadFile.mockReset();
- uploadFile.mockImplementation(async(path,file,role,metadata,options)=>{
-  options.onProgress(50);
+ uploadFileWithProgress.mockReset();
+ uploadFileWithProgress.mockImplementation(async(path,file,role,metadata,onProgress)=>{
+  onProgress(50);
   if(file.name==='first.pdf')throw new Error('Unavailable');
   return {id:'uploaded-second'};
  });
@@ -99,8 +99,8 @@ test('uploads remaining valid support files if one attachment fails',async()=>{
   input.dispatchEvent(new Event('change',{bubbles:true}));
   await Promise.resolve();await Promise.resolve();await Promise.resolve();
  });
- expect(uploadFile).toHaveBeenCalledTimes(2);
- expect(uploadFile.mock.calls[1][0]).toBe('/support/tickets/ticket-1/attachments');
- expect(uploadFile.mock.calls[1][4]).toEqual(expect.objectContaining({onProgress:expect.any(Function)}));
+ expect(uploadFileWithProgress).toHaveBeenCalledTimes(2);
+ expect(uploadFileWithProgress.mock.calls[1][0]).toBe('/support/tickets/ticket-1/attachments');
+ expect(uploadFileWithProgress.mock.calls[1][4]).toEqual(expect.any(Function));
  await act(async()=>root.unmount());
 });

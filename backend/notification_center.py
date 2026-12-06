@@ -44,6 +44,8 @@ EVENT_ROLES={
  'marketing':('marketing',),
  'cms':('marketing','admin'),
  'events':('marketing','customer_support'),
+ 'event_registration':('admin','marketing'),
+ 'registration':('admin',),
  'event':('marketing','customer_support'),
  'audit':('auditor','super_admin'),
  'report':('auditor','finance_manager','super_admin'),
@@ -199,6 +201,8 @@ async def _resource_currently_accessible(user,row,cache=None):
     kind=row.get('kind','')
     prefix=kind.split('.',1)[0].replace('-','_')
     entity_id=row.get('entity_id') or row.get('ticket_id')
+    if prefix=='event_registration' and 'cms.write' not in permissions(user):return False
+    if prefix=='registration' and not (set(user.get('roles') or [])&{'admin','super_admin'} and {'customer.read','customer.write','customer.settings.write'}.issubset(permissions(user))):return False
     if prefix in ('support','file','file_order','file_service','tuning','remote','remote_session'):
         assigned_only=bool(row.get('_require_assignment'))
         exempt={'super_admin','admin'} if assigned_only else {'super_admin','admin','tuning_manager','customer_support'}
@@ -369,3 +373,11 @@ async def update_staff_notification_preferences(body:StaffNotificationSettings,
     available=available_staff_categories(user)
     return {'categories':{key:value for key,value in values.items() if key in available},
             'available_categories':available,'mandatory_categories':['critical']}
+
+
+@router.get('/staff/event-notifications/{notification_id}')
+async def notification_detail(notification_id:str,user=Depends(current_user)):
+    rows=await visible_staff_notifications(user)
+    row=next((item for item in rows if item.get('id')==notification_id),None)
+    if not row:fail(404,'NOT_FOUND','Notification not found.')
+    return {key:row.get(key) for key in ('id','kind','summary','entity_id','created_at','unread')}

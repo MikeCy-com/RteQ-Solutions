@@ -32,9 +32,18 @@ async def order_scope(user,permission='shop.orders.view'):
             ids=await db.fulfilment_tasks.distinct('order_id',{'assigned_user_id':user['id']})
             return {'$or':[{'assigned_user_id':user['id']},{'id':{'$in':ids}}]}
         return {}
+    # Orders contain financial and delivery information. Require the live
+    # customer/contact financial domain scope, not just stale membership IDs.
+    domain='finance.write' if permission=='shop.returns.create' else 'finance.read'
+    allowed=await customer_scope(user,domain)
+    ids=await db.customers.distinct('id',{'$and':[allowed,
+        {'id':{'$in':user.get('customer_ids',[])},'onboarding_state':{'$ne':'pending'},
+         'portal_enabled':{'$ne':False},'status':{'$nin':['blocked','suspended','archived']}}]})
     if 'dealer' in user['roles']:
-        return {'dealer_org_id':user.get('organization_id'),'$or':[{'buyer_customer_id':{'$in':user.get('customer_ids',[])}},{'customer_id':{'$in':user.get('customer_ids',[])}}]}
-    return {'customer_id':{'$in':user.get('customer_ids',[])},'dealer_org_id':None}
+        org=user.get('organization_id')
+        if not org:return {'id':{'$in':[]}}
+        return {'dealer_org_id':org,'$or':[{'buyer_customer_id':{'$in':ids}},{'customer_id':{'$in':ids}}]}
+    return {'customer_id':{'$in':ids},'dealer_org_id':None}
 
 async def order_record(user,id,permission='shop.orders.view'):
     scope=await order_scope(user,permission)
@@ -66,15 +75,25 @@ def product_projection(row,user=None,public=False):
     return result
 
 def order_projection(row,user):
-    allowed={'id','order_no','customer_id','buyer_customer_id','beneficiary_customer_id','dealer_org_id','created_at','updated_at','items','currency','payment_status','fulfilment_status','fulfilment_revision', 'verified_source','provider','verified_at','status','assigned_user_id','invoice_id','payment_id','shipment_ids','customer_note','internal_note','note_revision','billing_address','shipping_address','shipping_address_verified','shipping_address_issue','promotion_id','promotion_code','promotion_name','promotion_snapshot'}
+    allowed={'id','order_no','customer_id','buyer_customer_id','beneficiary_customer_id','dealer_org_id','created_at','updated_at','items','currency','payment_status','fulfilment_status','fulfilment_revision', 'verified_source','provider','verified_at','status','assigned_user_id','invoice_id','payment_id','shipment_ids','refund_review_status','license_fulfilment_status','license_fulfilments','customer_note','internal_note','note_revision','billing_address','shipping_address','shipping_address_verified','shipping_address_issue','promotion_id','promotion_code','promotion_name','promotion_snapshot'}
     financial={'subtotal_minor','discount_minor','tax_minor','shipping_minor','total_minor','amount_total_minor','refunded_minor'}
     out={k:v for k,v in row.items() if k in allowed|financial}
     if 'shop.pricing.view' not in permissions(user) and staff(user):
         for k in financial:out.pop(k,None)
         out['items']=[{k:v for k,v in i.items() if k not in ('price_minor','unit_price_minor','discount_minor','tax_minor','line_total_minor','pricing_trace')} for i in row.get('items',[])]
+    if staff(user) and 'shop.refunds.view' not in permissions(user):
+        out.pop('refund_review_status',None)
+    if not staff(user):
+        out.pop('refund_review_status',None)
     if 'shop.promotions.manage' not in permissions(user):
         out.pop('promotion_snapshot',None)
+    if 'license_fulfilments' in out:
+        out['license_fulfilments']=[{k:v for k,v in receipt.items() if k not in ('previous_coverage','issued_record_version')} for receipt in out['license_fulfilments']]
     if not staff(user):
+        # Do not expose internal pricing decisions or cost metadata inside items.
+        private_item_fields={'price_rule_id','price_source','pricing_trace','cost_price_minor','cost_minor','internal_supplier_notes'}
+        out['items']=[{k:v for k,v in item.items() if k not in private_item_fields}
+                      for item in row.get('items',[])]
         out.pop('internal_note',None);out.pop('note_revision',None)
         out.pop('fulfilment_revision',None);out.pop('verified_source',None)
         out.pop('shipping_address_verified',None);out.pop('shipping_address_issue',None)

@@ -206,3 +206,18 @@ def test_customer_portal_has_one_shop_orders_entry():
     assert entries[0]['id'] == 'shop_orders'
     assert entries[0]['label_key'] == 'orders'
 
+
+
+def test_direct_sales_does_not_reuse_revoked_raw_memberships(monkeypatch):
+    shop_orders = FakeOrders()
+    sales_orders = FakeOrders()
+    monkeypatch.setattr(shop_returns, 'db', type('Database', (), {
+        'checkout_orders': shop_orders, 'sales_orders': sales_orders,
+    })())
+    async def own_scope(_user, _permission):
+        return {'customer_id': {'$in': []}, 'dealer_org_id': None}
+    monkeypatch.setattr(shop_returns, 'order_scope', own_scope)
+    result = asyncio.run(shop_returns.customer_shop_orders({
+        'id':'user-1','roles':['customer'],'customer_ids':['revoked-customer']}))
+    assert result == []
+    assert not sales_orders.queries

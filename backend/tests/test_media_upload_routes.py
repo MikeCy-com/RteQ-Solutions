@@ -16,7 +16,9 @@ os.environ.setdefault('ENCRYPTION_KEY','AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 import editorial
 import shop_media
 import profile
-import storage
+import hashlib
+import media_storage
+import avatar_media
 
 
 def image_bytes():
@@ -39,11 +41,16 @@ async def no_op(*args,**kwargs):return None
 
 def prepare(monkeypatch,module,kind):
     uploads=[]
-    def store(path,data,content_type):
-        uploads.append((path,data,content_type))
-        return {'path':path}
-    monkeypatch.setattr(storage,'put_object',store)
-    monkeypatch.setenv('STORAGE_APP_NAME','rteq-test')
+    def store(purpose,media_id,data):
+        path=f'media-local-v1/{purpose}/{media_id}.webp'
+        uploads.append((path,data,'image/webp'))
+        return {'path':path,'sha256':hashlib.sha256(data).hexdigest()}
+    def avatar_store(user_id,version,data):
+        path='private-local-v1/'+('a'*48)+'.webp'
+        uploads.append((path,data,'image/webp'))
+        return path
+    monkeypatch.setattr(media_storage,'put_media_object',store)
+    monkeypatch.setattr(avatar_media,'store_avatar',avatar_store)
     collection=FakeCollection()
     if kind=='profile':
         monkeypatch.setattr(module,'db',SimpleNamespace(users=collection))
@@ -62,13 +69,13 @@ def prepare(monkeypatch,module,kind):
     ('shop',shop_media,'upload_image'),
     ('profile',profile,'upload_avatar')
 ])
-def test_supported_image_uploads_use_same_private_storage(kind,module,endpoint,monkeypatch):
+def test_supported_image_uploads_use_correct_storage_namespace(kind,module,endpoint,monkeypatch):
     uploads,collection=prepare(monkeypatch,module,kind)
     user={'id':'user-1','_session':{'csrf':'test-csrf'}}
     file=UploadFile(file=io.BytesIO(image_bytes()),filename='test.png')
     result=asyncio.run(getattr(module,endpoint)(file=file,user=user))
     assert len(uploads)==1
-    assert uploads[0][0].startswith('rteq-test/')
+    assert uploads[0][0].startswith('private-local-v1/' if kind=='profile' else f'media-local-v1/{kind}/')
     assert uploads[0][2]=='image/webp'
     with Image.open(io.BytesIO(uploads[0][1])) as stored:
         assert stored.format=='WEBP'

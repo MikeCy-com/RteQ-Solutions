@@ -5,10 +5,11 @@ import logging
 from datetime import datetime, timedelta, timezone
 
 from pymongo import ReturnDocument
+from pymongo.errors import DuplicateKeyError
 
 from core import db, document, now
 from id_index_migration import ensure_unique_sparse_id_index
-from storage import get_object, scan, scanner_configured
+from storage import get_object, get_tuning_file_object, scan, scanner_configured
 
 MAX_ATTEMPTS = 8
 LEASE_SECONDS = 180
@@ -57,7 +58,7 @@ async def enqueue_asset_scan(asset_id, asset_kind='file_asset'):
 
 async def _enqueue_orphaned_quarantined_assets():
     for collection_name, asset_kind in (('file_assets', 'file_asset'), ('ticket_attachments', 'ticket_attachment'),
-                                        ('customer_documents', 'customer_document')):
+                                         ('customer_documents', 'customer_document')):
         rows = await db[collection_name].aggregate([
             {'$match': {'status': 'quarantined', '$or': [{'is_deleted': False}, {'is_deleted': {'$exists': False}}]}},
             {'$lookup': {'from': 'file_scan_jobs', 'localField': 'id', 'foreignField': 'asset_id', 'as': 'scan_jobs'}},
@@ -118,7 +119,14 @@ async def _record_scan_result(job, asset, status):
         entity_id=asset['id'],
         after={'scan_status': status, 'size': asset.get('size', 0)},
     )
-    await db.audit_events.update_one({'id': audit_id}, {'$setOnInsert': audit_row}, upsert=True)
+    try:
+        await db.audit_events.insert_one(audit_row)
+    except DuplicateKeyError:
+        # Duplicate retry is accepted only for the exact prior scan decision.
+        # No audit update permission is needed or used.
+        existing=await db.audit_events.find_one({'id':audit_id},{'_id':0,'action':1,'entity_type':1,'entity_id':1,'after':1})
+        if not existing or any(existing.get(k)!=audit_row.get(k) for k in ('action','entity_type','entity_id','after')):
+            raise RuntimeError('Conflicting immutable scan audit result.')
 
 
 async def process_claimed_scan_job(job):
@@ -137,7 +145,8 @@ async def process_claimed_scan_job(job):
                 {'$set': {'state': 'skipped', 'processed_at': now()}, '$unset': {'lease_until': '', 'retry_at': ''}},
             )
             return
-        data = await asyncio.to_thread(get_object, asset['storage_path'])
+        loader = get_tuning_file_object
+        data = await asyncio.to_thread(loader, asset['storage_path'])
         if len(data) != asset.get('size') or hashlib.sha256(data).hexdigest() != asset.get('sha256'):
             raise RuntimeError('Stored file integrity check failed.')
         status = await asyncio.to_thread(scan, data)

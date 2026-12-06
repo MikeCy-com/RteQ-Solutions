@@ -107,6 +107,51 @@ export async function uploadFile(path:string,file:File,role?:string,metadata:Rec
  options.onProgress?.(100);
  return data;
 }
+/** Progress-aware file upload. Uses the existing cookie and CSRF policy.
+ * Browser fetch does not consistently expose request upload progress. */
+export function uploadFileWithProgress(
+ path:string,file:File,role:'input'|'output'|undefined,metadata:Record<string,string>,
+ onProgress:(percent:number)=>void,signal?:AbortSignal,
+):Promise<any>{
+ return new Promise((resolve,reject)=>{
+  const form=new FormData();
+  form.append('file',file);
+  if(role!==undefined||path.includes('file-orders'))form.append('role',role||'input');
+  Object.entries(metadata).forEach(([key,value])=>{if(value)form.append(key,value);});
+  const xhr=new XMLHttpRequest();
+  let settled=false;
+  const finish=(error?:Error,data?:any)=>{
+   if(settled)return;
+   settled=true;signal?.removeEventListener('abort',abort);
+   if(error)reject(error);else resolve(data);
+  };
+  const abort=()=>xhr.abort();
+  if(signal?.aborted){reject(new ApiError('Upload cancelled.','ABORTED',0));return;}
+  signal?.addEventListener('abort',abort,{once:true});
+  xhr.open('POST',`${API}${path}`,true);
+  xhr.withCredentials=true;
+  xhr.timeout=120000;
+  xhr.setRequestHeader('X-CSRF-Token',csrf);
+  xhr.upload.onprogress=event=>{
+   if(event.lengthComputable&&event.total>0)
+    onProgress(Math.max(0,Math.min(99,Math.round(100*event.loaded/event.total))));
+  };
+  xhr.onload=()=>{
+   let body:any;
+   try{body=JSON.parse(xhr.responseText);}
+   catch {finish(new ApiError('The server returned an invalid upload response.','INVALID_RESPONSE',xhr.status));return;}
+   if(xhr.status<200||xhr.status>=300){
+    finish(responseError(body,xhr.status));return;
+   }
+   onProgress(100);finish(undefined,body);
+  };
+  xhr.onerror=()=>finish(new ApiError('Connection interrupted. Reconnect and retry the upload.','NETWORK',0));
+  xhr.ontimeout=()=>finish(new ApiError('Upload timed out. Check your connection and retry.','NETWORK',0));
+  xhr.onabort=()=>finish(new ApiError('Upload cancelled.','ABORTED',0));
+  xhr.send(form);
+ });
+}
+
 export async function streamApi(path:string,body:unknown,onEvent:(type:string,data:any)=>void,signal?:AbortSignal){
  const r=await fetch(API+path,{method:'POST',credentials:'include',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify(body),signal});
  if(!r.ok)throw responseError(await readJson(r,path),r.status);

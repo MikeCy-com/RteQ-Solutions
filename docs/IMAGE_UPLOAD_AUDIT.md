@@ -21,49 +21,9 @@ as WebP before a public URL is recorded. For private attachments, the original
 file is stored and kept quarantined until verified by the worker. The storage
 object paths are never exposed by list endpoints.
 
-## Optional ClamAV service for private attachment processing
+## Private attachment scanning
 
-All vehicle-photo, customer-document, support-ticket and tuning-file uploads
-stay quarantined until scanned. To process them without installing a binary
-inside the Python API image, the API now supports ClamAV's `INSTREAM` TCP
-protocol. It sends file bytes to clamd over a **private Docker network**, never
-shares the customer file volume with the scanner, and releases files only when
-the scanner returns a clean verdict. Offline/invalid replies remain quarantined.
-
-**Do not enable the optional sidecar until the Hostinger VPS has enough spare
-resources.** The ClamAV project recommends approximately **4 GiB RAM for the
-scanner container**, and a persistent signature database volume. Check actual
-free RAM, disk, and other workloads on the VPS before proceeding. Its default
-port 3310 has no authentication or encryption: **never publish it to the
-Internet**.
-
-For a Docker CLI-managed RTEQ stack, a separate file is provided:
-
-```bash
-docker compose -f docker-compose.yml -f docker-compose.scanner.yml config
-# After confirming a 4 GiB+ scanner memory budget and backup:
-docker compose -f docker-compose.yml -f docker-compose.scanner.yml up -d
-```
-
-For Hostinger Docker Manager, merge the optional `clamav` service,
-`clamav_signatures` volume and API `CLAMAV_HOST=clamav` /
-`CLAMAV_PORT=3310` values into the active image-only stack. Do not deploy
-`docker-compose.scanner.yml` alone. Wait for the signature download and
-scanner readiness. The CMS media diagnostics show scanner availability.
-The scan worker checks daemon readiness before taking queued work.
-
-If ClamAV cannot run safely within the available VPS resources, use a separate
-trusted private scanner service or retain quarantined files; do **not** disable
-security checks or mark uploads as clean without scanning.
-
-The scanner connects to `rteq_database` for private API communication
-and to `rteq_clamav_signature_updates` for outbound signature downloads.
-The latter is a dedicated Docker bridge and does **not** publish port 3310.
-Make sure the Hostinger VPS can reach ClamAV's update servers and monitor
-signature freshness as well as scanner health.
-
-The official image and RAM guidance are documented at:
-https://docs.clamav.net/manual/Installing/Docker.html
+Both maintained Compose profiles include the isolated ClamAV service. Use the built-in scanner on the internal scanning network, with current signatures and no published ports. See [FILE_SCANNING.md](FILE_SCANNING.md). The retired optional scanner overlay is incompatible with the current security architecture. Verify capacity and actual scanner acceptance in staging before deploying.
 
 ## Public image delivery
 
@@ -114,59 +74,18 @@ Customer 360 TXT/CSV uploads now reject null-containing or malformed UTF-8
 content at the backend; a missing storage namespace raises an actionable
 `STORAGE_NOT_CONFIGURED` 503 error rather than an unhandled exception.
 
-## Legacy image migration (dry-run first)
+## Verified legacy migration (dry-run first)
 
-PR #37 adds `backend/media_migration.py`. The migration covers media assets
-(CMS, events and Shop), user avatars, website-chat key photos, customer 360
-documents, support ticket attachments and tuning/file-service assets. It
-**does not delete legacy data or modify MongoDB records**.
+The current migration uses separate managed-image and private-file volumes. Run `python media_migration.py` for a read-only inventory. The optional `--limit` bounds each collection to 1–10000 records (default 100). Unverified historical hashes or sizes are reported without copying. A successful inventory is not proof of actual byte integrity.
 
-Run only inside an API container with the original MongoDB connection, the
-mounted `rteq_media_data` volume, and the still-authorized legacy object
-store credentials. Do not print or commit secrets.
+After backups, staging tests, and an approved maintenance window, `python media_migration.py --execute --limit 100` copies hash-verified assets to the appropriate mounted storage adapter, verifies readback, and conditionally updates only the unchanged storage reference. It requires `STORAGE_REQUIRE_MOUNT=1` and authorized legacy storage credentials. Original objects are never deleted; scan status and permissions are unchanged. Interrupted or concurrent changes may leave unreferenced destination objects, which require a separate reviewed cleanup. Review failures and unverified records before continuing. On the image-only Hostinger profile, run with `PYTHONPATH=/tmp/rteq-python-libs`.
 
-```bash
-# From /app for the built API, or /src/backend on Hostinger Docker Manager:
-python media_migration.py
-# The report includes totals for present/missing/failed; it makes no writes.
-
-# Once backups, the old source credentials and the mounted volume are verified:
-python media_migration.py --execute
-# A second dry-run should show zero missing and zero failed.
-python media_migration.py
-```
-
-In the image-only Hostinger Docker Manager profile, Python libraries are
-installed into `/tmp/rteq-python-libs` by the API startup command. A fresh
-`docker exec` shell does **not** inherit that command's temporary
-`PYTHONPATH` export. For that profile, use:
-
-```bash
-# In the running API container with /src/backend as its working directory:
-PYTHONPATH=/tmp/rteq-python-libs python media_migration.py
-# Only after inspecting the dry-run report and verifying backups:
-PYTHONPATH=/tmp/rteq-python-libs python media_migration.py --execute
-```
-
-The built `Dockerfile.backend` image has Python dependencies installed
-system-wide and does not need this extra `PYTHONPATH`.
-
-Only `--execute` permits writes, and it additionally requires
-`STORAGE_BACKEND=local`, `STORAGE_REQUIRE_MOUNT=1`,
-`EMERGENT_LLM_KEY` and a successful volume readiness test. Source checksums
-and sizes are checked before copy when stored metadata provides them.
-Existing local copies with mismatched metadata are reported as failed and
-are never overwritten. Review any nonzero `failed` count before release.
-
-**Important:** the migration is deliberately not called at API startup or
-by any Docker Compose service, because it can involve confidential uploads
-and should be carried out after a verified backup.
 
 ## Staging verification: required before merging/deploying
 
 1. Identify which Compose profile is **actually running**. Back up existing
    MongoDB and Docker volumes. Do not run `docker compose down -v`.
-2. Check that `STORAGE_BACKEND=local`, `STORAGE_APP_NAME` and the private volume
+2. Check that `MEDIA_STORAGE_ROOT`, `PRIVATE_FILE_STORAGE_ROOT` and the mounted volumes
    `rteq_media_data` are correctly configured. In a running API container:
    `python -c "from storage import storage_readiness; print(storage_readiness())"`
    must return `{'backend': 'local', 'status': 'ready'}`.
@@ -179,7 +98,7 @@ and should be carried out after a verified backup.
    each first returns a quarantined status, then transitions to `clean` after
    the malware scanner runs, and only then becomes downloadable. Configure
    either `MALWARE_SCANNER` as a working local scanner executable, or an isolated
-   `CLAMAV_HOST`/`CLAMAV_PORT` service (see below). The standard API
+   `CLAMD_HOST`/`CLAMD_PORT` service (see below). The standard API
    images do **not** include ClamAV automatically.
 6. Check **previously uploaded images** separately. If those bytes are still
    in Emergent object storage, local volume readiness alone does not prove

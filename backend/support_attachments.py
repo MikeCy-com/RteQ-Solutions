@@ -12,7 +12,8 @@ from fastapi import APIRouter, Depends, File, Response, UploadFile
 from auth import current_user
 from core import audit, db, document, fail, rate_limit, require, staff
 from crm import entitlement
-from storage import get_object, put_object, validated_content_type, image_file_signature_matches
+from storage import get_tuning_file_object, put_object, validated_content_type, image_file_signature_matches
+from private_file_storage import save_private_file, PrivateFileStorageUnavailable
 from support import get_ticket
 
 router = APIRouter()
@@ -83,17 +84,21 @@ async def upload_ticket_attachment(ticket_id: str, file: UploadFile = File(...),
     if not image_file_signature_matches(ext,data) or (ext in _MAGIC and not data.startswith(_MAGIC[ext])):
         fail(422, 'FILE_TYPE_REJECTED', 'File contents do not match the extension.')
     content_type = validated_content_type(ext, data)
-    app_name = (os.environ.get('STORAGE_APP_NAME') or '').strip()
-    if not app_name:
-        fail(503, 'STORAGE_NOT_CONFIGURED', 'Private file storage is not configured.')
-    object_path = f"{app_name}/private/{ticket['customer_id']}/support/{secrets.token_hex(24)}{ext}"
     try:
-        stored = await asyncio.to_thread(put_object, object_path, data, 'application/octet-stream')
-    except requests.RequestException:
+        if (os.environ.get('PRIVATE_FILE_STORAGE_ROOT') or '').strip():
+            storage_path = await asyncio.to_thread(save_private_file, data, ext)
+        else:
+            app_name = (os.environ.get('STORAGE_APP_NAME') or '').strip()
+            if not app_name:
+                fail(503, 'STORAGE_NOT_CONFIGURED', 'Private file storage is not configured.')
+            object_path = f"{app_name}/private/{ticket['customer_id']}/support/{secrets.token_hex(24)}{ext}"
+            stored = await asyncio.to_thread(put_object, object_path, data, 'application/octet-stream')
+            storage_path = stored['path']
+    except (requests.RequestException, PrivateFileStorageUnavailable, KeyError):
         fail(503, 'STORAGE_UNAVAILABLE', 'Private storage is temporarily unavailable.')
     row = document(
         customer_id=ticket['customer_id'], ticket_id=ticket_id, original_filename=filename,
-        content_type=content_type, storage_path=stored['path'], sha256=hashlib.sha256(data).hexdigest(),
+        content_type=content_type, storage_path=storage_path, sha256=hashlib.sha256(data).hexdigest(),
         size=len(data), status='quarantined', created_by=user['id'], is_deleted=False,
         retention_policy='retain_until_manual_review', retention_review_status='pending',
     )
@@ -112,12 +117,14 @@ async def download_ticket_attachment(attachment_id: str, user=Depends(current_us
     )
     if not row:
         fail(404, 'NOT_FOUND', 'Attachment not found.')
-    await _authorized_ticket(user, row['ticket_id'], write=False)
+    ticket, _ = await _authorized_ticket(user, row['ticket_id'], write=False)
+    if row.get('customer_id') != ticket['customer_id']:
+        fail(404, 'NOT_FOUND', 'Attachment not found.')
     if row.get('status') != 'clean':
         fail(403, 'FILE_QUARANTINED', 'This attachment is not cleared for download.')
     try:
-        data = await asyncio.to_thread(get_object, row['storage_path'])
-    except requests.RequestException:
+        data = await asyncio.to_thread(get_tuning_file_object, row['storage_path'])
+    except (requests.RequestException, PrivateFileStorageUnavailable, KeyError):
         fail(503, 'STORAGE_UNAVAILABLE', 'File download is temporarily unavailable.')
     if len(data) != row.get('size') or hashlib.sha256(data).hexdigest() != row.get('sha256'):
         fail(503, 'INTEGRITY_FAILED', 'File integrity verification failed.')

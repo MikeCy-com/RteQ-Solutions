@@ -44,4 +44,4 @@ def test_scan_queue_routes_only_supported_asset_kinds():
     assert scan_collection_for_kind('ticket_attachment') == 'ticket_attachments'
     assert scan_collection_for_kind('customer_document') == 'customer_documents'
     with pytest.raises(ValueError):
-        scan_collection_for_kind('invalid_asset')
+        scan_collection_for_kind('unknown')

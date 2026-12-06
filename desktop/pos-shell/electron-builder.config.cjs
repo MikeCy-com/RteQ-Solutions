@@ -14,7 +14,7 @@ module.exports = {
   appId: 'com.rteqsolutions.pos',
   productName: 'RTEQ POS',
   directories: { output: 'dist' },
-  files: ['main.cjs', 'preload.cjs', 'origin-policy.cjs', 'offline.html', 'offline.js', 'package.json'],
+  files: ['main.cjs', 'preload.cjs', 'origin-policy.cjs', 'printer-policy.cjs', 'receipt-print.cjs', 'offline.html', 'offline.js', 'package.json'],
   asar: true,
   forceCodeSigning: true,
   win: {

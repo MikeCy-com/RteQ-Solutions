@@ -1,0 +1,8 @@
+.support-remote-shortcut{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:16px;border:1px solid var(--line,#d7dfe5);border-radius:15px;padding:16px 20px;margin:18px 0;background:var(--surface-soft,#f7f9fa)}
+.support-remote-shortcut h2{font-size:var(--fs-base,1rem);color:var(--ink,#263441);margin:0 0 5px}
+.support-remote-shortcut p{font-size:var(--fs-sm,.875rem);color:var(--muted,#687887);margin:0;line-height:1.5}
+.support-remote-visual{display:flex;align-items:center;gap:4px;color:var(--accent,#d7a441)}
+.support-remote-visual span{width:28px;border-top:2px dotted var(--accent,#d7a441);animation:support-remote-signal 2s ease-in-out infinite}
+@keyframes support-remote-signal{0%,100%{opacity:.25}50%{opacity:1}}
+@media(max-width:780px){.support-remote-shortcut{grid-template-columns:1fr}.support-remote-visual{display:none}}
+@media(prefers-reduced-motion:reduce){.support-remote-visual span{animation:none}}

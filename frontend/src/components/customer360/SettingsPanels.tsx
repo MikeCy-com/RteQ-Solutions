@@ -14,14 +14,15 @@ import {MigrationReview} from './ReviewAndAlerts';
 import {RelationshipHistoryPanel} from './RelationshipHistoryPanel';
 
 const settingsSpecs:Spec[]=[{key:'status',type:'select',options:['active','inactive','suspended','blocked']},...['portal_enabled','mobile_enabled','support_enabled','file_services_enabled','wallet_enabled','notification_in_app','notification_email'].map(key=>({key,type:'checkbox'})),{key:'account_manager_id',type:'staff'},{key:'default_technician_group'},{key:'relationship_source',type:'select',options:['direct','dealer']},{key:'owner_org_id',type:'organization',required:true},{key:'reason',type:'textarea',required:true}];
-export const SettingsPanel=({cid,customer,options,refresh,version}:{cid:string;customer:any;options:any;refresh:()=>void;version:number})=>{
+export const SettingsPanel=({cid,customer,options,refresh,version,canWrite}:{cid:string;customer:any;options:any;refresh:()=>void;version:number;canWrite:boolean})=>{
  const{language}=useApp();const L=(k:string)=>cLabel(k,language);const[f,setF]=useState<any>({});const[busy,setBusy]=useState(false),[error,setError]=useState<any>(null),[review,setReview]=useState<any[]>([]);
  useResourceEffect(()=>{setF({...Object.fromEntries(settingsSpecs.map(s=>[s.key,customer[s.key]??(s.type==='checkbox'?true:s.key==='owner_org_id'?'rteq':s.key==='relationship_source'?(customer.owner_org_id==='rteq'?'direct':'dealer'):s.key==='account_manager_id'?null:'')])),reason:''});},[cid,customer.record_version]);
- useResourceEffect(()=>{api(`/customers/${cid}/360/linked/migration`).then(setReview).catch(setError);},[cid,version]);
- return <section><h2>{L('settings')}</h2><form className="c360-settings-form" onSubmit={async e=>{e.preventDefault();setBusy(true);setError(null);try{await api(`/customers/${cid}/360/settings`,'PUT',{...f,record_version:customer.record_version});toast.success(L('save'));refresh();}catch(e){setError(e);}finally{setBusy(false);}}}>
+ useResourceEffect(()=>{if(!canWrite){setReview([]);return;}api(`/customers/${cid}/360/linked/migration`).then(setReview).catch(setError);},[cid,version,canWrite]);
+ return <section><h2>{L('settings')}</h2>{canWrite?<form className="c360-settings-form" onSubmit={async e=>{e.preventDefault();setBusy(true);setError(null);try{await api(`/customers/${cid}/360/settings`,'PUT',{...f,record_version:customer.record_version});toast.success(L('save'));refresh();}catch(e){setError(e);}finally{setBusy(false);}}}>
  <InlineError id="c360-settings-error" error={error}/><Fields prefix="c360-settings" specs={settingsSpecs} f={f} setF={setF} options={{...options,staff:options.staff?.filter((p:any)=>p.roles.some((r:string)=>['admin','super_admin'].includes(r)))}}/>
- <Button disabled={busy} data-testid="c360-save-settings"><Save size={15}/>{L('save')}</Button></form>
- <RelationshipHistoryPanel cid={cid} version={version}/><MigrationReview cid={cid} rows={review} tools={options.tools||[]} refresh={refresh}/></section>;
+ <Button disabled={busy} data-testid="c360-save-settings"><Save size={15}/>{L('save')}</Button></form>:
+ <dl className="c360-settings-readonly" data-testid="c360-settings-readonly">{['status','portal_enabled','mobile_enabled','support_enabled','file_services_enabled','wallet_enabled','notification_in_app','notification_email','default_technician_group'].map(key=><div key={key}><dt>{L(key)}</dt><dd>{typeof customer[key]==='boolean'?(customer[key]?(language==='el'?'Ναι':'Yes'):(language==='el'?'Όχι':'No')):customer[key]||'—'}</dd></div>)}</dl>}
+ <RelationshipHistoryPanel cid={cid} version={version}/>{canWrite&&<MigrationReview cid={cid} rows={review} tools={options.tools||[]} refresh={refresh}/>}</section>;
 };
 export const ConsentPanel=({cid,version,options,refresh,canWrite}:{cid:string;version:number;options:any;refresh:()=>void;canWrite:boolean})=>{
  const{language,error}=useApp();const L=(k:string)=>cLabel(k,language);const[rows,setRows]=useState<any[]>([]),[open,setOpen]=useState(false),[busy,setBusy]=useState(false),[failure,setFailure]=useState<any>(null),[f,setF]=useState({sender_org_id:'rteq',channel:'email',purpose:'marketing',allowed:false,source:'',evidence_reference:''});

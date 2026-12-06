@@ -135,6 +135,73 @@ def test_event_photo_gallery_accepts_managed_media_and_rejects_untrusted_urls_an
     with pytest.raises(ValidationError):
         Entry(slug='gallery',event_gallery=['/a']*13)
 
+def test_event_editor_accepts_many_hourly_sessions_for_multiple_venues():
+    from datetime import datetime,timedelta,timezone
+    start=datetime(2027,2,10,8,tzinfo=timezone.utc)
+    sessions=[]
+    for venue,offset in (('Crete',0),('Nicosia',100)):
+        for hour in range(20):
+            begins=start+timedelta(hours=hour+offset)
+            sessions.append({
+                'id': f'{venue}-{hour}', 'starts_at': begins.isoformat(),
+                'ends_at': (begins+timedelta(hours=1)).isoformat(),
+                'location': {'en':venue,'el':'Κρήτη' if venue=='Crete' else 'Λευκωσία'},
+                'capacity': 1
+            })
+    data=Entry(slug='tour',event_sessions=sessions).model_dump()
+    data['kind']='events'
+    validate_entry(data)
+    assert len(event_sessions(data))==40
+
+
+def test_server_rejects_duplicate_location_appointment_and_negative_duration():
+    from copy import deepcopy
+    base={
+        'id':'a','starts_at':'2027-02-10T10:00:00+02:00',
+        'ends_at':'2027-02-10T11:00:00+02:00',
+        'location':{'en':'Limassol','el':'Λεμεσός'},'capacity':1
+    }
+    data=Entry(slug='tour',event_sessions=[base]).model_dump()
+    data['kind']='events'
+    second=deepcopy(base)
+    second['id']='b'
+    second['starts_at']='2027-02-10T08:00:00+00:00'
+    second['ends_at']='2027-02-10T09:00:00+00:00'
+    data['event_sessions'].append(second)
+    with pytest.raises(HTTPException):
+        validate_entry(data)
+    data['event_sessions']=[{**base,'ends_at':'2027-02-10T09:00:00+02:00'}]
+    with pytest.raises(HTTPException):
+        validate_entry(data)
+
+def test_server_rejects_partial_hour_overlap_at_same_venue():
+    a={'id':'one','starts_at':'2027-02-10T10:00:00+02:00',
+       'ends_at':'2027-02-10T11:00:00+02:00',
+       'location':{'en':'Crete','el':'Κρήτη'},'capacity':1}
+    b={'id':'two','starts_at':'2027-02-10T10:30:00+02:00',
+       'ends_at':'2027-02-10T11:30:00+02:00',
+       'location':{'en':'Crete','el':'Κρήτη'},'capacity':1}
+    data=Entry(slug='tour',event_sessions=[a,b]).model_dump()
+    data['kind']='events'
+    with pytest.raises(HTTPException):
+        validate_entry(data)
+    data['event_sessions'][1]['location']={'en':'Nicosia','el':'Λευκωσία'}
+    validate_entry(data)
+
+
+def test_event_appointment_inbox_requires_existing_cms_permission(monkeypatch):
+    import asyncio
+    import event_registration as module
+    from unittest.mock import AsyncMock
+    denied=AsyncMock(side_effect=HTTPException(status_code=403))
+    monkeypatch.setattr(module,'require',denied)
+    for call in (module.list_event_appointments({'id':'staff'}),module.view_event_appointment('reg',{'id':'staff'})):
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(call)
+        assert exc.value.status_code==403
+    assert denied.await_count==2
+    denied.assert_awaited_with({'id':'staff'},'cms.write')
+
 
 def test_default_venue_remains_location_one_when_extra_location_added():
     publication={
@@ -158,14 +225,6 @@ def test_default_venue_remains_location_one_when_extra_location_added():
              'id':'limassol','location':publication['venue']}
     publication['event_sessions'].insert(0,primary)
     assert [choice['id'] for choice in event_sessions(publication)]==['limassol','nicosia']
-
-
-def test_event_inbox_requires_authorized_staff_role():
-    from event_registration import event_registration_staff
-    event_registration_staff({'roles':['customer_support']})
-    with pytest.raises(HTTPException) as exc:
-        event_registration_staff({'roles':['customer']})
-    assert exc.value.status_code==403
 
 
 def test_legacy_event_window_skips_partial_hours_and_keeps_explicit_slots():

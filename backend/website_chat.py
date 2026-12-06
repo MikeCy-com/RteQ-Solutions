@@ -396,15 +396,21 @@ async def save_website_key_quote(id:str,body,chat:dict):
     if existing:return {'quote_id':existing['id'],'status':existing['status']}
     data=decode_key_photo(body.key_photo_data_url)
     from storage import put_object
+    from private_file_storage import save_private_file
     import os
-    storage_prefix=os.environ.get('STORAGE_APP_NAME')
-    if not storage_prefix:fail(503,'STORAGE_UNAVAILABLE','Private image storage has not been configured.')
-    path=f'{storage_prefix}/private/website-key-quotes/{id}/{secrets.token_hex(20)}.jpg'
-    try:stored=await asyncio.to_thread(put_object,path,data,'image/jpeg')
+    try:
+        if (os.environ.get('PRIVATE_FILE_STORAGE_ROOT') or '').strip() or os.environ.get('STORAGE_REQUIRE_MOUNT')=='1':
+            storage_path=await asyncio.to_thread(save_private_file,data,'.jpg')
+        else:
+            storage_prefix=(os.environ.get('STORAGE_APP_NAME') or '').strip()
+            if not storage_prefix:raise RuntimeError('Private storage not configured')
+            path=f'{storage_prefix}/private/website-key-quotes/{id}/{secrets.token_hex(20)}.jpg'
+            stored=await asyncio.to_thread(put_object,path,data,'image/jpeg')
+            storage_path=stored['path']
     except Exception:fail(503,'STORAGE_UNAVAILABLE','The image could not be saved privately. Please try again.')
     quote=document(chat_id=id,name=chat['name'],email=chat['email'],phone=chat['phone'],
         make=body.make,model=body.model,year=body.year,notes=body.notes,status='awaiting_quote',
-        storage_path=stored['path'],image_sha256=hashlib.sha256(data).hexdigest(),image_size=len(data))
+        storage_path=storage_path,image_sha256=hashlib.sha256(data).hexdigest(),image_size=len(data))
     await db.website_key_quotes.insert_one(quote.copy())
     await db.website_chats.update_one({'id':id},{'$set':{'key_quote_id':quote['id'],'status':'waiting_agent',
         'category':'key_quote','recipient_roles':recipient_roles('key_quote'),'updated_at':now()}})
@@ -521,17 +527,30 @@ async def staff_reply(id:str,body:AgentReply,user=Depends(current_user)):
     if chat['status']=='closed':fail(409,'CHAT_CLOSED','The chat is closed.')
     msg=document(chat_id=id,role='agent',body=body.text,mode='human',agent_name=user.get('name','RTEQ team'),agent_id=user['id'],language=chat['language'])
     await db.website_chat_messages.insert_one(msg.copy())
+    reply_at=now()
     await db.website_chats.update_one({'id':id},{'$set':{'status':'human','assigned_user_id':user['id'],
-        'last_message_at':now(),'updated_at':now()}})
+        'last_message_at':reply_at,'updated_at':reply_at}})
+    # The staff member's own outgoing reply is not an unread visitor message.
+    # Best-effort read marker: a marker outage must not cause a sent reply to
+    # return HTTP 500 and invite the technician to send it a second time.
+    try:
+        await db.website_chat_reads.update_one(
+            {'chat_id':id,'user_id':user['id']},
+            {'$set':{'read_at':reply_at},
+             '$setOnInsert':{'id':document()['id']}},upsert=True)
+    except Exception:
+        pass
     await audit(user,'website_chat.agent_replied','website_chat',id)
     return safe_message(msg)
 
 @router.get('/staff/website-chats/{id}/key-image')
 async def staff_key_image(id:str,user=Depends(current_user)):
     await staff_chat(id,user)
-    quote=await db.website_key_quotes.find_one({'chat_id':id},{'_id':0,'storage_path':1})
+    quote=await db.website_key_quotes.find_one({'chat_id':id},{'_id':0,'storage_path':1,'image_sha256':1,'image_size':1})
     if not quote:fail(404,'NOT_FOUND','Key photo not found.')
-    from storage import get_object
-    try:data=await asyncio.to_thread(get_object,quote['storage_path'])
+    from storage import get_tuning_file_object
+    try:data=await asyncio.to_thread(get_tuning_file_object,quote['storage_path'])
     except Exception:fail(503,'STORAGE_UNAVAILABLE','The private image is not available.')
+    if (quote.get('image_sha256') and hashlib.sha256(data).hexdigest()!=quote['image_sha256']) or (quote.get('image_size') is not None and len(data)!=quote['image_size']):
+        fail(503,'INTEGRITY_FAILED','Key photo integrity check failed.')
     return Response(content=data,media_type='image/jpeg',headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'})

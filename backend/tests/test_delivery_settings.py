@@ -40,3 +40,34 @@ def test_legacy_environment_smtp_compatibility():
     settings=smtp_settings({'SMTP_HOST':'smtp.example.com','SMTP_FROM':'notify@example.com','PUBLIC_APP_URL':'https://example.com'})
     assert settings.host=='smtp.example.com'
     assert settings.sender=='notify@example.com'
+
+
+def test_central_smtp_profile_is_authoritative(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    import delivery_settings as delivery
+
+    legacy=smtp_settings({'SMTP_HOST':'smtp.example.com','SMTP_FROM':'notify@example.com'})
+    monkeypatch.setattr(delivery,'smtp_settings',lambda:legacy)
+    find=AsyncMock(return_value={'id':'smtp','host':'smtp.hostinger.com','sender':'mail@example.com','validated':False})
+    monkeypatch.setattr(delivery,'db',SimpleNamespace(delivery_provider_settings=SimpleNamespace(find_one=find)))
+    assert asyncio.run(delivery.managed_smtp_settings()) is None
+    find.return_value={'id':'smtp','host':'','sender':'','validated':False}
+    assert asyncio.run(delivery.managed_smtp_settings()) == legacy
+    find.return_value={'id':'smtp','host':'smtp.hostinger.com','sender':'mail@example.com',
+        'port':465,'security':'ssl','username':'mail@example.com','validated':True,
+        'password_ciphertext':delivery.crypto.encrypt(b'test-only').decode()}
+    monkeypatch.setattr(delivery,'public_dns',lambda host:True)
+    result=asyncio.run(delivery.managed_smtp_settings())
+    assert result.host=='smtp.hostinger.com' and result.port==465 and result.password=='test-only'
+
+
+def test_invoice_attachments_use_common_email_transport(monkeypatch):
+    import asyncio
+    from unittest.mock import AsyncMock
+    import email_delivery
+    send=AsyncMock()
+    monkeypatch.setattr(email_delivery,'send_account_email',send)
+    asyncio.run(email_delivery.send_invoice_email('buyer@example.test','Invoice','Plain','HTML',b'pdf','INV.pdf'))
+    send.assert_awaited_once_with('buyer@example.test','Invoice','Plain','HTML',attachment=(b'pdf','INV.pdf'))

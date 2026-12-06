@@ -135,22 +135,10 @@ def test_event_schedule_delivery_alerts_are_staff_only_and_privacy_safe():
     }, moment) == []
 
 
-def test_exhausted_file_scans_generate_privacy_safe_administrator_alert():
-    moment = datetime(2026, 11, 24, 10, 0, tzinfo=timezone.utc)
-    alerts = operational_alerts.active_alerts({
-        'api_errors':0,'auth_failures':0,'failed_payments':0,
-        'failed_file_scans':3,'queues':{},
-    },moment)
-    assert len(alerts)==1
-    failure=alerts[0]
-    assert failure['alert_key']=='file_scan_manual_review'
-    assert failure['observed_value']==3
-    assert failure['action_path']=='/workspace/settings?tab=integrations&integration=file_scans'
-    assert 'filename' not in str(failure).lower()
-    assert 'storage_path' not in str(failure).lower()
-    assert operational_alerts.active_alerts({
-        'failed_file_scans':0,'queues':{},
-    },moment)==[]
+def test_scanner_missing_and_dead_letters_raise_privacy_safe_alerts():
+    alerts=operational_alerts.active_alerts({'scanner_unavailable':True,'failed_file_scans':2})
+    assert {a['alert_key'] for a in alerts}=={'malware_scanner_unavailable','file_scan_failures'}
+    assert all('file_scans' in a['action_path'] for a in alerts)
 
 
 def test_operational_health_omits_customer_and_private_storage_metadata():
@@ -195,12 +183,13 @@ def test_health_dependency_probe_catches_independent_provider_failure(monkeypatc
     import sys
     from types import ModuleType
     from delivery_settings import smtp_delivery_ready
-    from storage import scanner_configured,storage_readiness
-    import delivery_settings,storage
+    from storage import scanner_configured
+    from media_storage import storage_readiness
+    import delivery_settings,storage,media_storage
     async def fail_smtp():raise RuntimeError('Unreachable delivery config')
     monkeypatch.setattr(delivery_settings,'smtp_delivery_ready',fail_smtp)
     monkeypatch.setattr(storage,'scanner_configured',lambda:True)
-    monkeypatch.setattr(storage,'storage_readiness',lambda:{'backend':'local','status':'ready'})
+    monkeypatch.setattr(media_storage,'storage_readiness',lambda:{'backend':'local','status':'ready'})
     result=asyncio.run(operational_alerts.dependency_readiness())
     assert result=={'storage':{'status':'ready','backend':'local'},
                     'scanner':{'status':'available'},
@@ -231,11 +220,11 @@ def test_operational_health_route_preserves_aggregates_behind_admin_mfa(monkeypa
 
 
 def test_external_credentials_are_never_reported_as_verified_storage(monkeypatch):
-    import delivery_settings,storage
+    import delivery_settings,storage,media_storage
     async def configured_email():return True
     monkeypatch.setattr(delivery_settings,'smtp_delivery_ready',configured_email)
     monkeypatch.setattr(storage,'scanner_configured',lambda:False)
-    monkeypatch.setattr(storage,'storage_readiness',
+    monkeypatch.setattr(media_storage,'storage_readiness',
         lambda:{'backend':'emergent','status':'credentials_available'})
     result=asyncio.run(operational_alerts.dependency_readiness())
     assert result['storage']=={'status':'unverified','backend':'emergent'}

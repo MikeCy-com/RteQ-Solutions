@@ -1,16 +1,14 @@
 """Self-only profile and step-up account management for every authenticated role."""
-import secrets,hmac,hashlib,io,asyncio,os
+import secrets,hmac,hashlib,asyncio,os
 from datetime import datetime,timezone,timedelta
 from zoneinfo import ZoneInfo,ZoneInfoNotFoundError,available_timezones
 from fastapi import APIRouter,Depends,Response,UploadFile,File
 from pydantic import Field,EmailStr,field_validator
 from argon2.exceptions import VerificationError
 from pymongo.errors import DuplicateKeyError
-from PIL import Image,UnidentifiedImageError
 import pyotp
 from core import db,Input,Result,now,digest,fail,audit,rate_limit,document
 from auth import current_user,safe_user,hasher,crypto,issue_session,issue_mobile_session,TRUSTED_DEVICE_COOKIE,queue_verification_email
-from email_delivery import smtp_configured
 from notification_policy import notification_preferences
 from mobile_push import disable_user_push_devices, enable_push_preference, push_configured
 from mfa_recovery import generate_recovery_codes as new_mfa_recovery_codes, recovery_code_hash
@@ -222,7 +220,7 @@ async def change_email(body:EmailChange,response:Response,user=Depends(current_u
     updated_user=await db.users.find_one({'id':user['id']},{'_id':0})
     session=await rotate_after_change(user,response)
     session['email_verification_queued']=await queue_verification_email(updated_user)
-    session['email_verification_available']=smtp_configured()
+    session['email_verification_available']=await _smtp_delivery_ready()
     return session
 
 class PasswordChange(StepUp):
@@ -305,26 +303,24 @@ async def upload_avatar(file:UploadFile=File(...),user=Depends(current_user)):
     await rate_limit('profile-avatar:'+user['id'],8,300)
     raw=await file.read(5*1024*1024+1)
     if len(raw)>5*1024*1024:fail(422,'AVATAR_TOO_LARGE','Profile images must be under 5 MB.')
-    from image_processing import normalize_image, ImageUploadError
-    try:
-        clean,_,_=await asyncio.to_thread(normalize_image,raw,
-            max_bytes=5*1024*1024,max_pixels=12_000_000,max_dimension=600,quality=86)
-    except ImageUploadError:fail(422,'INVALID_IMAGE','Choose a JPEG, PNG or WebP photograph.')
-    from storage import put_object
+    from media_image import sanitize_avatar, InvalidMediaImage
+    from avatar_media import store_avatar
+    try:clean,_,_=await asyncio.to_thread(sanitize_avatar,raw)
+    except InvalidMediaImage:fail(422,'INVALID_IMAGE','Choose a static JPEG, PNG or WebP photograph within the size limits.')
     version=secrets.token_hex(12)
-    try:stored=await asyncio.to_thread(put_object,f"{os.environ['STORAGE_APP_NAME']}/profiles/{user['id']}/{version}.webp",clean,'image/webp')
+    try:path=await asyncio.to_thread(store_avatar,user['id'],version,clean)
     except Exception:fail(503,'STORAGE_UNAVAILABLE','Profile image storage is temporarily unavailable.')
-    await db.users.update_one({'id':user['id']},{'$set':{'avatar_path':stored['path'],'avatar_version':version,'avatar_sha256':hashlib.sha256(clean).hexdigest()}})
+    await db.users.update_one({'id':user['id']},{'$set':{'avatar_path':path,'avatar_version':version,'avatar_sha256':hashlib.sha256(clean).hexdigest()}})
     await audit(user,'profile.avatar_updated','user',user['id'])
     fresh=await db.users.find_one({'id':user['id']},{'_id':0});return {'user':safe_user(fresh),'csrf':user['_session']['csrf']}
 
 @router.get('/avatar')
 async def avatar(user=Depends(current_user)):
     if not user.get('avatar_path'):fail(404,'NOT_FOUND','Profile image not found.')
-    from storage import get_object
-    try:data=await asyncio.to_thread(get_object,user['avatar_path'])
+    from avatar_media import load_avatar, AvatarIntegrityError
+    try:data=await asyncio.to_thread(load_avatar,user['avatar_path'],user.get('avatar_sha256'))
+    except AvatarIntegrityError:fail(503,'INTEGRITY_FAILED','Image integrity verification failed.')
     except Exception:fail(503,'STORAGE_UNAVAILABLE','Profile image is temporarily unavailable.')
-    if hashlib.sha256(data).hexdigest()!=user.get('avatar_sha256'):fail(503,'INTEGRITY_FAILED','Image integrity verification failed.')
     return Response(data,media_type='image/webp',headers={'Cache-Control':'private, no-store'})
 
 @router.delete('/avatar',response_model=Result)

@@ -89,12 +89,18 @@ class InventoryReceipt(Input):
     revision: int = Field(ge=0)
     reference: str | None = Field(default=None, max_length=120)
     reason: str = Field(min_length=5, max_length=500)
+    purchase_order_id: str | None = Field(default=None,min_length=1,max_length=100)
+    purchase_line_id: str | None = Field(default=None,min_length=1,max_length=100)
+    purchase_order_revision: int | None = Field(default=None,ge=1,strict=True)
     supplier_product_id: str | None = Field(default=None, min_length=1, max_length=100)
     supplier_product_revision: int | None = Field(default=None, ge=1, strict=True)
     supplier_revision: int | None = Field(default=None, ge=1, strict=True)
 
     @model_validator(mode='after')
     def supplier_reference_is_complete(self):
+        if any(v is not None for v in (self.purchase_order_id,self.purchase_line_id,self.purchase_order_revision)):
+            if not all(v is not None for v in (self.purchase_order_id,self.purchase_line_id,self.purchase_order_revision)) or self.supplier_product_id:
+                raise ValueError('Select a complete purchase order line without a separate supplier reference.')
         if self.supplier_product_id:
             if self.supplier_product_revision is None or self.supplier_revision is None:
                 raise ValueError('Reload the supplier reference before receiving stock.')
@@ -125,6 +131,8 @@ def _movement_projection(row, user=None):
     result = {key: value for key, value in row.items() if key not in ('request_key', 'request_hash')}
     if 'shop.suppliers.view' not in permissions(user or {}):
         result.pop('supplier_snapshot', None)
+        for key in ('purchase_order_id','purchase_no','purchase_line_id'):
+            result.pop(key,None)
     return result
 
 
@@ -634,8 +642,9 @@ async def receive_inventory(body: InventoryReceipt, key: str | None = Header(def
     request_key = digest(user['id'] + ':shop-inventory-receipt:' + key)
     # Preserve the hash of historical manual-receipt requests, which did not
     # contain the newly added optional supplier fields.
-    payload = body.model_dump(exclude={'supplier_product_id', 'supplier_product_revision', 'supplier_revision'}
-        if body.supplier_product_id is None else set())
+    exclude={'supplier_product_id','supplier_product_revision','supplier_revision'} if body.supplier_product_id is None else set()
+    if body.purchase_order_id is None:exclude.update({'purchase_order_id','purchase_line_id','purchase_order_revision'})
+    payload=body.model_dump(exclude=exclude)
     request_hash = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
     existing = await db.inventory_receipts.find_one({'request_key': request_key}, {'_id': 0})
     if existing:
@@ -674,7 +683,10 @@ async def receive_inventory(body: InventoryReceipt, key: str | None = Header(def
             return _movement_projection(replay, user)
 
         supplier = None
-        if body.supplier_product_id:
+        if body.purchase_order_id:
+            from shop_purchase_orders import receive_purchase_line
+            supplier=await receive_purchase_line(body,user,session)
+        elif body.supplier_product_id:
             supplier = await inventory_supplier_snapshot(body.supplier_product_id, body.product_id, body.variant_id,
                 body.supplier_product_revision, body.supplier_revision, session)
 
@@ -741,8 +753,12 @@ async def receive_inventory(body: InventoryReceipt, key: str | None = Header(def
             receipt_id=receipt['id'], receipt_reference=body.reference, actor_user_id=user['id'],
             request_key=digest(request_key + ':movement'), request_hash=request_hash)
         if supplier:
-            receipt['supplier_snapshot'] = supplier
-            movement['supplier_snapshot'] = supplier
+            purchase_reference={k:supplier[k] for k in ('purchase_order_id','purchase_no','purchase_line_id') if k in supplier}
+            snapshot={k:v for k,v in supplier.items() if k not in purchase_reference}
+            receipt['supplier_snapshot'] = snapshot
+            movement['supplier_snapshot'] = snapshot
+            receipt.update(purchase_reference)
+            movement.update(purchase_reference)
         await db.inventory_receipts.insert_one(receipt.copy(), session=session)
         await db.inventory_movements.insert_one(movement, session=session)
         await audit(user, 'shop.inventory.received', 'inventory_receipt', receipt['id'],

@@ -15,6 +15,7 @@ from customer360_notifications import create_file_order_status_notice
 from tuning_skills import normalize_technician_skills,order_skill_configuration_error,required_order_skills,technician_is_qualified
 from file_reservations import cancel_file_order_item,outstanding_reserved_tokens
 from file_revision_policy import customer_revision_request_is_open,quote_version_matches
+from tuning_order_access import can_work_on_file_order,admin_file_override
 
 router=APIRouter()
 
@@ -680,7 +681,8 @@ class Fulfil(Input):
 async def fulfil(id:str,body:Fulfil,user=Depends(current_user)):
     await require(user,'tuning.files.work');order=await order_detail(id,user)
     if order.get('status')=='on_hold':fail(409,'ORDER_ON_HOLD','A manager must resume this order before work can be submitted.')
-    if order.get('assigned_user_id')!=user['id']:fail(403,'ASSIGNMENT_REQUIRED','Only the assigned technician can submit work for quality review.')
+    if not can_work_on_file_order(order,user):
+        fail(403,'ASSIGNMENT_REQUIRED','Only the assigned technician or an MFA-verified authorized administrator can submit work.')
     asset=await db.file_assets.find_one({'id':body.asset_id,'order_id':id,'customer_id':order['customer_id'],'role':'output','status':'clean','is_deleted':False},{'_id':0})
     if not asset or not is_return_file_asset(asset):fail(409,'CLEAN_OUTPUT_REQUIRED','A clean return file linked to this order is required.')
     items=order.get('items',[]);item=next((i for i in items if i['id']==body.item_id),None)
@@ -729,13 +731,14 @@ class QualityDecision(Input):
 
 
 class CustomerRevisionRequest(Input):
-    reason:str=Field(min_length=5,max_length=2000)
+    reason:str=Field(min_length=15,max_length=2000)
+    issue_type:Literal['performance','read_write','vehicle_fault','other']='other'
 
     @field_validator('reason')
     @classmethod
     def validate_reason(cls,value):
         value=value.strip()
-        if len(value)<5:raise ValueError('Describe the requested revision.')
+        if len(value)<15:raise ValueError('Describe the file problem in at least 15 characters.')
         return value
 
 
@@ -799,26 +802,38 @@ async def request_customer_revision(id:str,item_id:str,body:CustomerRevisionRequ
         {'_id':0,'id':1,'item_id':1,'version_no':1,'role':1,'category':1})
     if not asset or not is_return_file_asset(asset) or not file_asset_matches_item(asset,item_id,len(order.get('items',[]))):
         fail(409,'DELIVERY_UNAVAILABLE','The delivered output is not currently available for revision review.')
-    request=document(status='pending',reason=body.reason.strip(),requested_by=user['id'],
-        requested_at=now(),output_asset_id=asset['id'],output_version_no=asset.get('version_no'),
-        included=None,billing_status='pending_review')
-    updated_item={**item,'customer_revision_requests':requests+[request]}
+    # Delivered-file problems are automatically included aftercare: reopen
+    # without a quote, token reservation, or fresh charge. New delivery must
+    # still pass malware scanning and independent MFA quality review.
+    try:revision_number=max(0,int(item.get('revision_count',0) or 0))+1
+    except (TypeError,ValueError):revision_number=1
+    request=document(status='approved',kind='delivered_file_problem',
+        reason=body.reason.strip(),issue_type=body.issue_type,requested_by=user['id'],requested_at=now(),
+        output_asset_id=asset['id'],output_version_no=asset.get('version_no'),
+        included=True,billing_status='included',additional_charge_tokens=0,
+        revision_number=revision_number)
+    updated_item={**item,'state':'revision_requested','review_asset_id':None,
+        'revision_count':revision_number,
+        'customer_revision_requests':requests+[request]}
     items=[updated_item if row.get('id')==item_id else row for row in order['items']]
     next_status=order_status_after_items(items,order.get('status'))
     changed=await db.file_orders.update_one({'id':id,'record_version':order.get('record_version',1),
         'items':{'$elemMatch':{'id':item_id,'state':'fulfilled'} }},
-        {'$set':{'items':items,'status':next_status,'updated_at':now()},'$inc':{'record_version':1},
+        {'$set':{'items':items,'status':next_status,'updated_at':now()},
+         '$unset':{'closed_at':''},'$inc':{'record_version':1},
          **order_status_history_push(order['status'],next_status,user,body.reason,
-             'Your revision request was submitted for review.',{'item_id':item_id,'request_id':request['id'],
-                 'output_version_no':asset.get('version_no')})})
+             'Your free file revision is being processed.',{'item_id':item_id,'request_id':request['id'],
+                 'free_revision':True,'output_version_no':asset.get('version_no')})})
     if not changed.modified_count:fail(409,'VERSION_CONFLICT','The delivered item changed. Reload and try again.')
     await create_file_order_status_notice(order,order['status'],next_status,order.get('record_version',1)+1,
-        'Your revision request was submitted for review.')
+        'Your free file revision is being processed.')
     await audit(user,'file_order.customer_revision_requested','file_order',id,
         after={'item_id':item_id,'request_id':request['id'],'reason':body.reason.strip(),
             'output_version_no':asset.get('version_no')})
     await event('file_order.customer_revision_requested',order['customer_id'],id)
-    return {'ok':True,'item_id':item_id,'request_id':request['id'],'status':'pending'}
+    return {'ok':True,'item_id':item_id,'request_id':request['id'],
+            'status':'approved','order_status':next_status,
+            'included':True,'additional_charge_tokens':0}
 
 
 @router.post('/file-orders/{id}/items/{item_id}/revision-requests/decision',response_model=Result)
@@ -835,6 +850,8 @@ async def decide_customer_revision(id:str,item_id:str,body:CustomerRevisionDecis
     request={**requests[-1],'reviewed_by':user['id'],'reviewed_at':now(),
         'review_reason':body.reason.strip(),'decision':body.action}
     updated_item=dict(item)
+    if request.get('kind')=='delivered_file_problem' and body.action=='require_quote':
+        fail(409,'FREE_FILE_REVISION','Delivered-file problem revisions are always free.')
     if body.action=='approve_included':
         try:revision_number=max(0,int(item.get('revision_count',0) or 0))+1
         except (TypeError,ValueError):revision_number=1
@@ -1007,8 +1024,10 @@ async def quality_review(id:str,item_id:str,body:QualityDecision,user=Depends(cu
     if item.get('quality_review',{}).get('submitted_by')==user['id'] or order.get('assigned_user_id')==user['id']:
         fail(403,'INDEPENDENT_REVIEW_REQUIRED','The assigned technician cannot review their own work.')
     asset_id=item.get('review_asset_id')
-    asset=await db.file_assets.find_one({'id':asset_id,'order_id':id,'customer_id':order['customer_id'],'role':'output','status':'clean','is_deleted':False},{'_id':0,'id':1,'version_no':1,'role':1,'category':1})
+    asset=await db.file_assets.find_one({'id':asset_id,'order_id':id,'customer_id':order['customer_id'],'role':'output','status':'clean','is_deleted':False},{'_id':0,'id':1,'version_no':1,'role':1,'category':1,'created_by':1})
     if not asset or not is_return_file_asset(asset):fail(409,'CLEAN_OUTPUT_REQUIRED','The proposed return file is no longer cleared for release.')
+    if asset.get('created_by')==user['id']:
+        fail(403,'INDEPENDENT_REVIEW_REQUIRED','The person who uploaded the modified file cannot approve their own output.')
     try:current_revision=max(0,int(item.get('revision_count',0) or 0))
     except (TypeError,ValueError):current_revision=0
     revision_number=current_revision+1
@@ -1041,8 +1060,10 @@ async def quality_review(id:str,item_id:str,body:QualityDecision,user=Depends(cu
         if current_item.get('state')=='fulfilled':return {'ok':True,'already_approved':True}
         if current_item.get('state')!='quality_review' or current_item.get('review_asset_id')!=asset_id:
             fail(409,'VERSION_CONFLICT','The proposed work changed during review.')
-        clean=await db.file_assets.find_one({'id':asset_id,'order_id':id,'customer_id':current['customer_id'],'role':'output','status':'clean','is_deleted':False},{'_id':0,'id':1,'item_id':1,'version_no':1,'role':1,'category':1},session=session)
+        clean=await db.file_assets.find_one({'id':asset_id,'order_id':id,'customer_id':current['customer_id'],'role':'output','status':'clean','is_deleted':False},{'_id':0,'id':1,'item_id':1,'version_no':1,'role':1,'category':1,'created_by':1},session=session)
         if not clean or not is_return_file_asset(clean):fail(409,'CLEAN_OUTPUT_REQUIRED','Return-file clearance changed. Review the file again.')
+        if clean.get('created_by')==user['id']:
+            fail(403,'INDEPENDENT_REVIEW_REQUIRED','You cannot approve a modified file you uploaded.')
         if not file_asset_matches_item(clean,item_id,len(current.get('items',[]))):
             fail(409,'OUTPUT_ITEM_MISMATCH','The output file belongs to a different service item.')
         price=current_item['token_price'];cid=current['customer_id']
@@ -1065,8 +1086,11 @@ async def quality_review(id:str,item_id:str,body:QualityDecision,user=Depends(cu
             'quality_review_history':i.get('quality_review_history',[])+[{**i.get('quality_review',{}),**review_entry}]}
             if i['id']==item_id else i for i in current['items']]
         next_status=order_status_after_items(items,current.get('status'))
+        completed_at=now()
         saved=await db.file_orders.update_one({'id':id,'record_version':current.get('record_version',1)},
-            {'$set':{'items':items,'status':next_status,'updated_at':now()},'$inc':{'record_version':1},
+            {'$set':{'items':items,'status':next_status,'updated_at':completed_at,
+                     **({'closed_at':completed_at} if next_status=='fulfilled' else {})},
+             '$inc':{'record_version':1},
              **order_status_history_push(current['status'],next_status,user,body.reason,evidence={'item_id':item_id,'asset_id':asset_id})},session=session)
         if not saved.matched_count:fail(409,'VERSION_CONFLICT','The order changed during quality review.')
         await create_file_order_status_notice(current,current['status'],next_status,current.get('record_version',1)+1,'Quality review is complete. Your file is ready.',session=session)
@@ -1173,7 +1197,10 @@ async def decide_refund(id:str,body:RefundDecision,user=Depends(current_user)):
         item=next((i for i in order['items'] if i['id']==r['item_id']),None)
         if not item or r['amount_tokens']>item.get('captured_tokens',0)-item.get('refunded_tokens',0):fail(409,'REFUND_EXCEEDED','The item has insufficient refundable tokens.')
         amount=r['amount_tokens'];cid=r['customer_id']
-        await db.wallets.update_one({'customer_id':cid},{'$inc':{'available':amount,'record_version':1}},session=session)
+        wallet_updated=await db.wallets.update_one(
+            {'customer_id':cid},{'$inc':{'available':amount,'record_version':1}},session=session)
+        if not wallet_updated.matched_count:
+            fail(409,'WALLET_MISSING','Cannot approve a token refund without a customer wallet.')
         await db.wallet_entries.insert_one(document(customer_id=cid,type='refund',amount_tokens=amount,reference_id=r['order_id'],item_id=r['item_id'],idempotency_key='refund:'+id,created_by=user['id'],reason=body.reason),session=session)
         items=[{**i,'refunded_tokens':i.get('refunded_tokens',0)+amount} if i['id']==r['item_id'] else i for i in order['items']]
         order_updated=await db.file_orders.update_one({'id':order['id'],'record_version':order.get('record_version',1)},

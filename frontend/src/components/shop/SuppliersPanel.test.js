@@ -27,6 +27,8 @@ beforeEach(()=>{
   if(path.startsWith('/shop/management/suppliers?'))return {items:[supplier],total:30};
   if(path.startsWith('/shop/management/suppliers/org1/products?'))return {supplier,items:[product],total:1};
   if(path.startsWith('/shop/management/suppliers/options/'))return [];
+  if(path.includes('/purchase-orders?'))return {items:[],total:0};
+  if(path.includes('/invoices?'))return {items:[],total:0,balances:[]};
   if(method==='PATCH')return {...product,revision:2};
   throw new Error('Unexpected test request '+path);
  });

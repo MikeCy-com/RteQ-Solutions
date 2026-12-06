@@ -269,8 +269,13 @@ class ShippingMethod(Input):
     countries:list[str]=Field(default_factory=lambda:['CY'],max_length=50)
     tracking_url_template:str=Field(default='',max_length=500)
     enabled:bool=False
+    flat_rate_minor:int|None=Field(default=None,strict=True,ge=0,le=10000000)
+    free_shipping_from_minor:int|None=Field(default=None,strict=True,gt=0,le=1000000000)
+    rate_currency:str=Field(default='EUR',pattern=r'^[A-Z]{3}$')
     @model_validator(mode='after')
     def validate_shipping_method(self):
+        if self.free_shipping_from_minor is not None and self.flat_rate_minor is None:
+            raise ValueError('Set a flat delivery rate before configuring free shipping.')
         if not re.fullmatch(r'[a-z0-9][a-z0-9_-]{1,31}',self.code):raise ValueError('Use a lowercase shipping code with letters, numbers, hyphens or underscores.')
         for key in ('name_en','name_el','carrier','service_level'):
             value=getattr(self,key).strip()
@@ -313,7 +318,7 @@ async def save_shipping_methods(body:ShippingMethodsUpdate,user=Depends(current_
     if methods==previous:return await settings(user)
     result=await db.shop_settings.update_one({'id':'shop','revision':body.revision},{'$set':{'shipping_methods':methods,'updated_at':now()},'$inc':{'revision':1}})
     if not result.modified_count:fail(409,'VERSION_CONFLICT','Shop settings changed. Reload before saving shipping methods.')
-    summary=lambda rows:[{k:method.get(k) for k in ('id','code','carrier','countries','enabled')} for method in rows]
+    summary=lambda rows:[{k:method.get(k) for k in ('id','code','carrier','countries','enabled','flat_rate_minor','free_shipping_from_minor','rate_currency')} for method in rows]
     await audit(user,'shop.shipping_methods_updated','shop_settings','shop',before=summary(previous),after={'methods':summary(methods),'reason':body.reason})
     return await settings(user)
 

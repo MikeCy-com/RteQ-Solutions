@@ -12,6 +12,7 @@ from operations import dashboard_appointments,unread_conversation_summary,_day_w
 from role_admin_policy import roles_requiring_super_admin
 from email_delivery import smtp_configured
 from storage import scanner_configured
+from operations_dashboard_policy import registration_review_query,shop_orders_to_prepare_query
 
 router=APIRouter()
 
@@ -23,6 +24,78 @@ async def capabilities(user=Depends(current_user)):
     hello=await client.admin.command('hello')
     return {'transactions':bool(hello.get('setName') or hello.get('msg')=='isdbgrid'),'remote':False,'card_payments':False,
         'email':await _smtp_delivery_ready(),'ai':bool((await db.ai_settings.find_one({'id':'gateway'},{'_id':0,'enabled':1}) or {}).get('enabled')),'scanner':await asyncio.to_thread(scanner_configured),'private_storage':True,'release_approved':False}
+
+@router.post('/operations/dashboard-visit',response_model=Result)
+async def dashboard_visit(user=Depends(current_user)):
+    """Snapshot *new, still actionable* work since this staff user's last visit.
+
+    A visit is an explicit action, never triggered by the 30-second dashboard
+    refresh. Persist only this user's last time; no copied customer records,
+    message bodies or mutable counters.
+    """
+    if not staff(user):
+        fail(403,'STAFF_ONLY','The back-office dashboard is for staff.')
+    await require(user,'customer.read')
+    checked_at=now()
+    previous=await db.dashboard_visits.find_one({'_id':user['id']},
+        {'_id':0,'last_opened_at':1})
+    since=(previous or {}).get('last_opened_at')
+    first_visit=not isinstance(since,str) or not since or since>=checked_at
+    if first_visit:
+        # A first visit creates the baseline but never invents a past window.
+        await db.dashboard_visits.update_one({'_id':user['id']},
+            {'$max':{'last_opened_at':checked_at}},upsert=True)
+        return {'has_previous_visit':False,'since':None,'checked_at':checked_at,
+                'support_new_open':None,'files_new_open':None,
+                'revisions_new_open':None,'website_unread_new':None,
+                'registrations_new_pending':None,'shop_orders_new_ready':None}
+    grants=permissions(user)
+    denied=set(user.get('denials',[]))
+    roles=set(user.get('roles',[]))
+    technician_only='technician' in roles and not roles&{'admin','super_admin'}
+    async def new_scoped_count(permission,collection,filter):
+        if permission not in grants or permission in denied:return None
+        scope=await customer_scope(user,permission)
+        customer_ids=await _operation_customer_ids(scope)
+        if not customer_ids:return 0
+        query={'customer_id':{'$in':customer_ids},**filter}
+        if technician_only:query['assigned_user_id']=user['id']
+        return await getattr(db,collection).count_documents(query)
+
+    created={'$gt':since,'$lte':checked_at}
+    support=await new_scoped_count('support.read','tickets',{
+        'status':{'$nin':['resolved','closed']},'created_at':created})
+    files=await new_scoped_count('file.read','file_orders',{
+        'status':{'$in':['submitted','working','quality_review',
+            'partially_fulfilled','on_hold','revision_requested']},
+        '$or':[{'submitted_at':created},
+               {'submitted_at':{'$in':[None,'']},'created_at':created}]})
+    revisions=await new_scoped_count('file.read','file_orders',{
+        'status':'revision_requested','updated_at':created})
+    website=None
+    if 'message.read' in grants and 'message.read' not in denied:
+        website=await db.contact_enquiries.count_documents({
+            'read_at':{'$exists':False},'created_at':created})
+    registrations_new=None
+    if staff(user) and bool(roles&{'admin','super_admin'}) and (
+            {'customer.read','customer.write','customer.settings.write'} <= (grants-denied)):
+        registrations_new=await db.customer_registration_requests.count_documents(registration_review_query(created))
+    shop_new=None
+    if staff(user) and 'shop.orders.view' in grants and 'shop.orders.view' not in denied:
+        from shop_policy import order_scope
+        order_vis=await order_scope(user,'shop.orders.view')
+        shop_new=await db.checkout_orders.count_documents(shop_orders_to_prepare_query(order_vis,created))
+    # Commit only after every authorised count succeeds. A temporary database
+    # failure must not silently advance the checkpoint and lose missed work.
+    # $max prevents concurrent dashboard visits moving the timestamp backwards.
+    await db.dashboard_visits.update_one({'_id':user['id']},
+        {'$max':{'last_opened_at':checked_at}},upsert=True)
+    return {'has_previous_visit':True,'since':since,'checked_at':checked_at,
+            'support_new_open':support,'files_new_open':files,
+            'revisions_new_open':revisions,'website_unread_new':website,
+            'registrations_new_pending':registrations_new,
+            'shop_orders_new_ready':shop_new}
+
 
 @router.get('/operations',response_model=Result)
 async def operations(user=Depends(current_user)):
@@ -37,14 +110,16 @@ async def operations(user=Depends(current_user)):
         ticket_query['customer_id']={'$in':ticket_ids}
         if 'technician' in roles and not roles&{'admin','super_admin'}:ticket_query['assigned_user_id']=user['id']
         ticket_count=await db.tickets.count_documents(ticket_query)
-        recent_tickets=await db.tickets.find(ticket_query,{'_id':0}).sort('created_at',-1).limit(5).to_list(5)
+        recent_tickets=await db.tickets.find(ticket_query,{
+            '_id':0,'id':1,'ticket_no':1,'subject':1,'status':1,
+            'priority':1,'created_at':1,'updated_at':1}).sort([('updated_at',-1),('created_at',-1)]).limit(5).to_list(5)
         support_base={'customer_id':{'$in':ticket_ids},'status':{'$nin':['resolved','closed']}}
         if 'technician' in roles and not roles&{'admin','super_admin'}:support_base['assigned_user_id']=user['id']
         support_breakdown['new']=await db.tickets.count_documents({**support_base,'status':'open'})
         support_breakdown['unassigned']=await db.tickets.count_documents({**support_base,'assigned_user_id':None})
         support_breakdown['waiting']=await db.tickets.count_documents({**support_base,'status':'waiting'})
         support_breakdown['escalated']=await db.tickets.count_documents({**support_base,'priority':'urgent'})
-    order_query={'customer_id':{'$in':[]},'status':{'$in':['submitted','working','partially_fulfilled']}}
+    order_query={'customer_id':{'$in':[]},'status':{'$in':['submitted','working','quality_review','partially_fulfilled','on_hold','revision_requested']}}
     recent_orders=[];order_count=0
     if 'file.read' not in denied and (not staff(user) or 'file.read' in perms):
         file_scope=await customer_scope(user,'file.read')
@@ -52,7 +127,10 @@ async def operations(user=Depends(current_user)):
         order_query['customer_id']={'$in':file_ids}
         if 'technician' in roles and not roles&{'admin','super_admin'}:order_query['assigned_user_id']=user['id']
         order_count=await db.file_orders.count_documents(order_query)
-        recent_orders=await db.file_orders.find(order_query,{'_id':0}).sort('created_at',-1).limit(5).to_list(5)
+        recent_orders=await db.file_orders.find(order_query,{
+            '_id':0,'id':1,'order_no':1,'vehicle':1,'status':1,
+            'items.name':1,'created_at':1,'submitted_at':1,'updated_at':1
+        }).sort([('updated_at',-1),('created_at',-1)]).limit(5).to_list(5)
     message_count=0;unread_conversations=[]
     if 'message.read' not in denied and ('message.read' in perms or roles&{'customer','dealer'}):
         message_scope=await customer_scope(user,'message.read')
@@ -118,7 +196,7 @@ async def operations(user=Depends(current_user)):
     if staff(user) and 'message.read' in perms:
         new_enquiry_query={'read_at':{'$exists':False}}
         website_enquiry_count=await db.contact_enquiries.count_documents(new_enquiry_query)
-        website_enquiries=await db.contact_enquiries.find(new_enquiry_query,{'_id':0,'id':1,'name':1,'email':1,'subject':1,'created_at':1}).sort('created_at',-1).limit(5).to_list(5)
+        website_enquiries=await db.contact_enquiries.find(new_enquiry_query,{'_id':0,'id':1,'name':1,'subject':1,'created_at':1}).sort('created_at',-1).limit(5).to_list(5)
     finance_exceptions={'overdue_invoices':0,'failed_payments':0,'credit_notes_awaiting_approval':0}
     if staff(user) and 'finance.read' not in denied and 'finance.read' in perms:
         finance_scope=await customer_scope(user,'finance.read')
@@ -137,7 +215,7 @@ async def operations(user=Depends(current_user)):
             for row in await db.tickets.aggregate([{'$match':work_query},{'$group':{'_id':'$assigned_user_id','count':{'$sum':1}}}]).to_list(200):counts[row['_id']]={'tickets':row['count'],'file_orders':0}
         if 'file.read' in perms:
             workload_scope=await customer_scope(user,'file.read');workload_ids=await _operation_customer_ids(workload_scope)
-            work_query={'customer_id':{'$in':workload_ids},'status':{'$in':['submitted','working','partially_fulfilled']},'assigned_user_id':{'$type':'string'}}
+            work_query={'customer_id':{'$in':workload_ids},'status':{'$in':['submitted','working','quality_review','partially_fulfilled','on_hold','revision_requested']},'assigned_user_id':{'$type':'string'}}
             if 'technician' in roles and not roles&{'admin','super_admin'}:work_query['assigned_user_id']=user['id']
             for row in await db.file_orders.aggregate([{'$match':work_query},{'$group':{'_id':'$assigned_user_id','count':{'$sum':1}}}]).to_list(200):counts.setdefault(row['_id'],{'tickets':0,'file_orders':0})['file_orders']=row['count']
         if counts:
@@ -151,7 +229,27 @@ async def operations(user=Depends(current_user)):
         entitlement_count=await db.update_licenses.count_documents(active_license_query)
         entitlement_count+=await db.entitlements.count_documents({**active_license_query,'type':{'$in':['support','Support']},'migrated_to':{'$exists':False}})
         entitlement_count+=await db.subscriptions.count_documents({**active_license_query,'migrated_to':{'$exists':False}})
-    active_customers=await db.customers.count_documents({'$and':[scope,{'status':'active','onboarding_state':{'$ne':'pending'}}]})
+    pending_registrations=0;recent_registrations=[]
+    registration_reviewer=(staff(user) and bool(roles&{'admin','super_admin'}) and
+        {'customer.read','customer.write','customer.settings.write'}.issubset(perms-denied))
+    if registration_reviewer:
+        review_query=registration_review_query()
+        pending_registrations=await db.customer_registration_requests.count_documents(review_query)
+        recent_registrations=await db.customer_registration_requests.find(review_query,{
+            '_id':0,'id':1,'business_name':1,'name':1,'account_type':1,'created_at':1
+        }).sort('created_at',-1).limit(5).to_list(5)
+    shop_orders_ready=0;recent_shop_orders=[]
+    if staff(user) and 'shop.orders.view' in perms and 'shop.orders.view' not in denied:
+        from shop_policy import order_scope
+        shop_scope=await order_scope(user,'shop.orders.view')
+        ready=shop_orders_to_prepare_query(shop_scope)
+        shop_orders_ready=await db.checkout_orders.count_documents(ready)
+        recent_shop_orders=await db.checkout_orders.find(ready,{
+            '_id':0,'id':1,'order_no':1,'customer_name':1,'created_at':1,
+            'verified_at':1,'fulfilment_status':1,'status':1,'items.title':1,
+            'shipping_address_verified':1
+        }).sort('verified_at',-1).limit(5).to_list(5)
+    active_customers=await db.customers.count_documents({'$and':[scope,{'status':'active','onboarding_state':{'$ne':'pending'},'portal_enabled':{'$ne':False}}]})
     appointment_data=await dashboard_appointments(user)
     return {'customers':active_customers,'tickets':ticket_count,'file_orders':order_count,'messages':message_count,
         'recent_tickets':recent_tickets,'recent_orders':recent_orders,'activity':activity,'expiring_licenses':expiring,
@@ -159,7 +257,9 @@ async def operations(user=Depends(current_user)):
         'support_breakdown':support_breakdown,'remote_requests':remote_requests,'remote_requests_count':remote_count,'license_expiry_counts':license_expiry_counts,
         'new_customers':new_customers,'new_customers_count':new_customer_count,'website_enquiries':website_enquiries,
         'website_enquiries_unread':website_enquiry_count,'unread_conversations':unread_conversations,
-        'finance_exceptions':finance_exceptions,'technician_workload':workload,**appointment_data}
+        'finance_exceptions':finance_exceptions,'technician_workload':workload,
+        'pending_registrations':pending_registrations,'recent_registrations':recent_registrations,
+        'shop_orders_ready':shop_orders_ready,'recent_shop_orders':recent_shop_orders,**appointment_data}
 
 @router.get('/admin/audit',response_model=list[Result])
 async def audit_events(user=Depends(current_user)):

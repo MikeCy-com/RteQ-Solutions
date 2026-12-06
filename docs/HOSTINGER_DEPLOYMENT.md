@@ -15,6 +15,7 @@ Use these values in Hostinger Docker Manager's private environment editor (do no
 - `APP_HOST=rteqsolutions.com`
 - `PUBLIC_APP_URL=https://rteqsolutions.com`
 - `TRUSTED_PROXY_ORIGINS=https://www.rteqsolutions.com`
+- `RTEQ_TRUSTED_PROXY_IPS`: the exact verified direct Traefik peer IP address(es) on the proxy network; required by both profiles. Never use a wildcard or CIDR. See [edge security acceptance](EDGE_SECURITY_20261125.md) before recreating services.
 - `IP_HOST=187.126.13.247` only if that remains the assigned VPS IP.
 
 Both Compose profiles configure matching public frontend **and** API routers:
@@ -60,47 +61,11 @@ The admin-session repair was validated locally with 68 frontend suites (194 test
 
 ## Persistent image and file storage (Hostinger)
 
-The API no longer needs the Emergent object-store proxy for **new uploads** when
-the Docker profile uses `STORAGE_BACKEND=local` (the Hostinger and built Compose
-profiles default to this). Both profiles now mount `rteq_media_data` at
-`/var/lib/rteq/assets`; the one-shot `storage-init` step sets ownership for
-API UID 10001. Never mount this directory in the public web container or expose
-it from Traefik. Public CMS/shop images are served **only** by the existing
-`/api/v1/media/{id}` endpoint; sensitive files remain behind existing authenticated
-download routes. This is a private data volume, **not** a public uploads folder.
+Both current Compose profiles use separate persistent volumes: public managed images under `MEDIA_STORAGE_ROOT=/var/lib/rteq/media` and authenticated private files under `PRIVATE_FILE_STORAGE_ROOT=/var/lib/rteq/private-files`. Keep both existing volumes, MongoDB and source volumes intact. `STORAGE_REQUIRE_MOUNT=1` prevents ephemeral writes. Do not mount either storage volume in the web container or expose it through Traefik.
 
-In Docker Manager **reimport the new Compose YAML**, preserve the MongoDB
-and source volumes, and create the new media volume. Recreate the API service
-after settings have been reviewed. Verify the container has write access
-to the mounted directory. The `storage-init` step must complete before API startup.
+New images and private files use their respective local storage adapters. Legacy references remain readable through the original object-store adapter while credentials are retained. The CMS storage diagnostic verifies an actual write and readback on the public image volume; it does not prove that legacy files have been migrated. The read-only default migration command inventories references. Explicit `--execute` copies only hash-verified objects to the correct volume and updates unchanged record references after readback. Run only after backup, staging verification and maintenance-window preparation; never delete the original store. Unverified records require separate review.
 
-Critical migration warning: existing objects stored with the old Emergent
-backend are **not copied** merely by switching storage providers. Keep the
-old store intact; optionally set `STORAGE_FALLBACK_TO_REMOTE=1` and provide
-`EMERGENT_LLM_KEY` privately while a controlled, verified migration copies
-the original object paths and checksums into the new volume. If the legacy
-store is unavailable, old image references may continue returning 503 until
-restored from backups. Never delete an original object during migration
-without verifying the copied bytes, metadata, permissions and restore path.
-Do not print keys or image data in diagnostic logs.
-
-The CMS media library now includes a staff-only storage readiness indicator.
-It tests an actual temporary read/write on the API's mounted volume, not just
-the presence of an environment variable. A ready result is **not** proof that
-existing remotely stored images have been migrated: test their URLs separately.
-
-Vehicle-photo and customer-document uploads now quarantine immediately and
-queue a durable malware scan, like support and tuning files. The existing
-download gate is intentionally retained: a scanner must be healthy to
-release these files. The API supports either a local `MALWARE_SCANNER`
-executable or an isolated ClamAV daemon via `CLAMAV_HOST`/`CLAMAV_PORT`.
-The standard Hostinger Python API image does not include a scanner binary.
-An **optional**, private-network `docker-compose.scanner.yml` is available,
-with a persistent ClamAV signature volume; this is not enabled by default.
-ClamAV recommends approximately **4 GiB scanner RAM**. Verify VPS RAM/disk
-capacity before enabling it, and never publish clamd TCP port 3310. **Do not
-claim quarantined uploads are usable until they pass a real scan and change
-to clean.** See `docs/IMAGE_UPLOAD_AUDIT.md`.
+Both Compose profiles provision the isolated ClamAV service with `CLAMD_HOST=scanner`, `CLAMD_PORT=3310`, signature freshness checks and internal scanning networking. Do not install the older scanner overlay or use the retired executable fallback. See `docs/FILE_SCANNING.md`. Private document uploads remain quarantined until the scan worker records a clean result.
 
 ### Operational health verification after a future staging deployment
 

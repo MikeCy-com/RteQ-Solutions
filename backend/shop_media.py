@@ -1,7 +1,6 @@
 """Product image uploads reuse the existing public media store, but Shop permissions."""
-import io,asyncio,os,hashlib
+import asyncio
 from fastapi import APIRouter,Depends,UploadFile,File
-from PIL import Image,UnidentifiedImageError,ImageOps
 from auth import current_user
 from core import db,Result,document,audit,rate_limit,fail,permissions,staff
 from shop_policy import action
@@ -24,24 +23,22 @@ async def media_list(user=Depends(current_user)):
 async def upload_image(file:UploadFile=File(...),user=Depends(current_user)):
     await media_permission(user,True)
     await rate_limit('shop-media-upload:'+user['id'],30,300)
-    raw=await file.read(10*1024*1024+1)
-    if not raw or len(raw)>10*1024*1024:
-        fail(422,'IMAGE_SIZE','Upload an image smaller than 10 MB.')
-    from image_processing import normalize_image, ImageUploadError
+    from media_image import sanitize_public_image,InvalidMediaImage,MAX_UPLOAD_BYTES
+    raw=await file.read(MAX_UPLOAD_BYTES+1)
     try:
-        clean,width,height=await asyncio.to_thread(normalize_image,raw)
-    except ImageUploadError:
-        fail(422,'INVALID_IMAGE','Upload a JPEG, PNG or WebP image under 30 megapixels.')
-    from storage import put_object
+        clean,width,height=await asyncio.to_thread(sanitize_public_image,raw)
+    except InvalidMediaImage:
+        fail(422,'INVALID_IMAGE','Upload a static JPEG, PNG or WebP under 10 MB and 30 megapixels.')
+    from media_storage import put_media_object,MediaStorageUnavailable
     row=document(name=(file.filename or 'product-image')[:180],purpose='shop',
-        alt={'en':'','el':''},size=len(clean),sha256=hashlib.sha256(clean).hexdigest(),width=width,height=height,
+        alt={'en':'','el':''},size=len(clean),width=width,height=height,
         archived=False,created_by=user['id'])
     try:
-        stored=await asyncio.to_thread(put_object,
-            f"{os.environ['STORAGE_APP_NAME']}/shop/{row['id']}.webp",clean,'image/webp')
-    except Exception:
-        fail(503,'STORAGE_UNAVAILABLE','Image storage is temporarily unavailable.')
+        stored=await asyncio.to_thread(put_media_object,'shop',row['id'],clean)
+    except MediaStorageUnavailable:
+        fail(503,'STORAGE_UNAVAILABLE','Image storage is temporarily unavailable. Contact your administrator.')
     row['storage_path']=stored['path']
+    row['sha256']=stored['sha256']
     row['url']='/api/v1/media/'+row['id']
     await db.media_assets.insert_one(row.copy())
     await audit(user,'shop.media_uploaded','media',row['id'])

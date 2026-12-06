@@ -8,6 +8,8 @@ import {Badge,Button,Empty,Field,Modal,Notice} from '../Elements';
 import {InlineError} from '../InlineError';
 import {parseQuotedCost,quotedCostInput,quotedCostLabel} from './supplier-cost';
 import './suppliers.css';
+import PurchaseOrdersPanel from './PurchaseOrdersPanel';
+import SupplierInvoicesPanel from './SupplierInvoicesPanel';
 
 const blankSupplier={code:'',contact_name:'',contact_email:'',phone:'',default_currency:'EUR',lead_time_days:'',payment_terms:'',notes:'',status:'active'};
 const blankProduct={supplier_sku:'',lead_time_days:'',minimum_order_quantity:1,status:'active'};
@@ -59,7 +61,7 @@ function SupplierDetail({supplier,onClose,onEdit,language}:{supplier:any;onClose
  useResourceEffect(()=>{let active=true;setFailure(null);api(`/shop/management/suppliers/${supplier.id}/products?`+new URLSearchParams({page:String(page),page_size:'25',q:search})).then(value=>{if(active)setData(value);}).catch(error=>{if(active)setFailure(error);});return()=>{active=false;};},[supplier.id,supplier.revision,page,search,version]);
  const profile=data?.supplier||supplier;
  return <div className="supplier-detail" data-testid="supplier-detail"><header className="supplier-section-heading"><div><button className="text-link" onClick={onClose}><ArrowLeft size={14}/>{L('Close supplier details','Κλείσιμο στοιχείων προμηθευτή')}</button><h2>{profile.company_name} <Badge value={profile.status}/></h2><p>{profile.code} · {profile.contact_name||'—'} · {profile.contact_email||profile.phone||'—'}</p></div>{canManage&&<Button variant="secondary" onClick={()=>onEdit(profile)}>{L('Edit supplier','Επεξεργασία προμηθευτή')}</Button>}</header>
-  <div className="supplier-details-grid"><div><strong>{L('Payment terms','Όροι πληρωμής')}</strong><p>{profile.payment_terms||'—'}</p></div><div><strong>{L('Internal procurement notes','Εσωτερικές σημειώσεις προμηθειών')}</strong><p>{profile.notes||'—'}</p></div></div>
+  <PurchaseOrdersPanel supplier={profile}/>{canCost&&user.permissions.includes('finance.read')&&<SupplierInvoicesPanel supplier={profile}/>}<div className="supplier-details-grid"><div><strong>{L('Payment terms','Όροι πληρωμής')}</strong><p>{profile.payment_terms||'—'}</p></div><div><strong>{L('Internal procurement notes','Εσωτερικές σημειώσεις προμηθειών')}</strong><p>{profile.notes||'—'}</p></div></div>
   <div className="supplier-section-heading"><div><h3>{L('Supplier catalogue','Κατάλογος προμηθευτή')}</h3><p>{L('Quoted costs are reference prices. They do not change retail prices, stock or accounting. Lead times are estimates.','Τα αναφερόμενα κόστη είναι τιμές αναφοράς. Δεν αλλάζουν λιανικές τιμές, απόθεμα ή λογιστική. Οι χρόνοι παράδοσης είναι εκτιμήσεις.')}</p></div>{canManage&&<Button data-testid="supplier-link-create" disabled={profile.status!=='active'} onClick={()=>setEditor({create:true,key:crypto.randomUUID()})}><Plus size={15}/>{L('Link product','Σύνδεση προϊόντος')}</Button>}</div>
   {profile.status!=='active'&&<Notice>{L('This supplier is inactive. Existing references are retained.','Αυτός ο προμηθευτής είναι ανενεργός. Τα υπάρχοντα στοιχεία διατηρούνται.')}</Notice>}
   <Field label={L('Search supplier SKU','Αναζήτηση κωδικού προμηθευτή')}><input value={search} onChange={event=>{setSearch(event.target.value);setPage(1);}}/></Field><InlineError error={failure} id="supplier-products-error"/>

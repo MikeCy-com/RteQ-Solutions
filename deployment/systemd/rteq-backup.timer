@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily RTEQ encrypted database backup
+
+[Timer]
+OnCalendar=*-*-* 02:15:00 UTC
+RandomizedDelaySec=10min
+Persistent=true
+Unit=rteq-backup.service
+
+[Install]
+WantedBy=timers.target

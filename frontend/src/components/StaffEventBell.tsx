@@ -8,10 +8,13 @@ import './StaffEventBell.css';
 
 type StaffAlert={id:string;kind:string;entity_id?:string;summary:string;created_at?:string;unread:boolean;category?:string;action_path?:string};
 
-function destination(event:StaffAlert){
+export function notificationDestination(event:StaffAlert){
  const kind=String(event.kind||'');
  const id=encodeURIComponent(String(event.entity_id||''));
  if(event.action_path?.startsWith('/workspace/')&&!event.action_path.startsWith('//'))return event.action_path;
+ if(kind.startsWith('event_registration.')&&id)return '/workspace/appointments?registration='+id;
+ if(kind.startsWith('registration.'))return id?'/workspace/registrations/'+id:'/workspace/registrations';
+ if(kind.startsWith('shop.order')||kind.startsWith('checkout.')||kind.startsWith('order.'))return id?'/workspace/shop/orders?order='+id:'/workspace/shop/orders';
  if(kind==='operational_alert')return '/workspace/settings?tab=operations_alerts';
  if(kind.startsWith('website_chat.')||kind.startsWith('key_quote.'))return '/workspace/messages?tab=live'+(id?'&chat='+id:'');
  if(kind.startsWith('support.')||kind==='support_customer_reply')return id?'/workspace/support/'+id:'/workspace/support';
@@ -21,10 +24,10 @@ function destination(event:StaffAlert){
  if(kind.startsWith('sales.')||kind.startsWith('loyalty.'))return '/workspace/sales';
  if(['finance.','invoice.','payment.','payments.','refund.'].some(x=>kind.startsWith(x)))return '/workspace/finance';
  if(['customer.','customer360.','customer_note','licenses.','license.','crm.'].some(x=>kind.startsWith(x)))return '/workspace/customers';
- if(kind.startsWith('remote.')||kind.startsWith('remote_session.'))return '/workspace/remote';
+ if(kind.startsWith('remote.')||kind.startsWith('remote_session.'))return id?'/workspace/remote?request='+id:'/workspace/remote';
  if(['cms.','events.','event.','marketing.','knowledge.'].some(x=>kind.startsWith(x)))return '/workspace/website';
  if(kind.startsWith('security.'))return '/workspace/settings?tab=security';
- return '/workspace';
+ return '/workspace/notifications?event='+encodeURIComponent(String(event.id||''));
 }
 
 export default function StaffEventBell(){
@@ -56,7 +59,7 @@ export default function StaffEventBell(){
   const onVisible=()=>{if(document.visibilityState==='visible')void load();};
   document.addEventListener('visibilitychange',onVisible);
   return()=>{mounted=false;window.clearInterval(timer);document.removeEventListener('visibilitychange',onVisible);};
- },[greek,user.id]);
+ },[greek,user?.id]);
  const unread=items.filter(row=>row.unread).length;
  const visible=unreadOnly?items.filter(row=>row.unread):items;
  const markAll=async()=>{
@@ -70,7 +73,8 @@ export default function StaffEventBell(){
   }finally{setBusy(false);}
  };
  const openEvent=async(row:StaffAlert)=>{
-  if(!busy){
+  if(busy)return;
+  {
    try{
     await api('/staff/event-notifications/'+encodeURIComponent(row.id)+'/read','POST');
     setItems(old=>old.map(item=>item.id===row.id?{...item,unread:false}:item));
@@ -82,7 +86,7 @@ export default function StaffEventBell(){
    }
   }
   setOpen(false);
-  navigate(destination(row));
+  navigate(notificationDestination(row));
  };
  return <div className="staff-event-bell">
   <button type="button" className="staff-event-trigger" data-testid="staff-notification-bell"

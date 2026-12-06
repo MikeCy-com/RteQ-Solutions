@@ -43,6 +43,8 @@ EVENT_RULES={
  'cms':('content','cms.write'),
  'marketing':('content','marketing.write'),
  'events':('content','cms.write'),
+ 'event_registration':('content','cms.write'),
+ 'registration':('customers','customer.read'),
  'event':('content','cms.write'),
  'ai':('ai','ai.verify'),
  'audit':('critical','audit.read'),
@@ -108,6 +110,8 @@ def can_receive_staff_event(user,kind,recipient_roles=(),assigned_user_id=None,r
     if not staff(user) or user.get('status') not in (None,'active'):
         return False
     effective=permissions(user)
+    if event_prefix(kind)=='registration' and not (set(user.get('roles') or []) & {'admin','super_admin'} and {'customer.read','customer.write','customer.settings.write'}.issubset(effective)):
+        return False
     required=permission_for_event(kind)
     if isinstance(required,str):required=(required,)
     if not any(permission in effective for permission in required):

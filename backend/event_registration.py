@@ -249,14 +249,10 @@ async def register_event(slug: str, body: EventSignup, request: Request):
         contact_id=contact_id, kind='event_registration', source='event',
         source_id=record['id'], event_id=row['id'], summary='Registered for event',
         details={'event_slug': slug, 'session_id': body.session_id}))
-    # Notify staff in-app immediately; email confirmations use the separate
-    # consent-aware operational automation worker. Notification failure must
-    # never roll back an accepted registration.
     try:
         from notification_center import notify
-        await notify('crm.event_registration',entity_id=record['id'],
+        await notify('event_registration.created',entity_id=record['id'],
             summary='New event appointment registration',
-            recipient_roles=('super_admin','admin','marketing','customer_support','sales_manager','sales_rep'),
             source_event_id='event-registration:'+record['id'])
     except Exception as exc:
         import logging
@@ -531,15 +527,6 @@ async def request_appointment(body: PublicAppointmentRequest, request: Request):
         kind='appointment_request', source='appointment_request', source_id=row['id'],
         summary='Requested an appointment', details={
             'requested_at': row['requested_at'], 'location': body.location}))
-    try:
-        from notification_center import notify
-        await notify('crm.appointment_request',entity_id=row['id'],
-            summary='New customer appointment request',
-            recipient_roles=('super_admin','admin','customer_support','sales_manager','sales_rep'),
-            source_event_id='appointment-request:'+row['id'])
-    except Exception as exc:
-        import logging
-        logging.warning('appointment_staff_notification_failed type=%s',type(exc).__name__)
     return {'id': row['id'], 'status': 'requested', 'confirmed': False}
 
 
@@ -573,19 +560,14 @@ async def decide_appointment_request(request_id: str, body: AppointmentRequestDe
 
 
 
-# Event appointment inbox uses the existing CRM permissions and records.
-EVENT_REGISTRATION_STAFF_ROLES = {'super_admin','admin','marketing','customer_support','sales_manager','sales_rep'}
-
-
-def event_registration_staff(user):
-    if not EVENT_REGISTRATION_STAFF_ROLES.intersection(user.get('roles') or []):
-        fail(403,'EVENT_REGISTRATION_FORBIDDEN','You cannot view event appointments.')
+async def event_registration_staff(user):
+    await require(user, 'cms.write')
 
 
 @router.get('/crm/event-registrations', response_model=list[Result])
-async def list_event_appointments(user=Depends(current_user)):
-    event_registration_staff(user)
-    registrations = await db.event_registrations.find({}, {'_id':0,'schedule_offer':0}
+async def list_event_appointments(user=Depends(current_user), registration_id: str | None = None):
+    await event_registration_staff(user)
+    registrations = await db.event_registrations.find({'id':registration_id} if registration_id else {}, {'_id':0,'id':1,'event_id':1,'event_slug':1,'contact_id':1,'status':1,'created_at':1,'session_snapshot':1,'contact_required':1,'viewed_by':1}
         ).sort('created_at',-1).limit(300).to_list(300)
     if not registrations:return []
     event_ids=list({item['event_id'] for item in registrations})
@@ -613,7 +595,7 @@ async def list_event_appointments(user=Depends(current_user)):
 
 @router.post('/crm/event-registrations/{registration_id}/view', response_model=Result)
 async def view_event_appointment(registration_id:str,user=Depends(current_user)):
-    event_registration_staff(user)
+    await event_registration_staff(user)
     result=await db.event_registrations.update_one({'id':registration_id},
         {'$addToSet':{'viewed_by':user['id']}})
     if not result.matched_count:

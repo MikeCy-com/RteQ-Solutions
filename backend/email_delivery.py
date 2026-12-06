@@ -73,13 +73,16 @@ def account_action_link(path, token, environ=None):
     return f"{base}{path}#token={token}"
 
 
-def _send(settings, recipient, subject, text_body, html_body):
+def _send(settings, recipient, subject, text_body, html_body, attachment=None):
     message = EmailMessage()
     message["From"] = settings.sender
     message["To"] = recipient
     message["Subject"] = subject
     message.set_content(text_body)
     message.add_alternative(html_body, subtype="html")
+    if attachment is not None:
+        data, filename = attachment
+        message.add_attachment(data, maintype="application", subtype="pdf", filename=filename)
     context = ssl.create_default_context()
     try:
         if settings.security == "ssl":
@@ -99,7 +102,7 @@ def _send(settings, recipient, subject, text_body, html_body):
         raise EmailDeliveryError(type(exc).__name__) from None
 
 
-async def send_account_email(recipient, subject, text_body, html_body, environ=None):
+async def send_account_email(recipient, subject, text_body, html_body, environ=None, *, attachment=None):
     if environ is None:
         from delivery_settings import managed_smtp_settings
         settings = await managed_smtp_settings()
@@ -107,7 +110,14 @@ async def send_account_email(recipient, subject, text_body, html_body, environ=N
         settings = smtp_settings(environ)
     if settings is None or not public_app_url(environ):
         raise EmailDeliveryError("SMTP relay is not configured")
-    await asyncio.to_thread(_send, settings, recipient, subject, text_body, html_body)
+    if attachment is None:
+        await asyncio.to_thread(_send, settings, recipient, subject, text_body, html_body)
+    else:
+        await asyncio.to_thread(_send, settings, recipient, subject, text_body, html_body, attachment)
+
+
+async def send_invoice_email(recipient, subject, text_body, html_body, pdf, filename):
+    await send_account_email(recipient, subject, text_body, html_body, attachment=(pdf, filename))
 
 
 def account_email_content(kind, name, link, language="en"):
@@ -125,6 +135,18 @@ def account_email_content(kind, name, link, language="en"):
         description = "Επιλέξτε τον σύνδεσμο για να ορίσετε νέο κωδικό πρόσβασης."
         action = "Ορισμός νέου κωδικού"
         text = f"Γεια σας {name},\n\n{description}\n\n{link}\n\nΟ σύνδεσμος λήγει σε 30 λεπτά. Αν δεν ζητήσατε επαναφορά, αγνοήστε το μήνυμα. Ο κωδικός σας δεν θα αλλάξει."
+    elif kind == "customer_invite" and language == "el":
+        subject = "Πρόσκληση ενεργοποίησης λογαριασμού RTEQ"
+        title = "Ενεργοποίηση πρόσβασης πελάτη"
+        description = "Η RTEQ σάς προσκάλεσε να ενεργοποιήσετε την πρόσβαση στο ήδη υπάρχον προφίλ πελάτη σας. Μην δημιουργήσετε νέο προφίλ πελάτη."
+        action = "Ενεργοποίηση λογαριασμού"
+        text = f"Γεια σας {name},\n\n{description}\n\n{link}\n\nΟ σύνδεσμος χρησιμοποιείται μία φορά και λήγει σε 48 ώρες. Αν δεν αναγνωρίζετε την πρόσκληση, αγνοήστε την."
+    elif kind == "customer_invite":
+        subject = "Activate access to your existing RTEQ customer profile"
+        title = "Your customer portal invitation"
+        description = "RTEQ invited you to activate access to your existing customer profile. You do not need to create a second customer account."
+        action = "Activate portal access"
+        text = f"Hello {name},\n\n{description}\n\n{link}\n\nThis one-time link expires in 48 hours. If you do not recognize this invitation, ignore it."
     elif kind == "staff_event" and language == "el":
         subject = "Ειδοποίηση εργασίας RTEQ OS"
         title = "Νέα ενημέρωση εργασίας"
@@ -186,7 +208,7 @@ def account_email_content(kind, name, link, language="en"):
         action = "Choose a new password"
         text = f"Hello {name},\n\n{description}\n\n{link}\n\nThis link expires in 30 minutes. If you did not request a reset, ignore this message. Your password will not change."
     expiry_copy = ""
-    if kind == "marketing_opt_in":
+    if kind in {"marketing_opt_in", "customer_invite"}:
         expiry_copy = "Ο σύνδεσμος λήγει σε 48 ώρες." if language == "el" else "This link expires in 48 hours."
     if kind in {"verify", "reset"}:
         expiry_copy = "Ο σύνδεσμος λήγει σε 30 λεπτά." if language == "el" else "This link expires in 30 minutes."
