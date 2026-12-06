@@ -28,7 +28,7 @@ jobs:
           java-version: '17'
       - run: node scripts/prepare-native-pos.cjs
       - name: Resolve exact Stripe SDK and generate candidate lock
-        run: npm install --package-lock-only --ignore-scripts --save-exact @stripe/stripe-terminal-react-native@6.0.0
+        run: npm install --package-lock-only --ignore-scripts --save-exact @stripe/stripe-terminal-react-native@6.0.0 expo-build-properties@58.0.12
       - run: npm ci
       - run: npm run typecheck
       - run: npm run lint

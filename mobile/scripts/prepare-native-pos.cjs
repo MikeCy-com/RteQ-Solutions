@@ -12,6 +12,8 @@ config.expo.scheme='rteq-pos';
 config.expo.android.package='com.rteqsolutions.pos';
 config.expo.ios.bundleIdentifier='com.rteqsolutions.pos';
 config.expo.ios.supportsTablet=false;
+// Stripe Terminal 6 requires Android API 26; do not lower or override the library manifest.
+config.expo.plugins.push(['expo-build-properties',{android:{minSdkVersion:26}}]);
 config.expo.plugins.push(['@stripe/stripe-terminal-react-native',{
   appDelegate:true,tapToPayCheck:true,
   locationWhenInUsePermission:'Location is required for in-person payments.',
