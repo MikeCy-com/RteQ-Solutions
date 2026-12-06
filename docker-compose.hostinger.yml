@@ -44,7 +44,7 @@ services:
   mongo:
     labels:
       - "traefik.enable=false"
-    image: mongo:7.0
+    image: ghcr.io/mikecy-com/rteq-runtime-mongo-server@sha256:d6bd1c6a8611243704e4ee230558ae18702f7206a495ab7f1eb631f1ef9596c3
     entrypoint: ["/bin/bash", "-ec"]
     command:
       - 'printf "%s" "$$MONGO_REPLICA_KEY" > /tmp/mongo-keyfile && chown mongodb:mongodb /tmp/mongo-keyfile && chmod 0400 /tmp/mongo-keyfile && exec /usr/local/bin/docker-entrypoint.sh mongod --replSet rs0 --bind_ip_all --keyFile /tmp/mongo-keyfile'
@@ -69,7 +69,7 @@ services:
   mongo-init:
     labels:
       - "traefik.enable=false"
-    image: mongo:7.0
+    image: ghcr.io/mikecy-com/rteq-runtime-mongo-server@sha256:d6bd1c6a8611243704e4ee230558ae18702f7206a495ab7f1eb631f1ef9596c3
     entrypoint: ["/bin/bash", "/src/deployment/mongo-init.sh"]
     restart: "no"
     depends_on:
@@ -100,8 +100,7 @@ services:
     network_mode: "none"
 
   scanner:
-    # Official maintained LTS image. Pull patched releases deliberately.
-    image: clamav/clamav-debian:1.4
+    image: ghcr.io/mikecy-com/rteq-runtime-scanner@sha256:8c4f2614f0b562a04daff83a157fa90382acb9a0ea7a4e2fcb206d52401f8d1c
     restart: unless-stopped
     environment:
       TZ: Etc/UTC
@@ -148,7 +147,7 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
-    image: python:3.11-slim
+    image: ghcr.io/mikecy-com/rteq-runtime-hostinger-python@sha256:85ec67f2b64711d94280b67db04a54367521efd4bfd36ca2a84c6a49a9c88d76
     user: "10001:10001"
     working_dir: /src/backend
     entrypoint: ["/bin/sh", "-ec"]
@@ -263,7 +262,7 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
-    image: node:22-trixie-slim@sha256:f0960f8dc047f358e3fb428f36ccba21732194fa5f0cac849f401e63e62fb9e6
+    image: ghcr.io/mikecy-com/rteq-runtime-hostinger-node@sha256:798b9fc877beccba35bddd4146c473914bff6205b9114ec0c82d27c671cc89d2
     user: "1000:1000"
     entrypoint: ["/bin/sh", "-ec"]
     command:

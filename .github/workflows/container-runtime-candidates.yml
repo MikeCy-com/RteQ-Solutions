@@ -48,13 +48,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - profile: build
-            image: rteq-scanner-candidate
-          - profile: hostinger
-            image: clamav/clamav-debian:1.4
+        profile: [build, hostinger]
+    permissions:
+      contents: read
+      packages: read
     env:
-      SCANNER_IMAGE: ${{ matrix.image }}
+      SCANNER_IMAGE: rteq-scanner-candidate
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -62,6 +61,20 @@ jobs:
       - name: Build the scanner used by the build-enabled deployment
         if: matrix.profile == 'build'
         run: docker build --pull --no-cache -f Dockerfile.scanner -t "$SCANNER_IMAGE" .
+      - name: Pull the pinned private Hostinger scanner
+        if: matrix.profile == 'hostinger'
+        env:
+          PACKAGES_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ref=$(docker compose -f docker-compose.hostinger.yml config --no-interpolate --format json | jq -er '.services.scanner.image')
+          [[ "$ref" =~ ^ghcr\.io/mikecy-com/rteq-runtime-scanner@sha256:[a-f0-9]{64}$ ]]
+          export DOCKER_CONFIG
+          DOCKER_CONFIG=$(mktemp -d)
+          trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+          printf '%s' "$PACKAGES_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker pull "$ref"
+          docker tag "$ref" "$SCANNER_IMAGE"
       - name: Update signed virus definitions in a disposable volume before daemon startup
         timeout-minutes: 8
         run: |

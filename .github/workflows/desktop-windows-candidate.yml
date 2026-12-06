@@ -1,0 +1,62 @@
+name: Desktop POS Windows installer candidate
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'desktop/pos-shell/**'
+      - '.github/workflows/desktop-windows-candidate.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-verify:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: desktop/pos-shell
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.12.0'
+      - name: Install locked desktop dependencies
+        run: npm.cmd ci --no-audit --no-fund
+      - name: Run Windows desktop tests
+        run: npm.cmd test
+      - name: Build NSIS installer and verify both executable signatures
+        env:
+          ELECTRON_BUILDER_OFFLINE: 'true'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $subject = "RTEQ POS CI $env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=$subject" `
+            -CertStoreLocation Cert:\CurrentUser\My -KeyExportPolicy NonExportable `
+            -NotAfter (Get-Date).AddDays(1)
+          $publicCert = Join-Path $env:RUNNER_TEMP 'rteq-pos-ci.cer'
+          try {
+            Export-Certificate -Cert $cert -FilePath $publicCert | Out-Null
+            $env:WINDOWS_CERT_SUBJECT = $subject
+            npm.cmd run dist:win -- --publish never
+            if ($LASTEXITCODE -ne 0) { throw "NSIS packaging failed with exit code $LASTEXITCODE." }
+
+            Import-Certificate -FilePath $publicCert -CertStoreLocation Cert:\CurrentUser\Root | Out-Null
+            $installers = @(Get-ChildItem -Path dist -Filter '*.exe' -File)
+            if ($installers.Count -ne 1) { throw "Expected one NSIS installer, found $($installers.Count)." }
+            $app = Get-Item -LiteralPath 'dist/win-unpacked/RTEQ POS.exe'
+            foreach ($file in @($installers[0], $app)) {
+              $signature = Get-AuthenticodeSignature -LiteralPath $file.FullName
+              if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Thumbprint -ne $cert.Thumbprint) {
+                throw "Unexpected Authenticode signature on $($file.Name): $($signature.Status)."
+              }
+            }
+          } finally {
+            Remove-Item "Cert:\CurrentUser\Root\$($cert.Thumbprint)" -ErrorAction SilentlyContinue
+            Remove-Item "Cert:\CurrentUser\My\$($cert.Thumbprint)" -DeleteKey -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $publicCert -ErrorAction SilentlyContinue
+          }

@@ -1,6 +1,7 @@
 """Offline protocol, signature freshness and deployment isolation checks."""
 from datetime import datetime,timezone,timedelta
 from pathlib import Path
+import re
 import struct
 import pytest
 import yaml
@@ -71,7 +72,7 @@ def test_scanner_has_no_public_ports_or_customer_storage(name):
     compose=yaml.safe_load((root/name).read_text())
     svc=compose['services'];scanner=svc['scanner']
     if name == 'docker-compose.hostinger.yml':
-        assert scanner['image'] == 'clamav/clamav-debian:1.4'
+        assert re.fullmatch(r'ghcr\.io/mikecy-com/rteq-runtime-scanner@sha256:[a-f0-9]{64}', scanner['image'])
         assert 'build' not in scanner
     else:
         assert scanner['build']['context'] == '${RTEQ_SOURCE_CONTEXT:-.}'

@@ -141,6 +141,9 @@ jobs:
     name: Container vulnerabilities (${{ matrix.target }})
     runs-on: ubuntu-latest
     timeout-minutes: 50
+    permissions:
+      contents: read
+      packages: read
     strategy:
       fail-fast: false
       matrix:
@@ -149,7 +152,43 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-      - name: Build or pull candidate image with no deployment secrets
+      - name: Pull the image selected by the Hostinger profile
+        if: startsWith(matrix.target, 'hostinger-') || matrix.target == 'private-files-init'
+        env:
+          TARGET: ${{ matrix.target }}
+          PACKAGES_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          host_config=$(docker compose -f docker-compose.hostinger.yml config --no-interpolate --format json)
+          image_for() { jq -er --arg service "$1" '.services[$service].image' <<<"$host_config"; }
+          case "$TARGET" in
+            hostinger-python) image=$(image_for api) ;;
+            hostinger-node) image=$(image_for frontend) ;;
+            hostinger-source) image=$(image_for source) ;;
+            hostinger-scanner) image=$(image_for scanner) ;;
+            hostinger-mongo)
+              image=$(image_for mongo)
+              test "$image" = "$(image_for mongo-init)"
+              ;;
+            private-files-init)
+              image=$(image_for private-files-init)
+              test "$image" = "$(image_for media-init)"
+              standard_image=$(docker compose -f docker-compose.yml config --no-interpolate --format json | jq -er '.services["private-files-init"].image')
+              test "$image" = "$standard_image"
+              ;;
+            *) exit 1 ;;
+          esac
+          [[ "$image" =~ @sha256:[0-9a-f]{64}$ ]]
+          export DOCKER_CONFIG
+          DOCKER_CONFIG=$(mktemp -d)
+          trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+          if [[ "$image" == ghcr.io/mikecy-com/rteq-runtime-*@sha256:* ]]; then
+            printf '%s' "$PACKAGES_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          fi
+          docker pull "$image"
+          docker tag "$image" rteq-security:candidate
+      - name: Build the image selected by standard Compose
+        if: "!startsWith(matrix.target, 'hostinger-') && matrix.target != 'private-files-init'"
         env:
           TARGET: ${{ matrix.target }}
         run: |
@@ -159,15 +198,12 @@ jobs:
             frontend) docker build --pull -f Dockerfile.frontend --build-arg REACT_APP_BACKEND_URL=https://example.invalid -t rteq-security:candidate . ;;
             mongo-init) docker build --pull -f Dockerfile.mongo-init -t rteq-security:candidate . ;;
             mongo) docker build --pull -f Dockerfile.mongo-init --target mongo-server -t rteq-security:candidate . ;;
-            hostinger-mongo) docker pull mongo:7.0; docker tag mongo:7.0 rteq-security:candidate ;;
-            hostinger-python) docker pull python:3.11-slim; docker tag python:3.11-slim rteq-security:candidate ;;
-            hostinger-node) docker pull node:22-trixie-slim@sha256:f0960f8dc047f358e3fb428f36ccba21732194fa5f0cac849f401e63e62fb9e6; docker tag node:22-trixie-slim@sha256:f0960f8dc047f358e3fb428f36ccba21732194fa5f0cac849f401e63e62fb9e6 rteq-security:candidate ;;
-            hostinger-source) docker pull cgr.dev/chainguard/git@sha256:023051936293843962ee44bd3809427133d16ac266b3c9a7eb1cae543650510a; docker tag cgr.dev/chainguard/git@sha256:023051936293843962ee44bd3809427133d16ac266b3c9a7eb1cae543650510a rteq-security:candidate ;;
             scanner) docker build --pull -f Dockerfile.scanner -t rteq-security:candidate . ;;
-            hostinger-scanner) docker pull clamav/clamav-debian:1.4; docker tag clamav/clamav-debian:1.4 rteq-security:candidate ;;
-            private-files-init) docker pull cgr.dev/chainguard/busybox@sha256:d384a5f2b5d623cac874d0533fca06ade29325dc57369b72617668c31f5473ef; docker tag cgr.dev/chainguard/busybox@sha256:d384a5f2b5d623cac874d0533fca06ade29325dc57369b72617668c31f5473ef rteq-security:candidate ;;
             *) exit 1 ;;
           esac
+      - name: Archive the candidate for the isolated scanner
+        run: |
+          set -euo pipefail
           docker image inspect --format '{{.Id}} {{json .RepoDigests}}' rteq-security:candidate
           docker save -o "$RUNNER_TEMP/rteq-candidate.tar" rteq-security:candidate
           chmod 0644 "$RUNNER_TEMP/rteq-candidate.tar"
