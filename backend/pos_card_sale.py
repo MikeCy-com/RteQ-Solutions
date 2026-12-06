@@ -106,9 +106,9 @@ def verify_order(sale,order):
             or (order.get('metadata') or {}).get('rteq_pos_sale_id')!=sale['id']):
         fail(409,'POS_PROVIDER_MISMATCH','Provider order does not match the reserved sale.')
 
-async def settle_card(sale,user,payment_id):
+async def settle_card(sale,user,payment_id, *, manager=False):
     async def commit(session):
-        row=await db.pos_transactions.find_one({'id':sale['id'],'cashier_user_id':user['id']},{'_id':0},session=session)
+        row=await db.pos_transactions.find_one({'id':sale['id'],**({} if manager else {'cashier_user_id':user['id']})},{'_id':0},session=session)
         if not row:fail(404,'POS_SALE_NOT_FOUND','Sale not found.')
         if row.get('status')=='completed':
             return public_sale(row)
@@ -143,10 +143,10 @@ async def settle_card(sale,user,payment_id):
         if not changed.modified_count:fail(409,'VERSION_CONFLICT','Receipt series changed.')
         receipt=document(transaction_id=row['id'],cart_id=row['cart_id'],receipt_no=number,issued_at=stamp,
             issuer_snapshot=row['issuer_snapshot'],terminal_id=row['terminal_id'],terminal_name=row['terminal_name'],
-            shift_id=row['shift_id'],cashier_user_id=user['id'],currency='EUR',lines=row['lines'],
+            shift_id=row['shift_id'],cashier_user_id=row['cashier_user_id'],currency='EUR',lines=row['lines'],
             subtotal_minor=row['subtotal_minor'],tax_minor=row['tax_minor'],amount_total_minor=row['amount_total_minor'],
             payment_method='card',provider='revolut',provider_payment_id=payment_id)
-        changed=await db.pos_shifts.update_one({'id':row['shift_id'],'status':'open','cashier_user_id':user['id']},
+        changed=await db.pos_shifts.update_one({'id':row['shift_id'],'status':'open','cashier_user_id':row['cashier_user_id']},
             {'$inc':{'card_sales_minor':row['amount_total_minor'],'revision':1}},session=session)
         if not changed.modified_count:fail(409,'POS_SHIFT_CHANGED','Shift requires review.')
         changed=await db.pos_carts.update_one({'id':row['cart_id'],'status':'payment_pending','transaction_id':row['id']},
@@ -162,10 +162,10 @@ async def settle_card(sale,user,payment_id):
         return public_sale({**row,**values})
     return await transaction(commit)
 
-async def check_card(sale_id,user):
-    sale=await db.pos_transactions.find_one({'id':sale_id,'cashier_user_id':user['id'],'payment_method':'card'},{'_id':0})
+async def check_card(sale_id,user, *, manager=False):
+    sale=await db.pos_transactions.find_one({'id':sale_id,**({} if manager else {'cashier_user_id':user['id']}),'payment_method':'card'},{'_id':0})
     if not sale:fail(404,'POS_SALE_NOT_FOUND','Sale not found.')
-    if sale['status']=='completed' or not sale.get('provider_intent_id'):
+    if sale['status']!='pending_provider_payment' or not sale.get('provider_intent_id'):
         return public_sale(sale)
     provider=gateway('revolut')
     if not provider.is_live():fail(503,'POS_CARD_LIVE_REQUIRED','Provider mode changed.')
@@ -181,6 +181,161 @@ async def check_card(sale_id,user):
         if payment.get('payment_id')!=intent['payment_id']:
             fail(409,'POS_PROVIDER_MISMATCH','Payment identity does not match the terminal intent.')
         if payment.get('verified') is True and payment.get('order_id')==sale['provider_order_id'] and order.get('provider_state')=='completed' and order.get('refunded_amount',0)==0:
-            return await settle_card(sale,user,intent['payment_id'])
+            return await settle_card(sale,user,intent['payment_id'],manager=manager)
     # Do not release stock on ambiguous/failed intent alone; retain for verified cancellation review.
     return public_sale(sale)
+
+
+class CardCancel(Input):
+    reason:str=Field(min_length=5,max_length=500)
+
+
+class CardRecover(Input):
+    provider_order_id:UUID
+    provider_intent_id:UUID
+    reason:str=Field(min_length=5,max_length=500)
+
+
+def verify_intent(sale,intent):
+    if (intent.get('id')!=sale.get('provider_intent_id')
+            or intent.get('order_id')!=sale.get('provider_order_id')
+            or intent.get('terminal_id')!=sale.get('provider_terminal_id')
+            or type(intent.get('amount_minor')) is not int
+            or intent['amount_minor']!=sale['amount_total_minor']
+            or intent.get('currency')!='EUR'):
+        fail(409,'POS_PROVIDER_MISMATCH','Terminal intent does not match the reserved sale.')
+
+
+async def _release_cancelled(sale,user,reason,evidence, *, manager=False):
+    """Never use for an ambiguous external attempt. Preserve the cancelled cart."""
+    async def commit(session):
+        query={'id':sale['id'],'payment_method':'card',**({} if manager else {'cashier_user_id':user['id']})}
+        row=await db.pos_transactions.find_one(query,{'_id':0},session=session)
+        if not row:fail(404,'POS_SALE_NOT_FOUND','Sale not found.')
+        if row['status']=='cancelled':return public_sale(row)
+        if row['status']!='pending_provider_payment' or row.get('provider_phase') not in ('cancelling','ready'):
+            fail(409,'POS_PAYMENT_CHANGED','Sale state changed.')
+        if row.get('provider_order_id')!=sale.get('provider_order_id') or row.get('provider_intent_id')!=sale.get('provider_intent_id'):
+            fail(409,'POS_PAYMENT_CHANGED','Provider references changed.')
+        if evidence=='not_submitted':
+            if row.get('provider_phase')!='ready' or row.get('provider_order_id') or row.get('provider_intent_id'):
+                fail(409,'POS_PAYMENT_CHANGED','Provider submission may have started.')
+        elif evidence!='provider_order_cancelled':
+            fail(409,'POS_CANCEL_UNVERIFIED','Cancellation evidence is required.')
+        stamp=now()
+        # Claim final state first in the same transaction, conflicting with capture settlement.
+        values={'status':'cancelled','payment_status':'cancelled','provider_phase':'cancelled',
+            'cancelled_at':stamp,'cancelled_by':user['id'],'cancellation_reason':reason,
+            'cancellation_evidence':evidence,'updated_at':stamp}
+        saved=await db.pos_transactions.update_one({**query,'status':'pending_provider_payment',
+            'provider_phase':row['provider_phase']},{'$set':values,'$unset':{'error_code':''}},session=session)
+        if not saved.modified_count:fail(409,'POS_PAYMENT_CHANGED','Sale state changed.')
+        for line in sorted(row['lines'],key=lambda x:x['stock_key']):
+            account=await db.inventory_accounts.find_one({'stock_key':line['stock_key'],
+                'location_id':row['inventory_location_id']},{'_id':0},session=session)
+            if not account or account['reserved']<line['quantity'] or account['on_hand']<account['reserved']:
+                fail(409,'POS_RESERVATION_REVIEW','Reserved stock requires review.')
+            changed=await db.inventory_accounts.update_one({'id':account['id'],'revision':account['revision']},
+                {'$inc':{'reserved':-line['quantity'],'revision':1},'$set':{'updated_at':stamp,'updated_by':user['id']}},session=session)
+            if not changed.modified_count:fail(409,'VERSION_CONFLICT','Stock changed.')
+        changed=await db.pos_carts.update_one({'id':row['cart_id'],'status':'payment_pending','transaction_id':row['id']},
+            {'$set':{'status':'abandoned','updated_at':stamp,'abandoned_at':stamp,'abandoned_by':user['id']},'$inc':{'revision':1}},session=session)
+        if not changed.modified_count:fail(409,'POS_CART_CHANGED','Sale cart changed.')
+        changed=await db.pos_shifts.update_one({'id':row['shift_id'],'status':'open','cashier_user_id':row['cashier_user_id']},
+            {'$inc':{'revision':1}},session=session)
+        if not changed.modified_count:fail(409,'POS_SHIFT_CHANGED','Shift requires review.')
+        await audit(user,'pos.card_sale_cancelled','pos_transaction',row['id'],
+            after={'reason':reason,'evidence':evidence,'amount_minor':row['amount_total_minor']},session=session)
+        return public_sale({**row,**values,'error_code':None})
+    return await transaction(commit)
+
+
+async def cancel_card(sale_id,body,user, *, manager=False):
+    scope={'id':sale_id,'payment_method':'card',**({} if manager else {'cashier_user_id':user['id']})}
+    sale=await db.pos_transactions.find_one(scope,{'_id':0})
+    if not sale:fail(404,'POS_SALE_NOT_FOUND','Sale not found.')
+    if sale['status']=='cancelled':return public_sale(sale)
+    if sale['status']!='pending_provider_payment':fail(409,'POS_ALREADY_SETTLED','A captured sale cannot be cancelled.')
+    if sale['provider_phase']=='ready' and not sale.get('provider_order_id') and not sale.get('provider_intent_id'):
+        return await _release_cancelled(sale,user,body.reason,'not_submitted',manager=manager)
+    if not sale.get('provider_order_id') or not sale.get('provider_intent_id') or sale.get('provider_phase') not in ('awaiting_capture','review_required','cancelling'):
+        fail(409,'POS_REFERENCE_REVIEW','Recover the exact provider order and intent before cancellation.')
+    provider=gateway('revolut')
+    if provider.is_live() is not True:fail(503,'POS_CARD_LIVE_REQUIRED','Provider mode changed.')
+    # Never cancel a completed intent or authorised/paid order based on a UI state.
+    intent=await provider.pos_intent_status(sale['provider_intent_id'])
+    verify_intent(sale,intent)
+    order=await provider.retrieve(sale['provider_order_id'])
+    verify_order(sale,order)
+    if intent.get('state')=='completed' or order.get('provider_state') in ('authorised','completed'):
+        fail(409,'POS_PAYMENT_REVIEW','Verify or resolve the existing payment; it may already be authorised.')
+    if intent.get('state') not in ('pending','processing','failed','cancelled') or order.get('provider_state') not in ('pending','processing','failed','cancelled'):
+        fail(409,'POS_CANCEL_UNVERIFIED','Provider state requires review.')
+    # A previous ambiguous cancellation can be verified, but never resubmitted blindly.
+    if sale['provider_phase']=='cancelling':
+        if intent['state'] not in ('failed','cancelled') or order['provider_state']!='cancelled':
+            fail(409,'POS_CANCEL_REVIEW','Cancellation is uncertain; resolve it in the provider and verify again.')
+    else:
+        claimed=await db.pos_transactions.update_one({**scope,'status':'pending_provider_payment',
+            'provider_phase':sale['provider_phase'],'provider_order_id':sale['provider_order_id'],
+            'provider_intent_id':sale['provider_intent_id']},
+            {'$set':{'provider_phase':'cancelling','cancel_requested_at':now(),'cancel_requested_by':user['id'],
+                     'cancel_reason':body.reason}})
+        if not claimed.modified_count:fail(409,'POS_PAYMENT_CHANGED','Sale changed; reload.')
+        try:
+            if intent['state'] in ('pending','processing'):
+                await provider.cancel_pos_intent(sale['provider_intent_id'])
+            intent=await provider.pos_intent_status(sale['provider_intent_id'])
+            verify_intent(sale,intent)
+            if intent['state'] not in ('failed','cancelled'):
+                fail(409,'POS_CANCEL_UNVERIFIED','Terminal intent is not terminally unpaid.')
+            order=await provider.retrieve(sale['provider_order_id'])
+            verify_order(sale,order)
+            if order['provider_state'] in ('pending','processing','failed'):
+                await provider.expire(sale['provider_order_id'])
+        except Exception:
+            # Remain cancelling. Operator must verify, not issue another payment.
+            await db.pos_transactions.update_one({**scope,'provider_phase':'cancelling'},
+                {'$set':{'error_code':'CANCEL_ACCEPTANCE_UNCERTAIN'}})
+            raise
+    intent=await provider.pos_intent_status(sale['provider_intent_id'])
+    verify_intent(sale,intent)
+    order=await provider.retrieve(sale['provider_order_id'])
+    verify_order(sale,order)
+    if intent['state'] not in ('failed','cancelled') or order['provider_state']!='cancelled' or order.get('refunded_amount',0)!=0:
+        fail(409,'POS_CANCEL_UNVERIFIED','A terminally cancelled unpaid order is required before releasing stock.')
+    return await _release_cancelled(sale,user,body.reason,'provider_order_cancelled',manager=manager)
+
+
+async def recover_card(sale_id,body,user):
+    """Manager supplies references only; provider identity must prove both."""
+    sale=await db.pos_transactions.find_one({'id':sale_id,'payment_method':'card',
+        'status':'pending_provider_payment'},{'_id':0})
+    if not sale:fail(404,'POS_SALE_NOT_FOUND','Pending sale not found.')
+    if sale.get('provider_phase') not in ('creating_order','pushing_intent','review_required','awaiting_capture','cancelling'):
+        fail(409,'POS_REFERENCE_REVIEW','Sale is not eligible for reference recovery.')
+    # An external call might still be running. Never recover a live submission phase.
+    if sale['provider_phase'] in ('creating_order','pushing_intent'):
+        fail(409,'POS_REFERENCE_REVIEW','Submission is in progress or stranded; investigate without starting a second charge.')
+    order_id,intent_id=str(body.provider_order_id),str(body.provider_intent_id)
+    if sale.get('provider_order_id') not in (None,order_id) or sale.get('provider_intent_id') not in (None,intent_id):
+        fail(409,'POS_PROVIDER_MISMATCH','Saved provider references cannot be replaced.')
+    provider=gateway('revolut')
+    if provider.is_live() is not True:fail(503,'POS_CARD_LIVE_REQUIRED','Provider mode changed.')
+    candidate={**sale,'provider_order_id':order_id,'provider_intent_id':intent_id}
+    verify_order(candidate,await provider.retrieve(order_id))
+    verify_intent(candidate,await provider.pos_intent_status(intent_id))
+    async def commit(session):
+        row=await db.pos_transactions.find_one({'id':sale_id,'status':'pending_provider_payment'},{'_id':0},session=session)
+        if not row or row.get('provider_phase')!=sale['provider_phase'] or row.get('provider_order_id')!=sale.get('provider_order_id') or row.get('provider_intent_id')!=sale.get('provider_intent_id'):
+            fail(409,'POS_PAYMENT_CHANGED','Sale changed.')
+        if await db.pos_transactions.find_one({'id':{'$ne':sale_id},'$or':[{'provider_order_id':order_id},{'provider_intent_id':intent_id}]},{'_id':0,'id':1},session=session):
+            fail(409,'POS_PAYMENT_REUSED','References already belong to another sale.')
+        values={'provider_order_id':order_id,'provider_intent_id':intent_id,
+            'provider_phase':'cancelling' if row['provider_phase']=='cancelling' else 'awaiting_capture','updated_at':now()}
+        changed=await db.pos_transactions.update_one({'id':sale_id,'status':'pending_provider_payment','provider_phase':row['provider_phase']},
+            {'$set':values,'$unset':{'error_code':''}},session=session)
+        if not changed.modified_count:fail(409,'POS_PAYMENT_CHANGED','Sale changed.')
+        await audit(user,'pos.card_references_recovered','pos_transaction',sale_id,after={'reason':body.reason,'order_id':order_id,'intent_id':intent_id},session=session)
+        return public_sale({**row,**values,'error_code':None})
+    return await transaction(commit)
