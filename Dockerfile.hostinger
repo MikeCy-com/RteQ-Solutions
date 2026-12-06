@@ -1,0 +1,22 @@
+# syntax=docker/dockerfile:1
+# Only the upstream Node executable is used. Application source is mounted by Hostinger.
+FROM node:22-trixie-slim@sha256:f0960f8dc047f358e3fb428f36ccba21732194fa5f0cac849f401e63e62fb9e6 AS node22
+FROM cgr.dev/chainguard/wolfi-base@sha256:cc7d4006ee760d035bbfb8475cabbed324d2ee400bfce8972742a318608d31fd AS wolfi
+
+FROM wolfi AS hostinger-python
+RUN --mount=type=bind,source=deployment/install-python-runtime.sh,target=/tmp/install-python-runtime.sh \
+    sh /tmp/install-python-runtime.sh \
+    && apk add --no-cache py3.11-pip \
+    && python -m pip --version
+USER 10001:10001
+CMD ["python", "--version"]
+
+FROM wolfi AS hostinger-node
+COPY --from=node22 /usr/local/bin/node /usr/local/bin/node
+RUN apk upgrade --no-cache \
+    && apk add --no-cache libstdc++ yarn \
+    && node -e 'require("tls"); require("zlib"); if (process.versions.node.split(".")[0] !== "22") process.exit(1)' \
+    && test "$(yarn --version)" = 1.22.22 \
+    && ! command -v npm
+USER 1000:1000
+CMD ["node", "--version"]

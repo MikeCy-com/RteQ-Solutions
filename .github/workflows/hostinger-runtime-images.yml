@@ -1,0 +1,261 @@
+name: Private Hostinger runtime images
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/hostinger-runtime-images.yml'
+      - 'deployment/test-hostinger-runtime.sh'
+      - 'deployment/test-hostinger-service-image.sh'
+      - 'deployment/install-python-runtime.sh'
+      - 'deployment/check-hostinger-python.py'
+      - 'backend/clamav_client.py'
+      - 'backend/requirements.txt'
+      - 'frontend/package.json'
+      - 'frontend/yarn.lock'
+      - 'docker-compose.hostinger.yml'
+      - 'Dockerfile.hostinger'
+      - 'Dockerfile.mongo-init'
+      - 'Dockerfile.scanner'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the four verified images to private GHCR packages
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: >-
+      github.repository == 'MikeCy-com/RteQ-Solutions' &&
+      (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [hostinger-node, hostinger-python, mongo-server, scanner]
+    env:
+      TARGET: ${{ matrix.target }}
+      GRYPE_IMAGE: ghcr.io/anchore/grype:v0.116.1@sha256:1316f97b106d10ee5d225a5bc189a982d4808cde3c2f727483e7888e62ae15d2
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build an amd64 OCI archive with only the runtime installation recipe
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          case "$TARGET" in
+            hostinger-node|hostinger-python) recipe=Dockerfile.hostinger; stage=(--target "$TARGET") ;;
+            mongo-server) recipe=Dockerfile.mongo-init; stage=(--target mongo-server) ;;
+            scanner) recipe=Dockerfile.scanner; stage=(--target scanner) ;;
+            *) exit 2 ;;
+          esac
+          command -v skopeo >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y skopeo; }
+          mkdir -p "$RUNNER_TEMP/build-context" "$RUNNER_TEMP/verified"
+          if [[ "$TARGET" == hostinger-python ]]; then
+            install -Dm644 deployment/install-python-runtime.sh "$RUNNER_TEMP/build-context/deployment/install-python-runtime.sh"
+          fi
+          docker buildx create --use --driver docker-container
+          docker buildx build --platform linux/amd64 --pull --no-cache \
+            --provenance=false --sbom=false "${stage[@]}" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.title=rteq-runtime-$TARGET" \
+            --output "type=oci,dest=$RUNNER_TEMP/verified/image.tar" \
+            --file "$recipe" "$RUNNER_TEMP/build-context"
+          chmod 0644 "$RUNNER_TEMP/verified/image.tar"
+          archive="oci-archive:$RUNNER_TEMP/verified/image.tar"
+          skopeo inspect --raw "$archive" > "$RUNNER_TEMP/manifest.json"
+          jq -e '.schemaVersion == 2 and (.layers | type == "array") and (.config.digest | test("^sha256:[a-f0-9]{64}$"))' "$RUNNER_TEMP/manifest.json" >/dev/null
+          skopeo inspect --config "$archive" |
+            jq -e --arg rev "$GITHUB_SHA" '.architecture == "amd64" and .os == "linux" and .config.Labels["org.opencontainers.image.revision"] == $rev' >/dev/null
+          skopeo copy "$archive" docker-daemon:rteq-runtime:verified
+          test "$(docker image inspect --format '{{.Id}}' rteq-runtime:verified)" = "$(jq -r .config.digest "$RUNNER_TEMP/manifest.json")"
+      - name: Exercise the candidate with the Hostinger service contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$TARGET" in
+            hostinger-node) bash deployment/test-hostinger-runtime.sh frontend rteq-runtime:verified ;;
+            hostinger-python) bash deployment/test-hostinger-runtime.sh api rteq-runtime:verified ;;
+            mongo-server|scanner) bash deployment/test-hostinger-service-image.sh "$TARGET" rteq-runtime:verified ;;
+            *) exit 2 ;;
+          esac
+      - name: Scan the archived image and record provenance
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/verified/image.tar"
+          report="$RUNNER_TEMP/grype.json"
+          trap 'rm -f "$report"' EXIT
+          code=0
+          docker run --rm --cap-drop ALL --security-opt=no-new-privileges \
+            -v "$archive:/candidate.tar:ro" \
+            -e GRYPE_DB_VALIDATE_AGE=true -e GRYPE_DB_MAX_ALLOWED_BUILT_AGE=120h \
+            "$GRYPE_IMAGE" oci-archive:/candidate.tar --fail-on high -o json >"$report" || code=$?
+          python3 deployment/security_finding_metadata.py grype "$report"
+          python3 deployment/security_scan_summary.py grype "$report" "$code"
+          digest="sha256:$(sha256sum "$RUNNER_TEMP/manifest.json" | cut -d' ' -f1)"
+          jq -n --arg target "$TARGET" --arg digest "$digest" --arg commit "$GITHUB_SHA" \
+            --arg archive "$(sha256sum "$archive" | cut -d' ' -f1)" --arg scanner "$GRYPE_IMAGE" \
+            --arg scan "$(sha256sum "$report" | cut -d' ' -f1)" \
+            --arg url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" \
+            '{target:$target, platform:"linux/amd64", digest:$digest, source_commit:$commit,
+              archive_sha256:$archive, scanner:$scanner, report_sha256:$scan, workflow:$url,
+              high:0, critical:0}' > "$RUNNER_TEMP/verified/evidence.json"
+          cat "$RUNNER_TEMP/verified/evidence.json" >> "$GITHUB_STEP_SUMMARY"
+      - name: Store the verified archive for promotion
+        if: github.event_name == 'workflow_dispatch' && inputs.publish
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: verified-${{ github.run_id }}-${{ matrix.target }}
+          path: ${{ runner.temp }}/verified/
+          if-no-files-found: error
+          retention-days: 2
+          compression-level: 0
+          overwrite: true
+
+  promote:
+    needs: verify
+    if: >-
+      github.repository == 'MikeCy-com/RteQ-Solutions' &&
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      packages: write
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [hostinger-node, hostinger-python, mongo-server, scanner]
+    concurrency:
+      group: private-runtime-package-${{ matrix.target }}
+      cancel-in-progress: false
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: verified-${{ github.run_id }}-${{ matrix.target }}
+          path: ${{ runner.temp }}/verified
+      - name: Validate archived manifest and verification record
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v skopeo >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y skopeo; }
+          cd "$RUNNER_TEMP/verified"
+          digest="sha256:$(skopeo inspect --raw oci-archive:image.tar | sha256sum | cut -d' ' -f1)"
+          jq -e --arg target "$TARGET" --arg rev "$GITHUB_SHA" --arg digest "$digest" \
+            --arg checksum "$(sha256sum image.tar | cut -d' ' -f1)" \
+            '.target == $target and .source_commit == $rev and .platform == "linux/amd64" and
+             .digest == $digest and .archive_sha256 == $checksum and .high == 0 and .critical == 0' evidence.json >/dev/null
+      - name: Verify private package and copy the exact manifest to GHCR
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/verified"
+          export DOCKER_CONFIG="$RUNNER_TEMP/docker-auth"
+          mkdir -m 700 "$DOCKER_CONFIG"
+          trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+          package="rteq-runtime-$TARGET"
+          name="ghcr.io/mikecy-com/$package"
+          api="$GITHUB_API_URL/users/MikeCy-com/packages/container/$package"
+          auth=(-H "Authorization: Bearer $GH_TOKEN")
+          status() {
+            curl --silent --show-error --max-time 30 --output "$RUNNER_TEMP/package.json" \
+              --write-out '%{http_code}' -H 'Accept: application/vnd.github+json' "${auth[@]}" "$1"
+          }
+          private_metadata() {
+            jq -e --arg name "$package" --arg canonical "$api" '.name == $name and .package_type == "container" and
+              .visibility == "private" and (.url | ascii_downcase) == ($canonical | ascii_downcase) and
+              (.owner == null or (.owner.login | ascii_downcase) == "mikecy-com")' "$RUNNER_TEMP/package.json" >/dev/null
+          }
+          verify_private() {
+            local code endpoint
+            for endpoint in "$api" "$GITHUB_API_URL/user/packages/container/$package"; do
+              code="$(status "$endpoint")"
+              echo "Authenticated package metadata for $package returned HTTP $code." >&2
+              case "$code" in
+                200) private_metadata; return ;;
+                403|404) continue ;;
+                *) echo "::error::Cannot read package metadata (HTTP $code)." >&2; return 1 ;;
+              esac
+            done
+            return 1
+          }
+          anonymous_denied() {
+            local tag=$1 token_http manifest_http bearer
+            local scope="mikecy-com/$package"
+            token_http="$(curl --silent --show-error --max-time 30 --output "$RUNNER_TEMP/anonymous.json" \
+              --write-out '%{http_code}' --get --data-urlencode 'service=ghcr.io' \
+              --data-urlencode "scope=repository:$scope:pull" 'https://ghcr.io/token')"
+            echo "Anonymous token endpoint for $package returned HTTP $token_http."
+            case "$token_http" in
+              401|403)
+                jq -e 'any(.errors[]?; .code == "UNAUTHORIZED" or .code == "DENIED")' "$RUNNER_TEMP/anonymous.json" >/dev/null
+                ;;
+              200)
+                bearer="$(jq -er '.token // .access_token | select(type=="string" and length>0)' "$RUNNER_TEMP/anonymous.json")"
+                manifest_http="$(curl --silent --show-error --max-time 30 --output "$RUNNER_TEMP/anonymous-manifest.json" \
+                  --write-out '%{http_code}' -H "Authorization: Bearer $bearer" \
+                  -H 'Accept: application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' \
+                  "https://ghcr.io/v2/$scope/manifests/$tag")"
+                echo "Anonymous registry manifest request for $package returned HTTP $manifest_http."
+                case "$manifest_http" in
+                  401|403) jq -e 'any(.errors[]?; .code == "UNAUTHORIZED" or .code == "DENIED")' "$RUNNER_TEMP/anonymous-manifest.json" >/dev/null ;;
+                  *) echo "::error::Anonymous manifest denial was not established."; return 1 ;;
+                esac ;;
+              *) echo "::error::Unexpected registry token response."; return 1 ;;
+            esac
+          }
+          code="$(status "$api")"
+          echo "Package metadata preflight for $package returned HTTP $code."
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          case "$code" in
+            200) private_metadata ;;
+            404)
+              anonymous_denied visibility-check
+              # New personal packages default to private. Put only an empty scratch marker in the
+              # namespace before requiring positive private metadata for the actual runtime image.
+              if ! verify_private; then
+                printf 'FROM scratch\nLABEL description="Package visibility verification"\n' |
+                  docker build --no-cache --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" -t "$name:visibility-check" -
+                docker push "$name:visibility-check"
+              fi
+              for i in $(seq 1 10); do
+                if verify_private; then break; fi
+                sleep 3
+              done
+              verify_private ;;
+            *) echo "::error::Cannot establish package visibility (HTTP $code)."; exit 1 ;;
+          esac
+          anonymous_denied visibility-check
+          digest="$(jq -r .digest evidence.json)"
+          tag="sha-$GITHUB_SHA-run-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          skopeo copy --preserve-digests --authfile "$DOCKER_CONFIG/config.json" \
+            oci-archive:image.tar "docker://$name:$tag"
+          actual="sha256:$(skopeo inspect --authfile "$DOCKER_CONFIG/config.json" --raw "docker://$name:$tag" | sha256sum | cut -d' ' -f1)"
+          test "$actual" = "$digest"
+          pinned="sha256:$(skopeo inspect --authfile "$DOCKER_CONFIG/config.json" --raw "docker://$name@$digest" | sha256sum | cut -d' ' -f1)"
+          test "$pinned" = "$digest"
+          echo "Authenticated registry manifest matches $name@$digest."
+          verify_private
+          anonymous_denied "$digest"
+          jq --arg ref "$name@$digest" --arg tag "$tag" '. + {private_ref:$ref,tag:$tag}' evidence.json > publication.json
+          echo "- \`$name@$digest\` (linux/amd64)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Retain the digest and source/scan record
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: published-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.target }}
+          path: ${{ runner.temp }}/verified/publication.json
+          if-no-files-found: error
+          retention-days: 30

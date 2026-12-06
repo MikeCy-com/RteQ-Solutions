@@ -1,0 +1,141 @@
+name: Container runtime compatibility candidates
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/container-runtime-candidates.yml'
+      - 'Dockerfile.frontend'
+      - 'Dockerfile.scanner'
+      - 'docker-compose.yml'
+      - 'docker-compose.hostinger.yml'
+      - 'backend/clamav_client.py'
+permissions:
+  contents: read
+jobs:
+  frontend-runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build application with candidate Node base
+        run: |
+          set -euo pipefail
+          docker build --pull -f Dockerfile.frontend --build-arg REACT_APP_BACKEND_URL=https://example.invalid -t rteq-frontend-candidate .
+      - name: Verify non-root runtime and HTTP response
+        run: |
+          set -euo pipefail
+          test "$(docker image inspect --format '{{.Config.User}}' rteq-frontend-candidate)" = node
+          docker run -d --name rteq-frontend-candidate -e REACT_APP_BACKEND_URL=https://example.invalid --cap-drop ALL --security-opt no-new-privileges -p 127.0.0.1:13000:3000 rteq-frontend-candidate
+          trap 'docker rm -f rteq-frontend-candidate >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 30); do
+            if curl --fail --silent --max-time 3 -D "$RUNNER_TEMP/headers" http://127.0.0.1:13000/login -o "$RUNNER_TEMP/home.html"; then
+              test -s "$RUNNER_TEMP/home.html"
+              grep -qi "^content-security-policy:" "$RUNNER_TEMP/headers"
+              grep -qi "^x-robots-tag: noindex" "$RUNNER_TEMP/headers"
+              test "$(docker exec rteq-frontend-candidate id -u)" != 0
+              exit 0
+            fi
+            sleep 2
+          done
+          docker inspect --format 'state={{.State.Status}} exit={{.State.ExitCode}}' rteq-frontend-candidate
+          docker logs --tail 30 rteq-frontend-candidate
+          exit 1
+  clamav-alpine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [build, hostinger]
+    permissions:
+      contents: read
+      packages: read
+    env:
+      SCANNER_IMAGE: rteq-scanner-candidate
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build the scanner used by the build-enabled deployment
+        if: matrix.profile == 'build'
+        run: docker build --pull --no-cache -f Dockerfile.scanner -t "$SCANNER_IMAGE" .
+      - name: Pull the pinned private Hostinger scanner
+        if: matrix.profile == 'hostinger'
+        env:
+          PACKAGES_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ref=$(docker compose -f docker-compose.hostinger.yml config --no-interpolate --format json | jq -er '.services.scanner.image')
+          [[ "$ref" =~ ^ghcr\.io/mikecy-com/rteq-runtime-scanner@sha256:[a-f0-9]{64}$ ]]
+          export DOCKER_CONFIG
+          DOCKER_CONFIG=$(mktemp -d)
+          trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+          printf '%s' "$PACKAGES_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker pull "$ref"
+          docker tag "$ref" "$SCANNER_IMAGE"
+      - name: Update signed virus definitions in a disposable volume before daemon startup
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          docker volume create rteq-clamav-candidate-db
+          docker run --rm --name rteq-clamav-signature-update --security-opt no-new-privileges \
+            --memory 4g --cpus 2 --pids-limit 128 \
+            -v rteq-clamav-candidate-db:/var/lib/clamav \
+            "$SCANNER_IMAGE" freshclam --foreground --stdout
+      - name: Start candidate with existing scanner resource and safety limits
+        run: |
+          set -euo pipefail
+          docker run -d --name rteq-clamav-candidate --security-opt no-new-privileges \
+            --memory 4g --cpus 2 --pids-limit 128 -p 127.0.0.1:13310:3310 \
+            -v rteq-clamav-candidate-db:/var/lib/clamav \
+            -e TZ=Etc/UTC -e CLAMAV_NO_FRESHCLAMD=false -e CLAMAV_NO_MILTERD=true \
+            -e FRESHCLAM_CHECKS=12 -e CLAMD_CONF_MaxThreads=2 -e CLAMD_CONF_MaxQueue=8 \
+            -e CLAMD_CONF_StreamMaxLength=25M -e CLAMD_CONF_MaxFileSize=25M -e CLAMD_CONF_MaxScanSize=100M \
+            -e CLAMD_CONF_AlertExceedsMax=yes -e CLAMD_CONF_AlertEncrypted=yes "$SCANNER_IMAGE"
+      - name: Verify freshness and clean versus EICAR test-file decisions using application client
+        env:
+          PYTHONPATH: backend
+        run: |
+          python3 - <<'PY'
+          import base64, time
+          from datetime import datetime, timezone
+          from clamav_client import check_health, scan_remote, ScannerUnavailable, exchange, VERSION_PATTERN
+          address = ('127.0.0.1', 13310)
+          for attempt in range(120):
+              try:
+                  check_health(address)
+                  break
+              except ScannerUnavailable as exc:
+                  if attempt % 12 == 0:
+                      print(f"Readiness attempt {attempt}: {exc}", flush=True)
+                      try:
+                          match = VERSION_PATTERN.fullmatch(exchange(address,b"VERSION"))
+                          if match:
+                              stamp = datetime.strptime(match.group(2).decode("ascii"),"%a %b %d %H:%M:%S %Y").replace(tzinfo=timezone.utc)
+                              print(f"Signature age hours: {(datetime.now(timezone.utc)-stamp).total_seconds()/3600:.1f}", flush=True)
+                      except (ScannerUnavailable,ValueError):
+                          pass
+                  time.sleep(5)
+          else:
+              raise SystemExit('Candidate scanner unavailable or stale')
+          assert scan_remote(address,b'RTEQ harmless scanner integration test') == 'clean'
+          eicar=base64.b64decode('WDVPIVAlQEFQWzRcUFpYNTQoUF4pN0NDKTd9JEVJQ0FSLVNUQU5EQVJELUFOVElWSVJVUy1URVNULUZJTEUhJEgrSCo=')
+          assert scan_remote(address,eicar) == 'rejected'
+          print('Candidate scanner enforces clean/rejected decisions with fresh signatures')
+          PY
+      - name: Diagnose disposable scanner failure
+        if: failure()
+        run: |
+          if ! docker inspect rteq-clamav-candidate >/dev/null 2>&1; then
+            echo 'Candidate daemon did not start; inspect signature update step.'
+            exit 0
+          fi
+          docker inspect --format 'state={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}' rteq-clamav-candidate
+          docker logs --tail 80 rteq-clamav-candidate 2>&1 | python3 -c 'import sys; s=sys.stdin.read().lower(); print({k:s.count(k) for k in ("error","warning","freshclam","rate limit","403","429","permission denied","database","socket","clamd")})'
+      - name: Clean up disposable candidate
+        if: always()
+        run: |
+          docker rm -f rteq-clamav-candidate rteq-clamav-signature-update >/dev/null 2>&1 || true
+          docker volume rm rteq-clamav-candidate-db >/dev/null 2>&1 || true

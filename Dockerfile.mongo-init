@@ -1,4 +1,22 @@
-FROM mongo:7.0
+# syntax=docker/dockerfile:1
+FROM scratch AS yaml-archive
+ADD https://registry.npmjs.org/js-yaml/-/js-yaml-3.15.2.tgz /js-yaml.tgz
+
+FROM mongo:7.0@sha256:41e8195b2791692695e1dc9bd21cd51d0a3af05fff8ace9304a5c1acf94f1ae1 AS mongo-server
+ENV JSYAML_VERSION=3.15.2 \
+    JSYAML_CHECKSUM=e84b8bf3bf5591103ed42cf9efc98a3222af8cf344ba4ebeaf525a173a1259e8d99ad7fbc566c8cb0d5edca931964cd322df536b0e89061129a46eeeb5cd4ffb
+# Keep the upstream entrypoint and its YAML parser in sync with the reviewed npm tarball.
+RUN --mount=type=bind,from=yaml-archive,source=/js-yaml.tgz,target=/tmp/js-yaml.tgz \
+    set -eu; \
+    echo "$JSYAML_CHECKSUM  /tmp/js-yaml.tgz" | sha512sum -c -; \
+    rm -rf /opt/js-yaml; \
+    mkdir -p /opt/js-yaml; \
+    tar -xzf /tmp/js-yaml.tgz --strip-components=1 -C /opt/js-yaml package/dist/js-yaml.js package/package.json; \
+    ln -sfn /opt/js-yaml/dist/js-yaml.js /js-yaml.js; \
+    test "$(jq -r .version /opt/js-yaml/package.json)" = "$JSYAML_VERSION"; \
+    mongosh --nodb --norc --quiet --eval 'load("/js-yaml.js"); if (jsyaml.load("storage: {dbPath: /data/db}").storage.dbPath !== "/data/db") quit(1)'
+
+FROM mongo-server AS mongo-init
 
 COPY deployment/mongo-init.sh /scripts/mongo-init.sh
 COPY deployment/mongo-validators.js /scripts/mongo-validators.js

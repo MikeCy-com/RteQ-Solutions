@@ -36,5 +36,12 @@
     "preexport:android": "node scripts/generate-brand-assets.cjs",
     "branding:refresh": "node scripts/generate-brand-assets.cjs"
   },
-  "private": true
+  "private": true,
+  "overrides": {
+    "node-forge": "1.4.3",
+    "zod": "4.6.6",
+    "cross-spawn": "7.1.1",
+    "ws@7": "7.5.14",
+    "ws@8": "8.23.0"
+  }
 }

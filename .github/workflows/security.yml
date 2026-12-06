@@ -1,0 +1,243 @@
+name: Security checks
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main, 'security/**']
+  schedule:
+    - cron: '23 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  secret-history:
+    name: Secret history
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scan Git history without exposing secret values
+        shell: bash
+        run: |
+          set -euo pipefail
+          image=ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:b109bc5f8f76a38196a3e413704fc5b9e3c32360bce4e4b603bd6f45b3721dbb
+          docker pull "$image"
+          log="$(mktemp)"
+          reportdir="$(mktemp -d)"
+          trap 'rm -f "$log"; rm -rf "$reportdir"' EXIT
+          # No network, host Docker socket, write access to checkout, or credentials.
+          rc=0
+          docker run --rm --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges --tmpfs /tmp \
+            --user "$(id -u):$(id -g)" -e HOME=/tmp \
+            -v "$GITHUB_WORKSPACE:/repo:ro" -v "$reportdir:/report:rw" "$image" \
+            git /repo --log-opts=--all --gitleaks-ignore-path /repo/.gitleaksignore --ignore-gitleaks-allow --redact=100 --no-banner --exit-code 42 --report-format json --report-path /report/findings.json >"$log" 2>&1 || rc=$?
+          case "$rc" in
+            0) ;;
+            42) python3 deployment/security_finding_metadata.py secrets "$reportdir/findings.json"; echo "::error::Secret scan detected potential credentials in history. Investigate privately and rotate any affected live credentials."; exit 1 ;;
+            *) echo "::error::Secret scanner execution failed (exit $rc). No scan output is published."; exit 1 ;;
+          esac
+          echo "Secret history scan completed."
+
+  python-security:
+    name: Python dependencies and code
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.11'
+      - name: Verify fail-closed report parser
+        run: python3 -m unittest discover -s deployment -p 'test_security_*.py'
+      - name: Install isolated audit tools
+        run: |
+          python3 -m venv "$RUNNER_TEMP/security-venv"
+          "$RUNNER_TEMP/security-venv/bin/python" -m pip install --disable-pip-version-check pip-audit==2.9.0 bandit==1.8.6
+      - name: Audit pinned backend requirements
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/security-venv/bin/python" -m pip_audit \
+            --strict --no-deps --disable-pip -r backend/requirements.txt
+      - name: Resolve full runtime dependency graph in an isolated environment
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/runtime-venv"
+          "$RUNNER_TEMP/runtime-venv/bin/python" -m pip install --disable-pip-version-check --no-cache-dir -r backend/requirements.txt
+          "$RUNNER_TEMP/runtime-venv/bin/python" -m pip check
+          runtime_site="$("$RUNNER_TEMP/runtime-venv/bin/python" -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"
+          "$RUNNER_TEMP/security-venv/bin/python" -m pip_audit --strict --path "$runtime_site"
+      - name: High-severity backend security findings
+        if: always()
+        run: |
+          set -euo pipefail
+          report="$(mktemp)"
+          trap 'rm -f "$report"' EXIT
+          rc=0
+          "$RUNNER_TEMP/security-venv/bin/bandit" -r backend -x backend/tests \
+            --severity-level high --confidence-level medium -f json -o "$report" >/dev/null 2>&1 || rc=$?
+          python3 deployment/security_scan_summary.py bandit "$report" "$rc"
+
+  javascript-security:
+    name: JavaScript dependencies (${{ matrix.app }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - app: frontend
+            directory: frontend
+            manager: yarn
+          - app: mobile
+            directory: mobile
+            manager: npm
+          - app: desktop-pos
+            directory: desktop/pos-shell
+            manager: npm
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - name: Require committed lockfile and audit without running application scripts
+        working-directory: ${{ matrix.directory }}
+        env:
+          PACKAGE_MANAGER: ${{ matrix.manager }}
+        run: |
+          set -euo pipefail
+          report="$(mktemp)"
+          trap 'rm -f "$report"' EXIT
+          rc=0
+          if [ "$PACKAGE_MANAGER" = yarn ]; then
+            test -s yarn.lock || { echo "::error::Missing committed yarn.lock"; exit 1; }
+            git ls-files --error-unmatch yarn.lock >/dev/null
+            corepack yarn@1.22.22 audit --json --registry https://registry.npmjs.org >"$report" || rc=$?
+            python3 "$GITHUB_WORKSPACE/deployment/security_finding_metadata.py" yarn "$report"
+            python3 "$GITHUB_WORKSPACE/deployment/security_scan_summary.py" yarn "$report" "$rc"
+          else
+            test -s package-lock.json || { echo "::error::Missing committed package-lock.json"; exit 1; }
+            git ls-files --error-unmatch package-lock.json >/dev/null
+            npm audit --package-lock-only --ignore-scripts --audit-level=high --json --registry=https://registry.npmjs.org >"$report" || rc=$?
+            python3 "$GITHUB_WORKSPACE/deployment/security_finding_metadata.py" npm "$report"
+            python3 "$GITHUB_WORKSPACE/deployment/security_scan_summary.py" npm "$report" "$rc"
+          fi
+
+  container-security:
+    name: Container vulnerabilities (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [backend, frontend, mongo-init, mongo, hostinger-python, hostinger-node, hostinger-source, scanner, hostinger-scanner, hostinger-mongo, private-files-init]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Pull the image selected by the Hostinger profile
+        if: startsWith(matrix.target, 'hostinger-') || matrix.target == 'private-files-init'
+        env:
+          TARGET: ${{ matrix.target }}
+          PACKAGES_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          host_config=$(docker compose -f docker-compose.hostinger.yml config --no-interpolate --format json)
+          image_for() { jq -er --arg service "$1" '.services[$service].image' <<<"$host_config"; }
+          case "$TARGET" in
+            hostinger-python) image=$(image_for api) ;;
+            hostinger-node) image=$(image_for frontend) ;;
+            hostinger-source) image=$(image_for source) ;;
+            hostinger-scanner) image=$(image_for scanner) ;;
+            hostinger-mongo)
+              image=$(image_for mongo)
+              test "$image" = "$(image_for mongo-init)"
+              ;;
+            private-files-init)
+              image=$(image_for private-files-init)
+              test "$image" = "$(image_for media-init)"
+              standard_image=$(docker compose -f docker-compose.yml config --no-interpolate --format json | jq -er '.services["private-files-init"].image')
+              test "$image" = "$standard_image"
+              ;;
+            *) exit 1 ;;
+          esac
+          [[ "$image" =~ @sha256:[0-9a-f]{64}$ ]]
+          export DOCKER_CONFIG
+          DOCKER_CONFIG=$(mktemp -d)
+          trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+          if [[ "$image" == ghcr.io/mikecy-com/rteq-runtime-*@sha256:* ]]; then
+            printf '%s' "$PACKAGES_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          fi
+          docker pull "$image"
+          docker tag "$image" rteq-security:candidate
+      - name: Build the image selected by standard Compose
+        if: "!startsWith(matrix.target, 'hostinger-') && matrix.target != 'private-files-init'"
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          case "$TARGET" in
+            backend) docker build --pull -f Dockerfile.backend -t rteq-security:candidate . ;;
+            frontend) docker build --pull -f Dockerfile.frontend --build-arg REACT_APP_BACKEND_URL=https://example.invalid -t rteq-security:candidate . ;;
+            mongo-init) docker build --pull -f Dockerfile.mongo-init -t rteq-security:candidate . ;;
+            mongo) docker build --pull -f Dockerfile.mongo-init --target mongo-server -t rteq-security:candidate . ;;
+            scanner) docker build --pull -f Dockerfile.scanner -t rteq-security:candidate . ;;
+            *) exit 1 ;;
+          esac
+      - name: Archive the candidate for the isolated scanner
+        run: |
+          set -euo pipefail
+          docker image inspect --format '{{.Id}} {{json .RepoDigests}}' rteq-security:candidate
+          docker save -o "$RUNNER_TEMP/rteq-candidate.tar" rteq-security:candidate
+          chmod 0644 "$RUNNER_TEMP/rteq-candidate.tar"
+      - name: Scan archived image (no Docker socket in scanner)
+        run: |
+          set -euo pipefail
+          scanner=ghcr.io/anchore/grype:v0.116.1@sha256:1316f97b106d10ee5d225a5bc189a982d4808cde3c2f727483e7888e62ae15d2
+          docker pull "$scanner"
+          report="$(mktemp)"
+          trap 'rm -f "$report"' EXIT
+          rc=0
+          docker run --rm --cap-drop ALL --security-opt no-new-privileges \
+            -v "$RUNNER_TEMP/rteq-candidate.tar:/candidate.tar:ro" \
+            -e GRYPE_DB_VALIDATE_AGE=true -e GRYPE_DB_MAX_ALLOWED_BUILT_AGE=120h \
+            "$scanner" docker-archive:/candidate.tar --fail-on high -o json >"$report" || rc=$?
+          python3 deployment/security_finding_metadata.py grype "$report"
+          python3 deployment/security_scan_summary.py grype "$report" "$rc"
+
+  security-release-gate:
+    name: Security release gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: always()
+    needs: [secret-history, python-security, javascript-security, container-security]
+    steps:
+      - name: Require every scanner to succeed
+        env:
+          SECRET_RESULT: ${{ needs.secret-history.result }}
+          PYTHON_RESULT: ${{ needs.python-security.result }}
+          JS_RESULT: ${{ needs.javascript-security.result }}
+          IMAGE_RESULT: ${{ needs.container-security.result }}
+        run: |
+          set -euo pipefail
+          for result in "$SECRET_RESULT" "$PYTHON_RESULT" "$JS_RESULT" "$IMAGE_RESULT"; do
+            test "$result" = success || { echo "::error::Security checks did not all succeed. Release blocked."; exit 1; }
+          done
+          echo "All configured security checks passed."

@@ -1,0 +1,77 @@
+name: Hostinger source and volume image checks
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/container-security-candidates.yml'
+      - 'docker-compose.yml'
+      - 'docker-compose.hostinger.yml'
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - purpose: volume-init
+            image: cgr.dev/chainguard/busybox@sha256:d384a5f2b5d623cac874d0533fca06ade29325dc57369b72617668c31f5473ef
+          - purpose: source
+            image: cgr.dev/chainguard/git@sha256:023051936293843962ee44bd3809427133d16ac266b3c9a7eb1cae543650510a
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Pull and inspect candidate without deployment secrets
+        env:
+          CANDIDATE: ${{ matrix.image }}
+          PURPOSE: ${{ matrix.purpose }}
+        run: |
+          set -euo pipefail
+          docker pull "$CANDIDATE"
+          case "$PURPOSE" in
+            volume-init)
+              docker run --rm --network none --user 0:0 --security-opt no-new-privileges \
+                --entrypoint /bin/sh "$CANDIDATE" -ec '
+                  mkdir -p /tmp/media /tmp/private-files
+                  chown 10001:10001 /tmp/media /tmp/private-files
+                  chmod 0750 /tmp/media
+                  chmod 0700 /tmp/private-files
+                  test "$(stat -c %u:%g:%a /tmp/media)" = 10001:10001:750
+                  test "$(stat -c %u:%g:%a /tmp/private-files)" = 10001:10001:700'
+              ;;
+            source)
+              docker run --rm --network none --user 0:0 --security-opt no-new-privileges \
+                --entrypoint /bin/sh "$CANDIDATE" -ec '
+                  umask 077
+                  mkdir -p /tmp/keys
+                  chmod 0700 /tmp/keys
+                  ssh-keygen -q -t ed25519 -N "" -f /tmp/keys/test
+                  test -s /tmp/keys/test.pub
+                  ssh-keygen -lf /tmp/keys/test.pub
+                  ssh -V
+                  git init -q /tmp/source
+                  git -C /tmp/source remote add origin ssh://example.invalid/repo
+                  test "$(git -C /tmp/source remote get-url origin)" = ssh://example.invalid/repo'
+              ;;
+            *) exit 1 ;;
+          esac
+          docker image inspect --format '{{.Id}} {{json .RepoDigests}}' "$CANDIDATE"
+          docker save -o "$RUNNER_TEMP/candidate.tar" "$CANDIDATE"
+          chmod 0644 "$RUNNER_TEMP/candidate.tar"
+      - name: Scan candidate without Docker socket
+        run: |
+          set -euo pipefail
+          scanner=ghcr.io/anchore/grype:v0.116.1@sha256:1316f97b106d10ee5d225a5bc189a982d4808cde3c2f727483e7888e62ae15d2
+          docker pull "$scanner"
+          report="$(mktemp)"
+          trap 'rm -f "$report"' EXIT
+          rc=0
+          docker run --rm --cap-drop ALL --security-opt no-new-privileges \
+            -v "$RUNNER_TEMP/candidate.tar:/candidate.tar:ro" \
+            -e GRYPE_DB_VALIDATE_AGE=true -e GRYPE_DB_MAX_ALLOWED_BUILT_AGE=120h \
+            "$scanner" docker-archive:/candidate.tar --fail-on high -o json >"$report" || rc=$?
+          python3 deployment/security_finding_metadata.py grype "$report"
+          python3 deployment/security_scan_summary.py grype "$report" "$rc"

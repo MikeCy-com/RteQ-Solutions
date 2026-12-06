@@ -1,24 +1,31 @@
-FROM python:3.11-slim
+# syntax=docker/dockerfile:1
+FROM cgr.dev/chainguard/wolfi-base@sha256:cc7d4006ee760d035bbfb8475cabbed324d2ee400bfce8972742a318608d31fd AS python-runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1
 
+RUN --mount=type=bind,source=deployment/install-python-runtime.sh,target=/tmp/install-python-runtime.sh \
+    sh /tmp/install-python-runtime.sh
+
+FROM python-runtime AS dependencies
+RUN apk add --no-cache py3.11-pip \
+    && python3.11 -m venv --without-pip /opt/rteq-python
+COPY backend/requirements.txt /tmp/requirements.txt
+RUN python3.11 -m pip --python /opt/rteq-python install --no-cache-dir -r /tmp/requirements.txt
+
+FROM python-runtime
+ENV PATH=/opt/rteq-python/bin:$PATH
 WORKDIR /app
-
-RUN groupadd --system --gid 10001 rteq \
-    && useradd --system --uid 10001 --gid rteq --home-dir /app --no-create-home rteq
-
-RUN apt-get update && apt-get install -y --no-install-recommends fonts-dejavu-core && rm -rf /var/lib/apt/lists/*
-
-COPY backend/requirements.txt ./requirements.txt
-RUN python -m pip install --no-cache-dir -r requirements.txt
-
+RUN addgroup -S -g 10001 rteq \
+    && adduser -S -H -u 10001 -G rteq -h /app rteq \
+    && mkdir -p /var/lib/rteq/media \
+    && chown rteq:rteq /var/lib/rteq/media
+COPY --from=dependencies /opt/rteq-python /opt/rteq-python
 COPY --chown=rteq:rteq backend/ ./
 
-# Docker's named volume inherits this directory's ownership on first mount.
-RUN mkdir -p /var/lib/rteq/media && chown -R rteq:rteq /var/lib/rteq/media
-
 USER rteq
+RUN python -m pip check \
+    && python -c 'import os, sys, cryptography, grpc, jq, numpy, pandas, pymongo; from reportlab.pdfbase.ttfonts import TTFont; assert sys.version_info[:2] == (3, 11); assert os.confstr("CS_GNU_LIBC_VERSION").startswith("glibc "); assert os.getuid() == os.getgid() == 10001; assert os.access("/var/lib/rteq/media", os.W_OK); assert jq.first(".x", {"x": 1}) == 1; TTFont("Invoice", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")'
 EXPOSE 8000
 CMD ["python", "-m", "proxy_policy"]

@@ -4,7 +4,10 @@ services:
   mongo:
     labels:
       - "traefik.enable=false"
-    image: mongo:7.0
+    build:
+      context: ${RTEQ_SOURCE_CONTEXT:-.}
+      dockerfile: Dockerfile.mongo-init
+      target: mongo-server
     entrypoint: ["/bin/bash", "-ec"]
     command:
       - 'printf "%s" "$$MONGO_REPLICA_KEY" > /tmp/mongo-keyfile && chown mongodb:mongodb /tmp/mongo-keyfile && chmod 0400 /tmp/mongo-keyfile && exec /usr/local/bin/docker-entrypoint.sh mongod --replSet rs0 --bind_ip_all --keyFile /tmp/mongo-keyfile'
@@ -46,8 +49,9 @@ services:
       - database
 
   scanner:
-    # Official maintained LTS image. Pull patched releases deliberately.
-    image: clamav/clamav-debian:1.4
+    build:
+      context: ${RTEQ_SOURCE_CONTEXT:-.}
+      dockerfile: Dockerfile.scanner
     restart: unless-stopped
     environment:
       TZ: Etc/UTC
@@ -75,7 +79,7 @@ services:
       - "traefik.enable=false"
 
   private-files-init:
-    image: alpine:3.20
+    image: cgr.dev/chainguard/busybox@sha256:d384a5f2b5d623cac874d0533fca06ade29325dc57369b72617668c31f5473ef
     user: "0:0"
     entrypoint: ["/bin/sh", "-ec"]
     command:

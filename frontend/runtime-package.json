@@ -1,0 +1,10 @@
+{
+  "name": "rteq-website-runtime",
+  "private": true,
+  "version": "1.0.0",
+  "dependencies": {
+    "express": "4.22.3",
+    "dotenv": "16.4.5"
+  },
+  "packageManager": "yarn@1.22.22"
+}

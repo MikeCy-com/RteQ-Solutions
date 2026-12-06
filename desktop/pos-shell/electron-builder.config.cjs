@@ -20,7 +20,7 @@ module.exports = {
   win: {
     icon: 'build/rteq-pos.ico',
     target: [{ target: 'nsis', arch: ['x64'] }],
-    ...(certificateSubjectName ? { certificateSubjectName } : {}),
+    ...(certificateSubjectName ? { signtoolOptions: { certificateSubjectName } } : {}),
     signAndEditExecutable: true,
   },
   nsis: {
