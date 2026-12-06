@@ -725,6 +725,7 @@ export type PosPendingSale = {
   status: string;
   payment_status: string;
   provider_phase: string;
+  provider_intent_id?: string | null;
   amount_total_minor: number;
   currency: string;
   receipt_id?: string | null;
@@ -747,4 +748,20 @@ export function posStaffVerifySale(token: string, saleId: string) {
 }
 export function posStaffLogout(token: string) {
   return requestJson<{ok: true}>('/pos/mobile/logout', {method: 'POST', token});
+}
+
+
+export type PosStripeCollection = {
+  sale_id: string;
+  location_id: string;
+  amount_total_minor: number;
+  currency: 'EUR';
+  payment_intent_client_secret: string;
+  connection_token: string;
+};
+export function posStaffCollection(token:string,saleId:string) {
+  return requestJson<PosStripeCollection>(`/pos/mobile/sales/${encodeURIComponent(saleId)}/collection`, {method:'POST',token});
+}
+export function posStaffConnectionToken(token:string,saleId:string) {
+  return requestJson<{secret:string}>(`/pos/mobile/sales/${encodeURIComponent(saleId)}/connection-token`, {method:'POST',token});
 }
