@@ -1,6 +1,6 @@
 """Event registration and pre-customer CRM. Public forms never expose contact data."""
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from typing import Literal
 from fastapi import APIRouter, Depends, Request, Query
 from pydantic import EmailStr, Field
@@ -17,17 +17,60 @@ def normalized_phone(value):
 
 
 def event_sessions(publication):
-    """Derive registration choices exclusively from published event configuration."""
+    """The original venue is location 1, even after a second venue is added.
+
+    Existing explicit session IDs are preserved for reservations and capacity
+    counters. The fallback default is added only when no configured session
+    already covers the primary venue.
+    """
     configured = publication.get('event_sessions') or []
-    if configured:
-        return configured
-    return [{
+    primary = publication.get('venue') or {}
+    default = {
         'id': 'default',
         'starts_at': publication.get('event_starts_at', ''),
         'ends_at': publication.get('event_ends_at', ''),
-        'location': publication.get('venue', {}),
+        'location': primary,
         'capacity': 0,
-    }]
+    }
+    # Old published records have a single event window instead of the hourly
+    # slots now saved by the CMS. Derive stable, bookable hours without rewriting
+    # reservations. Preserve the original 'default' ID for the first hour.
+    def fallback_hours():
+        # An event supports at most 30 bookable sessions in total. Never
+        # drop historical configured session IDs to manufacture default hours.
+        budget=max(0,30-len(configured))
+        if not budget:return []
+        try:
+            start = datetime.fromisoformat(default['starts_at'].replace('Z', '+00:00'))
+            end = datetime.fromisoformat(default['ends_at'].replace('Z', '+00:00'))
+            if start.tzinfo is None or end.tzinfo is None or end <= start:
+                return [default]
+            cursor = start.replace(minute=0, second=0, microsecond=0)
+            if cursor < start:
+                cursor += timedelta(hours=1)
+            slots = []
+            while cursor + timedelta(hours=1) <= end and len(slots) < budget:
+                slots.append({**default,
+                    'id': 'default' if not slots else f'default-hour-{len(slots)}',
+                    'starts_at': cursor.isoformat(),
+                    'ends_at': (cursor + timedelta(hours=1)).isoformat()})
+                cursor += timedelta(hours=1)
+            return slots or [default]
+        except (ValueError, TypeError, AttributeError):
+            return [default]
+
+    if not configured:
+        return fallback_hours()
+    if not any(str(primary.get(lang) or '').strip() for lang in ('en','el')):
+        return configured
+    def same_venue(candidate):
+        loc = candidate.get('location') or {}
+        return any(str(primary.get(lang) or '').strip().casefold() ==
+                   str(loc.get(lang) or '').strip().casefold()
+                   for lang in ('en','el') if str(primary.get(lang) or '').strip())
+    if any(same_venue(session) for session in configured):
+        return configured
+    return [*fallback_hours(), *configured]
 
 
 async def published_event(slug):

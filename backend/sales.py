@@ -9,6 +9,7 @@ from pydantic import Field, field_validator, model_validator
 from auth import current_user
 from core import db, Input, Result, document, now, fail, require, permissions, audit, customer_record, rate_limit
 from pymongo.errors import DuplicateKeyError
+from business_notification_events import emit_business_notice
 
 router = APIRouter(prefix='/sales')
 STAGES = ('new', 'contacted', 'qualified', 'requirements', 'quote_sent', 'negotiation', 'won', 'lost')
@@ -1392,6 +1393,7 @@ async def create_opportunity(body: OpportunityCreate, user=Depends(current_user)
     await db.sales_opportunities.insert_one(row.copy())
     await db.sales_activities.insert_one(document(opportunity_id=row['id'],kind='created',actor_id=user['id'],summary='Opportunity created.'))
     await audit(user, 'sales.opportunity_created', 'sales_opportunity', row['id'], after={'stage': initial_stage['key'], 'owner_user_id': owner_id, 'source': body.source})
+    await emit_business_notice('sales.opportunity.created',row.get('customer_id'),row['id'])
     return project(row)
 
 
@@ -1453,6 +1455,8 @@ async def update_opportunity(opportunity_id: str, body: OpportunityUpdate, user=
         summary = 'Opportunity owner changed.'
     await db.sales_activities.insert_one(document(opportunity_id=opportunity_id,kind='updated',actor_id=user['id'],actor_name=user.get('name',''),summary=summary,changed_fields=changed_fields,stage_outcome=next_stage if stage_changed and next_stage in ('won','lost') else None))
     await audit(user, 'sales.opportunity_updated', 'sales_opportunity', opportunity_id, before={'stage': old['stage'], 'owner_user_id': old['owner_user_id']}, after={'stage': new['stage'], 'owner_user_id': new['owner_user_id'], 'changed_fields': sorted(k for k in data if k not in ('updated_at', 'updated_by'))})
+    if stage_changed or new['owner_user_id']!=old['owner_user_id']:
+        await emit_business_notice('sales.opportunity.updated',new.get('customer_id'),opportunity_id)
     return project(new)
 
 

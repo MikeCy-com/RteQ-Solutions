@@ -15,3 +15,9 @@
 .staff-event-dot{width:7px;height:7px;background:#e88c18;border-radius:50%;margin-top:5px}
 .staff-event-list p{padding:25px 15px;font-size:.84rem}
 @media(max-width:720px){.staff-event-dropdown{right:-75px}}
+
+.staff-event-actions{display:flex;align-items:center;justify-content:space-between;gap:7px;padding:9px 12px;border-bottom:1px solid #e7ecee;font-size:.75rem;color:#51606b}
+.staff-event-actions button{border:0;background:transparent;color:#29444e;display:inline-flex;align-items:center;gap:5px;cursor:pointer;font-size:.75rem;font-weight:650;padding:4px 5px}
+.staff-event-actions button:hover{color:#d1840a}
+.staff-event-actions button:disabled{opacity:.45;cursor:not-allowed}
+.staff-event-list>button:disabled{cursor:wait;opacity:.65}

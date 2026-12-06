@@ -12,13 +12,13 @@ from fastapi import APIRouter, Depends, File, Response, UploadFile
 from auth import current_user
 from core import audit, db, document, fail, rate_limit, require, staff
 from crm import entitlement
-from storage import get_tuning_file_object, put_object, validated_content_type
+from storage import get_tuning_file_object, put_object, validated_content_type, image_file_signature_matches
 from private_file_storage import save_private_file, PrivateFileStorageUnavailable
 from support import get_ticket
 
 router = APIRouter()
 MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
-ALLOWED_EXTENSIONS = {'.pdf', '.png', '.jpg', '.jpeg', '.txt', '.log', '.csv'}
+ALLOWED_EXTENSIONS = {'.pdf', '.png', '.jpg', '.jpeg', '.webp', '.txt', '.log', '.csv'}
 _MAGIC = {'.pdf': b'%PDF-', '.png': b'\x89PNG\r\n\x1a\n', '.jpg': b'\xff\xd8', '.jpeg': b'\xff\xd8'}
 
 
@@ -81,7 +81,7 @@ async def upload_ticket_attachment(ticket_id: str, file: UploadFile = File(...),
         fail(422, 'FILE_SIZE_REJECTED', 'Files must be between 1 byte and 20 MB.')
     if data.startswith((b'MZ', b'\x7fELF')):
         fail(422, 'FILE_TYPE_REJECTED', 'Executable files are not permitted.')
-    if ext in _MAGIC and not data.startswith(_MAGIC[ext]):
+    if not image_file_signature_matches(ext,data) or (ext in _MAGIC and not data.startswith(_MAGIC[ext])):
         fail(422, 'FILE_TYPE_REJECTED', 'File contents do not match the extension.')
     content_type = validated_content_type(ext, data)
     try:

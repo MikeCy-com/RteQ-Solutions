@@ -144,6 +144,12 @@ jobs:
           tests/test_support_sla.py
           tests/test_support_sla_policy_models.py
           tests/test_support_notifications.py
+          tests/test_notification_preferences.py
+          tests/test_notification_access.py
+          tests/test_notification_center.py
+          tests/test_portal_notification_bulk.py
+          tests/test_staff_notification_email.py
+          tests/test_business_notification_events.py
           tests/test_support_message_idempotency.py
           tests/test_file_order_message_idempotency.py
           tests/test_mobile_notifications.py
@@ -188,6 +194,14 @@ jobs:
           tests/test_sales_tasks.py
           tests/test_email_security.py
           tests/test_editorial_page_sections.py
+          tests/test_image_processing.py
+          tests/test_storage_local.py
+          tests/test_media_migration.py
+          tests/test_media_delivery.py
+          tests/test_clamav_client.py
+          tests/test_media_upload_routes.py
+          tests/test_customer360_vehicle_documents.py
+          tests/test_support_attachments.py
           tests/test_service_category_cms.py
           tests/test_website_chat.py
           tests/test_event_registration.py

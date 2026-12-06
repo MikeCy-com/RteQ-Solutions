@@ -1,6 +1,6 @@
 import React,{act} from 'react';
 import {createRoot} from 'react-dom/client';
-import {api} from '../api';
+import {api,uploadFileWithProgress} from '../api';
 import SupportTicketDetail from './SupportTicketDetail';
 
 jest.mock('../api',()=>({api:jest.fn(),download:jest.fn(),uploadFile:jest.fn(),uploadFileWithProgress:jest.fn()}));
@@ -72,5 +72,35 @@ test('shows snapshotted business-hour response and resolution targets on a ticke
  expect(container.textContent).toContain('Support targets');
  expect(container.textContent).toContain('First response');
  expect(container.textContent).toContain('paused');
+ await act(async()=>root.unmount());
+});
+
+
+test('uploads remaining valid support files if one attachment fails',async()=>{
+ const ticket={id:'ticket-1',ticket_no:'RT-1',subject:'Upload report',description:'Diagnostic screenshots',customer_name:'Garage',category:'technical',priority:'normal',status:'open',eligible:true,messages:[],attachments:[],created_at:'2026-10-23T10:00:00Z'};
+ api.mockImplementation(path=>path==='/support/tickets/ticket-1'?Promise.resolve(ticket)
+  :path==='/support/technicians'?Promise.resolve({technicians:[],skill_options:[]})
+  :Promise.reject(new Error('Unexpected '+path)));
+ uploadFileWithProgress.mockReset();
+ uploadFileWithProgress.mockImplementation(async(path,file,role,metadata,onProgress)=>{
+  onProgress(50);
+  if(file.name==='first.pdf')throw new Error('Unavailable');
+  return {id:'uploaded-second'};
+ });
+ const container=document.createElement('div'),root=createRoot(container);
+ await act(async()=>{root.render(<SupportTicketDetail/>);await Promise.resolve();await Promise.resolve();});
+ const input=container.querySelector('[data-testid="support-attachment-upload"]');
+ expect(input.accept).toContain('.webp');
+ await act(async()=>{
+  Object.defineProperty(input,'files',{configurable:true,value:[
+   new File(['first'],'first.pdf',{type:'application/pdf'}),
+   new File(['second'],'second.webp',{type:'image/webp'})
+  ]});
+  input.dispatchEvent(new Event('change',{bubbles:true}));
+  await Promise.resolve();await Promise.resolve();await Promise.resolve();
+ });
+ expect(uploadFileWithProgress).toHaveBeenCalledTimes(2);
+ expect(uploadFileWithProgress.mock.calls[1][0]).toBe('/support/tickets/ticket-1/attachments');
+ expect(uploadFileWithProgress.mock.calls[1][4]).toEqual(expect.any(Function));
  await act(async()=>root.unmount());
 });

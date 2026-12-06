@@ -1,6 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {ArrowRight,ChevronDown,Headphones,ImagePlus,MessageCircle,Send,ShieldCheck,X} from 'lucide-react';
 import {api,publicApi} from '../api';
+import {supportedImageFile} from '../image-upload';
 import {useApp} from '../context';
 import {PublicLink} from '../public-links';
 import {footerSafeChatBottom} from '../chat-footer-position';
@@ -13,7 +14,15 @@ const labels={
  el:{header:'Βοηθός RTEQ',subtitle:'Πώς μπορούμε να βοηθήσουμε;',greeting:'Γεια σας! Καλώς ήρθατε στη RTEQ Solutions. Είμαι ο ψηφιακός σας βοηθός. Πώς μπορώ να σας εξυπηρετήσω;',name:'Ονοματεπώνυμο',email:'Διεύθυνση email',phone:'Τηλέφωνο (προαιρετικό αν δώσετε email)',privacy:'Κατανοώ ότι τα στοιχεία επικοινωνίας και η συνομιλία καταγράφονται ώστε η RTEQ να απαντήσει.',start:'Έναρξη συνομιλίας',type:'Γράψτε το μήνυμά σας…',send:'Αποστολή μηνύματος',close:'Κλείσιμο συνομιλίας',open:'Μιλήστε μαζί μας',contact:'Πώς μπορούμε να επικοινωνήσουμε;',contactNote:'Συμπληρώστε όνομα και email ή τηλέφωνο πριν ξεκινήσουμε.',agent:'Εκπρόσωπος της RTEQ θα συνεχίσει τη συνομιλία.',hours:'Ποιο είναι το ωράριό σας;',location:'Πού βρίσκεται το κατάστημά σας;',product:'Ψάχνω ένα προϊόν',key:'Θέλω προσφορά για κλειδί αυτοκινήτου',make:'Μάρκα οχήματος',model:'Μοντέλο',year:'Έτος',photo:'Καθαρή φωτογραφία του κλειδιού',notes:'Σχόλια (προαιρετικά)',quote:'Αποστολή αιτήματος προσφοράς',keyTitle:'Προσφορά για κλειδί αυτοκινήτου',waiting:'Αποστολή…',required:'Απαιτείται όνομα και email ή τηλέφωνο.',imageError:'Επιλέξτε εικόνα JPG, PNG ή WebP έως 4 MB.',error:'Η σύνδεση δεν είναι διαθέσιμη. Το μήνυμα δεν στάλθηκε. Δοκιμάστε ξανά.',consent:'Αποδεχθείτε την καταγραφή συνομιλίας για να συνεχίσετε.',secured:'Η συνομιλία καταγράφεται για την εξυπηρέτησή σας.',powered:'RTEQ Automotive Solutions',history:'Προηγούμενες συνομιλίες',newChat:'Νέα συνομιλία',back:'Επιστροφή στη συνομιλία',emptyHistory:'Δεν υπάρχουν προηγούμενες συνομιλίες.',historyHeading:'Οι συνομιλίες σας',openHistory:'Προβολή συνομιλίας',historyError:'Δεν ήταν δυνατή η φόρτωση του ιστορικού.'}
 };
 async function fileToDataUrl(file:File):Promise<string>{
- return await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=()=>reject(new Error('FILE_READ_FAILED'));reader.readAsDataURL(file);});
+ return await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>{
+  let url=String(reader.result);
+  if(!file.type){
+   const ext=file.name.toLowerCase().split('.').pop();
+   const mime=ext==='png'?'image/png':ext==='webp'?'image/webp':'image/jpeg';
+   url=url.replace(/^data:[^;]*;/,`data:${mime};`);
+  }
+  resolve(url);
+ };reader.onerror=()=>reject(new Error('FILE_READ_FAILED'));reader.readAsDataURL(file);});
 }
 export default function WebsiteChat({portalMode=false}:{portalMode?:boolean}){
  const{language,user}=useApp();const lang=language==='el'?'el':'en';const l=labels[lang];
@@ -124,7 +133,7 @@ export default function WebsiteChat({portalMode=false}:{portalMode?:boolean}){
  };
  const send=(e:React.FormEvent)=>{e.preventDefault();void sendQuestion(draft);};
  const sendQuote=async(e:React.FormEvent)=>{e.preventDefault();if(!session||!photo||busy){setFailure(l.imageError);return;}
-  if(photo.size>4*1024*1024||!['image/jpeg','image/png','image/webp'].includes(photo.type)){setFailure(l.imageError);return;}
+  if(!supportedImageFile(photo,4*1024*1024)){setFailure(l.imageError);return;}
   setBusy(true);setFailure('');try{const image=await fileToDataUrl(photo);
    const payload={make:quote.make,model:quote.model,year:Number(quote.year),notes:quote.notes,key_photo_data_url:image};
    const result=isAccount?await api<any>(`/account/website-chats/${encodeURIComponent(session.id)}/key-quote`,'POST',payload)

@@ -17,8 +17,9 @@ def test_single_location_uses_published_event_venue_and_time():
          'event_ends_at':'2027-02-10T12:00:00+02:00',
          'venue':{'en':'Limassol','el':'Λεμεσός'}}
     sessions=event_sessions(pub)
-    assert len(sessions)==1
-    assert sessions[0]['id']=='default'
+    assert len(sessions)==2
+    assert [slot['id'] for slot in sessions]==['default','default-hour-1']
+    assert [slot['starts_at'] for slot in sessions]==['2027-02-10T10:00:00+02:00','2027-02-10T11:00:00+02:00']
     assert sessions[0]['location']['en']=='Limassol'
 
 
@@ -200,3 +201,63 @@ def test_event_appointment_inbox_requires_existing_cms_permission(monkeypatch):
         assert exc.value.status_code==403
     assert denied.await_count==2
     denied.assert_awaited_with({'id':'staff'},'cms.write')
+
+
+def test_default_venue_remains_location_one_when_extra_location_added():
+    publication={
+        'event_starts_at':'2027-02-10T10:00:00+02:00',
+        'event_ends_at':'2027-02-10T14:00:00+02:00',
+        'venue':{'en':'Limassol','el':'Λεμεσός'},
+        'event_sessions':[{
+            'id':'nicosia','starts_at':'2027-02-10T10:00:00+02:00',
+            'ends_at':'2027-02-10T11:00:00+02:00',
+            'location':{'en':'Nicosia','el':'Λευκωσία'},'capacity':1}]
+    }
+    choices=event_sessions(publication)
+    assert [choice['id'] for choice in choices]==[
+        'default','default-hour-1','default-hour-2','default-hour-3','nicosia']
+    assert choices[0]['location']['en']=='Limassol'
+    assert [choice['starts_at'][-14:-6] for choice in choices[:4]] == [
+        '10:00:00','11:00:00','12:00:00','13:00:00']
+    assert event_sessions(publication)==choices
+    # Reusing an explicit primary location does not duplicate the default venue.
+    primary={**publication['event_sessions'][0],
+             'id':'limassol','location':publication['venue']}
+    publication['event_sessions'].insert(0,primary)
+    assert [choice['id'] for choice in event_sessions(publication)]==['limassol','nicosia']
+
+
+def test_legacy_event_window_skips_partial_hours_and_keeps_explicit_slots():
+    published={
+        'event_starts_at':'2027-02-10T10:30:00+02:00',
+        'event_ends_at':'2027-02-10T13:30:00+02:00',
+        'venue':{'en':'Limassol','el':'Λεμεσός'},
+    }
+    slots=event_sessions(published)
+    assert [slot['starts_at'] for slot in slots]==[
+        '2027-02-10T11:00:00+02:00','2027-02-10T12:00:00+02:00']
+    assert [slot['id'] for slot in slots]==['default','default-hour-1']
+    configured={'event_sessions':[{
+        'id':'custom','starts_at':'2027-02-10T18:00:00+02:00',
+        'ends_at':'2027-02-10T19:00:00+02:00',
+        'location':{'en':'Limassol','el':'Λεμεσός'},'capacity':5}],**published}
+    assert event_sessions(configured)==configured['event_sessions']
+
+
+def test_legacy_default_venue_never_exceeds_event_session_capacity():
+    publication={
+        'event_starts_at':'2027-06-10T08:00:00+03:00',
+        'event_ends_at':'2027-06-10T12:00:00+03:00',
+        'venue':{'en':'Main Venue','el':'Κεντρικός Χώρος'},
+        'event_sessions':[{'id':f'other-{i}',
+            'starts_at':'2027-06-10T08:00:00+03:00',
+            'ends_at':'2027-06-10T09:00:00+03:00',
+            'location':{'en':'Other','el':'Άλλος'},'capacity':0} for i in range(29)]
+    }
+    slots=event_sessions(publication)
+    assert len(slots)==30 and slots[0]['id']=='default'
+    publication['event_sessions'].append({'id':'other-29',
+        'starts_at':'2027-06-10T08:00:00+03:00',
+        'ends_at':'2027-06-10T09:00:00+03:00',
+        'location':{'en':'Other','el':'Άλλος'},'capacity':0})
+    assert event_sessions(publication)==publication['event_sessions']

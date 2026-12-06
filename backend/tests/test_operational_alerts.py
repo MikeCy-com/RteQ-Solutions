@@ -139,3 +139,135 @@ def test_scanner_missing_and_dead_letters_raise_privacy_safe_alerts():
     alerts=operational_alerts.active_alerts({'scanner_unavailable':True,'failed_file_scans':2})
     assert {a['alert_key'] for a in alerts}=={'malware_scanner_unavailable','file_scan_failures'}
     assert all('file_scans' in a['action_path'] for a in alerts)
+
+
+def test_operational_health_omits_customer_and_private_storage_metadata():
+    metrics={
+        'api_errors':4,'auth_failures':7,'failed_payments':1,'failed_file_scans':2,
+        'customer_email':'private@example.com','storage_path':'secret-media',
+        'queues':{
+            'email':{'count':3,'oldest_at':'2026-11-24T09:00:00+00:00','filename':'hidden.pdf'},
+            'file_scans':{'count':8,'oldest_at':None,'asset_id':'private-id'},
+            'untrusted':{'count':999,'customer_id':'secret'},
+        },
+    }
+    services={'storage':{'status':'ready','backend':'local'},
+              'scanner':{'status':'available'},'email':{'status':'configured'}}
+    snapshot=operational_alerts.summarize_operational_health(
+        metrics,services,'2026-11-24T10:00:00+00:00')
+    assert snapshot['counters']=={
+        'api_errors_5m':4,'auth_failures_10m':7,'failed_payment_events':1,
+        'failed_file_scans':2}
+    assert snapshot['queues']['file_scans']=={'count':8,'oldest_at':None,'status':'normal'}
+    assert snapshot['queues']['email']['count']==3
+    assert 'untrusted' not in snapshot['queues']
+    assert not any(term in str(snapshot) for term in
+                   ('private@example.com','hidden.pdf','private-id','secret-media'))
+
+
+def test_operational_health_requires_verified_admin_mfa(monkeypatch):
+    import pytest
+    from fastapi import HTTPException
+    async def allow(*args,**kwargs):return None
+    monkeypatch.setattr(operational_alerts,'require',allow)
+    for principal in (
+        {'id':'customer','roles':['customer'],'_session':{'mfa_verified':True}},
+        {'id':'admin','roles':['admin'],'_session':{'mfa_verified':False}},
+    ):
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(operational_alerts.operational_health(principal))
+        assert exc.value.status_code==403
+
+
+def test_health_dependency_probe_catches_independent_provider_failure(monkeypatch):
+    import sys
+    from types import ModuleType
+    from delivery_settings import smtp_delivery_ready
+    from storage import scanner_configured
+    from media_storage import storage_readiness
+    import delivery_settings,storage,media_storage
+    async def fail_smtp():raise RuntimeError('Unreachable delivery config')
+    monkeypatch.setattr(delivery_settings,'smtp_delivery_ready',fail_smtp)
+    monkeypatch.setattr(storage,'scanner_configured',lambda:True)
+    monkeypatch.setattr(media_storage,'storage_readiness',lambda:{'backend':'local','status':'ready'})
+    result=asyncio.run(operational_alerts.dependency_readiness())
+    assert result=={'storage':{'status':'ready','backend':'local'},
+                    'scanner':{'status':'available'},
+                    'email':{'status':'unavailable'}}
+
+
+def test_operational_health_route_preserves_aggregates_behind_admin_mfa(monkeypatch):
+    checks=[]
+    async def require_permission(user,permission):
+        checks.append(permission)
+    async def get_metrics():
+        return {'api_errors':1,'auth_failures':0,'failed_payments':0,
+                'failed_file_scans':2,'queues':{'file_scans':{'count':3,'oldest_at':None}}}
+    async def get_services():
+        return {'storage':{'status':'unverified','backend':'emergent'},
+                'scanner':{'status':'unavailable'},'email':{'status':'unconfigured'}}
+    monkeypatch.setattr(operational_alerts,'require',require_permission)
+    monkeypatch.setattr(operational_alerts,'gather_metrics',get_metrics)
+    monkeypatch.setattr(operational_alerts,'dependency_readiness',get_services)
+    response=asyncio.run(operational_alerts.operational_health({
+        'id':'admin-1','roles':['admin'],'_session':{'mfa_verified':True},
+    }))
+    assert checks==['operations.alerts.read']
+    assert response['services']['storage']['status']=='unverified'
+    assert response['counters']['failed_file_scans']==2
+    assert response['queues']['file_scans']['count']==3
+    assert response['generated_at']
+
+
+def test_external_credentials_are_never_reported_as_verified_storage(monkeypatch):
+    import delivery_settings,storage,media_storage
+    async def configured_email():return True
+    monkeypatch.setattr(delivery_settings,'smtp_delivery_ready',configured_email)
+    monkeypatch.setattr(storage,'scanner_configured',lambda:False)
+    monkeypatch.setattr(media_storage,'storage_readiness',
+        lambda:{'backend':'emergent','status':'credentials_available'})
+    result=asyncio.run(operational_alerts.dependency_readiness())
+    assert result['storage']=={'status':'unverified','backend':'emergent'}
+    assert result['scanner']=={'status':'unavailable'}
+    assert result['email']=={'status':'configured'}
+
+
+def test_queue_backlog_age_respects_timezone_offsets_and_count_thresholds():
+    moment=datetime(2026,11,24,12,0,tzinfo=timezone.utc)
+    assert operational_alerts.queue_needs_attention({
+        'count':1,'oldest_at':'2026-11-24T13:54:00+02:00'},moment)
+    assert not operational_alerts.queue_needs_attention({
+        'count':1,'oldest_at':'2026-11-24T13:58:00+02:00'},moment)
+    assert operational_alerts.queue_needs_attention({
+        'count':25,'oldest_at':None},moment)
+    assert not operational_alerts.queue_needs_attention({
+        'count':2,'oldest_at':'invalid'},moment)
+    snapshot=operational_alerts.summarize_operational_health(
+        {'queues':{'file_scans':{'count':1,'oldest_at':'2026-11-24T13:54:00+02:00'}}},
+        {},moment.isoformat())
+    assert snapshot['queues']['file_scans']['status']=='attention'
+
+
+def test_list_operational_alerts_keeps_open_incidents_separate_from_history(monkeypatch):
+    calls=[]
+    class Cursor:
+        def __init__(self,rows):self.rows=rows
+        def sort(self,order):return self
+        def limit(self,limit):
+            assert limit==100
+            return self
+        async def to_list(self,limit):return self.rows
+    class Alerts:
+        def find(self,query,projection):
+            calls.append(query)
+            if query=={'status':{'$in':['open','acknowledged']}}:
+                return Cursor([{'id':'open-incident','status':'open'}])
+            if query=={'status':'resolved'}:
+                return Cursor([{'id':'resolved-history','status':'resolved'}])
+            raise AssertionError('List must scope active and resolved separately')
+    monkeypatch.setattr(operational_alerts,'db',SimpleNamespace(operational_alerts=Alerts()))
+    async def permit(*args,**kwargs):return None
+    monkeypatch.setattr(operational_alerts,'_authorize_read',permit)
+    rows=asyncio.run(operational_alerts.list_operational_alerts({'id':'admin'}))
+    assert [row['id'] for row in rows]==['open-incident','resolved-history']
+    assert len(calls)==2

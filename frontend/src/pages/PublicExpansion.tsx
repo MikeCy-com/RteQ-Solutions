@@ -68,6 +68,9 @@ export const EventDetailPage=()=>{
  if(missing)return <div className="v2-content-page"><h1>{language==='el'?'Η εκδήλωση δεν βρέθηκε':'Event not found'}</h1><Link to="/events" className="ref-button">{language==='el'?'Όλες οι εκδηλώσεις':'All events'}<ArrowRight size={15}/></Link></div>;
  if(!event)return <div className="page-loading"><span className="loader"/></div>;
  const status=language==='el'?({scheduled:'Προγραμματισμένη',postponed:'Αναβλήθηκε',cancelled:'Ακυρώθηκε',completed:'Ολοκληρώθηκε'} as any)[event.event_status]||'Εκδήλωση':event.event_status;
+ const eventLocations=[event.venue,...(event.event_sessions||[]).map((session:any)=>session.location)]
+  .filter((venue:any)=>venue&&local(venue)?.trim())
+  .filter((venue:any,index:number,all:any[])=>all.findIndex((other:any)=>local(other).trim().toLocaleLowerCase()===local(venue).trim().toLocaleLowerCase())===index);
  return <article className="public-expansion-page event-detail-page rteq-event-editorial"><PublicSEO/>
   <div className="event-detail-topline"><A className="event-editorial-back" to="/events" data-testid="event-back-top"><ArrowLeft size={17} aria-hidden="true"/><span>{language==='el'?'Εκδηλώσεις':'Events'}</span></A><span className="event-detail-index">RTEQ / {language==='el'?'ΕΚΔΗΛΩΣΕΙΣ':'EVENTS'}</span></div>
   <header className="event-editorial-hero">
@@ -82,18 +85,9 @@ export const EventDetailPage=()=>{
   <section className="event-editorial-facts" aria-label={language==='el'?'Στοιχεία εκδήλωσης':'Event information'}>
    <div><CalendarDays size={19}/><span><small>{language==='el'?'ΕΝΑΡΞΗ':'STARTS'}</small><strong>{when(event.event_starts_at,language)}</strong></span></div>
    {event.event_ends_at&&<div><Clock3 size={19}/><span><small>{language==='el'?'ΛΗΞΗ':'ENDS'}</small><strong>{when(event.event_ends_at,language)}</strong></span></div>}
-   <div><MapPin size={19}/><span><small>{language==='el'?'ΤΟΠΟΘΕΣΙΑ':'LOCATION'}</small><strong>{local(event.venue)||'—'}</strong></span></div>
+   <div><MapPin size={19}/><span><small>{language==='el'?'ΤΟΠΟΘΕΣΙΑ':'LOCATION'}</small><strong data-testid="event-inline-locations">{eventLocations.map((venue:any)=>local(venue)).join(' · ')||'—'}</strong></span></div>
    {local(event.event_organizer)&&<div><Building2 size={19}/><span><small>{language==='el'?'ΔΙΟΡΓΑΝΩΣΗ':'ORGANIZER'}</small><strong>{local(event.event_organizer)}</strong></span></div>}
   </section>
-  {(event.event_sessions||[]).length>0&&<section className="event-editorial-sessions" data-testid="event-location-sessions">
-   <div className="event-editorial-section-label"><span>02</span>{language==='el'?'ΤΟΠΟΘΕΣΙΕΣ ΚΑΙ ΩΡΕΣ':'LOCATIONS AND TIMES'}</div>
-   <div className="event-editorial-session-grid">{[...event.event_sessions].sort((a:any,b:any)=>String(a.starts_at).localeCompare(String(b.starts_at))).map((session:any)=><article key={session.id} className="event-editorial-session">
-    <div><MapPin size={19}/><h3>{local(session.location)||local(event.venue)}</h3></div>
-    <p><CalendarDays size={16}/>{when(session.starts_at,language)}</p>
-    {session.ends_at&&<p><Clock3 size={16}/>{when(session.ends_at,language)}</p>}
-    {event.event_status==='scheduled'&&event.registration_url&&<a href={localizedPath(event.registration_url,language)+'?session='+encodeURIComponent(session.id)}>{language==='el'?'Επιλέξτε αυτή την ώρα':'Select this time'}<ArrowUpRight size={15}/></a>}
-   </article>)}</div>
-  </section>}
   <div className="event-editorial-content">
    <div className="event-editorial-story">
     <div className="event-editorial-section-label"><span>01</span>{language==='el'?'ΣΧΕΤΙΚΑ ΜΕ ΤΗΝ ΕΚΔΗΛΩΣΗ':'ABOUT THE EVENT'}</div>

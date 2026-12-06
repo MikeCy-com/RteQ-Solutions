@@ -1,0 +1,88 @@
+import React,{useEffect,useState} from 'react';
+import {Bell,CheckCheck} from 'lucide-react';
+import {useNavigate} from 'react-router-dom';
+import {toast} from 'sonner';
+import {api} from '../api';
+import {useApp} from '../context';
+import './StaffEventBell.css';
+
+type PortalNotice={id:string;customer_id:string;kind:string;created_at?:string;
+ title?:string;order_no?:string;ticket_no?:string;order_id?:string;ticket_id?:string;
+ license_id?:string;subject?:string;to_status?:string;shipment_status?:string;read_by?:string[]};
+
+function destination(row:PortalNotice){
+ if(row.kind==='support_ticket_reply')return '/portal/support/'+encodeURIComponent(row.ticket_id||'');
+ if(['file_order_status','file_order_question'].includes(row.kind))
+  return '/portal/files/'+encodeURIComponent(row.order_id||'');
+ if(row.kind==='shop_shipment_update')
+  return '/portal/shop/orders?order_id='+encodeURIComponent(row.order_id||'');
+ if(row.kind==='license_expiry')return '/portal/tools';
+ return '/portal';
+}
+
+export default function PortalNotificationBell(){
+ const {user,language}=useApp(),el=language==='el',navigate=useNavigate();
+ const[rows,setRows]=useState<PortalNotice[]>([]),[open,setOpen]=useState(false),[busy,setBusy]=useState(false);
+ useEffect(()=>{
+  let active=true,loading=false;setRows([]);setOpen(false);
+  const load=async()=>{
+   if(loading)return;
+   loading=true;
+   try{const data=await api<PortalNotice[]>('/portal/notifications');if(active)setRows(data);}
+   catch{/* Keep the existing read-only snapshot during temporary disconnection. */}
+   finally{loading=false;}
+  };
+  void load();
+  const interval=window.setInterval(()=>{if(document.visibilityState==='visible')void load();},30000);
+  const visible=()=>{if(document.visibilityState==='visible')void load();};
+  document.addEventListener('visibilitychange',visible);
+  return()=>{active=false;window.clearInterval(interval);document.removeEventListener('visibilitychange',visible);};
+ },[user.id]);
+ const unread=rows.filter(row=>!row.read_by?.includes(user.id)).length;
+ const markOne=async(row:PortalNotice)=>{
+  if(busy)return;
+  setBusy(true);
+  try{
+   await api('/customers/'+encodeURIComponent(row.customer_id)+'/360/notifications/'+encodeURIComponent(row.id)+'/read','POST');
+   setRows(previous=>previous.map(item=>item.id===row.id?
+    {...item,read_by:[...new Set([...(item.read_by||[]),user.id])]}:item));
+   setOpen(false);navigate(destination(row));
+  }catch{toast.error(el?'Η ειδοποίηση δεν είναι πλέον διαθέσιμη.':'Notification is no longer available.');}
+  finally{setBusy(false);}
+ };
+ const markAll=async()=>{
+  if(busy)return;
+  setBusy(true);
+  try{
+   await api('/portal/notifications/read-all','POST');
+   setRows(previous=>previous.map(item=>({...item,read_by:[...new Set([...(item.read_by||[]),user.id])]})));
+  }catch{toast.error(el?'Δεν ήταν δυνατή η ενημέρωση των ειδοποιήσεων.':'Could not update your notifications.');}
+  finally{setBusy(false);}
+ };
+ return <div className="staff-event-bell">
+  <button type="button" className="staff-event-trigger" data-testid="portal-notification-bell"
+    aria-label={el?'Ειδοποιήσεις πελάτη':'Your notifications'} aria-expanded={open} onClick={()=>setOpen(!open)}>
+   <Bell size={18}/>{unread>0&&<span>{Math.min(unread,99)}</span>}
+  </button>
+  {open&&<div className="staff-event-dropdown" role="region" aria-label={el?'Ειδοποιήσεις πελάτη':'Your notifications'}>
+   <header><strong>{el?'Ειδοποιήσεις':'Notifications'}</strong>
+    <button type="button" aria-label={el?'Κλείσιμο':'Close'} onClick={()=>setOpen(false)}>×</button></header>
+   <div className="staff-event-actions">
+    <span>{el?'Μη αναγνωσμένες':'Unread'}: {unread}</span>
+    <button type="button" data-testid="portal-notifications-read-all" disabled={!unread||busy} onClick={()=>void markAll()}>
+     <CheckCheck size={14}/>{el?'Όλα διαβάστηκαν':'Mark all read'}
+    </button>
+   </div>
+   <div className="staff-event-list">
+    {rows.length?rows.slice(0,25).map(row=><button type="button" key={row.id} disabled={busy}
+      data-testid={'portal-notification-'+row.id}
+      className={!row.read_by?.includes(user.id)?'unread':''} onClick={()=>void markOne(row)}>
+     <span className="staff-event-dot"/>
+     <div><strong>{row.order_no||row.ticket_no||row.title||row.kind.replaceAll('_',' ')}</strong>
+      <small>{row.kind.replaceAll('_',' ')}{row.to_status?' · '+row.to_status:''}
+       {row.created_at?' · '+new Date(row.created_at).toLocaleString(el?'el-CY':'en-GB'):''}</small></div>
+    </button>):<p>{el?'Δεν υπάρχουν ειδοποιήσεις.':'No notifications yet.'}</p>}
+   </div>
+  </div>}
+ </div>;
+}

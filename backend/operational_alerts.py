@@ -101,6 +101,24 @@ async def gather_metrics(moment=None):
     }
 
 
+def queue_needs_attention(metric,moment=None):
+    """Evaluate queue age in UTC, even when timestamps use different offsets."""
+    moment=moment or _now_dt()
+    if int(metric.get('count') or 0)>=QUEUE_BACKLOG_THRESHOLD:
+        return True
+    oldest=metric.get('oldest_at')
+    if not isinstance(oldest,str):
+        return False
+    try:
+        parsed=datetime.fromisoformat(oldest.replace('Z','+00:00'))
+        if parsed.tzinfo is None:
+            parsed=parsed.replace(tzinfo=timezone.utc)
+        return parsed.astimezone(timezone.utc)<=(
+            moment.astimezone(timezone.utc)-timedelta(minutes=QUEUE_AGE_MINUTES))
+    except (ValueError,OverflowError):
+        return False
+
+
 def active_alerts(metrics, moment=None):
     """Return currently actionable alert definitions without user or request data."""
     moment = moment or _now_dt()
@@ -197,12 +215,10 @@ def active_alerts(metrics, moment=None):
         'report_exports': ('Report export queue is backing up', '/workspace/reports'),
         'payment_webhooks': ('Payment webhook queue is backing up', '/workspace/payments'),
     }
-    stale_before = (moment - timedelta(minutes=QUEUE_AGE_MINUTES)).isoformat()
     for queue_key, metric in (metrics.get('queues') or {}).items():
         count = int(metric.get('count') or 0)
         oldest_at = metric.get('oldest_at')
-        stale = isinstance(oldest_at, str) and oldest_at <= stale_before
-        if count < QUEUE_BACKLOG_THRESHOLD and not stale:
+        if not queue_needs_attention(metric,moment):
             continue
         if queue_key not in queue_destinations:
             continue
@@ -303,10 +319,90 @@ async def _authorize_read(user):
         fail(403, 'MFA_REQUIRED', 'A verified staff MFA session is required to view operations alerts.')
 
 
+async def dependency_readiness():
+    """Read-only admin-facing probes, isolated so one outage cannot hide others.
+
+    Storage performs its normal write/read/delete readiness probe on the
+    private volume. This is not a migration or a customer-file operation.
+    """
+    from delivery_settings import smtp_delivery_ready
+    from storage import scanner_configured
+    from media_storage import storage_readiness
+
+    async def probe_storage():
+        try:
+            result=await asyncio.to_thread(storage_readiness)
+            status={'ready':'ready','credentials_available':'unverified'}.get(result.get('status'),'unavailable')
+            return {'status':status,'backend':result.get('backend','unknown')}
+        except Exception:
+            return {'status':'unavailable','backend':'unknown'}
+
+    async def probe_scanner():
+        try:
+            configured=await asyncio.to_thread(scanner_configured)
+            return {'status':'available' if configured else 'unavailable'}
+        except Exception:
+            return {'status':'unavailable'}
+
+    async def probe_email():
+        try:
+            configured=await smtp_delivery_ready()
+            # Configuration presence alone is not a successful delivery test.
+            return {'status':'configured' if configured else 'unconfigured'}
+        except Exception:
+            return {'status':'unavailable'}
+
+    storage,scanner,email=await asyncio.gather(
+        probe_storage(),probe_scanner(),probe_email())
+    return {'storage':storage,'scanner':scanner,'email':email}
+
+
+def summarize_operational_health(metrics,dependencies,generated_at):
+    """Expose strictly aggregated reliability counters; no names or secrets."""
+    allowed_queues=('email','ai','file_scans','report_exports','payment_webhooks')
+    created=datetime.fromisoformat(generated_at.replace('Z','+00:00'))
+    queues={}
+    for name in allowed_queues:
+        metric=(metrics.get('queues') or {}).get(name,{})
+        queues[name]={
+            'count':max(0,int(metric.get('count') or 0)),
+            'oldest_at':metric.get('oldest_at'),
+            'status':'attention' if queue_needs_attention(metric,created) else 'normal',
+        }
+    return {
+        'generated_at':generated_at,
+        'services':dependencies,
+        'counters':{
+            'api_errors_5m':int(metrics.get('api_errors') or 0),
+            'auth_failures_10m':int(metrics.get('auth_failures') or 0),
+            'failed_payment_events':int(metrics.get('failed_payments') or 0),
+            'failed_file_scans':int(metrics.get('failed_file_scans') or 0),
+        },
+        'queues':queues,
+    }
+
+
+@router.get('/admin/operational-health', response_model=Result)
+async def operational_health(user=Depends(current_user)):
+    # Inherits the same admin + permission + verified staff MFA checks as
+    # the Operations Alerts page. No resource IDs or private payloads.
+    await _authorize_read(user)
+    metrics,dependencies=await asyncio.gather(
+        gather_metrics(),dependency_readiness())
+    return summarize_operational_health(metrics,dependencies,now())
+
+
 @router.get('/admin/operational-alerts', response_model=list[Result])
 async def list_operational_alerts(user=Depends(current_user)):
     await _authorize_read(user)
-    return await db.operational_alerts.find({}, {'_id': 0}).sort([('updated_at', -1), ('id', -1)]).limit(100).to_list(100)
+    # A long history of resolved notifications must never crowd out an older
+    # incident that is still open or acknowledged. Bound each list separately.
+    order=[('updated_at',-1),('id',-1)]
+    current=await db.operational_alerts.find(
+        {'status':{'$in':['open','acknowledged']}},{'_id':0}).sort(order).limit(100).to_list(100)
+    history=await db.operational_alerts.find(
+        {'status':'resolved'},{'_id':0}).sort(order).limit(100).to_list(100)
+    return current+history
 
 
 class AlertAcknowledgement(Input):

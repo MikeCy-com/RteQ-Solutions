@@ -14,7 +14,7 @@ from support_attachments import (
 
 
 def test_support_attachment_upload_types_are_documents_images_and_logs_only():
-    assert ALLOWED_EXTENSIONS == {'.pdf', '.png', '.jpg', '.jpeg', '.txt', '.log', '.csv'}
+    assert ALLOWED_EXTENSIONS == {'.pdf', '.png', '.jpg', '.jpeg', '.webp', '.txt', '.log', '.csv'}
     assert '.bin' not in ALLOWED_EXTENSIONS
     assert '.exe' not in ALLOWED_EXTENSIONS
 

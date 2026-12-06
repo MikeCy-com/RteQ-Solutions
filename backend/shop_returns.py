@@ -10,6 +10,7 @@ from pymongo.errors import DuplicateKeyError
 from auth import current_user
 from core import Input, Result, audit, client, db, document, fail, now, permissions, staff
 from shop_policy import action, order_record, order_scope
+from business_notification_events import emit_business_notice
 from shop_refund_reconciliation import ReturnRefundAllocation, allocate_return_refund
 from shop_refund_execution import RefundCreate, RefundApproval, RefundExecute, RefundVerify, create_refund, approve_refund, execute_refund, verify_refund, prepare_refund_credit
 from core import rate_limit
@@ -246,6 +247,7 @@ async def create_return_request(body: ReturnRequest, user=Depends(current_user),
             fail(409, 'IDEMPOTENCY_CONFLICT', 'This request identifier belongs to a different return request.')
         fail(409, 'RETURN_ALREADY_OPEN', 'An active return request already exists for this order.')
     await audit(user, 'shop.return_requested', 'shop_return_request', row['id'], after={'order_id': order['id'], 'line_count': len(snapshots)})
+    await emit_business_notice('shop.return_requested',customer_id,row['id'])
     return customer_return_projection(row)
 
 

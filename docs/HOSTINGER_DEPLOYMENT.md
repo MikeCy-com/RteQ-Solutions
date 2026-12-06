@@ -59,6 +59,59 @@ For production, set `APP_HOST=rteqsolutions.com`, `PUBLIC_APP_URL=https://rteqso
 
 The admin-session repair was validated locally with 68 frontend suites (194 tests), a successful production frontend build, and four sensitive-logging regressions using Uvicorn's actual access formatter. The log redactor retains the formatter's five access arguments while redacting query secrets; this prevents the repeated access-log formatting tracebacks observed on the VPS. Live HTTPS/cookie/navigation verification is a separate deployment check, not implied by these local tests.
 
+## Persistent image and file storage (Hostinger)
+
+Both current Compose profiles use separate persistent volumes: public managed images under `MEDIA_STORAGE_ROOT=/var/lib/rteq/media` and authenticated private files under `PRIVATE_FILE_STORAGE_ROOT=/var/lib/rteq/private-files`. Keep both existing volumes, MongoDB and source volumes intact. `STORAGE_REQUIRE_MOUNT=1` prevents ephemeral writes. Do not mount either storage volume in the web container or expose it through Traefik.
+
+New images and private files use their respective local storage adapters. Legacy references remain readable through the original object-store adapter while credentials are retained. The CMS storage diagnostic verifies an actual write and readback on the public image volume; it does not prove that legacy files have been migrated. The read-only default migration command inventories references. Explicit `--execute` copies only hash-verified objects to the correct volume and updates unchanged record references after readback. Run only after backup, staging verification and maintenance-window preparation; never delete the original store. Unverified records require separate review.
+
+Both Compose profiles provision the isolated ClamAV service with `CLAMD_HOST=scanner`, `CLAMD_PORT=3310`, signature freshness checks and internal scanning networking. Do not install the older scanner overlay or use the retired executable fallback. See `docs/FILE_SCANNING.md`. Private document uploads remain quarantined until the scan worker records a clean result.
+
+### Operational health verification after a future staging deployment
+
+Use **Administration → Operations Alerts** to review the new restricted,
+MFA-protected system health snapshot and incident history. Verify the private
+media mount and scanner availability, and compare email/AI/file-scan/report/
+payment job counts to the staging work queues. A configured SMTP provider is
+not proof of successful delivery, and external storage credentials alone do
+not verify file persistence. The display marks aged or oversized queues for
+review and indicates when health results are stale.
+
+See `docs/OPERATIONS_HEALTH.md` for security boundaries, operational
+thresholds and a pre-production acceptance checklist. Do not consider a green
+health label a replacement for backup restoration or payment/email tests.
+
+### Mandatory persistent mount and legacy image migration
+
+Both Compose API profiles now set `STORAGE_REQUIRE_MOUNT=1`. The object-store
+adapter checks Linux `/proc/self/mountinfo` before accepting local uploads,
+and CMS storage readiness also fails when the expected Docker volume is
+absent. This prevents uploads to an ephemeral container directory.
+
+Before migrating older media, review `docs/IMAGE_UPLOAD_AUDIT.md` and run
+`python media_migration.py` from inside the running API container for a
+**read-only audit**. The optional `--execute` mode copies only missing assets
+with integrity checks, and deliberately never deletes the original objects.
+The migration requires the old object-store credentials and a real Docker
+media volume. Preserve the old keys and database backups until both old and
+new images have been independently opened and checked.
+
+Verification after reimport: upload a small JPEG using CMS → Media, verify
+its `/api/v1/media/<id>` GET returns image/webp, restart the API container
+and verify the same URL still returns the same content. Also verify an event
+cover image, a gallery image, and a Shop product image. Test failure cases
+(unsupported files, oversized images, and insufficient storage) and verify a
+non-staff account cannot upload. Back up `rteq_media_data` daily **alongside**
+MongoDB, encrypt backups, and perform periodic restore tests.
+
+Event changes: saving an event with venue and a short start/end window now
+prepares hourly registration slots; the original Venue remains location one.
+Publishing/reviewing the changed event is still required for public bookings.
+New event registrations appear under Workspace → Appointments → Event
+appointments and send a staff in-app notification. Operational customer
+emails still require working SMTP and approved automation configuration;
+the code change does not imply successful outbound email delivery.
+
 ## Configure secrets on the VPS
 
 Clone the complete repository and configure secrets outside Git:

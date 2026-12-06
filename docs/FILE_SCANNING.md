@@ -30,3 +30,11 @@ References:
 ### Current verification
 
 16 isolated protocol and signature freshness tests passed locally. The exact Python client and test module Git blob hashes matched the local copies. Two deployment-isolation tests were added but not run. Both Compose files were inspected using source read-back checks. Docker is unavailable in the current runtime: actual image startup, configuration validity, signature update, real scanning, VPS capacity, port reachability and full application integration are unverified. No live services or production data changed.
+
+## Administration: queue monitoring and manual recovery
+
+Go to **Settings → Integrations → File scans**. The queue health panel shows pending work, processing jobs, failed jobs, completed scans, expired worker leases and the oldest queued job. The dead-letter table shows only scan IDs, asset kinds, bounded technical failure codes, retry counts and timestamps. It never reveals original filenames, object storage paths or customer details.
+
+A manual retry requires `settings.write` permission, a written reason (8–500 characters), fewer than three previous manual retries, an asset **still marked quarantined** and a healthy scanner. Rejected or already-cleared files cannot be manually requeued. A successful retry only returns the job to the scanner queue—it does not make the file available for download. The action remains audited.
+
+The existing operations monitor also generates a privacy-safe administrator alert when scan jobs exhaust their automatic retries, linking directly to the review queue. The alert resolves when no failed scan jobs remain.

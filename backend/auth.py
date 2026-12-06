@@ -367,6 +367,17 @@ async def queue_notification_email(user_id,customer_id,notice_id,session=None):
     await db.account_email_outbox.update_one({'delivery_key':delivery_key},
         {'$setOnInsert':job},upsert=True,session=session)
 
+async def queue_staff_event_email(user_id,notification_id):
+    """Durable generic staff alert; never store customer or event text in email jobs."""
+    delivery_key=f"staff-event:{notification_id}:{user_id}:email"
+    expires=(datetime.now(timezone.utc)+timedelta(days=7)).isoformat()
+    row=document(user_id=user_id,notification_id=notification_id,
+        delivery_key=delivery_key,kind='staff_event',
+        token_expires_at=expires,state='pending',attempts=0,next_attempt_at=now())
+    await db.account_email_outbox.update_one(
+        {'delivery_key':delivery_key},{'$setOnInsert':row},upsert=True)
+
+
 async def _set_notification_delivery(job,state,**fields):
     if job and job.get('kind')=='notification' and job.get('delivery_id'):
         await db.notification_deliveries.update_one({'id':job['delivery_id']},
@@ -450,6 +461,9 @@ async def account_email_worker():
             token=''
             if job['kind']=='notification':
                 user=await notification_email_context(job)
+            elif job['kind']=='staff_event':
+                from notification_center import staff_event_email_context
+                user=await staff_event_email_context(job)
             elif job['kind'] in {'verify','reset'}:
                 token=crypto.decrypt(job['token_ciphertext'].encode()).decode()
                 field='email_verification' if job['kind']=='verify' else 'password_reset'
@@ -478,6 +492,7 @@ async def account_email_worker():
                 await _set_sales_quote_delivery(job,'cancelled')
                 continue
             if job['kind']=='notification':link=public_app_url()+'/portal'
+            elif job['kind']=='staff_event':link=public_app_url()+'/workspace'
             elif job['kind']=='customer_invite':link=account_action_link('/customer-invitation',token)
             elif job['kind']=='sales_quote':link=account_action_link('/quote-response',token)
             elif job['kind']=='marketing_opt_in':link=account_action_link('/marketing/consent',token)

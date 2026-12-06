@@ -4,6 +4,7 @@ from fastapi import APIRouter,Depends,Header,Response
 from auth import current_user
 from core import db,Result,document,now,fail,audit,digest,staff
 from customer360_policy import authorize
+from business_notification_events import emit_business_notice
 from customer360_models import InvoiceDraft,WalletRequest,PaymentRequest
 from shop_invoice_pdf import invoice_pdf_response, credit_note_pdf_response
 
@@ -122,7 +123,9 @@ async def draft_invoice(cid,body,user,key):
         if subtotal<0:fail(422,'INVALID_DISCOUNT','Line discount exceeds the line amount.')
         lines.append({**line,'subtotal_minor':subtotal,'tax_minor':None,'total_minor':None})
     row=document(**data,lines=lines,customer_id=cid,status='draft',revision=1,tax_status='pending_review',subtotal_minor=sum(i['subtotal_minor'] for i in lines),amount_total_minor=None,invoice_no=None,created_by=user['id'],request_key=rkey,request_hash=rhash)
-    await db.invoices.insert_one(row.copy());await audit(user,'invoice.draft_created','invoice',row['id'],after={'customer_id':cid});return row
+    await db.invoices.insert_one(row.copy());await audit(user,'invoice.draft_created','invoice',row['id'],after={'customer_id':cid})
+    await emit_business_notice('invoice.draft_created',cid,row['id'])
+    return row
 
 @router.post('/invoices',response_model=Result)
 async def invoice(cid:str,body:InvoiceDraft,user=Depends(current_user),key:str|None=Header(default=None,alias='Idempotency-Key')):
@@ -148,6 +151,7 @@ async def request_tokens(cid:str,body:WalletRequest,user=Depends(current_user),k
         data['invoice_id']=inv['id']
     row=document(**data,customer_id=cid,customer_name=c['business_name'],currency='EUR',amount_minor=body.amount_tokens*100,conversion_rate=1,status='awaiting_policy_review',payment_status='not_applicable' if adjustment else 'unverified',created_by=user['id'],request_key=rkey,request_hash=rhash)
     await db.funding_requests.insert_one(row.copy());await audit(user,'wallet.credit_requested','funding',row['id'],after={'customer_id':cid,'amount_tokens':body.amount_tokens,'invoice_decision':body.invoice_decision})
+    await emit_business_notice('wallet.credit_requested',cid,row['id'])
     return row
 
 @router.post('/payments',response_model=Result)
@@ -159,7 +163,9 @@ async def payment(cid:str,body:PaymentRequest,user=Depends(current_user),key:str
     if old:return old
     if body.invoice_id and not await db.invoices.find_one({'id':body.invoice_id,'customer_id':cid},{'_id':0,'id':1}):fail(404,'NOT_FOUND','Invoice not found.')
     row=document(**data,customer_id=cid,status='pending_verification',created_by=user['id'],request_key=rkey,request_hash=rhash)
-    await db.payments.insert_one(row.copy());await audit(user,'payment.review_requested','payment',row['id'],after={'customer_id':cid});return row
+    await db.payments.insert_one(row.copy());await audit(user,'payment.review_requested','payment',row['id'],after={'customer_id':cid})
+    await emit_business_notice('payment.review_requested',cid,row['id'])
+    return row
 
 @router.get('/wallet.csv')
 async def export_wallet(cid:str,user=Depends(current_user)):

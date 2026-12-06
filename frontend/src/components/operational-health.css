@@ -1,0 +1,23 @@
+.operational-health{display:grid;gap:1rem}
+.operational-health-heading{display:flex;justify-content:space-between;gap:16px;align-items:flex-start}
+.operational-health-heading h2{display:flex;gap:9px;align-items:center;margin:0 0 8px;font-size:1.13rem}
+.operational-health-heading p,.operational-health-updated{margin:0;color:var(--muted-foreground,#75838b);font-size:.875rem;line-height:1.6}
+.operational-health-heading .btn{flex-shrink:0}
+.operational-health-services,.operational-health-counters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:12px}
+.operational-health-services article,.operational-health-counters>div{min-width:0;display:flex;flex-direction:column;gap:9px;padding:16px;border:1px solid var(--border,#dce4e6);border-radius:8px;background:var(--card,transparent)}
+.operational-health-services strong,.operational-health-counters strong{font-size:.82rem;font-weight:650}
+.operational-health-services small{font-size:.75rem;color:var(--muted-foreground,#75838b)}
+.operational-health-state{font-size:.85rem;line-height:1.35;overflow-wrap:anywhere}
+.operational-health-state-ready,.operational-health-state-available{color:var(--success,#26835b)}
+.operational-health-state-unavailable,.operational-health-state-unconfigured{color:var(--destructive,#c64a4a)}
+.operational-health-state-unverified,.operational-health-state-configured{color:var(--warning,#ae7a28)}
+.operational-health-counters span{font-size:1.5rem;font-variant-numeric:tabular-nums;font-weight:700}
+.operational-health h3{font-size:1rem;margin:5px 0 0}
+.operational-health td,.operational-health th{font-size:.86rem}
+.operational-health-warning{padding:12px 14px;border:1px solid var(--warning,#ae7a28);border-radius:8px;font-size:.88rem}
+@media(max-width:620px){.operational-health-heading{flex-direction:column}.operational-health-services,.operational-health-counters{grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr))}}
+
+.operational-alert-filters{display:flex;gap:9px;align-items:center;flex-wrap:wrap;margin:14px 0 18px}
+.operational-alert-filters button{font-variant-numeric:tabular-nums}
+
+.operational-health-queue-attention{display:block;margin-top:4px;font-size:.74rem;font-family:inherit;font-weight:600;color:var(--warning,#ae7a28)}
