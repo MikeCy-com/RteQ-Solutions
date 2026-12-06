@@ -13,6 +13,7 @@ from shop_pricing import resolve_price
 from shop_inventory import stock_key, _stock_status
 from payment_gateway import gateway
 from pos_cash_sale import CASH_GATES,CashQuote,CashFinalize,cash_quote,finalize_cash
+from pos_card_sale import CardStart,start_card,check_card,public_sale
 
 router = APIRouter(prefix='/pos')
 
@@ -189,7 +190,7 @@ async def release_gates():
         {'id': 'financial_approvals', 'ready': {'wallet_policy', 'tax_policy', 'lawful_catalog'}.issubset(approved), 'description': 'Existing signed finance, tax and lawful catalogue approvals'},
         {'id': 'checkout_implementation', 'ready': False, 'description': 'Central idempotent sale, tender, stock movement and receipt posting implementation'},
     ]
-    return {'sales_finalization_enabled': False, 'cash_finalization_enabled': transaction_db and CASH_GATES.issubset(approved), 'offline_sales_enabled': False, 'gates': gates}
+    return {'sales_finalization_enabled': False, 'cash_finalization_enabled': transaction_db and CASH_GATES.issubset(approved), 'card_finalization_enabled': transaction_db and (CASH_GATES|{'pos_revolut_checkout'}).issubset(approved), 'offline_sales_enabled': False, 'gates': gates}
 
 
 @router.get('/bootstrap', response_model=Result)
@@ -203,7 +204,10 @@ async def bootstrap(terminal_id: str = '', user=Depends(current_user)):
         shift = await db.pos_shifts.find_one({'terminal_id': terminal['id'], 'cashier_user_id': user['id'], 'status': 'open'}, {'_id': 0})
     if 'pos.sell' in user_permissions:
         available = await db.pos_terminals.find({'status': 'active'}, {'_id': 0, 'id': 1, 'name': 1, 'location_name': 1, 'location_country': 1, 'timezone': 1, 'receipt_width_mm': 1, 'inventory_location_id': 1}).sort('location_name', 1).limit(100).to_list(100)
+    pending_card=bool(shift and await db.pos_transactions.find_one({'shift_id':shift['id'],'cashier_user_id':user['id'],
+        'payment_method':'card','status':'pending_provider_payment'},{'_id':1}))
     return {
+        'pending_card_sale':pending_card,
         'country': 'CY', 'timezone': 'Europe/Nicosia', 'currency': 'EUR',
         'terminal': terminal, 'available_terminals': available, 'shift': shift, 'gates': await release_gates(),
         'offline_policy': 'No offline sale finalization. Drafts are stored centrally and require connectivity.',
@@ -550,7 +554,7 @@ async def cash_movements(shift_id: str, user=Depends(current_user)):
 async def close_shift(shift_id: str, body: ShiftClose, user=Depends(current_user)):
     await authorize(user, 'pos.sell')
     shift = await owned_shift(user, shift_id)
-    pending = await db.pos_carts.find_one({'shift_id': shift_id, 'status': 'draft'}, {'_id': 0, 'id': 1})
+    pending = await db.pos_carts.find_one({'shift_id': shift_id, 'status': {'$in':['draft','payment_pending']}}, {'_id': 0, 'id': 1})
     if pending:
         fail(409, 'POS_DRAFTS_REMAIN', 'Resume or abandon this cashier’s open sale drafts before closing the shift.')
     movements = await db.pos_cash_movements.find({'shift_id': shift_id}, {'_id': 0, 'direction': 1, 'amount_minor': 1}).to_list(10000)
@@ -727,3 +731,27 @@ async def get_sale_receipt(receipt_id:str,user=Depends(current_user)):
     receipt=await db.pos_receipts.find_one(query,{'_id':0})
     if not receipt:fail(404,'POS_RECEIPT_NOT_FOUND','Receipt not found.')
     return receipt
+
+
+@router.post('/carts/{cart_id}/start-card',response_model=Result)
+async def start_card_sale(cart_id:str,body:CardStart,user=Depends(current_user)):
+    from core import rate_limit
+    await authorize(user,'pos.sell')
+    await rate_limit('pos-card-start:'+user['id'],20,60)
+    return await start_card(cart_id,body,user)
+
+
+@router.post('/card-sales/{sale_id}/verify',response_model=Result)
+async def verify_card_sale(sale_id:str,user=Depends(current_user)):
+    from core import rate_limit
+    await authorize(user,'pos.sell')
+    await rate_limit('pos-card-verify:'+user['id'],30,60)
+    return await check_card(sale_id,user)
+
+
+@router.get('/card-sales',response_model=list[Result])
+async def pending_card_sales(shift_id:str=Query(...,min_length=1,max_length=100),user=Depends(current_user)):
+    await authorize(user,'pos.sell')
+    rows=await db.pos_transactions.find({'shift_id':shift_id,'cashier_user_id':user['id'],
+        'payment_method':'card','status':'pending_provider_payment'},{'_id':0}).sort('created_at',-1).limit(100).to_list(100)
+    return [public_sale(row) for row in rows]

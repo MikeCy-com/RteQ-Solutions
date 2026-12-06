@@ -468,7 +468,8 @@ class RevolutGateway(Gateway):
         if raw.get('id')!=ref or raw.get('state') not in (
             'pending','processing','completed','failed','cancelled'):
             raise PaymentProviderError('Invalid terminal intent state')
-        response={'id':ref,'state':raw['state'],'order_id':raw.get('order_id')}
+        response={'id':ref,'state':raw['state'],'order_id':raw.get('order_id'),
+                  'terminal_id':raw.get('terminal_id'),'amount_minor':raw.get('amount'),'currency':raw.get('currency')}
         if raw['state']=='completed':
             response['payment_id']=self.merchant_uuid(raw.get('payment_id'),'Payment')
         return response
@@ -478,7 +479,7 @@ class RevolutGateway(Gateway):
         raw=await asyncio.to_thread(self._request,'GET','/payments/'+ref)
         if raw.get('id')!=ref:raise PaymentProviderError('Payment identity mismatch')
         result=self.verified_pos_payment(raw,approved_amount,currency)
-        return {**result,'payment_id':ref}
+        return {**result,'payment_id':ref,'order_id':raw.get('order_id')}
 
     async def cancel_pos_intent(self,payment_intent_id):
         ref=self.merchant_uuid(payment_intent_id,'Payment intent')

@@ -283,6 +283,8 @@ async def initialize():
     await db.pos_carts.create_index([('cashier_user_id',1),('status',1),('updated_at',-1)])
     await db.pos_transactions.create_index([('terminal_id',1),('created_at',-1)])
     await db.pos_transactions.create_index('cart_id',unique=True,partialFilterExpression={'cart_id':{'$type':'string'}})
+    await db.pos_transactions.create_index('provider_payment_id',unique=True,partialFilterExpression={'provider_payment_id':{'$type':'string'}})
+    await db.pos_transactions.create_index('terminal_id',unique=True,partialFilterExpression={'status':'pending_provider_payment'})
     await db.pos_receipts.create_index('receipt_no',unique=True,partialFilterExpression={'receipt_no':{'$type':'string'}})
     await db.pos_receipts.create_index([('transaction_id',1)],unique=True,sparse=True)
     await db.inventory_movements.create_index('request_key',unique=True,sparse=True)
