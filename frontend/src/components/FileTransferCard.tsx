@@ -50,7 +50,6 @@ export default function FileTransferCard({orderId,role,category,itemId,disabled=
    return;
   }
   if(disabled)return;
-  aborter.current?.abort();
   const controller=new AbortController();aborter.current=controller;
   setPending(file);setPhase('uploading');setProgress(0);setHint('');
   try{
