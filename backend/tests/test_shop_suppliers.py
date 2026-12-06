@@ -2125,3 +2125,115 @@ def test_pos_card_refund_routes_to_original_provider_and_reconciles_closed_shift
         assert await db.inventory_movements.count_documents({})==1
         assert await db.pos_receipts.count_documents({})==1
     run_api(check)
+
+
+@pytest.mark.parametrize('cancel',[False,True])
+def test_stripe_terminal_reservation_and_verified_settlement(run_api,monkeypatch,cancel):
+    with_coupon=False
+    import pos_cash_sale as pos
+    import pos_card_sale as card
+    import pos_stripe_terminal as terminal
+    import shop_promotions as promotions
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    async def check(http,db,principal):
+        monkeypatch.setattr(core,'client',db.client)
+        monkeypatch.setattr(pos,'db',db)
+        monkeypatch.setattr(card,'db',db)
+        monkeypatch.setattr(terminal,'db',db)
+        monkeypatch.setattr(promotions,'db',db)
+        monkeypatch.setattr(promotions,'client',db.client)
+        monkeypatch.setenv('REVOLUT_PARITY_LIVE_APPROVED','1')
+        await db.pos_transactions.create_index('cart_id',unique=True)
+        await db.pos_receipts.create_index('transaction_id',unique=True)
+        for gate in pos.CASH_GATES|{'pos_stripe_terminal_checkout','pos_stripe_native_acceptance'}:
+            row={'gate':gate,'status':'approved','evidence_reference':'test-only'}
+            if gate=='pos_cyprus_vat':
+                row.update(pos_tax_rules={'standard':{'rate_basis_points':1900,
+                    'price_includes_tax':False,'treatment':'Test VAT'}},
+                    rounding='line_half_up',effective_from='2000-01-01',effective_until='2099-12-31')
+            if gate=='pos_receipt_archive':
+                row['issuer_snapshot']={'legal_name':'Test Issuer','address':'Test Address','vat_number':'TEST','country_code':'CY'}
+            await db.launch_approvals.insert_one(row)
+        year=datetime.now(ZoneInfo('Europe/Nicosia')).year
+        await db.invoice_sequences.insert_one({'series_id':f'POS-{year}','year':year,'status':'active',
+            'prefix':'POS','number_width':6,'next_sequence':1})
+        await db.products.update_one({'id':'p1'},{'$set':{'status':'published','purchase_mode':'purchase',
+            'price_minor':1000,'currency':'EUR','tax_category_id':'standard','price_includes_tax':False,
+            'publication':{'purchase_mode':'purchase','stock_tracking':True,'price_minor':1000}}})
+        await db.inventory_accounts.insert_one({'id':'stock','stock_key':'p1:base','location_id':'main',
+            'product_id':'p1','variant_id':None,'on_hand':3,'reserved':1,'revision':1})
+        await db.pos_terminals.insert_one({'id':'terminal','name':'Counter','status':'active','inventory_location_id':'main','payment_provider':'stripe','stripe_location_id':'tml_test'})
+        await db.pos_shifts.insert_one({'id':'shift','terminal_id':'terminal','cashier_user_id':principal['id'],
+            'status':'open','revision':1,'cash_sales_minor':0})
+        line={'id':'line','product_id':'p1','variant_id':None,'name':'Tool','quantity':2,
+            'unit_price_minor':1000,'price_source':'retail','price_rule_id':None,'discount_minor':0,
+            'price_includes_tax':False,'tax_category_id':'standard'}
+        await db.pos_carts.insert_one({'id':'cart','terminal_id':'terminal','shift_id':'shift',
+            'cashier_user_id':principal['id'],'status':'draft','revision':1,'currency':'EUR','lines':[line]})
+        total=2142 if with_coupon else 2380
+        if with_coupon:
+            await db.launch_approvals.insert_one({'gate':'pos_coupon_checkout','status':'approved',
+                'evidence_reference':'test-only','discount_tax_basis':'before_tax_calculation'})
+            await db.shop_promotions.insert_one({'id':'promo','name':'Test discount','code':'TEST10','status':'active',
+                'currency':'EUR','scope':'all','discount_type':'fixed','value':200,'minimum_order_minor':0,
+                'starts_at':'2000-01-01T00:00:00+00:00','ends_at':'2099-01-01T00:00:00+00:00',
+                'total_usage_limit':1,'usage_revision':0,'combinable':False})
+            await db.pos_carts.update_one({'id':'cart'},{'$set':{'coupon_code':'TEST10'}})
+        quote=await pos.cash_quote('cart',pos.CashQuote(revision=1),principal)
+        assert quote['amount_total_minor']==total
+        body=card.CardStart(revision=1,request_id=uuid4(),quote_fingerprint=quote['quote_fingerprint'],
+            expected_total_minor=total)
+        state={'status':'requires_payment_method','charge_type':'card_present','calls':0}
+        class Provider:
+            def is_live(self):return True
+            async def create_pos_payment_intent(self,sale):
+                state['calls']+=1
+                return await self.retrieve_pos_payment_intent('pi_test')
+            async def retrieve_pos_payment_intent(self,ref):
+                saved=await db.pos_transactions.find_one({'cart_id':'cart'})
+                return {'id':ref,'livemode':True,'amount':total,'currency':'eur','status':state['status'],
+                    'payment_method_types':['card_present'],'metadata':{'rteq_pos_sale_id':saved['id'],
+                    'rteq_pos_location_id':'tml_test'},'amount_received':total if state['status']=='succeeded' else 0,
+                    'latest_charge':'ch_test','client_secret':'test-secret'}
+            async def pos_connection_token(self,location):
+                assert location=='tml_test'
+                return 'test-connection'
+            async def retrieve_payment_charge(self,ref):
+                return {'id':'ch_test','payment_intent':ref,'livemode':True,'currency':'eur','amount':total,
+                    'paid':True,'captured':True,'status':'succeeded','amount_refunded':0,'refunds_pending':False,
+                    'payment_method_details':{'type':state['charge_type']}}
+            async def cancel_pos_payment_intent(self,ref,request_id):
+                state['status']='canceled'
+                return await self.retrieve_pos_payment_intent(ref)
+        monkeypatch.setattr(terminal,'gateway',lambda _:Provider())
+        started=await terminal.start_stripe_sale('cart',body,principal)
+        assert started['provider']=='stripe' and started['provider_intent_id']=='pi_test'
+        assert (await terminal.start_stripe_sale('cart',body,principal))['id']==started['id']
+        assert state['calls']==1 and 'client_secret' not in started
+        stock=await db.inventory_accounts.find_one({'id':'stock'})
+        assert stock['on_hand']==3 and stock['reserved']==3
+        credentials=await terminal.mobile_collection(started['id'],principal)
+        assert credentials['payment_intent_client_secret']=='test-secret'
+        with pytest.raises(HTTPException):
+            await terminal.mobile_collection(started['id'],{'id':'other-cashier'})
+        assert 'test-secret' not in str(await db.pos_transactions.find_one({'id':started['id']}))
+        if cancel:
+            result=await card.cancel_card(started['id'],card.CardCancel(reason='Customer cancelled payment'),principal)
+            assert result['status']=='cancelled'
+            assert (await db.inventory_accounts.find_one({'id':'stock'}))['reserved']==1
+            assert await db.pos_receipts.count_documents({})==0
+        else:
+            assert (await card.check_card(started['id'],principal))['payment_status']=='pending'
+            state.update(status='succeeded',charge_type='card')
+            with pytest.raises(HTTPException):
+                await card.check_card(started['id'],principal)
+            state['charge_type']='card_present'
+            first,second=await asyncio.gather(card.check_card(started['id'],principal),card.check_card(started['id'],principal))
+            assert first==second and first['payment_status']=='paid'
+            receipt=await db.pos_receipts.find_one({'id':first['receipt_id']})
+            assert receipt['provider']=='stripe' and receipt['amount_total_minor']==total
+            assert (await db.inventory_accounts.find_one({'id':'stock'}))['on_hand']==1
+            assert (await db.pos_shifts.find_one({'id':'shift'}))['card_sales_minor']==total
+            assert await db.inventory_movements.count_documents({})==1
+    run_api(check)
