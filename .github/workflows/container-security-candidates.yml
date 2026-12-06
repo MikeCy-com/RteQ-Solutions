@@ -13,19 +13,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image:
-          - node:22-trixie-slim
-          - node:22-alpine
-          - python:3.11-alpine
-          - python:3.11-slim-bookworm
-          - mongo:7.0
-          - mongo:8.0
-          - clamav/clamav:1.4
-          - clamav/clamav:stable
-          - alpine/git:latest
-          - alpine:3.23
-          - alpine:3.24
-          - alpine:3.20
+        include:
+          - purpose: volume-init
+            image: cgr.dev/chainguard/busybox:latest
+          - purpose: volume-init
+            image: cgr.dev/chainguard/wolfi-base:latest
+          - purpose: volume-init
+            image: alpine:3.24
+          - purpose: source
+            image: cgr.dev/chainguard/git:latest-dev
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -33,16 +29,36 @@ jobs:
       - name: Pull and inspect candidate without deployment secrets
         env:
           CANDIDATE: ${{ matrix.image }}
+          PURPOSE: ${{ matrix.purpose }}
         run: |
           set -euo pipefail
           docker pull "$CANDIDATE"
-          case "$CANDIDATE" in
-            alpine:*)
-              printf 'FROM %s\nRUN apk upgrade --no-cache && apk add --no-cache git openssh-client\n' "$CANDIDATE" > "$RUNNER_TEMP/Dockerfile.git"
-              docker build --pull -f "$RUNNER_TEMP/Dockerfile.git" -t rteq-git-candidate "$RUNNER_TEMP"
-              docker run --rm --network none --entrypoint /bin/sh rteq-git-candidate -ec 'git --version; ssh -V; ssh-keygen -q -t ed25519 -N "" -f /tmp/test-key; test -s /tmp/test-key.pub'
-              CANDIDATE=rteq-git-candidate
+          case "$PURPOSE" in
+            volume-init)
+              docker run --rm --network none --user 0:0 --security-opt no-new-privileges \
+                --entrypoint /bin/sh "$CANDIDATE" -ec '
+                  mkdir -p /tmp/media /tmp/private-files
+                  chown 10001:10001 /tmp/media /tmp/private-files
+                  chmod 0750 /tmp/media
+                  chmod 0700 /tmp/private-files
+                  test "$(stat -c %u:%g:%a /tmp/media)" = 10001:10001:750
+                  test "$(stat -c %u:%g:%a /tmp/private-files)" = 10001:10001:700'
               ;;
+            source)
+              docker run --rm --network none --user 0:0 --security-opt no-new-privileges \
+                --entrypoint /bin/sh "$CANDIDATE" -ec '
+                  umask 077
+                  mkdir -p /tmp/keys
+                  chmod 0700 /tmp/keys
+                  ssh-keygen -q -t ed25519 -N "" -f /tmp/keys/test
+                  test -s /tmp/keys/test.pub
+                  ssh-keygen -lf /tmp/keys/test.pub
+                  ssh -V
+                  git init -q /tmp/source
+                  git -C /tmp/source remote add origin ssh://example.invalid/repo
+                  test "$(git -C /tmp/source remote get-url origin)" = ssh://example.invalid/repo'
+              ;;
+            *) exit 1 ;;
           esac
           docker image inspect --format '{{.Id}} {{json .RepoDigests}}' "$CANDIDATE"
           docker save -o "$RUNNER_TEMP/candidate.tar" "$CANDIDATE"
