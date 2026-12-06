@@ -172,6 +172,39 @@ class StripeGateway(Gateway):
             fail(409,'REFUND_ORDER_MISMATCH','Original payment is not confirmed.')
         return await self.retrieve_refunded_charge(raw.get('latest_charge'))
 
+    async def settlement_transactions(self,intent_id):
+        """Read charge and succeeded-refund ledger entries, not estimated fees."""
+        if self.is_live() is not True:
+            fail(409,'SETTLEMENT_MODE_MISMATCH','Live provider evidence required.')
+        charge=await self.retrieve_payment_charge(intent_id)
+        if charge.get('refunds_pending') is not False:
+            fail(409,'SETTLEMENT_PENDING','Resolve pending refunds before reconciliation.')
+        page=(await asyncio.to_thread(stripe.Refund.list,charge=charge['id'],limit=100,api_key=self.key())).to_dict_recursive()
+        if page.get('has_more') or not isinstance(page.get('data'),list):
+            fail(409,'SETTLEMENT_REVIEW','Complete refund history required.')
+        refs=[(charge['id'],charge.get('balance_transaction'),'payment',charge['amount'])]
+        seen=set()
+        for row in page['data']:
+            ref=row.get('id')
+            if not isinstance(ref,str) or not ref.startswith('re_') or ref in seen or row.get('charge')!=charge['id'] or row.get('payment_intent')!=intent_id:
+                fail(409,'SETTLEMENT_REVIEW','Refund identity mismatch.')
+            seen.add(ref)
+            if row.get('status')=='succeeded':
+                refs.append((ref,row.get('balance_transaction'),'refund',-row['amount']))
+            elif row.get('status') not in ('failed','canceled'):
+                fail(409,'SETTLEMENT_PENDING','Resolve pending refunds.')
+        entries=[]
+        for source,balance,kind,amount in refs:
+            if not isinstance(balance,str) or not re.fullmatch(r'txn_[A-Za-z0-9_]{1,197}',balance):
+                fail(409,'SETTLEMENT_PENDING','Provider balance transaction is not available.')
+            raw=(await asyncio.to_thread(stripe.BalanceTransaction.retrieve,balance,api_key=self.key())).to_dict_recursive()
+            if raw.get('id')!=balance or raw.get('source')!=source:
+                fail(409,'SETTLEMENT_REVIEW','Balance transaction source mismatch.')
+            entries.append({'id':balance,'source_id':source,'kind':kind,'currency':raw.get('currency'),
+                'gross_minor':raw.get('amount'),'fee_minor':raw.get('fee'),'net_minor':raw.get('net'),
+                'status':raw.get('status'),'expected_gross_minor':amount,'available_on':raw.get('available_on')})
+        return charge,entries
+
     async def retrieve_refunded_charge(self,charge_id):
         """Retrieve the current cumulative refund evidence, never trust webhook totals alone."""
         self.is_live()
@@ -409,6 +442,33 @@ class RevolutGateway(Gateway):
                 'related_order_id':raw.get('related_order_id'),
                 'refunded_amount':raw.get('refunded_amount',0),
                 'url':self.safe_checkout_url(raw.get('checkout_url'))}
+
+    async def settlement_report(self,report_id):
+        """Fetch an existing completed report from a fixed Merchant API route."""
+        if self.is_live() is not True:
+            fail(409,'SETTLEMENT_MODE_MISMATCH','Live provider evidence required.')
+        try:report_id=str(uuid.UUID(report_id))
+        except (ValueError,TypeError):fail(422,'SETTLEMENT_REPORT_INVALID','Use a Merchant report UUID.')
+        details=await asyncio.to_thread(self._request,'GET','/report-runs/'+report_id)
+        if details.get('report_run_id')!=report_id or details.get('status')!='completed':
+            fail(409,'SETTLEMENT_REPORT_PENDING','A completed Merchant settlement report is required.')
+        def download():
+            headers={'Authorization':'Bearer '+self.key(),'Revolut-Api-Version':self.API_VERSION,'Accept':'text/csv'}
+            try:
+                # Never follow the provider-supplied file URL or redirects.
+                with requests.get(self._url('/report-runs/'+report_id+'/file'),headers=headers,
+                    timeout=(5,30),allow_redirects=False,stream=True) as response:
+                    if response.status_code!=200 or 'text/csv' not in response.headers.get('Content-Type','').lower():
+                        raise PaymentProviderError('Merchant settlement report unavailable')
+                    parts=[];size=0
+                    for part in response.iter_content(chunk_size=65536):
+                        size+=len(part)
+                        if size>5_000_000:raise PaymentProviderError('Merchant settlement report too large')
+                        parts.append(part)
+                    return b''.join(parts).decode('utf-8-sig')
+            except (requests.RequestException,UnicodeError):
+                raise PaymentProviderError('Merchant settlement report unavailable') from None
+        return await asyncio.to_thread(download)
 
     async def expire(self,session_id):
         try:uuid.UUID(session_id)

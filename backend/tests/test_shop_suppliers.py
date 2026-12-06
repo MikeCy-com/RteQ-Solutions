@@ -2347,3 +2347,89 @@ def test_stripe_mobile_collection_is_bound_to_one_staff_session(run_api,monkeypa
         with pytest.raises(HTTPException):
             await mobile.connection_token('sale',Response(),cashier)
     run_api(check)
+
+
+@pytest.mark.parametrize('provider_id',['stripe','revolut'])
+def test_provider_settlement_evidence_preserves_original_provider_and_no_ledger_posting(run_api,monkeypatch,provider_id):
+    import provider_settlements as settlement
+    async def check(http,db,principal):
+        monkeypatch.setattr(core,'client',db.client)
+        monkeypatch.setattr(settlement,'db',db)
+        async def no_limit(*args,**kwargs):pass
+        monkeypatch.setattr(settlement,'rate_limit',no_limit)
+        principal['roles']=['super_admin']
+        principal['_session']={'mfa_verified':True}
+        for gate in ('wallet_policy','tax_policy','lawful_catalog'):
+            await db.launch_approvals.insert_one({'gate':gate,'status':'approved','evidence_reference':'test-only'})
+        original=str(uuid4())
+        refund=str(uuid4())
+        report=str(uuid4())
+        await db.pos_transactions.insert_one({'id':'sale','provider':provider_id,'payment_method':'card',
+            'status':'completed','payment_status':'paid','currency':'EUR','amount_total_minor':10000,
+            'refunded_minor':2500,'provider_order_id':original,'provider_intent_id':'pi_original',
+            'provider_payment_id':'ch_original','created_at':'2026-12-01T10:00:00+00:00'})
+        state={'bad':False}
+        class Provider:
+            def is_live(self):return True
+            async def retrieve(self,ref):
+                return {'id':ref,'provider_type':'payment','currency':'eur','livemode':True,'amount_total':10000,
+                    'metadata':{'rteq_pos_sale_id':'sale'},'provider_state':'completed','refunded_amount':2500}
+            async def retrieve_pos_payment_intent(self,ref):
+                return {'id':ref,'livemode':True,'status':'succeeded','currency':'eur','amount_received':10000,
+                    'latest_charge':'ch_original','metadata':{'rteq_pos_sale_id':'sale'}}
+            async def settlement_transactions(self,ref):
+                assert ref=='pi_original'
+                return {'id':'ch_original','payment_intent':ref,'livemode':True,'currency':'eur','paid':True,
+                    'captured':True,'amount':10000,'amount_refunded':2500},[
+                    {'id':'txn_a','source_id':'ch_original','kind':'payment','currency':'eur','gross_minor':10000,
+                     'fee_minor':100,'net_minor':9900 if not state['bad'] else 9800,'expected_gross_minor':10000,'status':'available'},
+                    {'id':'txn_b','source_id':'re_original','kind':'refund','currency':'eur','gross_minor':-2500,
+                     'fee_minor':0,'net_minor':-2500,'expected_gross_minor':-2500,'status':'available'}]
+            async def settlement_report(self,ref):
+                assert ref==report
+                header='transaction_id,order_id,original_order_id,type,state,amount,currency,settlement_amount,settlement_currency,fee_amount,fee_currency'
+                a=','.join([str(uuid4()),original,original,'SETTLEMENT','COMPLETED','100.00','EUR',
+                    '99.00' if not state['bad'] else '98.00','EUR','1.00','EUR'])
+                b=','.join([str(uuid4()),refund,original,'REFUND','COMPLETED','25.00','EUR','-25.00','EUR','0.00','EUR'])
+                return '\n'.join([header,a,b])
+        def adapter(id):
+            assert id==provider_id
+            return Provider()
+        monkeypatch.setattr(settlement,'gateway',adapter)
+        body=settlement.Refresh(channel='pos',source_id='sale',report_id=report if provider_id=='revolut' else None)
+        first=await settlement.refresh(body,principal)
+        assert first['gross_minor']==10000 and first['refunded_minor']==2500
+        assert first['fee_minor']==100 and first['provider_net_minor']==7400
+        assert first['bank_payout_verified'] is False
+        second=await settlement.refresh(body,principal)
+        assert first['id']==second['id']
+        assert await db.provider_settlement_evidence.count_documents({})==1
+        assert await db.payments.count_documents({})==0
+        assert await db.expenses.count_documents({})==0
+        state['bad']=True
+        with pytest.raises(HTTPException):
+            await settlement.refresh(body,principal)
+        saved=await db.provider_settlement_evidence.find_one({'id':first['id']})
+        assert saved['provider_net_minor']==7400
+        await db.pos_transactions.update_one({'id':'sale'},{'$set':{'refunded_minor':2600}})
+        listing=await settlement.list_evidence('pos',1,principal)
+        assert listing['items'][0]['evidence'] is None
+        with pytest.raises(HTTPException):
+            await settlement.refresh(body,{**principal,'_session':{'mfa_verified':False}})
+    run_api(check)
+
+
+def test_provider_settlement_rejects_mismatched_currencies_and_missing_refund():
+    import provider_settlements as settlement
+    row={'id':'txn_a','source_id':'ch_a','kind':'payment','currency':'eur','gross_minor':100,
+        'fee_minor':1,'net_minor':99,'expected_gross_minor':100,'status':'available'}
+    with pytest.raises(HTTPException):
+        settlement.stripe_entries([row],100,10)
+    with pytest.raises(HTTPException):
+        settlement.stripe_entries([{**row,'currency':'usd'}],100,0)
+    with pytest.raises(HTTPException):
+        settlement.stripe_entries([row,row],200,0)
+    assert settlement.euro_minor('12.34')==1234
+    assert settlement.euro_minor('-12.3')==-1230
+    with pytest.raises(HTTPException):
+        settlement.euro_minor('0.001')
