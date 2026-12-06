@@ -15,6 +15,7 @@ from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
 from auth import current_user
+from id_index_migration import ensure_document_id_index
 from core import Input, Result, audit, client, db, digest, document, fail, now, permissions
 from shop_policy import action
 
@@ -81,13 +82,13 @@ class SupplierProductEdit(SupplierProductFields):
 
 
 async def initialize_suppliers():
-    await db.shop_supplier_invoices.create_index('id',unique=True)
+    await ensure_document_id_index(db.shop_supplier_invoices)
     await db.shop_supplier_invoices.create_index('request_key',unique=True)
     await db.shop_supplier_invoices.create_index('invoice_identity',unique=True)
     await db.shop_supplier_invoices.create_index([('supplier_id',1),('created_at',-1),('id',-1)])
     await db.shop_supplier_payment_evidence.create_index('evidence_key',unique=True)
     await db.shop_supplier_payment_evidence.create_index('request_key',unique=True)
-    await db.shop_purchase_orders.create_index('id',unique=True)
+    await ensure_document_id_index(db.shop_purchase_orders)
     await db.shop_purchase_orders.create_index('request_key',unique=True)
     await db.shop_purchase_orders.create_index([('supplier_id',1),('created_at',-1),('id',-1)])
     await db.organizations.create_index('supplier_identity_key', unique=True,

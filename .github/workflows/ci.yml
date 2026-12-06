@@ -240,8 +240,8 @@ jobs:
             sleep 1
           done
           exit 1
-      - name: Verify supplier transactions and audited customer imports
-        run: python -m pytest -c tests/pytest_ai.ini tests/test_shop_suppliers.py tests/test_customer_import.py tests/test_event_registration_integration.py tests/test_customer_invites_integration.py
+      - name: Verify database startup, supplier transactions and customer workflows
+        run: python -m pytest -c tests/pytest_ai.ini tests/test_shop_suppliers.py tests/test_customer_import.py tests/test_event_registration_integration.py tests/test_customer_invites_integration.py tests/test_database_startup_integration.py
         working-directory: backend
         env:
           RTEQ_TEST_MONGO_URI: mongodb://127.0.0.1:27018/?directConnection=true
