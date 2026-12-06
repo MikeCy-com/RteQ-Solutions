@@ -18,7 +18,7 @@
     "electron-builder": "26.17.0"
   },
   "dependencies": {
-    "electron-updater": "6.8.10"
+    "electron-updater": "6.8.11"
   },
   "overrides": {
     "cross-spawn": "7.1.1",
