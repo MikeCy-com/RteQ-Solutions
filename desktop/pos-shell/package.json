@@ -9,8 +9,8 @@
     "start": "electron .",
     "dist:win": "electron-builder --win nsis --x64 --config electron-builder.config.cjs",
     "test": "node --test",
-    "postinstall": "node scripts/generate-pos-icon.cjs",
-    "predist:win": "node scripts/generate-pos-icon.cjs",
+    "postinstall": "node scripts/prepare-node-gyp.cjs && node scripts/generate-pos-icon.cjs",
+    "predist:win": "node scripts/prepare-node-gyp.cjs && node scripts/generate-pos-icon.cjs",
     "branding:refresh": "node scripts/generate-pos-icon.cjs"
   },
   "devDependencies": {

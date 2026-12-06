@@ -1,13 +1,12 @@
+# syntax=docker/dockerfile:1
 FROM cgr.dev/chainguard/wolfi-base@sha256:cc7d4006ee760d035bbfb8475cabbed324d2ee400bfce8972742a318608d31fd AS python-runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1
 
-RUN apk upgrade --no-cache \
-    && apk add --no-cache python-3.11 libstdc++ libgomp ttf-dejavu \
-    && mkdir -p /usr/share/fonts/truetype \
-    && ln -s /usr/share/fonts/ttf-dejavu /usr/share/fonts/truetype/dejavu
+RUN --mount=type=bind,source=deployment/install-python-runtime.sh,target=/tmp/install-python-runtime.sh \
+    sh /tmp/install-python-runtime.sh
 
 FROM python-runtime AS dependencies
 RUN apk add --no-cache py3.11-pip \

@@ -1,3 +1,13 @@
-FROM clamav/clamav:1.4@sha256:55e069d518bf0306ed598f1b8a3c686ec48dfa58361af2515ecc95df1ae0e9a8
-
+ARG TARGETARCH
+FROM clamav/clamav:1.4@sha256:55e069d518bf0306ed598f1b8a3c686ec48dfa58361af2515ecc95df1ae0e9a8 AS scanner-amd64
 RUN apk upgrade --no-cache
+
+# The upstream Alpine LTS image is published for amd64 only.
+FROM clamav/clamav-debian:1.4@sha256:72cf8d43f4479f38c30bc76010e6d2659ef627df23e578948169f3498f60ef29 AS scanner-debian
+RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/*
+
+FROM scanner-debian AS scanner-arm64
+FROM scanner-debian AS scanner-ppc64le
+FROM scanner-${TARGETARCH} AS scanner

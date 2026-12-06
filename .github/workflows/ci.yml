@@ -77,6 +77,8 @@ jobs:
           node-version: '22.12'
       - run: npm ci --ignore-scripts
         working-directory: desktop/pos-shell
+      - run: node scripts/prepare-node-gyp.cjs
+        working-directory: desktop/pos-shell
       - run: npm test
         working-directory: desktop/pos-shell
 

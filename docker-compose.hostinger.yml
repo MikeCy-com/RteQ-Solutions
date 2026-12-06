@@ -269,12 +269,12 @@ services:
     command:
       - |
         mkdir -p /tmp/rteq-frontend /tmp/rteq-home
-        cp -a /src/frontend/. /tmp/rteq-frontend/
+        cp -R /src/frontend/. /tmp/rteq-frontend/
         cd /tmp/rteq-frontend
         export HOME=/tmp/rteq-home
         test -s yarn.lock
-        corepack yarn@1.22.22 install --frozen-lockfile --non-interactive --production=false
-        corepack yarn@1.22.22 build
+        yarn install --frozen-lockfile --non-interactive --production=false
+        yarn build
         exec node website-server.cjs
     restart: unless-stopped
     depends_on:
