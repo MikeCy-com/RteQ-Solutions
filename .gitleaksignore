@@ -1,4 +1,4 @@
-# Reviewed historical false positives only (2026-11-28).
+# Reviewed historical false positives only.
 # Entries are scoped to one immutable commit, exact file, rule and line.
 # No broad path/rule exemptions; do not add real credentials or unresolved findings.
 # Inventory replay test: synthetic Idempotency-Key, not an authentication credential.
@@ -10,4 +10,10 @@ be4e87642080755c9504516bc0ab24b65988c846:frontend/src/campaign-tracking.js:gener
 386128773f218989f13773638a3e3539ee6abfde:frontend/src/components/sales/SalesTargetsPanel.tsx:generic-api-key:9
 # Explicit synthetic JWT used to assert log redaction; nonproduction signature test value.
 3ea1046b826af1161dc6c8ee34aec891c8329a85:backend/tests/test_sensitive_logging.py:jwt:27
-# Six findings in test_iteration11_ai_acceptance_paths.py remain unexempted pending provenance review.
+# The same synthetic value appears in three rejected in-process provider settings requests (422, 422, 404).
+3d648f33b4648b4d4ca64e8d312d0d60d25a325c:backend/tests/test_iteration11_ai_acceptance_paths.py:generic-api-key:510
+3d648f33b4648b4d4ca64e8d312d0d60d25a325c:backend/tests/test_iteration11_ai_acceptance_paths.py:generic-api-key:527
+3d648f33b4648b4d4ca64e8d312d0d60d25a325c:backend/tests/test_iteration11_ai_acceptance_paths.py:generic-api-key:545
+cc76476916cc18422e9383e7569590e3368510bc:backend/tests/test_iteration11_ai_acceptance_paths.py:generic-api-key:510
+cc76476916cc18422e9383e7569590e3368510bc:backend/tests/test_iteration11_ai_acceptance_paths.py:generic-api-key:527
+cc76476916cc18422e9383e7569590e3368510bc:backend/tests/test_iteration11_ai_acceptance_paths.py:generic-api-key:545

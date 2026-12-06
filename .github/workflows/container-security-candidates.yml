@@ -1,9 +1,11 @@
-name: Alternative container security candidates
+name: Hostinger source and volume image checks
 on:
   pull_request:
     branches: [main]
     paths:
       - '.github/workflows/container-security-candidates.yml'
+      - 'docker-compose.yml'
+      - 'docker-compose.hostinger.yml'
 permissions:
   contents: read
 jobs:
@@ -15,13 +17,9 @@ jobs:
       matrix:
         include:
           - purpose: volume-init
-            image: cgr.dev/chainguard/busybox:latest
-          - purpose: volume-init
-            image: cgr.dev/chainguard/wolfi-base:latest
-          - purpose: volume-init
-            image: alpine:3.24
+            image: cgr.dev/chainguard/busybox@sha256:d384a5f2b5d623cac874d0533fca06ade29325dc57369b72617668c31f5473ef
           - purpose: source
-            image: cgr.dev/chainguard/git:latest-dev
+            image: cgr.dev/chainguard/git@sha256:023051936293843962ee44bd3809427133d16ac266b3c9a7eb1cae543650510a
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:

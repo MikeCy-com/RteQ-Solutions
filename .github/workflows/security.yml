@@ -144,7 +144,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [backend, frontend, mongo-init, mongo, hostinger-python, hostinger-node, hostinger-source, scanner, private-files-init]
+        target: [backend, frontend, mongo-init, mongo, hostinger-python, hostinger-node, hostinger-source, scanner, hostinger-scanner, hostinger-mongo, private-files-init]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -158,12 +158,14 @@ jobs:
             backend) docker build --pull -f Dockerfile.backend -t rteq-security:candidate . ;;
             frontend) docker build --pull -f Dockerfile.frontend --build-arg REACT_APP_BACKEND_URL=https://example.invalid -t rteq-security:candidate . ;;
             mongo-init) docker build --pull -f Dockerfile.mongo-init -t rteq-security:candidate . ;;
-            mongo) docker pull mongo:7.0; docker tag mongo:7.0 rteq-security:candidate ;;
+            mongo) docker build --pull -f Dockerfile.mongo-init --target mongo-server -t rteq-security:candidate . ;;
+            hostinger-mongo) docker pull mongo:7.0; docker tag mongo:7.0 rteq-security:candidate ;;
             hostinger-python) docker pull python:3.11-slim; docker tag python:3.11-slim rteq-security:candidate ;;
             hostinger-node) docker pull node:22-trixie-slim@sha256:f0960f8dc047f358e3fb428f36ccba21732194fa5f0cac849f401e63e62fb9e6; docker tag node:22-trixie-slim@sha256:f0960f8dc047f358e3fb428f36ccba21732194fa5f0cac849f401e63e62fb9e6 rteq-security:candidate ;;
-            hostinger-source) docker pull alpine/git:latest; docker tag alpine/git:latest rteq-security:candidate ;;
-            scanner) docker pull clamav/clamav-debian:1.4; docker tag clamav/clamav-debian:1.4 rteq-security:candidate ;;
-            private-files-init) docker pull alpine:3.20; docker tag alpine:3.20 rteq-security:candidate ;;
+            hostinger-source) docker pull cgr.dev/chainguard/git@sha256:023051936293843962ee44bd3809427133d16ac266b3c9a7eb1cae543650510a; docker tag cgr.dev/chainguard/git@sha256:023051936293843962ee44bd3809427133d16ac266b3c9a7eb1cae543650510a rteq-security:candidate ;;
+            scanner) docker build --pull -f Dockerfile.scanner -t rteq-security:candidate . ;;
+            hostinger-scanner) docker pull clamav/clamav-debian:1.4; docker tag clamav/clamav-debian:1.4 rteq-security:candidate ;;
+            private-files-init) docker pull cgr.dev/chainguard/busybox@sha256:d384a5f2b5d623cac874d0533fca06ade29325dc57369b72617668c31f5473ef; docker tag cgr.dev/chainguard/busybox@sha256:d384a5f2b5d623cac874d0533fca06ade29325dc57369b72617668c31f5473ef rteq-security:candidate ;;
             *) exit 1 ;;
           esac
           docker image inspect --format '{{.Id}} {{json .RepoDigests}}' rteq-security:candidate

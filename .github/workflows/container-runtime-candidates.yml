@@ -4,10 +4,15 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/container-runtime-candidates.yml'
+      - 'Dockerfile.frontend'
+      - 'Dockerfile.scanner'
+      - 'docker-compose.yml'
+      - 'docker-compose.hostinger.yml'
+      - 'backend/clamav_client.py'
 permissions:
   contents: read
 jobs:
-  node-trixie:
+  frontend-runtime:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -43,15 +48,22 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [clamav/clamav:1.4, clamav/clamav-debian:1.4]
+        include:
+          - profile: build
+            image: rteq-scanner-candidate
+          - profile: hostinger
+            image: clamav/clamav-debian:1.4
+    env:
+      SCANNER_IMAGE: ${{ matrix.image }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Build the scanner used by the build-enabled deployment
+        if: matrix.profile == 'build'
+        run: docker build --pull --no-cache -f Dockerfile.scanner -t "$SCANNER_IMAGE" .
       - name: Update signed virus definitions in a disposable volume before daemon startup
         timeout-minutes: 8
-        env:
-          SCANNER_IMAGE: ${{ matrix.image }}
         run: |
           set -euo pipefail
           docker volume create rteq-clamav-candidate-db
@@ -60,8 +72,6 @@ jobs:
             -v rteq-clamav-candidate-db:/var/lib/clamav \
             "$SCANNER_IMAGE" freshclam --foreground --stdout
       - name: Start candidate with existing scanner resource and safety limits
-        env:
-          SCANNER_IMAGE: ${{ matrix.image }}
         run: |
           set -euo pipefail
           docker run -d --name rteq-clamav-candidate --security-opt no-new-privileges \

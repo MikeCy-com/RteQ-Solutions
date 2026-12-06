@@ -6,7 +6,7 @@ services:
   source:
     labels:
       - "traefik.enable=false"
-    image: alpine/git:latest
+    image: cgr.dev/chainguard/git@sha256:023051936293843962ee44bd3809427133d16ac266b3c9a7eb1cae543650510a
     user: "0:0"
     entrypoint: ["/bin/sh", "-ec"]
     command:
@@ -89,7 +89,7 @@ services:
       - database
 
   media-init:
-    image: alpine:3.20
+    image: cgr.dev/chainguard/busybox@sha256:d384a5f2b5d623cac874d0533fca06ade29325dc57369b72617668c31f5473ef
     user: "0:0"
     entrypoint: ["/bin/sh", "-ec"]
     command:
@@ -129,7 +129,7 @@ services:
       - "traefik.enable=false"
 
   private-files-init:
-    image: alpine:3.20
+    image: cgr.dev/chainguard/busybox@sha256:d384a5f2b5d623cac874d0533fca06ade29325dc57369b72617668c31f5473ef
     user: "0:0"
     entrypoint: ["/bin/sh", "-ec"]
     command:

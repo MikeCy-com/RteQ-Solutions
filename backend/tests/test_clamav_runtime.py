@@ -70,7 +70,12 @@ def test_scanner_has_no_public_ports_or_customer_storage(name):
     root=Path(__file__).resolve().parents[2]
     compose=yaml.safe_load((root/name).read_text())
     svc=compose['services'];scanner=svc['scanner']
-    assert scanner['image']=='clamav/clamav-debian:1.4'
+    if name == 'docker-compose.hostinger.yml':
+        assert scanner['image'] == 'clamav/clamav-debian:1.4'
+        assert 'build' not in scanner
+    else:
+        assert scanner['build']['context'] == '${RTEQ_SOURCE_CONTEXT:-.}'
+        assert scanner['build']['dockerfile'] == 'Dockerfile.scanner'
     assert not scanner.get('ports') and not scanner.get('privileged')
     assert 'traefik.enable=false' in scanner['labels']
     assert set(scanner['networks'])=={'scanning','scanner_egress'}

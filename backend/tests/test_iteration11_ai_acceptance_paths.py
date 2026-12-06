@@ -497,6 +497,7 @@ async def test_provider_lifecycle_encryption_stepup_validation_enablement(seeded
 
 @pytest.mark.asyncio
 async def test_provider_invalidations_url_guards_and_unknown_provider(seeded_state, asgi_client):
+    test_api_key = "x" * 21
     admin = seeded_state["admin2"]
     csrf = await _login(asgi_client, admin["email"], admin["password"], admin["secret"])
     settings = await _provider_settings(asgi_client, csrf)
@@ -507,7 +508,7 @@ async def test_provider_invalidations_url_guards_and_unknown_provider(seeded_sta
         json={
             "model": "gpt-4.1-mini",
             "base_url": "https://127.0.0.1/v1",
-            "api_key": "cmp-secret-1234567890",
+            "api_key": test_api_key,
             "clear_key": False,
             "revision": compatible["revision"],
             "structured_output": True,
@@ -524,7 +525,7 @@ async def test_provider_invalidations_url_guards_and_unknown_provider(seeded_sta
         json={
             "model": "https://api.example.com/not-a-model",
             "base_url": "https://api.openai.com/v1",
-            "api_key": "cmp-secret-1234567890",
+            "api_key": test_api_key,
             "clear_key": False,
             "revision": compatible["revision"],
             "structured_output": True,
@@ -542,7 +543,7 @@ async def test_provider_invalidations_url_guards_and_unknown_provider(seeded_sta
         json={
             "model": "x",
             "base_url": "",
-            "api_key": "cmp-secret-1234567890",
+            "api_key": test_api_key,
             "clear_key": False,
             "revision": 1,
             "structured_output": True,
