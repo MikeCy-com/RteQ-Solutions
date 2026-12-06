@@ -29,6 +29,8 @@ jobs:
           const p = JSON.parse(fs.readFileSync('package.json','utf8'));
           p.dependencies.axios='1.20.0';
           p.dependencies.zod='4.6.6';
+          p.dependencies['react-router-dom']='7.18.5';
+          Object.assign(p.resolutions,{'react-router':'7.18.5','cross-spawn':'7.1.1','http-proxy-middleware':'2.0.12','websocket-driver':'0.8.3','**/webpack-dev-server/ws':'8.23.0'});
           Object.assign(p.resolutions,{'follow-redirects':'1.16.2','shell-quote':'1.11.0','**/postcss-svgo/svgo':'2.8.4','svgo':'2.8.4','zod':'4.6.6'});
           fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n');
           JS

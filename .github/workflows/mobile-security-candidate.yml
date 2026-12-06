@@ -24,7 +24,7 @@ jobs:
           node-version: '22.13.0'
       - name: Resolve candidate patches without lifecycle scripts
         run: |
-          npm pkg set 'overrides.node-forge=1.4.3' 'overrides.zod=4.6.6'
+          npm pkg set 'overrides.node-forge=1.4.3' 'overrides.zod=4.6.6' 'overrides.cross-spawn=7.1.1' 'overrides.ws@7=7.5.14' 'overrides.ws@8=8.23.0'
           npm install --package-lock-only --ignore-scripts --registry=https://registry.npmjs.org
           npm ci --ignore-scripts
       - name: Require no high or critical dependency findings
