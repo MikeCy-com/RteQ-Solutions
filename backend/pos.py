@@ -921,9 +921,9 @@ async def return_receipts(shift_id:str,q:str=Query(...,min_length=3,max_length=1
     await rate_limit('pos-return-search:'+user['id'],30,60)
     shift=await owned_shift(user,shift_id)
     if shift['cashier_user_id']!=user['id']:fail(403,'POS_SHIFT_CHANGED','Use your own open cashier shift.')
-    rows=await db.pos_receipts.find({'terminal_id':shift['terminal_id'],'receipt_no':q.strip(),'payment_method':'cash'},
+    rows=await db.pos_receipts.find({'terminal_id':shift['terminal_id'],'receipt_no':q.strip(),'payment_method':{'$in':['cash','card']}},
         {'_id':0,'id':1,'receipt_no':1,'issued_at':1,'amount_total_minor':1,'currency':1,
-         'lines.id':1,'lines.name':1,'lines.quantity':1,'lines.total_minor':1}).limit(5).to_list(5)
+         'payment_method':1,'provider':1,'lines.id':1,'lines.name':1,'lines.quantity':1,'lines.total_minor':1}).limit(5).to_list(5)
     return rows
 
 
@@ -945,13 +945,15 @@ async def list_cash_returns(shift_id:str,user=Depends(current_user)):
 @router.get('/cash-returns/review',response_model=list[Result])
 async def pending_cash_returns(user=Depends(current_user)):
     await _card_manager(user)
-    rows=await db.pos_returns.find({'status':'requested'},{'_id':0}).sort('created_at',1).limit(100).to_list(100)
+    rows=await db.pos_returns.find({'$or':[{'status':'requested'},{'payment_method':'card','status':{'$in':['approved','submitting','processing','review_required']}}]},{'_id':0}).sort('created_at',1).limit(100).to_list(100)
     return [return_view(row) for row in rows]
 
 
 @router.post('/cash-returns/{return_id}/review',response_model=Result)
 async def decide_cash_return(return_id:str,body:CashReturnReview,user=Depends(current_user)):
     await _card_manager(user)
+    row=await db.pos_returns.find_one({'id':return_id},{'_id':0,'payment_method':1})
+    if row and row.get('payment_method')=='card':await require(user,'finance.approve')
     return await review_cash_return(return_id,body,user)
 
 
@@ -959,3 +961,32 @@ async def decide_cash_return(return_id:str,body:CashReturnReview,user=Depends(cu
 async def settle_cash_return(return_id:str,body:CashReturnConfirm,user=Depends(current_user)):
     await authorize(user,'pos.sell')
     return await confirm_cash_return(return_id,body,user)
+
+
+from pos_card_returns import CardRefundCommand,CardRefundVerify,execute_card_refund,verify_card_refund
+
+
+@router.post('/receipts/{receipt_id}/card-return',response_model=Result)
+async def create_card_return(receipt_id:str,body:CashReturnRequest,user=Depends(current_user)):
+    from core import rate_limit
+    await authorize(user,'pos.sell')
+    await rate_limit('pos-return:'+user['id'],20,60)
+    return await request_cash_return(receipt_id,body,user,method='card')
+
+
+@router.post('/card-returns/{return_id}/execute',response_model=Result)
+async def submit_card_refund(return_id:str,body:CardRefundCommand,user=Depends(current_user)):
+    from core import rate_limit
+    await _card_manager(user)
+    await require(user,'finance.approve')
+    await rate_limit('pos-card-refund:'+user['id'],20,60)
+    return await execute_card_refund(return_id,body,user)
+
+
+@router.post('/card-returns/{return_id}/verify',response_model=Result)
+async def reconcile_card_refund(return_id:str,body:CardRefundVerify,user=Depends(current_user)):
+    from core import rate_limit
+    await _card_manager(user)
+    await require(user,'finance.approve')
+    await rate_limit('pos-card-refund:'+user['id'],30,60)
+    return await verify_card_refund(return_id,body,user)

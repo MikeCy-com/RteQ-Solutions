@@ -1322,15 +1322,27 @@ async def providers(user=Depends(current_user)):
     try:tax=await gateway('stripe').tax_status()
     except Exception:tax={'ready':False,'status':'unavailable'}
     cfg=cfg or {'id':'gateways','active_provider':'stripe','enabled':False,'tax_mode':'calc_only','version':0}
+    readiness={}
+    for provider_id in ('stripe','revolut'):
+        try:
+            live=gateway(provider_id).is_live()
+            webhook=bool(os.environ.get('STRIPE_WEBHOOK_SECRET','').strip()) if provider_id=='stripe' else True
+            readiness[provider_id]={'credential_mode_valid':True,'webhook_configured':webhook,'live_mode':live}
+        except Exception:
+            readiness[provider_id]={'credential_mode_valid':False,'webhook_configured':False,'live_mode':False}
     return {**cfg,'providers':[
         {'id':'stripe','name':'Stripe','implemented':True,
-         'configured':bool(os.environ.get('STRIPE_SECRET_KEY')),'mode':os.environ.get('STRIPE_MODE'),
-         'supports_invoice_links':True,'supports_physical_shipping':True},
+         'configured':readiness['stripe']['credential_mode_valid'] and readiness['stripe']['webhook_configured'],
+         'mode':os.environ.get('STRIPE_MODE'),**readiness['stripe'],
+         'supports_invoice_links':True,'supports_physical_shipping':True,
+         'pos_card_path':'tap_to_pay_mobile_required','pos_card_checkout_implemented':False,'pos_refund_implemented':True},
         {'id':'revolut','name':'Revolut Business','implemented':True,
          'configured':bool(os.environ.get('REVOLUT_SECRET_KEY') and os.environ.get('REVOLUT_WEBHOOK_SECRET')
                            and os.environ.get('REVOLUT_MODE') in ('sandbox','live')),
-         'mode':os.environ.get('REVOLUT_MODE'),'supports_invoice_links':True,
-         'supports_physical_shipping':True}
+         'mode':os.environ.get('REVOLUT_MODE'),**readiness['revolut'],'supports_invoice_links':True,
+         'supports_physical_shipping':True,'pos_card_path':'revolut_terminal',
+         'pos_card_checkout_implemented':True,'pos_refund_implemented':True,
+         'live_parity_approved':os.environ.get('REVOLUT_PARITY_LIVE_APPROVED')=='1'}
     ],'tax':tax,'mode':os.environ.get('STRIPE_MODE'),
        'claim_url':os.environ.get('STRIPE_ONBOARDING_URL'),'currency':'EUR'}
 
@@ -1346,7 +1358,10 @@ async def choose_provider(body:ProviderChoice,user=Depends(current_user)):
     await require(user,'settings.write');adapter=gateway(body.active_provider)
     if body.active_provider=='revolut' and body.tax_mode!='diy':
         fail(422,'TAX_MODE_UNSUPPORTED','Revolut requires externally calculated VAT.')
-    if body.enabled:adapter.is_live()
+    if body.enabled:
+        adapter.is_live()
+        if body.active_provider=='stripe' and not os.environ.get('STRIPE_WEBHOOK_SECRET','').strip():
+            fail(503,'WEBHOOK_NOT_CONFIGURED','Configure Stripe webhook signing before enabling payments.')
     if body.tax_mode=='diy' and not body.confirm_diy:fail(422,'TAX_ACKNOWLEDGEMENT_REQUIRED','Explicitly confirm that you will manage tax outside the payment provider.')
     if body.enabled and body.tax_mode=='calc_only':
         tax=await adapter.tax_status()
