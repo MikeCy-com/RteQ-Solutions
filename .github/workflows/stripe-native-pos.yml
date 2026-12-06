@@ -11,7 +11,8 @@ permissions:
 jobs:
   native-pos-android:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    # Reserve time for collecting diagnostics even when Gradle stalls.
+    timeout-minutes: 75
     defaults:
       run:
         working-directory: mobile
@@ -36,7 +37,23 @@ jobs:
         env:
           CI: 'true'
       - name: Compile Android native application
-        run: cd android && ./gradlew :app:assembleDebug --no-daemon
+        timeout-minutes: 55
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd android
+          # Stop the build before the job deadline so the failure log can be uploaded.
+          timeout --signal=TERM --kill-after=60s 50m ./gradlew :app:assembleDebug --no-daemon --stacktrace --console=plain 2>&1 | tee "$RUNNER_TEMP/rteq-native-gradle.log"
+      - name: Preserve Android build diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stripe-native-pos-build-diagnostics
+          path: |
+            ${{ runner.temp }}/rteq-native-gradle.log
+            mobile/android/app/build/outputs/logs/manifest-merger-debug-report.txt
+          if-no-files-found: warn
+          retention-days: 7
       - uses: actions/upload-artifact@v4
         if: always()
         with:
