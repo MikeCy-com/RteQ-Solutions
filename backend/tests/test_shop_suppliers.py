@@ -1449,3 +1449,69 @@ def test_supplier_invoice_matches_received_quantity_and_payment_evidence(run_api
         assert await db.expenses.count_documents({'shop_supplier_invoice_id':bill['id']})==1
         assert await db.inventory_movements.count_documents({})==0
     run_api(check)
+
+
+def test_pos_cash_sale_stock_receipt_and_shift_commit_together(run_api,monkeypatch):
+    import pos_cash_sale as pos
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    async def check(http,db,principal):
+        monkeypatch.setattr(core,'client',db.client)
+        monkeypatch.setattr(pos,'db',db)
+        await db.pos_transactions.create_index('cart_id',unique=True)
+        await db.pos_receipts.create_index('transaction_id',unique=True)
+        for gate in pos.CASH_GATES:
+            row={'gate':gate,'status':'approved','evidence_reference':'test-only'}
+            if gate=='pos_cyprus_vat':
+                row.update(pos_tax_rules={'standard':{'rate_basis_points':1900,
+                    'price_includes_tax':False,'treatment':'Test VAT'}},
+                    rounding='line_half_up',effective_from='2000-01-01',effective_until='2099-12-31')
+            if gate=='pos_receipt_archive':
+                row['issuer_snapshot']={'legal_name':'Test Issuer','address':'Test Address','vat_number':'TEST','country_code':'CY'}
+            await db.launch_approvals.insert_one(row)
+        year=datetime.now(ZoneInfo('Europe/Nicosia')).year
+        await db.invoice_sequences.insert_one({'series_id':f'POS-{year}','year':year,'status':'active',
+            'prefix':'POS','number_width':6,'next_sequence':1})
+        await db.products.update_one({'id':'p1'},{'$set':{'status':'published','purchase_mode':'purchase',
+            'price_minor':1000,'currency':'EUR','tax_category_id':'standard','price_includes_tax':False,
+            'publication':{'purchase_mode':'purchase','stock_tracking':True,'price_minor':1000}}})
+        await db.inventory_accounts.insert_one({'id':'stock','stock_key':'p1:base','location_id':'main',
+            'product_id':'p1','variant_id':None,'on_hand':3,'reserved':1,'revision':1})
+        await db.pos_terminals.insert_one({'id':'terminal','name':'Counter','status':'active','inventory_location_id':'main'})
+        await db.pos_shifts.insert_one({'id':'shift','terminal_id':'terminal','cashier_user_id':principal['id'],
+            'status':'open','revision':1,'cash_sales_minor':0})
+        line={'id':'line','product_id':'p1','variant_id':None,'name':'Tool','quantity':2,
+            'unit_price_minor':1000,'price_source':'retail','price_rule_id':None,'discount_minor':0,
+            'price_includes_tax':False,'tax_category_id':'standard'}
+        await db.pos_carts.insert_one({'id':'cart','terminal_id':'terminal','shift_id':'shift',
+            'cashier_user_id':principal['id'],'status':'draft','revision':1,'currency':'EUR','lines':[line]})
+        quote=await pos.cash_quote('cart',pos.CashQuote(revision=1),principal)
+        assert quote['amount_total_minor']==2380
+        body=pos.CashFinalize(revision=1,request_id=uuid4(),quote_fingerprint=quote['quote_fingerprint'],
+            expected_total_minor=2380,tendered_minor=3000)
+        await db.inventory_accounts.update_one({'id':'stock'},{'$set':{'reserved':2}})
+        with pytest.raises(HTTPException):
+            await pos.finalize_cash('cart',body,principal)
+        assert await db.pos_transactions.count_documents({})==0
+        assert (await db.pos_shifts.find_one({'id':'shift'}))['cash_sales_minor']==0
+        await db.inventory_accounts.update_one({'id':'stock'},{'$set':{'reserved':1}})
+        first,second=await asyncio.gather(pos.finalize_cash('cart',body,principal),pos.finalize_cash('cart',body,principal))
+        assert first==second and first['change_minor']==620
+        assert first['receipt_no']==f'POS-{year}-000001'
+        stock=await db.inventory_accounts.find_one({'id':'stock'})
+        assert stock['on_hand']==1 and stock['reserved']==1
+        assert (await db.pos_shifts.find_one({'id':'shift'}))['cash_sales_minor']==2380
+        assert await db.pos_transactions.count_documents({})==1
+        assert await db.pos_receipts.count_documents({})==1
+        assert await db.inventory_movements.count_documents({})==1
+        assert (await db.pos_carts.find_one({'id':'cart'}))['status']=='finalized'
+    run_api(check)
+
+
+def test_pos_cash_tax_uses_integer_line_rounding():
+    from pos_cash_sale import line_tax
+    assert line_tax(2,1000,1900,False)==(2000,380,2380)
+    assert line_tax(1,1190,1900,True)==(1000,190,1190)
+    assert line_tax(1,100,0,False)==(100,0,100)
+    with pytest.raises(HTTPException):
+        line_tax(1,100,True,False)

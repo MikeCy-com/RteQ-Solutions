@@ -12,6 +12,7 @@ from core import db, client, Input, Result, document, now, uid, fail, audit, req
 from shop_pricing import resolve_price
 from shop_inventory import stock_key, _stock_status
 from payment_gateway import gateway
+from pos_cash_sale import CASH_GATES,CashQuote,CashFinalize,cash_quote,finalize_cash
 
 router = APIRouter(prefix='/pos')
 
@@ -188,7 +189,7 @@ async def release_gates():
         {'id': 'financial_approvals', 'ready': {'wallet_policy', 'tax_policy', 'lawful_catalog'}.issubset(approved), 'description': 'Existing signed finance, tax and lawful catalogue approvals'},
         {'id': 'checkout_implementation', 'ready': False, 'description': 'Central idempotent sale, tender, stock movement and receipt posting implementation'},
     ]
-    return {'sales_finalization_enabled': False, 'offline_sales_enabled': False, 'gates': gates}
+    return {'sales_finalization_enabled': False, 'cash_finalization_enabled': transaction_db and CASH_GATES.issubset(approved), 'offline_sales_enabled': False, 'gates': gates}
 
 
 @router.get('/bootstrap', response_model=Result)
@@ -692,3 +693,37 @@ async def finalize_cart(cart_id: str, user=Depends(current_user)):
     gates = await release_gates()
     blockers = checkout_blockers(gates)
     fail(503, 'POS_RELEASE_GATED', 'POS sales cannot be finalized until Cyprus tax, devices, receipt archive, accounting and secure checkout gates are implemented and approved. ' + ', '.join(blockers))
+
+
+@router.post('/carts/{cart_id}/cash-quote',response_model=Result)
+async def quote_cash_sale(cart_id:str,body:CashQuote,user=Depends(current_user)):
+    await authorize(user,'pos.sell')
+    return await cash_quote(cart_id,body,user)
+
+
+@router.post('/carts/{cart_id}/finalize-cash',response_model=Result)
+async def finalize_cash_sale(cart_id:str,body:CashFinalize,user=Depends(current_user)):
+    from core import rate_limit
+    await authorize(user,'pos.sell')
+    await rate_limit('pos-cash:'+user['id'],30,60)
+    return await finalize_cash(cart_id,body,user)
+
+
+@router.get('/receipts',response_model=list[Result])
+async def list_sale_receipts(shift_id:str=Query(...,min_length=1,max_length=100),user=Depends(current_user)):
+    await authorize(user,'pos.read')
+    shift=await db.pos_shifts.find_one({'id':shift_id},{'_id':0,'cashier_user_id':1})
+    if not shift or (shift['cashier_user_id']!=user['id'] and not permissions(user)&{'pos.manage','pos.report.read'}):
+        fail(404,'POS_SHIFT_NOT_FOUND','Shift not found.')
+    return await db.pos_receipts.find({'shift_id':shift_id},{'_id':0}).sort('issued_at',-1).limit(100).to_list(100)
+
+
+@router.get('/receipts/{receipt_id}',response_model=Result)
+async def get_sale_receipt(receipt_id:str,user=Depends(current_user)):
+    await authorize(user,'pos.read')
+    query={'id':receipt_id}
+    if not permissions(user)&{'pos.manage','pos.report.read'}:
+        query['cashier_user_id']=user['id']
+    receipt=await db.pos_receipts.find_one(query,{'_id':0})
+    if not receipt:fail(404,'POS_RECEIPT_NOT_FOUND','Receipt not found.')
+    return receipt
