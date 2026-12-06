@@ -131,6 +131,8 @@ def _movement_projection(row, user=None):
     result = {key: value for key, value in row.items() if key not in ('request_key', 'request_hash')}
     if 'shop.suppliers.view' not in permissions(user or {}):
         result.pop('supplier_snapshot', None)
+        for key in ('purchase_order_id','purchase_no','purchase_line_id'):
+            result.pop(key,None)
     return result
 
 
@@ -751,8 +753,12 @@ async def receive_inventory(body: InventoryReceipt, key: str | None = Header(def
             receipt_id=receipt['id'], receipt_reference=body.reference, actor_user_id=user['id'],
             request_key=digest(request_key + ':movement'), request_hash=request_hash)
         if supplier:
-            receipt['supplier_snapshot'] = supplier
-            movement['supplier_snapshot'] = supplier
+            purchase_reference={k:supplier[k] for k in ('purchase_order_id','purchase_no','purchase_line_id') if k in supplier}
+            snapshot={k:v for k,v in supplier.items() if k not in purchase_reference}
+            receipt['supplier_snapshot'] = snapshot
+            movement['supplier_snapshot'] = snapshot
+            receipt.update(purchase_reference)
+            movement.update(purchase_reference)
         await db.inventory_receipts.insert_one(receipt.copy(), session=session)
         await db.inventory_movements.insert_one(movement, session=session)
         await audit(user, 'shop.inventory.received', 'inventory_receipt', receipt['id'],
