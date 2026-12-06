@@ -1,10 +1,11 @@
 import React,{useState} from 'react';
+import {toast} from 'sonner';
 import {api} from '../api';
 import {useApp} from '../context';
 import {Button,Field,Notice} from './Elements';
 
 export default function PosPrinterSettings({terminal,onChanged}:{terminal:any;onChanged:()=>Promise<void>}){
- const {language,error,toast}=useApp(),el=language==='el',t=(en:string,gr:string)=>el?gr:en;
+ const {language,error}=useApp(),el=language==='el',t=(en:string,gr:string)=>el?gr:en;
  const [name,setName]=useState(terminal.receipt_printer_name||''),[width,setWidth]=useState(terminal.receipt_width_mm||80),[auto,setAuto]=useState(!!terminal.auto_print_receipts),[printers,setPrinters]=useState<any[]>([]),[busy,setBusy]=useState(false);
  const discover=async()=>{setBusy(true);try{const desktop=(window as any).rteqPosDesktop;if(typeof desktop?.printers!=='function')throw new Error('Windows POS application required.');setPrinters(await desktop.printers());}catch(e){error(e);}finally{setBusy(false);}};
  const save=async(e:React.FormEvent)=>{e.preventDefault();setBusy(true);try{await api('/pos/terminals/'+encodeURIComponent(terminal.id)+'/receipt-printer','PUT',{revision:terminal.revision,receipt_printer_name:name,receipt_width_mm:Number(width),auto_print_receipts:auto});toast.success(t('Printer settings saved','Αποθηκεύτηκαν οι ρυθμίσεις εκτυπωτή'));await onChanged();}catch(e){error(e);}finally{setBusy(false);}};
