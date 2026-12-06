@@ -10,6 +10,7 @@ from pymongo.errors import DuplicateKeyError
 from auth import current_user
 from core import db, client, Input, Result, document, now, uid, fail, audit, require, staff, permissions
 from shop_pricing import resolve_price
+from pos_customer import search_customers, customer_context
 from shop_inventory import stock_key, _stock_status
 from payment_gateway import gateway
 from pos_cash_sale import CASH_GATES,CashQuote,CashFinalize,cash_quote,finalize_cash
@@ -599,7 +600,7 @@ async def create_cart(terminal_id: str, shift_id: str, idempotency_key: str = He
     return row
 
 
-async def prepare_cart_lines(body, user):
+async def prepare_cart_lines(body, user, customer_id=None, dealer_id=None):
     lines = []
     for request_line in body.lines:
         product = await db.products.find_one({'id': request_line.product_id, 'status': 'published', 'purchase_mode': 'purchase'}, {'_id': 0})
@@ -610,7 +611,7 @@ async def prepare_cart_lines(body, user):
             variant = next((v for v in product.get('variants', []) if v.get('id') == request_line.variant_id and v.get('status', 'active') == 'active'), None)
             if not variant:
                 fail(422, 'POS_VARIANT_UNAVAILABLE', 'Select an active variant for each product.')
-        price = await resolve_price(product, variant, request_line.quantity, None, None)
+        price = await resolve_price(product, variant, request_line.quantity, customer_id, dealer_id)
         if price['unit_price_minor'] <= 0:
             fail(422, 'POS_PRICE_REQUIRED', 'A positive approved retail price is required before adding this product.')
         title = product.get('publication', {}).get('title') or product.get('title') or {}
@@ -630,6 +631,39 @@ async def prepare_cart_lines(body, user):
     if currencies and currencies != {'EUR'}:
         fail(422, 'POS_UNSUPPORTED_CURRENCY', 'Cyprus POS drafts must use the configured EUR retail currency.')
     return lines
+
+
+class CartCustomer(Input):
+    revision:int=Field(strict=True,ge=1)
+    customer_id:str|None=Field(default=None,min_length=1,max_length=100)
+
+
+@router.get('/customers/search',response_model=list[Result])
+async def pos_customer_search(q:str=Query(...,min_length=2,max_length=100),user=Depends(current_user)):
+    from core import rate_limit
+    await authorize(user,'pos.sell')
+    await rate_limit('pos-customer-search:'+user['id'],30,60)
+    return await search_customers(user,q)
+
+
+@router.put('/carts/{cart_id}/customer',response_model=Result)
+async def set_cart_customer(cart_id:str,body:CartCustomer,user=Depends(current_user)):
+    await authorize(user,'pos.sell')
+    old=await db.pos_carts.find_one({'id':cart_id,'cashier_user_id':user['id'],'status':'draft','revision':body.revision},{'_id':0})
+    if not old:fail(409,'POS_CART_CHANGED','Reload the current sale draft.')
+    await owned_shift(user,old['shift_id'])
+    customer,dealer_id=await customer_context(user,body.customer_id)
+    if body.customer_id is None and old.get('customer_id'):
+        await require(user,'customer.read')
+    request=CartUpdate(revision=body.revision,lines=[{'product_id':line['product_id'],'variant_id':line.get('variant_id'),'quantity':line['quantity']} for line in old['lines']])
+    lines=await prepare_cart_lines(request,user,body.customer_id,dealer_id)
+    changed=await db.pos_carts.update_one({'id':cart_id,'cashier_user_id':user['id'],'status':'draft','revision':body.revision},
+        {'$set':{'customer_id':body.customer_id,'customer_snapshot':customer,'dealer_org_id':dealer_id,
+            'lines':lines,'subtotal_minor':sum(x['subtotal_minor'] for x in lines),'tax_minor':None,
+            'amount_total_minor':None,'tax_status':'pending_review','updated_at':now()},'$inc':{'revision':1}})
+    if not changed.modified_count:fail(409,'POS_CART_CHANGED','Reload the current sale draft.')
+    await audit(user,'pos.customer_selected','pos_cart',cart_id,after={'customer_id':body.customer_id})
+    return await db.pos_carts.find_one({'id':cart_id},{'_id':0})
 
 
 @router.get('/carts/{cart_id}', response_model=Result)
@@ -659,7 +693,8 @@ async def update_cart(cart_id: str, body: CartUpdate, user=Depends(current_user)
     if not old:
         fail(404, 'POS_CART_NOT_FOUND', 'Sale draft not found.')
     await owned_shift(user, old['shift_id'])
-    lines = await prepare_cart_lines(body, user)
+    customer, dealer_id = await customer_context(user, old.get('customer_id'))
+    lines = await prepare_cart_lines(body, user, old.get('customer_id'), dealer_id)
     subtotal = sum(line['subtotal_minor'] for line in lines)
     blockers = ['cyprus_vat_review_required', 'checkout_not_implemented']
     if any(line['stock_tracking'] for line in lines):

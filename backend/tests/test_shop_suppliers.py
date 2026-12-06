@@ -1697,3 +1697,83 @@ def test_pos_card_cancellation_releases_only_confirmed_unpaid_stock(run_api,monk
         assert await db.inventory_movements.count_documents({})==0
         assert (await db.pos_shifts.find_one({'id':'shift'}))['cash_sales_minor']==0
     run_api(check)
+
+
+def test_pos_customer_scope_and_approved_price_are_revalidated_at_settlement(run_api,monkeypatch):
+    import pos_cash_sale as pos
+    import pos_customer as customers
+    import shop_pricing as pricing
+    import pos as workspace
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    async def check(http,db,principal):
+        monkeypatch.setattr(core,'client',db.client)
+        monkeypatch.setattr(pos,'db',db)
+        monkeypatch.setattr(customers,'db',db)
+        monkeypatch.setattr(pricing,'db',db)
+        monkeypatch.setattr(workspace,'db',db)
+        principal['roles']=['super_admin']
+        await db.pos_transactions.create_index('cart_id',unique=True)
+        await db.pos_receipts.create_index('transaction_id',unique=True)
+        for gate in pos.CASH_GATES:
+            row={'gate':gate,'status':'approved','evidence_reference':'test-only'}
+            if gate=='pos_cyprus_vat':
+                row.update(pos_tax_rules={'standard':{'rate_basis_points':1900,
+                    'price_includes_tax':False,'treatment':'Test VAT'}},
+                    rounding='line_half_up',effective_from='2000-01-01',effective_until='2099-12-31')
+            if gate=='pos_receipt_archive':
+                row['issuer_snapshot']={'legal_name':'Test Issuer','address':'Test Address','vat_number':'TEST','country_code':'CY'}
+            await db.launch_approvals.insert_one(row)
+        year=datetime.now(ZoneInfo('Europe/Nicosia')).year
+        await db.invoice_sequences.insert_one({'series_id':f'POS-{year}','year':year,'status':'active',
+            'prefix':'POS','number_width':6,'next_sequence':1})
+        await db.products.update_one({'id':'p1'},{'$set':{'status':'published','purchase_mode':'purchase',
+            'price_minor':1000,'currency':'EUR','tax_category_id':'standard','price_includes_tax':False,
+            'publication':{'purchase_mode':'purchase','stock_tracking':True,'price_minor':1000}}})
+        await db.inventory_accounts.insert_one({'id':'stock','stock_key':'p1:base','location_id':'main',
+            'product_id':'p1','variant_id':None,'on_hand':3,'reserved':1,'revision':1})
+        await db.pos_terminals.insert_one({'id':'terminal','name':'Counter','status':'active','inventory_location_id':'main'})
+        await db.pos_shifts.insert_one({'id':'shift','terminal_id':'terminal','cashier_user_id':principal['id'],
+            'status':'open','revision':1,'cash_sales_minor':0})
+        line={'id':'line','product_id':'p1','variant_id':None,'name':'Tool','quantity':2,
+            'unit_price_minor':1000,'price_source':'retail','price_rule_id':None,'discount_minor':0,
+            'price_includes_tax':False,'tax_category_id':'standard'}
+        await db.pos_carts.insert_one({'id':'cart','terminal_id':'terminal','shift_id':'shift',
+            'cashier_user_id':principal['id'],'status':'draft','revision':1,'currency':'EUR','lines':[line]})
+        await db.customers.insert_many([
+            {'id':'buyer','name':'Test Customer','customer_type':'individual','country_code':'CY','status':'active','private_notes':'private'},
+            {'id':'other','name':'Test Other','customer_type':'individual','country_code':'CY','status':'active'},
+            {'id':'pending','name':'Test Pending','status':'active','onboarding_state':'pending'}])
+        await db.sales_opportunities.insert_one({'owner_user_id':'rep','customer_id':'buyer'})
+        scoped={'id':'rep','roles':['sales_rep']}
+        found=await customers.search_customers(scoped,'Test')
+        assert [x['id'] for x in found]==['buyer'] and 'private_notes' not in found[0]
+        with pytest.raises(HTTPException):
+            await customers.customer_context(scoped,'other')
+        await db.shop_settings.insert_one({'id':'shop','currency':'EUR','price_precedence':['customer','dealer','tier','quantity','promotion']})
+        await db.price_rules.insert_one({'id':'buyer-price','scope':'customer','target_id':'buyer','product_id':'p1',
+            'minimum_quantity':1,'currency':'EUR','unit_price_minor':800,'status':'active','approved_by':'manager',
+            'starts_at':'2000-01-01T00:00:00+00:00','ends_at':'2099-01-01T00:00:00+00:00'})
+        selected=await workspace.set_cart_customer('cart',workspace.CartCustomer(revision=1,customer_id='buyer'),principal)
+        assert selected['lines'][0]['unit_price_minor']==800 and selected['lines'][0]['price_rule_id']=='buyer-price'
+        with pytest.raises(HTTPException) as error:
+            await pos.cash_quote('cart',pos.CashQuote(revision=2),principal)
+        assert error.value.detail['code']=='POS_CUSTOMER_CHECKOUT_GATED'
+        await db.launch_approvals.insert_one({'gate':'pos_customer_checkout','status':'approved',
+            'evidence_reference':'test-only','receipt_allowed_customer_types':['individual']})
+        quote=await pos.cash_quote('cart',pos.CashQuote(revision=2),principal)
+        assert quote['amount_total_minor']==1904
+        command=pos.CashFinalize(revision=2,request_id=uuid4(),quote_fingerprint=quote['quote_fingerprint'],
+            expected_total_minor=1904,tendered_minor=2000)
+        await db.price_rules.update_one({'id':'buyer-price'},{'$set':{'unit_price_minor':900}})
+        with pytest.raises(HTTPException) as error:
+            await pos.finalize_cash('cart',command,principal)
+        assert error.value.detail['code']=='POS_PRICE_CHANGED'
+        assert await db.pos_transactions.count_documents({})==0
+        await db.price_rules.update_one({'id':'buyer-price'},{'$set':{'unit_price_minor':800}})
+        receipt=await pos.finalize_cash('cart',command,principal)
+        assert receipt['customer_id']=='buyer' and receipt['customer_snapshot']['name']=='Test Customer'
+        assert receipt['amount_total_minor']==1904 and receipt['change_minor']==96
+        sale=await db.pos_transactions.find_one({'cart_id':'cart'})
+        assert sale['customer_id']=='buyer' and sale['lines'][0]['price_rule_id']=='buyer-price'
+    run_api(check)

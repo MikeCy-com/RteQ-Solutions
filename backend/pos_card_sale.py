@@ -48,7 +48,8 @@ async def reserve_card(cart_id,body,user):
         if not await db.invoice_sequences.find_one({'series_id':f'POS-{year}','status':'active','year':year},{'_id':0,'series_id':1},session=session):
             fail(503,'POS_RECEIPT_SERIES_REQUIRED','Approved active receipt series required.')
         sale=document(cart_id=cart_id,terminal_id=terminal['id'],terminal_name=terminal['name'],shift_id=shift['id'],
-            cashier_user_id=user['id'],inventory_location_id=location['id'],customer_id=None,lines=lines,
+            cashier_user_id=user['id'],inventory_location_id=location['id'],customer_id=cart.get('customer_id'),
+            customer_snapshot=cart.get('customer_snapshot'),dealer_org_id=cart.get('dealer_org_id'),lines=lines,
             currency='EUR',payment_method='card',provider='revolut',provider_terminal_id=terminal['revolut_terminal_id'],
             provider_location_id=terminal['revolut_location_id'],subtotal_minor=sum(x['subtotal_minor'] for x in lines),
             tax_minor=sum(x['tax_minor'] for x in lines),amount_total_minor=total,tax_status='approved',
@@ -142,7 +143,8 @@ async def settle_card(sale,user,payment_id, *, manager=False):
             {'$inc':{'next_sequence':1}},session=session)
         if not changed.modified_count:fail(409,'VERSION_CONFLICT','Receipt series changed.')
         receipt=document(transaction_id=row['id'],cart_id=row['cart_id'],receipt_no=number,issued_at=stamp,
-            issuer_snapshot=row['issuer_snapshot'],terminal_id=row['terminal_id'],terminal_name=row['terminal_name'],
+            issuer_snapshot=row['issuer_snapshot'],customer_id=row.get('customer_id'),customer_snapshot=row.get('customer_snapshot'),
+            terminal_id=row['terminal_id'],terminal_name=row['terminal_name'],
             shift_id=row['shift_id'],cashier_user_id=row['cashier_user_id'],currency='EUR',lines=row['lines'],
             subtotal_minor=row['subtotal_minor'],tax_minor=row['tax_minor'],amount_total_minor=row['amount_total_minor'],
             payment_method='card',provider='revolut',provider_payment_id=payment_id)
