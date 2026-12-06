@@ -12,3 +12,7 @@
 .cms-managed-image-library-grid button:focus-visible{outline:2px solid currentColor;outline-offset:2px}
 .cms-managed-image-library-grid img{width:100%;height:85px;object-fit:cover;border-radius:5px}
 .cms-managed-image-library-grid span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
+
+.cms-storage-ready,.cms-storage-warning{padding:10px 14px;border:1px solid var(--border-color,#737980);border-radius:8px;margin:10px 0 16px;font-size:.9rem}
+.cms-storage-ready{border-color:#42856b}
+.cms-storage-warning{border-color:#ba8431}

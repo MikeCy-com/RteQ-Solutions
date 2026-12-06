@@ -15,7 +15,7 @@ type Props={
  testId:string;
  inputTestId?:string;
 };
-const TYPES=['bin','ori','mod','txt','csv','log','pdf','png','jpg','jpeg'];
+const TYPES=['bin','ori','mod','txt','csv','log','pdf','png','jpg','jpeg','webp'];
 const LIMIT=20*1024*1024;
 const validFile=(file:File)=>file.size>0&&file.size<=LIMIT&&TYPES.includes(file.name.split('.').pop()?.toLowerCase()||'');
 
@@ -38,6 +38,7 @@ export default function FileTransferCard({orderId,role,category,itemId,disabled=
   return()=>{window.removeEventListener('online',connected);window.removeEventListener('offline',disconnected);aborter.current?.abort();};
  },[]);
  const handle=useCallback(async(file:File)=>{
+  if(aborter.current)return;
   setFileName(file.name);
   if(!validFile(file)){
    setPhase('error');setPending(null);
@@ -45,11 +46,10 @@ export default function FileTransferCard({orderId,role,category,itemId,disabled=
    const isToolArchive=ext==='zip'||ext==='bak'||ext==='rar'||ext==='7z';
    setHint(isToolArchive
     ?(el?'Τα κρυπτογραφημένα αρχεία Slave/backup ZIP ή BAK δεν υποστηρίζονται ακόμη. Επικοινωνήστε με την ομάδα μας· μην αλλάξετε απλώς την επέκταση του αρχείου.':'Encrypted Slave/backup ZIP or BAK archives are not supported yet. Contact our file desk; do not rename the file extension.')
-    :(el?'Επιλέξτε αρχείο έως 20 MB: BIN, ORI, MOD, TXT, CSV, LOG, PDF, PNG ή JPG.':'Choose a file under 20 MB: BIN, ORI, MOD, TXT, CSV, LOG, PDF, PNG or JPG.'));
+    :(el?'Επιλέξτε αρχείο έως 20 MB: BIN, ORI, MOD, TXT, CSV, LOG, PDF, PNG, JPG ή WebP.':'Choose a file under 20 MB: BIN, ORI, MOD, TXT, CSV, LOG, PDF, PNG, JPG or WebP.'));
    return;
   }
   if(disabled)return;
-  aborter.current?.abort();
   const controller=new AbortController();aborter.current=controller;
   setPending(file);setPhase('uploading');setProgress(0);setHint('');
   try{
@@ -64,6 +64,7 @@ export default function FileTransferCard({orderId,role,category,itemId,disabled=
    setPhase(lost?'offline':'error');
    setHint(err?.message|| (el?'Αποτυχία μεταφόρτωσης. Δοκιμάστε ξανά.':'Upload failed. Try again.'));
    onError(err);
+   return;
   }finally{
    if(aborter.current===controller)aborter.current=null;
   }
@@ -102,8 +103,8 @@ export default function FileTransferCard({orderId,role,category,itemId,disabled=
   {phase==='scanning'&&<p className="file-transfer-scan" role="status"><CheckCircle2 size={17}/>{el?'Επιτυχής μεταφόρτωση. Περιμένετε τον έλεγχο αρχείου.':'Upload complete. Await file scan clearance.'}</p>}
   <label className={`file-transfer-drop${disabled?' is-disabled':''}`} onDragOver={e=>{e.preventDefault();if(!disabled)setDragging(true);}} onDragLeave={e=>{e.preventDefault();setDragging(false);}} onDrop={e=>{e.preventDefault();setDragging(false);if(!disabled)pick(e.dataTransfer.files?.[0]);}}>
    <span>{el?'Επιλέξτε αρχείο ή σύρετέ το εδώ':'Choose a file or drag it here'}</span>
-   <small>{el?'Έως 20 MB • BIN, ORI, MOD, TXT, CSV, LOG, PDF, PNG, JPG':'Up to 20 MB • BIN, ORI, MOD, TXT, CSV, LOG, PDF, PNG, JPG'}</small>
-   <input ref={input} type="file" data-testid={inputTestId||testId+'-input'} accept=".bin,.ori,.mod,.txt,.csv,.log,.pdf,.png,.jpg,.jpeg" disabled={disabled||phase==='uploading'} onChange={e=>{pick(e.target.files?.[0]);e.target.value='';}}/>
+   <small>{el?'Έως 20 MB • BIN, ORI, MOD, TXT, CSV, LOG, PDF, PNG, JPG, WebP':'Up to 20 MB • BIN, ORI, MOD, TXT, CSV, LOG, PDF, PNG, JPG, WebP'}</small>
+   <input ref={input} type="file" data-testid={inputTestId||testId+'-input'} accept=".bin,.ori,.mod,.txt,.csv,.log,.pdf,.png,.jpg,.jpeg,.webp" disabled={disabled||phase==='uploading'} onChange={e=>{pick(e.target.files?.[0]);e.target.value='';}}/>
   </label>
  </section>;
 }

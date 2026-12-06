@@ -3,7 +3,7 @@ import re, copy, asyncio
 from datetime import datetime, timezone
 from typing import Literal
 from urllib.parse import urlsplit
-from fastapi import APIRouter, Depends, Query, UploadFile, File, Response
+from fastapi import APIRouter, Depends, Query, UploadFile, File, Response, Request
 from pydantic import Field, EmailStr
 from auth import current_user
 from core import db, Input, Result, document, now, fail, require, audit, permissions, rate_limit
@@ -600,6 +600,14 @@ async def review_site(body:Review,user=Depends(current_user)):
     await audit(user,'cms.site_'+body.action,'site','site',after={'reason':body.reason})
     return await site_draft(user)
 
+@router.get('/cms/media/storage-status',response_model=Result)
+async def media_storage_status(user=Depends(current_user)):
+    await require(user,'cms.write')
+    from media_storage import storage_readiness
+    from storage import scanner_configured
+    result=await asyncio.to_thread(storage_readiness)
+    return {**result,'attachment_scanner_ready':await asyncio.to_thread(scanner_configured)}
+
 @router.get('/cms/media',response_model=list[Result])
 async def media_list(user=Depends(current_user)):
     await require(user,'cms.write');return await db.media_assets.find({'archived':False},{'_id':0,'storage_path':0}).sort('created_at',-1).to_list(300)
@@ -624,16 +632,25 @@ async def upload_media(file:UploadFile=File(...),user=Depends(current_user)):
     return {k:v for k,v in row.items() if k!='storage_path'}
 
 @router.get('/media/{media_id}')
-async def media_get(media_id:str):
+async def media_get(media_id:str,request:Request):
     from media_storage import get_media_object
     import hashlib
     row=await db.media_assets.find_one({'id':media_id,'archived':False},{'_id':0})
     if not row:fail(404,'NOT_FOUND','Image not found.')
     try:data=await asyncio.to_thread(get_media_object,row['storage_path'])
     except Exception:fail(503,'STORAGE_UNAVAILABLE','Image unavailable.')
-    if row.get('sha256') and hashlib.sha256(data).hexdigest()!=row['sha256']:
+    # Old assets have no SHA field, so verify their actual bytes on read as
+    # well. Never send a 304 for missing/corrupted storage content.
+    digest=hashlib.sha256(data).hexdigest()
+    if (row.get('sha256') and row['sha256']!=digest) or (
+        row.get('size') is not None and len(data)!=row['size']):
         fail(503,'INTEGRITY_FAILED','Image integrity check failed.')
-    return Response(data,media_type='image/webp',headers={'Cache-Control':'public, max-age=3600','X-Content-Type-Options':'nosniff'})
+    etag='"'+digest+'"'
+    headers={'Cache-Control':'public, max-age=3600','ETag':etag,'X-Content-Type-Options':'nosniff'}
+    tokens=[value.strip() for value in request.headers.get('if-none-match','').split(',')]
+    if etag in tokens:
+        return Response(status_code=304,headers=headers)
+    return Response(data,media_type='image/webp',headers=headers)
 
 class MediaEdit(Input):
     name:str=Field(min_length=1,max_length=180)

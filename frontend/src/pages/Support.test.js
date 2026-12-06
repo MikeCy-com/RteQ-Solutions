@@ -1,6 +1,6 @@
 import React,{act} from 'react';
 import {createRoot} from 'react-dom/client';
-import {api} from '../api';
+import {api,uploadFile} from '../api';
 import Support from './Support';
 
 let mockRoutePath='/workspace/support';
@@ -59,5 +59,43 @@ test('customer portal can start a support request and load only its own ticket o
  expect(container.querySelector('[data-testid="ticket-attachments-input"]')?.getAttribute('accept')).toContain('.pdf');
  expect(container.querySelector('[data-testid="ticket-vehicle"] option[value="vehicle-1"]')?.textContent).toContain('BMW M3');
  expect(container.querySelector('[data-testid="ticket-tool"] option[value="tool-1"]')?.textContent).toContain('Bench tool');
+ await act(async()=>root.unmount());
+});
+
+
+test('retrying failed attachments never creates a duplicate support ticket',async()=>{
+ mockRoutePath='/portal/support';
+ api.mockClear();
+ uploadFile.mockReset();
+ api.mockImplementation((path,method)=>path==='/support/tickets'&&method==='POST'
+  ?Promise.resolve({id:'ticket-created'})
+  :path==='/support/tickets'?Promise.resolve([])
+  :path==='/support/ticket-options'?Promise.resolve({vehicles:[],tools:[]})
+  :Promise.reject(new Error('Unexpected request: '+path)));
+ uploadFile.mockRejectedValueOnce(new Error('Storage unavailable'))
+  .mockResolvedValueOnce({id:'attached'});
+ const container=document.createElement('div'),root=createRoot(container);
+ await act(async()=>{root.render(<Support/>);await Promise.resolve();});
+ await act(async()=>{container.querySelector('[data-testid="new-ticket-button"]').click();await Promise.resolve();});
+ const file=new File(['example'],'diagnostics.pdf',{type:'application/pdf'});
+ const chooser=container.querySelector('[data-testid="ticket-attachments-input"]');
+ await act(async()=>{
+  Object.defineProperty(chooser,'files',{configurable:true,value:[file]});
+  chooser.dispatchEvent(new Event('change',{bubbles:true}));
+ });
+ const submit=async()=>{
+  await act(async()=>{
+   container.querySelector('form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
+   await Promise.resolve();await Promise.resolve();await Promise.resolve();
+  });
+ };
+ await submit();
+ expect(container.querySelector('[data-testid="support-ticket-created-note"]')).not.toBeNull();
+ expect(container.querySelector('a[href="/portal/support/ticket-created"]')).not.toBeNull();
+ expect(uploadFile).toHaveBeenCalledTimes(1);
+ await submit();
+ expect(uploadFile).toHaveBeenCalledTimes(2);
+ expect(api.mock.calls.filter(([path,method])=>path==='/support/tickets'&&method==='POST')).toHaveLength(1);
+ expect(container.querySelector('[data-testid="support-ticket-created-note"]')).toBeNull();
  await act(async()=>root.unmount());
 });

@@ -92,3 +92,19 @@ def get_media_object(key):
     # Legacy public media stored before VPS migration are still supported.
     from storage import get_object
     return get_object(key)
+
+
+def storage_readiness():
+    """Verify local persistent public-media I/O without touching customer assets."""
+    try:
+        root=_root()
+        with tempfile.NamedTemporaryFile(dir=root,prefix='.rteq-storage-check-',delete=True) as probe:
+            probe.write(b'rteq-storage-ready')
+            probe.flush()
+            os.fsync(probe.fileno())
+            probe.seek(0)
+            if probe.read()!=b'rteq-storage-ready':
+                raise MediaStorageUnavailable('Media probe mismatch')
+        return {'backend':'local','status':'ready'}
+    except (OSError,MediaStorageUnavailable):
+        return {'backend':'local','status':'unavailable'}

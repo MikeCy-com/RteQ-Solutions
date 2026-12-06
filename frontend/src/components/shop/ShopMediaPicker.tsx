@@ -2,6 +2,7 @@ import React,{useRef,useState} from 'react';
 import {ImagePlus,GripVertical,Star,Trash2,Images} from 'lucide-react';
 import {toast} from 'sonner';
 import {api,uploadFile} from '../../api';
+import {supportedImageFile} from '../../image-upload';
 import {useApp} from '../../context';
 import {useResourceEffect} from '../../hooks';
 import {Button} from '../Elements';
@@ -13,25 +14,38 @@ export default function ShopMediaPicker({urls,onChange,max=16,title}:Props){
  const [library,setLibrary]=useState<any[]>([]),[showLibrary,setShowLibrary]=useState(false);
  const [busy,setBusy]=useState(false),[progress,setProgress]=useState('');
  const dragged=useRef<number|null>(null);
+ const uploadLock=useRef(false);
  const list=[...new Set((urls||[]).filter(Boolean))];
  useResourceEffect(()=>{api('/shop/media').then(setLibrary).catch(error);},[]);
  const accept=async(files:FileList|File[])=>{
-  if(busy)return;
+  if(busy||uploadLock.current)return;
   const items=Array.from(files).slice(0,Math.max(0,max-list.length));
   if(!items.length){toast.error(txt('Image limit reached.','Εξαντλήθηκε το όριο εικόνων.'));return;}
-  setBusy(true);let next=list;
+  // A ref closes the gap before React re-renders disabled controls.
+  uploadLock.current=true;
+  setBusy(true);let next=list,failures=0,uploaded=0;
+  let lastError:unknown=null;
   try{
    for(let i=0;i<items.length;i++){
     const file=items[i];
-    if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>10*1024*1024){
-     toast.error(txt('JPEG, PNG or WebP up to 10 MB.','JPEG, PNG ή WebP έως 10 MB.'));continue;
+    if(!supportedImageFile(file)){
+     failures++;continue;
     }
-    setProgress(`${i+1} / ${items.length}`);
-    const media=await uploadFile('/shop/media',file);
-    if(!next.includes(media.url)){next=[...next,media.url];onChange(next);}
-    setLibrary(rows=>[media,...rows.filter((row:any)=>row.id!==media.id)]);
+    setProgress(`${i+1} / ${items.length} · 0%`);
+    try{
+     const media=await uploadFile('/shop/media',file,undefined,{},
+      {onProgress:percent=>setProgress(`${i+1} / ${items.length} · ${percent}%`)});
+     if(!next.includes(media.url)){next=[...next,media.url];onChange(next);}
+     setLibrary(rows=>[media,...rows.filter((row:any)=>row.id!==media.id)]);
+     uploaded++;
+    }catch(err){failures++;lastError=err;}
    }
-  }catch(err){error(err);}finally{setBusy(false);setProgress('');}
+   if(failures)toast.error(txt(
+    `${failures} image(s) could not be uploaded. Check format, size and connection.`,
+    `${failures} εικόνα/ες δεν μεταφορτώθηκαν. Ελέγξτε μορφή, μέγεθος και σύνδεση.`));
+   if(uploaded)toast.success(txt(`${uploaded} image(s) uploaded.`,`${uploaded} εικόνα/ες μεταφορτώθηκαν.`));
+   if(lastError&&!uploaded)error(lastError);
+  }finally{uploadLock.current=false;setBusy(false);setProgress('');}
  };
  const move=(from:number,to:number)=>{if(from<0||from>=list.length||to<0||to>=list.length||from===to)return;const next=[...list],item=next.splice(from,1)[0];next.splice(to,0,item);onChange(next);};
  const addExisting=(url:string)=>{if(list.includes(url))return;if(list.length>=max){toast.error(txt('Image limit reached.','Εξαντλήθηκε το όριο εικόνων.'));return;}onChange([...list,url]);};
@@ -40,6 +54,7 @@ export default function ShopMediaPicker({urls,onChange,max=16,title}:Props){
   <div className="shop-media-drop" onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();if(e.dataTransfer.files.length)void accept(e.dataTransfer.files);}}>
    <label className="btn secondary small"><ImagePlus size={17}/>{busy?txt('Uploading','Μεταφόρτωση')+' '+progress:txt('Upload images','Μεταφόρτωση εικόνων')}<input type="file" data-testid="shop-media-upload" accept="image/png,image/jpeg,image/webp" multiple={max>1} disabled={busy||list.length>=max} onChange={e=>{if(e.target.files)void accept(e.target.files);e.target.value='';}}/></label>
    <span>{txt('Drag multiple files here or browse your computer.','Σύρετε πολλές εικόνες εδώ ή επιλέξτε από τον υπολογιστή.')}</span>
+   {busy&&<output role="status" aria-live="polite" data-testid="shop-media-upload-progress">{txt('Uploading','Μεταφόρτωση')} {progress}</output>}
    <Button type="button" variant="secondary small" data-testid="shop-media-library-toggle" onClick={()=>setShowLibrary(v=>!v)}><Images size={16}/>{txt('Media library','Βιβλιοθήκη εικόνων')}</Button>
   </div>
   {showLibrary&&<div className="shop-media-library" data-testid="shop-media-library">

@@ -5,7 +5,7 @@ from fastapi import APIRouter,Depends,UploadFile,File,Form,Response
 from auth import current_user
 from core import db,Result,document,fail,audit,staff,permissions,rate_limit
 from customer360_policy import authorize
-from storage import put_object,get_tuning_file_object,validated_content_type
+from storage import put_object,get_tuning_file_object,validated_content_type,image_file_signature_matches
 from private_file_storage import save_private_file,PrivateFileStorageUnavailable
 
 router=APIRouter(prefix='/customers/{cid}/360/documents')
@@ -19,8 +19,8 @@ def validate_document_link(category,visibility,vehicle_id,extension):
     if category in VEHICLE_CATEGORIES:
         if not vehicle_id:fail(422,'VEHICLE_REQUIRED','Select a vehicle for this photo or diagnostic report.')
         if visibility!='customer':fail(422,'CUSTOMER_VISIBILITY_REQUIRED','Vehicle photos and diagnostic reports must be available to the customer.')
-        if category=='vehicle_photo' and extension not in ('.png','.jpg','.jpeg'):
-            fail(422,'FILE_TYPE_REJECTED','Vehicle photos must be PNG or JPG images.')
+        if category=='vehicle_photo' and extension not in ('.png','.jpg','.jpeg','.webp'):
+            fail(422,'FILE_TYPE_REJECTED','Vehicle photos must be PNG, JPG or WebP images.')
     elif vehicle_id:
         fail(422,'VEHICLE_CATEGORY_REQUIRED','Choose a vehicle photo or diagnostic report category to link a file to a vehicle.')
 
@@ -48,21 +48,23 @@ async def upload_document(cid:str,file:UploadFile=File(...),category:str=Form('o
         vehicle=await db.vehicles.find_one({'id':vehicle_id,'customer_id':cid},{'_id':0,'id':1})
         if not vehicle:fail(404,'VEHICLE_NOT_FOUND','Vehicle not found for this customer.')
     magic={'.pdf':b'%PDF-','.png':b'\x89PNG\r\n\x1a\n','.jpg':b'\xff\xd8','.jpeg':b'\xff\xd8'}
-    if ext not in (*magic,'.txt','.csv'):fail(422,'FILE_TYPE_REJECTED','Only PDF, PNG, JPG, TXT and CSV documents are allowed.')
+    if ext not in (*magic,'.webp','.txt','.csv'):fail(422,'FILE_TYPE_REJECTED','Only PDF, PNG, JPG, WebP, TXT and CSV documents are allowed.')
     data=await file.read(20*1024*1024+1)
     if not data or len(data)>20*1024*1024:fail(422,'FILE_SIZE_REJECTED','Documents must be between 1 byte and 20 MB.')
-    if data.startswith((b'MZ',b'\x7fELF')) or (ext in magic and not data.startswith(magic[ext])):fail(422,'FILE_TYPE_REJECTED','Document contents do not match the allowed format.')
-    validated_content_type(ext,data)
+    if data.startswith((b'MZ',b'\x7fELF')) or not image_file_signature_matches(ext,data) or (ext in magic and not data.startswith(magic[ext])):fail(422,'FILE_TYPE_REJECTED','Document contents do not match the allowed format.')
+    content_type=validated_content_type(ext,data)
     try:
         if (os.environ.get('PRIVATE_FILE_STORAGE_ROOT') or '').strip():
             storage_path=await asyncio.to_thread(save_private_file,data,ext)
         else:
-            path=f"{os.environ['STORAGE_APP_NAME']}/private/{cid}/documents/{secrets.token_hex(24)}{ext}"
+            app_name=(os.environ.get('STORAGE_APP_NAME') or '').strip()
+            if not app_name:fail(503,'STORAGE_NOT_CONFIGURED','Private document storage is not configured.')
+            path=f"{app_name}/private/{cid}/documents/{secrets.token_hex(24)}{ext}"
             stored=await asyncio.to_thread(put_object,path,data,'application/octet-stream')
             storage_path=stored['path']
     except (requests.RequestException,PrivateFileStorageUnavailable,KeyError):fail(503,'STORAGE_UNAVAILABLE','Private document storage is temporarily unavailable.')
     status='quarantined'
-    row=document(customer_id=cid,category=category,visibility=visibility,vehicle_id=vehicle_id,original_filename=filename,storage_path=storage_path,sha256=hashlib.sha256(data).hexdigest(),size=len(data),status=status,created_by=user['id'],is_deleted=False)
+    row=document(customer_id=cid,category=category,visibility=visibility,vehicle_id=vehicle_id,original_filename=filename,content_type=content_type,storage_path=storage_path,sha256=hashlib.sha256(data).hexdigest(),size=len(data),status=status,created_by=user['id'],is_deleted=False)
     await db.customer_documents.insert_one(row.copy())
     from file_scan_worker import enqueue_asset_scan
     await enqueue_asset_scan(row['id'],asset_kind='customer_document')

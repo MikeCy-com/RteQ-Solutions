@@ -118,3 +118,40 @@ def test_document_upload_remains_quarantined_until_durable_worker_scans(monkeypa
     if local:
         from private_file_storage import read_private_file
         assert read_private_file(inserts.await_args.args[0]['storage_path'])==payload
+
+
+def test_vehicle_photos_allow_webp_without_accepting_other_binary_formats():
+    validate_document_link('vehicle_photo','customer','vehicle-1','.webp')
+    with pytest.raises(HTTPException):
+        validate_document_link('vehicle_photo','customer','vehicle-1','.gif')
+
+
+@pytest.mark.parametrize('payload',[b'hello\x00binary',b'\xff\xfeinvalid-text'])
+def test_customer_document_text_rejects_binary_before_storage(monkeypatch,payload):
+    async def permit(*args,**kwargs):return None
+    monkeypatch.setattr(customer360_documents,'authorize',permit)
+    monkeypatch.setattr(customer360_documents,'staff',lambda user:True)
+    monkeypatch.setattr(customer360_documents,'rate_limit',permit)
+    monkeypatch.setattr(customer360_documents,'put_object',
+        lambda *args:pytest.fail('Invalid document must not reach storage'))
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(customer360_documents.upload_document(
+            'customer-a',UploadFile(filename='diagnostic.txt',file=BytesIO(payload)),
+            'other','staff',None,{'id':'staff-1'}))
+    assert exc.value.status_code==422
+    assert exc.value.detail['code']=='FILE_TYPE_REJECTED'
+
+
+def test_customer_document_requires_configured_storage_namespace(monkeypatch):
+    async def permit(*args,**kwargs):return None
+    monkeypatch.setattr(customer360_documents,'authorize',permit)
+    monkeypatch.setattr(customer360_documents,'staff',lambda user:True)
+    monkeypatch.setattr(customer360_documents,'rate_limit',permit)
+    monkeypatch.delenv('STORAGE_APP_NAME',raising=False)
+    monkeypatch.delenv('PRIVATE_FILE_STORAGE_ROOT',raising=False)
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(customer360_documents.upload_document(
+            'customer-a',UploadFile(filename='document.txt',file=BytesIO(b'valid text')),
+            'other','staff',None,{'id':'staff-1'}))
+    assert exc.value.status_code==503
+    assert exc.value.detail['code']=='STORAGE_NOT_CONFIGURED'

@@ -51,11 +51,19 @@ def scan_status_for_return_code(return_code):
     if return_code==1:return 'rejected'
     raise RuntimeError('Malware scanner returned an error.')
 
+def image_file_signature_matches(ext,data):
+    """Validate image headers without trusting a filename or multipart MIME."""
+    magic={'.png':b'\x89PNG\r\n\x1a\n','.jpg':b'\xff\xd8','.jpeg':b'\xff\xd8'}
+    if ext=='.webp':
+        return len(data)>=12 and data[:4]==b'RIFF' and data[8:12]==b'WEBP'
+    return ext not in magic or data.startswith(magic[ext])
+
 def validated_content_type(ext,data):
     if ext in ('.bin','.ori','.mod'):return 'application/octet-stream'
     if ext=='.pdf':return 'application/pdf'
     if ext=='.png':return 'image/png'
     if ext in ('.jpg','.jpeg'):return 'image/jpeg'
+    if ext=='.webp':return 'image/webp'
     if ext=='.csv':content_type='text/csv'
     elif ext in ('.txt','.log'):content_type='text/plain'
     else:fail(422,'FILE_TYPE_REJECTED','This file type is not permitted.')
@@ -112,7 +120,7 @@ async def upload(order_id:str,file:UploadFile=File(...),role:str=Form('input'),c
     if order['status'] not in ('draft','submitted','working','partially_fulfilled','revision_requested'):fail(409,'INVALID_STATE','Files cannot be uploaded to this order.')
     filename=Path((file.filename or 'file').replace('\\','/')).name[:180]
     ext=Path(filename).suffix.lower()
-    if ext not in ('.bin','.ori','.mod','.txt','.csv','.log','.pdf','.png','.jpg','.jpeg'):
+    if ext not in ('.bin','.ori','.mod','.txt','.csv','.log','.pdf','.png','.jpg','.jpeg','.webp'):
         fail(422,'FILE_TYPE_REJECTED','This file type is not permitted.')
     if category in ('supporting_attachment','diagnostic_report') and ext in ('.bin','.ori','.mod'):
         fail(422,'FILE_TYPE_REJECTED','Supporting and diagnostic attachments must be a document, image, or text file.')
@@ -120,7 +128,7 @@ async def upload(order_id:str,file:UploadFile=File(...),role:str=Form('input'),c
     if not data or len(data)>20*1024*1024:fail(422,'FILE_SIZE_REJECTED','Files must be between 1 byte and 20 MB.')
     if data.startswith((b'MZ',b'\x7fELF')):fail(422,'FILE_TYPE_REJECTED','Executable files are not permitted.')
     magic={'.pdf':b'%PDF-','.png':b'\x89PNG\r\n\x1a\n','.jpg':b'\xff\xd8','.jpeg':b'\xff\xd8'}
-    if ext in magic and not data.startswith(magic[ext]):fail(422,'FILE_TYPE_REJECTED','File contents do not match the extension.')
+    if not image_file_signature_matches(ext,data) or (ext in magic and not data.startswith(magic[ext])):fail(422,'FILE_TYPE_REJECTED','File contents do not match the extension.')
     content_type=validated_content_type(ext,data)
     if (os.environ.get('PRIVATE_FILE_STORAGE_ROOT') or '').strip():
         try:
