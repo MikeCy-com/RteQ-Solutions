@@ -1,6 +1,6 @@
 from core import db,document,PERMISSIONS
 from content_data import initial_config
-from id_index_migration import ensure_unique_sparse_id_index
+from id_index_migration import ensure_document_id_index
 from collection_validation import ensure_collection_validators
 from audit_index_policy import restricted_database_mode,validate_audit_indexes
 
@@ -19,10 +19,10 @@ async def initialize():
     for name in DOMAIN_COLLECTIONS:
         if restricted and name=='audit_events':continue
         if name not in existing:await db.create_collection(name)
-        await ensure_unique_sparse_id_index(db[name])
+        await ensure_document_id_index(db[name])
     for name in ('operational_error_buckets','operational_alerts'):
         if name not in existing:await db.create_collection(name)
-        await ensure_unique_sparse_id_index(db[name])
+        await ensure_document_id_index(db[name])
     await db.winols_search_jobs.create_index('request_key',unique=True,name='winols_search_request_unique')
     await db.winols_search_jobs.create_index([('status',1),('created_at',1)],name='winols_search_queue')
     await db.winols_search_jobs.create_index([('order_id',1),('created_at',-1)],name='winols_search_by_order')
@@ -57,7 +57,6 @@ async def initialize():
     await db.event_registrations.create_index(
         [('schedule_offer.delivery_status',1),('schedule_acceptance_status',1),
          ('schedule_offer.approved_at',1)],name='event_schedule_offer_recovery')
-    await db.delivery_provider_settings.create_index('id',unique=True,name='delivery_provider_id_unique')
     await db.event_automation_configs.create_index('event_id',unique=True,name='event_automation_event_unique')
     await db.event_automation_jobs.create_index('delivery_key',unique=True,name='event_automation_delivery_unique')
     await db.event_automation_jobs.create_index([('status',1),('due_at',1)],name='event_automation_due')
@@ -246,7 +245,7 @@ async def initialize():
     from blog_foundation import initialize_blog
     await initialize_blog()
     for name in ('site_drafts','media_assets','payment_settings','checkout_orders','remote_authorizations','refund_requests'):
-        await ensure_unique_sparse_id_index(db[name])
+        await ensure_document_id_index(db[name])
     await db.payment_events.create_index([('provider',1),('event_id',1)],unique=True)
     await db.payment_events.create_index([('provider',1),('status',1),('next_attempt_at',1),('created_at',1)],name='payment_event_worker_queue')
     await db.report_exports.create_index([('user_id',1),('created_at',-1),('id',-1)],name='report_exports_by_user')
@@ -287,13 +286,10 @@ async def initialize():
     await db.pos_transactions.create_index('terminal_id',unique=True,partialFilterExpression={'status':'pending_provider_payment'})
     await db.pos_receipts.create_index('receipt_no',unique=True,partialFilterExpression={'receipt_no':{'$type':'string'}})
     await db.pos_receipts.create_index([('transaction_id',1)],unique=True,sparse=True)
-    await db.provider_payouts.create_index('id',unique=True)
     await db.provider_payouts.create_index([('provider',1),('provider_payout_id',1)],unique=True)
     await db.provider_payouts.create_index('bank_transaction_key',unique=True,partialFilterExpression={'bank_transaction_key':{'$type':'string'}})
     await db.provider_payouts.create_index([('provider',1),('components.id',1)],unique=True,partialFilterExpression={'components.id':{'$type':'string'}})
-    await db.provider_settlement_evidence.create_index('id',unique=True)
     await db.provider_settlement_evidence.create_index([('channel',1),('source_id',1)],unique=True)
-    await db.pos_returns.create_index('id',unique=True)
     await db.pos_returns.create_index('request_key',unique=True)
     await db.pos_returns.create_index([('provider',1),('provider_refund_id',1)],unique=True,partialFilterExpression={'provider_refund_id':{'$type':'string'}})
     await db.pos_returns.create_index([('receipt_id',1),('status',1)])

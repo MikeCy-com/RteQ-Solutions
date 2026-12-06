@@ -2,6 +2,14 @@
 
 
 ID_INDEX_KEYS = [("id", 1)]
+NON_SPARSE_ID_INDEX_NAMES = {
+    "delivery_provider_settings": "delivery_provider_id_unique",
+    "pos_returns": "id_1",
+    "provider_payouts": "id_1",
+    "provider_settlement_evidence": "id_1",
+    "shop_purchase_orders": "id_1",
+    "shop_supplier_invoices": "id_1",
+}
 
 
 def _key_pattern(index):
@@ -66,3 +74,19 @@ async def ensure_unique_sparse_id_index(collection):
     if "id_1" in indexes and _key_pattern(indexes["id_1"]) != ID_INDEX_KEYS:
         options["name"] = _available_index_name(indexes, "rteq_id_unique_sparse")
     await collection.create_index("id", **options)
+
+
+async def ensure_document_id_index(collection):
+    """Apply the collection's ID policy while preserving existing unique indexes."""
+    preferred_name = NON_SPARSE_ID_INDEX_NAMES.get(collection.name)
+    if preferred_name is None:
+        return await ensure_unique_sparse_id_index(collection)
+
+    indexes = await collection.index_information()
+    if any(_is_full_unique_id_index(index) and not index.get("sparse") for index in indexes.values()):
+        return
+
+    # MongoDB 7 can build the stronger index alongside a legacy sparse index.
+    # Keep the existing constraint active even if the new build finds duplicate values.
+    name = preferred_name if preferred_name not in indexes else _available_index_name(indexes, "rteq_id_unique")
+    await collection.create_index("id", unique=True, name=name)

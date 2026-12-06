@@ -112,7 +112,7 @@ jobs:
           cat "$RUNNER_TEMP/verified/evidence.json" >> "$GITHUB_STEP_SUMMARY"
       - name: Store the verified archive for promotion
         if: github.event_name == 'workflow_dispatch' && inputs.publish
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: verified-${{ github.run_id }}-${{ matrix.target }}
           path: ${{ runner.temp }}/verified/
@@ -253,7 +253,7 @@ jobs:
           jq --arg ref "$name@$digest" --arg tag "$tag" '. + {private_ref:$ref,tag:$tag}' evidence.json > publication.json
           echo "- \`$name@$digest\` (linux/amd64)" >> "$GITHUB_STEP_SUMMARY"
       - name: Retain the digest and source/scan record
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: published-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.target }}
           path: ${{ runner.temp }}/verified/publication.json
