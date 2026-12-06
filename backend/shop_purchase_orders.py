@@ -111,7 +111,7 @@ async def create_purchase(supplier_id,body,user):
 
 async def decide_purchase(supplier_id,po_id,body,user):
     from shop_suppliers import _write,_supplier
-    await action(user,'shop.suppliers.manage')
+    await action(user,'shop.suppliers.view' if body.decision=='approve' else 'shop.suppliers.manage')
     await action(user,'shop.cost.view')
     if body.decision=='approve':
         from core import require

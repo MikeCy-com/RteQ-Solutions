@@ -81,6 +81,12 @@ class SupplierProductEdit(SupplierProductFields):
 
 
 async def initialize_suppliers():
+    await db.shop_supplier_invoices.create_index('id',unique=True)
+    await db.shop_supplier_invoices.create_index('request_key',unique=True)
+    await db.shop_supplier_invoices.create_index('invoice_identity',unique=True)
+    await db.shop_supplier_invoices.create_index([('supplier_id',1),('created_at',-1),('id',-1)])
+    await db.shop_supplier_payment_evidence.create_index('evidence_key',unique=True)
+    await db.shop_supplier_payment_evidence.create_index('request_key',unique=True)
     await db.shop_purchase_orders.create_index('id',unique=True)
     await db.shop_purchase_orders.create_index('request_key',unique=True)
     await db.shop_purchase_orders.create_index([('supplier_id',1),('created_at',-1),('id',-1)])
@@ -412,3 +418,53 @@ async def create_supplier_purchase(supplier_id:str,body:PurchaseCreate,user=Depe
 @router.post('/{supplier_id}/purchase-orders/{po_id}/decision',response_model=Result)
 async def review_supplier_purchase(supplier_id:str,po_id:str,body:PurchaseDecision,user=Depends(current_user)):
     return await decide_purchase(supplier_id,po_id,body,user)
+
+
+from shop_supplier_invoices import SupplierBillCreate,SupplierBillDecision,create_bill,decide_bill,bill_access,bill_view
+
+
+@router.get('/{supplier_id}/invoices',response_model=Result)
+async def supplier_invoice_list(supplier_id:str,page:int=Query(1,ge=1,le=10000),user=Depends(current_user)):
+    await bill_access(user)
+    await _supplier(supplier_id)
+    query={'supplier_id':supplier_id}
+    rows=await db.shop_supplier_invoices.find(query,{'_id':0}).sort([('created_at',-1),('id',-1)]).skip((page-1)*25).limit(25).to_list(25)
+    totals=await db.shop_supplier_invoices.aggregate([
+        {'$match':{'supplier_id':supplier_id,'status':'approved'}},
+        {'$group':{'_id':'$currency','gross_minor':{'$sum':'$gross_minor'},'paid_minor':{'$sum':'$paid_minor'}}},
+        {'$project':{'_id':0,'currency':'$_id','gross_minor':1,'paid_minor':1,
+            'outstanding_minor':{'$subtract':['$gross_minor','$paid_minor']}}}]).to_list(100)
+    return {'items':[bill_view(row) for row in rows],'total':await db.shop_supplier_invoices.count_documents(query),'balances':totals}
+
+
+@router.post('/{supplier_id}/invoices',response_model=Result)
+async def supplier_invoice_create(supplier_id:str,body:SupplierBillCreate,user=Depends(current_user)):
+    return await create_bill(supplier_id,body,user)
+
+
+@router.post('/{supplier_id}/invoices/{bill_id}/decision',response_model=Result)
+async def supplier_invoice_decision(supplier_id:str,bill_id:str,body:SupplierBillDecision,user=Depends(current_user)):
+    return await decide_bill(supplier_id,bill_id,body,user)
+
+
+from shop_supplier_invoices import SupplierPaymentRecord,SupplierPaymentDecision,record_supplier_payment,decide_supplier_payment
+
+
+@router.get('/{supplier_id}/invoices/{bill_id}/payments',response_model=Result)
+async def supplier_invoice_payments(supplier_id:str,bill_id:str,page:int=Query(1,ge=1,le=10000),user=Depends(current_user)):
+    await bill_access(user)
+    if not await db.shop_supplier_invoices.find_one({'id':bill_id,'supplier_id':supplier_id},{'_id':0,'id':1}):
+        fail(404,'SUPPLIER_INVOICE_NOT_FOUND','Supplier invoice not found.')
+    query={'supplier_id':supplier_id,'bill_id':bill_id}
+    rows=await db.shop_supplier_payment_evidence.find(query,{'_id':0}).sort([('created_at',-1),('id',-1)]).skip((page-1)*25).limit(25).to_list(25)
+    return {'items':[bill_view(row) for row in rows],'total':await db.shop_supplier_payment_evidence.count_documents(query)}
+
+
+@router.post('/{supplier_id}/invoices/{bill_id}/payments',response_model=Result)
+async def supplier_payment_create(supplier_id:str,bill_id:str,body:SupplierPaymentRecord,user=Depends(current_user)):
+    return await record_supplier_payment(supplier_id,bill_id,body,user)
+
+
+@router.post('/{supplier_id}/invoices/{bill_id}/payments/{payment_id}/decision',response_model=Result)
+async def supplier_payment_decision(supplier_id:str,bill_id:str,payment_id:str,body:SupplierPaymentDecision,user=Depends(current_user)):
+    return await decide_supplier_payment(supplier_id,bill_id,payment_id,body,user)
