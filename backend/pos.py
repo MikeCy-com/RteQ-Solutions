@@ -666,6 +666,27 @@ async def set_cart_customer(cart_id:str,body:CartCustomer,user=Depends(current_u
     return await db.pos_carts.find_one({'id':cart_id},{'_id':0})
 
 
+class CartCoupon(Input):
+    revision:int=Field(strict=True,ge=1)
+    coupon_code:str|None=Field(default=None,min_length=3,max_length=40,pattern=r'^[A-Za-z0-9][A-Za-z0-9_-]{2,39}$')
+
+
+@router.put('/carts/{cart_id}/coupon',response_model=Result)
+async def set_cart_coupon(cart_id:str,body:CartCoupon,user=Depends(current_user)):
+    from core import rate_limit
+    await authorize(user,'pos.sell')
+    await rate_limit('pos-coupon:'+user['id'],20,60)
+    old=await db.pos_carts.find_one({'id':cart_id,'cashier_user_id':user['id'],'status':'draft','revision':body.revision},{'_id':0})
+    if not old:fail(409,'POS_CART_CHANGED','Reload the current sale draft.')
+    await owned_shift(user,old['shift_id'])
+    code=body.coupon_code.upper() if body.coupon_code else None
+    changed=await db.pos_carts.update_one({'id':cart_id,'cashier_user_id':user['id'],'status':'draft','revision':body.revision},
+        {'$set':{'coupon_code':code,'tax_minor':None,'amount_total_minor':None,'tax_status':'pending_review','updated_at':now()},'$inc':{'revision':1}})
+    if not changed.modified_count:fail(409,'POS_CART_CHANGED','Reload the current sale draft.')
+    await audit(user,'pos.coupon_selected','pos_cart',cart_id,after={'coupon_code':code})
+    return await db.pos_carts.find_one({'id':cart_id,'cashier_user_id':user['id']},{'_id':0})
+
+
 @router.get('/carts/{cart_id}', response_model=Result)
 async def get_cart(cart_id: str, user=Depends(current_user)):
     await authorize(user, 'pos.sell')

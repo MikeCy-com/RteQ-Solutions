@@ -8,6 +8,7 @@ from core import Input,db,document,now,fail,audit,transaction,digest
 from shop_inventory import stock_key
 from pos_customer import customer_context
 from shop_pricing import resolve_price
+from shop_promotions import apply_coupon, reserve_coupon, set_claim_status
 
 CASH_GATES={'pos_cyprus_vat','pos_hardware','pos_receipt_archive','pos_accounting','pos_cash_checkout',
     'wallet_policy','tax_policy','lawful_catalog'}
@@ -72,6 +73,7 @@ async def _cart_context(cart_id,user,revision,session):
 
 async def _priced_lines(cart,rules,session,lock=False):
     lines=[]
+    coupon_inputs=[]
     seen=set()
     for line in cart['lines']:
         product=await db.products.find_one({'id':line['product_id'],'status':'published','purchase_mode':'purchase',
@@ -121,13 +123,56 @@ async def _priced_lines(cart,rules,session,lock=False):
             if not changed.modified_count:fail(409,'POS_PRODUCT_CHANGED','Product changed.')
         lines.append({**line,'stock_key':key,'subtotal_minor':net,'tax_minor':tax,'total_minor':gross,
             'tax_treatment':rule['treatment'],'rate_basis_points':rule['rate_basis_points']})
-    return lines
+        coupon_inputs.append({'product_id':product['id'],'price_minor':unit,'quantity':line['quantity'],
+            'currency':'EUR','price_source':line['price_source'],'category_ids':product.get('category_ids',[]),
+            'brand_id':product.get('brand_id'),'product_type':product.get('product_type'),
+            'featured':publication.get('featured',False)})
+    promotion=None
+    if cart.get('coupon_code'):
+        gate=await db.launch_approvals.find_one({'gate':'pos_coupon_checkout','status':'approved',
+            'evidence_reference':{'$type':'string','$ne':''},'discount_tax_basis':'before_tax_calculation'},{'_id':0},session=session)
+        if not gate:fail(503,'POS_COUPON_GATED','Approved coupon tax treatment is required.')
+        customer_type='dealer' if cart.get('dealer_org_id') else (cart.get('customer_snapshot') or {}).get('customer_type')
+        discounted, result=await apply_coupon(coupon_inputs,cart['coupon_code'],cart.get('customer_id'),
+            customer_type,cart.get('dealer_org_id'),session=session)
+        promotion=result['promotion_snapshot']
+        for line, discounted_line in zip(lines,discounted):
+            discount=discounted_line['discount_minor']
+            base=line['quantity']*line['unit_price_minor']-discount
+            if type(discount) is not int or discount<0 or base<0:
+                fail(409,'POS_DISCOUNT_INVALID','Coupon discount is invalid.')
+            rate=line['rate_basis_points']
+            if line['price_includes_tax']:
+                tax=(base*rate+(10000+rate)//2)//(10000+rate)
+                net,gross=base-tax,base
+            else:
+                net=base
+                tax=(base*rate+5000)//10000
+                gross=net+tax
+            line.update(discount_minor=discount,subtotal_minor=net,tax_minor=tax,total_minor=gross)
+        if sum(x['discount_minor'] for x in lines)!=result['discount_minor'] or sum(x['total_minor'] for x in lines)<=0:
+            fail(409,'POS_DISCOUNT_INVALID','Coupon total requires review.')
+    return lines,promotion
 
 
-def _fingerprint(cart,lines,issuer,evidence):
+async def reserve_pos_coupon(sale,session):
+    if sale.get('promotion_snapshot'):
+        await reserve_coupon(sale['promotion_snapshot']['id'],sale.get('customer_id'),sale['id'],session=session,channel='pos')
+
+
+async def settle_pos_coupon(sale,status,session):
+    if not sale.get('promotion_snapshot'):return
+    claim=await db.shop_promotion_claims.find_one({'order_id':sale['id'],'channel':'pos',
+        'promotion_id':sale['promotion_snapshot']['id'],'customer_id':sale.get('customer_id')},{'_id':0},session=session)
+    if not claim or claim.get('status') not in ('reserved',status):
+        fail(409,'POS_COUPON_CLAIM_REVIEW','The reserved coupon use requires review.')
+    await set_claim_status(sale['id'],status,session=session)
+
+
+def _fingerprint(cart,lines,issuer,evidence,promotion=None):
     import json
     return digest(json.dumps({'id':cart['id'],'revision':cart['revision'],'lines':lines,'issuer':issuer,'tax_evidence':evidence,
-        'customer_id':cart.get('customer_id'),'customer_snapshot':cart.get('customer_snapshot'),'dealer_org_id':cart.get('dealer_org_id')},
+        'customer_id':cart.get('customer_id'),'customer_snapshot':cart.get('customer_snapshot'),'dealer_org_id':cart.get('dealer_org_id'),'promotion':promotion},
         sort_keys=True,separators=(',',':')))
 
 
@@ -135,10 +180,11 @@ async def cash_quote(cart_id,body,user):
     async def commit(session):
         rules,issuer,evidence=await _configuration(session)
         cart,shift,terminal,location=await _cart_context(cart_id,user,body.revision,session)
-        lines=await _priced_lines(cart,rules,session)
+        lines,promotion=await _priced_lines(cart,rules,session)
         return {'cart_id':cart_id,'revision':body.revision,'currency':'EUR','lines':lines,
             'subtotal_minor':sum(x['subtotal_minor'] for x in lines),'tax_minor':sum(x['tax_minor'] for x in lines),
-            'amount_total_minor':sum(x['total_minor'] for x in lines),'quote_fingerprint':_fingerprint(cart,lines,issuer,evidence)}
+            'discount_minor':sum(x.get('discount_minor',0) for x in lines),'promotion_code':promotion['code'] if promotion else None,
+            'amount_total_minor':sum(x['total_minor'] for x in lines),'quote_fingerprint':_fingerprint(cart,lines,issuer,evidence,promotion)}
     return await transaction(commit)
 
 
@@ -155,9 +201,9 @@ async def finalize_cash(cart_id,body,user):
             return receipt
         rules,issuer,evidence=await _configuration(session)
         cart,shift,terminal,location=await _cart_context(cart_id,user,body.revision,session)
-        lines=await _priced_lines(cart,rules,session,lock=True)
+        lines,promotion=await _priced_lines(cart,rules,session,lock=True)
         total=sum(x['total_minor'] for x in lines)
-        if total!=body.expected_total_minor or body.quote_fingerprint!=_fingerprint(cart,lines,issuer,evidence):
+        if total!=body.expected_total_minor or body.quote_fingerprint!=_fingerprint(cart,lines,issuer,evidence,promotion):
             fail(409,'POS_QUOTE_CHANGED','Review the current price and tax quote.')
         if body.tendered_minor<total:fail(422,'POS_CASH_INSUFFICIENT','Received cash is less than the sale total.')
         stamp=now()
@@ -167,7 +213,9 @@ async def finalize_cash(cart_id,body,user):
             subtotal_minor=sum(x['subtotal_minor'] for x in lines),tax_minor=sum(x['tax_minor'] for x in lines),
             amount_total_minor=total,tendered_minor=body.tendered_minor,change_minor=body.tendered_minor-total,
             status='completed',payment_status='paid',paid_at=stamp,request_key=key,request_hash=fingerprint,
-            tax_evidence_reference=evidence,accounting_status='review_required')
+            tax_evidence_reference=evidence,accounting_status='review_required',promotion_snapshot=promotion,
+            discount_minor=sum(x.get('discount_minor',0) for x in lines))
+        await reserve_pos_coupon(sale,session)
         for line in sorted(lines,key=lambda x:x['stock_key']):
             account=await db.inventory_accounts.find_one({'stock_key':line['stock_key'],'location_id':location['id']},{'_id':0},session=session)
             if not account or account['on_hand']-account['reserved']<line['quantity']:
@@ -198,6 +246,7 @@ async def finalize_cash(cart_id,body,user):
             terminal_id=terminal['id'],terminal_name=terminal['name'],shift_id=shift['id'],cashier_user_id=user['id'],
             currency='EUR',lines=lines,subtotal_minor=sale['subtotal_minor'],tax_minor=sale['tax_minor'],
             amount_total_minor=total,payment_method='cash',tendered_minor=body.tendered_minor,change_minor=sale['change_minor'])
+        receipt.update(discount_minor=sale['discount_minor'],promotion_code=promotion['code'] if promotion else None)
         sale['receipt_id']=receipt['id']
         changed=await db.pos_shifts.update_one({'id':shift['id'],'revision':shift['revision'],'status':'open'},
             {'$inc':{'cash_sales_minor':total,'revision':1}},session=session)
@@ -205,6 +254,7 @@ async def finalize_cash(cart_id,body,user):
         changed=await db.pos_carts.update_one({'id':cart_id,'revision':body.revision,'status':'draft'},
             {'$set':{'status':'finalized','transaction_id':sale['id'],'receipt_id':receipt['id'],'updated_at':stamp},'$inc':{'revision':1}},session=session)
         if not changed.modified_count:fail(409,'POS_CART_CHANGED','Sale draft changed.')
+        await settle_pos_coupon(sale,'redeemed',session)
         await db.pos_transactions.insert_one(sale.copy(),session=session)
         await db.pos_receipts.insert_one(receipt.copy(),session=session)
         await audit(user,'pos.cash_sale_completed','pos_transaction',sale['id'],after={'receipt_no':number,'total_minor':total},session=session)

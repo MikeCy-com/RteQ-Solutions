@@ -1517,15 +1517,19 @@ def test_pos_cash_tax_uses_integer_line_rounding():
         line_tax(1,100,True,False)
 
 
-def test_pos_card_reserves_then_settles_only_captured_payment(run_api,monkeypatch):
+@pytest.mark.parametrize('with_coupon',[False,True])
+def test_pos_card_reserves_then_settles_only_captured_payment(run_api,monkeypatch,with_coupon):
     import pos_cash_sale as pos
     import pos_card_sale as card
+    import shop_promotions as promotions
     from datetime import datetime
     from zoneinfo import ZoneInfo
     async def check(http,db,principal):
         monkeypatch.setattr(core,'client',db.client)
         monkeypatch.setattr(pos,'db',db)
         monkeypatch.setattr(card,'db',db)
+        monkeypatch.setattr(promotions,'db',db)
+        monkeypatch.setattr(promotions,'client',db.client)
         monkeypatch.setenv('REVOLUT_PARITY_LIVE_APPROVED','1')
         await db.pos_transactions.create_index('cart_id',unique=True)
         await db.pos_receipts.create_index('transaction_id',unique=True)
@@ -1555,10 +1559,19 @@ def test_pos_card_reserves_then_settles_only_captured_payment(run_api,monkeypatc
             'price_includes_tax':False,'tax_category_id':'standard'}
         await db.pos_carts.insert_one({'id':'cart','terminal_id':'terminal','shift_id':'shift',
             'cashier_user_id':principal['id'],'status':'draft','revision':1,'currency':'EUR','lines':[line]})
+        total=2142 if with_coupon else 2380
+        if with_coupon:
+            await db.launch_approvals.insert_one({'gate':'pos_coupon_checkout','status':'approved',
+                'evidence_reference':'test-only','discount_tax_basis':'before_tax_calculation'})
+            await db.shop_promotions.insert_one({'id':'promo','name':'Test discount','code':'TEST10','status':'active',
+                'currency':'EUR','scope':'all','discount_type':'fixed','value':200,'minimum_order_minor':0,
+                'starts_at':'2000-01-01T00:00:00+00:00','ends_at':'2099-01-01T00:00:00+00:00',
+                'total_usage_limit':1,'usage_revision':0,'combinable':False})
+            await db.pos_carts.update_one({'id':'cart'},{'$set':{'coupon_code':'TEST10'}})
         quote=await pos.cash_quote('cart',pos.CashQuote(revision=1),principal)
-        assert quote['amount_total_minor']==2380
+        assert quote['amount_total_minor']==total
         body=card.CardStart(revision=1,request_id=uuid4(),quote_fingerprint=quote['quote_fingerprint'],
-            expected_total_minor=2380)
+            expected_total_minor=total)
         calls=[]
         state={'captured':False,'wrong_order':False}
         class Provider:
@@ -1572,15 +1585,21 @@ def test_pos_card_reserves_then_settles_only_captured_payment(run_api,monkeypatc
                 return {'id':'intent','order_id':order,'terminal_id':terminal,'amount_minor':amount}
             async def pos_intent_status(self,ref):
                 return {'id':ref,'state':'completed','order_id':'merchant','terminal_id':'device',
-                    'amount_minor':2380,'currency':'EUR','payment_id':'payment'}
+                    'amount_minor':total,'currency':'EUR','payment_id':'payment'}
             async def retrieve(self,ref):
                 saved=await db.pos_transactions.find_one({'cart_id':'cart'})
-                return {'id':ref,'livemode':True,'provider_type':'payment','currency':'eur','amount_total':2380,
+                return {'id':ref,'livemode':True,'provider_type':'payment','currency':'eur','amount_total':total,
                     'metadata':{'rteq_pos_sale_id':saved['id']},'provider_state':'completed' if state['captured'] else 'authorised'}
             async def pos_payment_status(self,ref,amount,currency):
                 return {'payment_id':ref,'verified':state['captured'],'order_id':'wrong' if state['wrong_order'] else 'merchant'}
         monkeypatch.setattr(card,'gateway',lambda _:Provider())
         started=await card.start_card('cart',body,principal)
+        if with_coupon:
+            claim=await db.shop_promotion_claims.find_one({'order_id':started['id']})
+            assert claim['status']=='reserved' and claim['channel']=='pos' and 'expires_at' not in claim
+            await db.shop_promotion_claims.update_one({'order_id':started['id']},{'$set':{'expires_at':'2000-01-01T00:00:00+00:00'}})
+            await promotions.release_expired_claims()
+            assert (await db.shop_promotion_claims.find_one({'order_id':started['id']}))['status']=='reserved'
         assert started['status']=='pending_provider_payment'
         assert (await card.start_card('cart',body,principal))['id']==started['id']
         assert calls==['order','intent']
@@ -1597,21 +1616,28 @@ def test_pos_card_reserves_then_settles_only_captured_payment(run_api,monkeypatc
         stock=await db.inventory_accounts.find_one({'id':'stock'})
         assert stock['on_hand']==1 and stock['reserved']==1
         shift=await db.pos_shifts.find_one({'id':'shift'})
-        assert shift['cash_sales_minor']==0 and shift['card_sales_minor']==2380
+        assert shift['cash_sales_minor']==0 and shift['card_sales_minor']==total
         assert await db.pos_receipts.count_documents({})==1
         assert await db.inventory_movements.count_documents({})==1
+        if with_coupon:
+            assert (await db.shop_promotion_claims.find_one({'order_id':started['id']}))['status']=='redeemed'
+            assert await db.shop_promotion_claims.count_documents({})==1
     run_api(check)
 
 
-def test_pos_card_cancellation_releases_only_confirmed_unpaid_stock(run_api,monkeypatch):
+@pytest.mark.parametrize('with_coupon',[False,True])
+def test_pos_card_cancellation_releases_only_confirmed_unpaid_stock(run_api,monkeypatch,with_coupon):
     import pos_cash_sale as pos
     import pos_card_sale as card
+    import shop_promotions as promotions
     from datetime import datetime
     from zoneinfo import ZoneInfo
     async def check(http,db,principal):
         monkeypatch.setattr(core,'client',db.client)
         monkeypatch.setattr(pos,'db',db)
         monkeypatch.setattr(card,'db',db)
+        monkeypatch.setattr(promotions,'db',db)
+        monkeypatch.setattr(promotions,'client',db.client)
         monkeypatch.setenv('REVOLUT_PARITY_LIVE_APPROVED','1')
         await db.pos_transactions.create_index('cart_id',unique=True)
         await db.pos_receipts.create_index('transaction_id',unique=True)
@@ -1641,10 +1667,19 @@ def test_pos_card_cancellation_releases_only_confirmed_unpaid_stock(run_api,monk
             'price_includes_tax':False,'tax_category_id':'standard'}
         await db.pos_carts.insert_one({'id':'cart','terminal_id':'terminal','shift_id':'shift',
             'cashier_user_id':principal['id'],'status':'draft','revision':1,'currency':'EUR','lines':[line]})
+        total=2142 if with_coupon else 2380
+        if with_coupon:
+            await db.launch_approvals.insert_one({'gate':'pos_coupon_checkout','status':'approved',
+                'evidence_reference':'test-only','discount_tax_basis':'before_tax_calculation'})
+            await db.shop_promotions.insert_one({'id':'promo','name':'Test discount','code':'TEST10','status':'active',
+                'currency':'EUR','scope':'all','discount_type':'fixed','value':200,'minimum_order_minor':0,
+                'starts_at':'2000-01-01T00:00:00+00:00','ends_at':'2099-01-01T00:00:00+00:00',
+                'total_usage_limit':1,'usage_revision':0,'combinable':False})
+            await db.pos_carts.update_one({'id':'cart'},{'$set':{'coupon_code':'TEST10'}})
         quote=await pos.cash_quote('cart',pos.CashQuote(revision=1),principal)
-        assert quote['amount_total_minor']==2380
+        assert quote['amount_total_minor']==total
         body=card.CardStart(revision=1,request_id=uuid4(),quote_fingerprint=quote['quote_fingerprint'],
-            expected_total_minor=2380)
+            expected_total_minor=total)
         calls=[]
         state={'intent':'pending','order':'pending','uncertain':True}
         class Provider:
@@ -1657,10 +1692,10 @@ def test_pos_card_cancellation_releases_only_confirmed_unpaid_stock(run_api,monk
                 return {'id':'intent','order_id':order,'terminal_id':terminal,'amount_minor':amount}
             async def pos_intent_status(self,ref):
                 return {'id':ref,'state':state['intent'],'order_id':'merchant','terminal_id':'device',
-                    'amount_minor':2380,'currency':'EUR','payment_id':'payment'}
+                    'amount_minor':total,'currency':'EUR','payment_id':'payment'}
             async def retrieve(self,ref):
                 saved=await db.pos_transactions.find_one({'cart_id':'cart'})
-                return {'id':ref,'livemode':True,'provider_type':'payment','currency':'eur','amount_total':2380,
+                return {'id':ref,'livemode':True,'provider_type':'payment','currency':'eur','amount_total':total,
                     'metadata':{'rteq_pos_sale_id':saved['id']},'provider_state':state['order']}
             async def cancel_pos_intent(self,ref):
                 calls.append('cancel-intent')
@@ -1673,6 +1708,12 @@ def test_pos_card_cancellation_releases_only_confirmed_unpaid_stock(run_api,monk
                 return await self.retrieve(ref)
         monkeypatch.setattr(card,'gateway',lambda _:Provider())
         started=await card.start_card('cart',body,principal)
+        if with_coupon:
+            claim=await db.shop_promotion_claims.find_one({'order_id':started['id']})
+            assert claim['status']=='reserved' and claim['channel']=='pos' and 'expires_at' not in claim
+            await db.shop_promotion_claims.update_one({'order_id':started['id']},{'$set':{'expires_at':'2000-01-01T00:00:00+00:00'}})
+            await promotions.release_expired_claims()
+            assert (await db.shop_promotion_claims.find_one({'order_id':started['id']}))['status']=='reserved'
         command=card.CardCancel(reason='Customer cancelled payment')
         state['order']='authorised'
         with pytest.raises(HTTPException):
@@ -1696,6 +1737,9 @@ def test_pos_card_cancellation_releases_only_confirmed_unpaid_stock(run_api,monk
         assert await db.pos_receipts.count_documents({})==0
         assert await db.inventory_movements.count_documents({})==0
         assert (await db.pos_shifts.find_one({'id':'shift'}))['cash_sales_minor']==0
+        if with_coupon:
+            assert (await db.shop_promotion_claims.find_one({'order_id':started['id']}))['status']=='released'
+            assert await db.shop_promotion_claims.count_documents({})==1
     run_api(check)
 
 
@@ -1776,4 +1820,77 @@ def test_pos_customer_scope_and_approved_price_are_revalidated_at_settlement(run
         assert receipt['amount_total_minor']==1904 and receipt['change_minor']==96
         sale=await db.pos_transactions.find_one({'cart_id':'cart'})
         assert sale['customer_id']=='buyer' and sale['lines'][0]['price_rule_id']=='buyer-price'
+    run_api(check)
+
+
+def test_pos_coupon_redemption_shares_online_limit_and_rolls_back_with_stock(run_api,monkeypatch):
+    import pos_cash_sale as pos
+    import shop_promotions as promotions
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    async def check(http,db,principal):
+        monkeypatch.setattr(core,'client',db.client)
+        monkeypatch.setattr(pos,'db',db)
+        monkeypatch.setattr(promotions,'db',db)
+        monkeypatch.setattr(promotions,'client',db.client)
+        await db.pos_transactions.create_index('cart_id',unique=True)
+        await db.pos_receipts.create_index('transaction_id',unique=True)
+        for gate in pos.CASH_GATES:
+            row={'gate':gate,'status':'approved','evidence_reference':'test-only'}
+            if gate=='pos_cyprus_vat':
+                row.update(pos_tax_rules={'standard':{'rate_basis_points':1900,
+                    'price_includes_tax':False,'treatment':'Test VAT'}},
+                    rounding='line_half_up',effective_from='2000-01-01',effective_until='2099-12-31')
+            if gate=='pos_receipt_archive':
+                row['issuer_snapshot']={'legal_name':'Test Issuer','address':'Test Address','vat_number':'TEST','country_code':'CY'}
+            await db.launch_approvals.insert_one(row)
+        year=datetime.now(ZoneInfo('Europe/Nicosia')).year
+        await db.invoice_sequences.insert_one({'series_id':f'POS-{year}','year':year,'status':'active',
+            'prefix':'POS','number_width':6,'next_sequence':1})
+        await db.products.update_one({'id':'p1'},{'$set':{'status':'published','purchase_mode':'purchase',
+            'price_minor':1000,'currency':'EUR','tax_category_id':'standard','price_includes_tax':False,
+            'publication':{'purchase_mode':'purchase','stock_tracking':True,'price_minor':1000}}})
+        await db.inventory_accounts.insert_one({'id':'stock','stock_key':'p1:base','location_id':'main',
+            'product_id':'p1','variant_id':None,'on_hand':3,'reserved':1,'revision':1})
+        await db.pos_terminals.insert_one({'id':'terminal','name':'Counter','status':'active','inventory_location_id':'main'})
+        await db.pos_shifts.insert_one({'id':'shift','terminal_id':'terminal','cashier_user_id':principal['id'],
+            'status':'open','revision':1,'cash_sales_minor':0})
+        line={'id':'line','product_id':'p1','variant_id':None,'name':'Tool','quantity':2,
+            'unit_price_minor':1000,'price_source':'retail','price_rule_id':None,'discount_minor':0,
+            'price_includes_tax':False,'tax_category_id':'standard'}
+        await db.pos_carts.insert_one({'id':'cart','terminal_id':'terminal','shift_id':'shift',
+            'cashier_user_id':principal['id'],'status':'draft','revision':1,'currency':'EUR','lines':[line]})
+        await db.launch_approvals.insert_one({'gate':'pos_coupon_checkout','status':'approved',
+            'evidence_reference':'test-only','discount_tax_basis':'before_tax_calculation'})
+        await db.shop_promotions.insert_one({'id':'promo','name':'Test discount','code':'TEST10','status':'active',
+            'currency':'EUR','scope':'all','discount_type':'percentage','value':1000,'minimum_order_minor':0,
+            'starts_at':'2000-01-01T00:00:00+00:00','ends_at':'2099-01-01T00:00:00+00:00',
+            'total_usage_limit':1,'usage_revision':0,'combinable':False})
+        await db.pos_carts.update_one({'id':'cart'},{'$set':{'coupon_code':'TEST10'}})
+        quote=await pos.cash_quote('cart',pos.CashQuote(revision=1),principal)
+        assert quote['amount_total_minor']==2142 and quote['discount_minor']==200 and quote['tax_minor']==342
+        body=pos.CashFinalize(revision=1,request_id=uuid4(),quote_fingerprint=quote['quote_fingerprint'],
+            expected_total_minor=2142,tendered_minor=3000)
+        await db.inventory_accounts.update_one({'id':'stock'},{'$set':{'reserved':2}})
+        with pytest.raises(HTTPException):
+            await pos.finalize_cash('cart',body,principal)
+        assert await db.pos_transactions.count_documents({})==0
+        assert await db.shop_promotion_claims.count_documents({})==0
+        assert (await db.pos_shifts.find_one({'id':'shift'}))['cash_sales_minor']==0
+        await db.inventory_accounts.update_one({'id':'stock'},{'$set':{'reserved':1}})
+        first,second=await asyncio.gather(pos.finalize_cash('cart',body,principal),pos.finalize_cash('cart',body,principal))
+        assert first==second and first['change_minor']==858
+        assert first['receipt_no']==f'POS-{year}-000001'
+        stock=await db.inventory_accounts.find_one({'id':'stock'})
+        assert stock['on_hand']==1 and stock['reserved']==1
+        assert (await db.pos_shifts.find_one({'id':'shift'}))['cash_sales_minor']==2142
+        assert await db.pos_transactions.count_documents({})==1
+        assert await db.pos_receipts.count_documents({})==1
+        assert await db.inventory_movements.count_documents({})==1
+        assert (await db.pos_carts.find_one({'id':'cart'}))['status']=='finalized'
+        claim=await db.shop_promotion_claims.find_one({'channel':'pos'})
+        assert claim['status']=='redeemed' and 'expires_at' not in claim
+        assert await db.shop_promotion_claims.count_documents({})==1
+        with pytest.raises(HTTPException):
+            await promotions.reserve_coupon('promo','another-customer','online-order')
     run_api(check)

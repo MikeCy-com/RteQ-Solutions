@@ -4,7 +4,7 @@ import os
 from pydantic import Field
 from core import Input,db,document,now,fail,audit,transaction,digest
 from payment_gateway import gateway
-from pos_cash_sale import CASH_GATES,_configuration,_cart_context,_priced_lines,_fingerprint
+from pos_cash_sale import CASH_GATES,_configuration,_cart_context,_priced_lines,_fingerprint,reserve_pos_coupon,settle_pos_coupon
 from datetime import datetime
 from zoneinfo import ZoneInfo
 import re
@@ -40,9 +40,9 @@ async def reserve_card(cart_id,body,user):
             fail(409,'POS_TERMINAL_NOT_BOUND','Pair a Revolut Terminal before card checkout.')
         if await db.pos_transactions.find_one({'terminal_id':terminal['id'],'status':'pending_provider_payment'}, {'_id':0,'id':1},session=session):
             fail(409,'POS_CARD_PAYMENT_PENDING','Resolve the existing terminal payment first.')
-        lines=await _priced_lines(cart,rules,session,lock=True)
+        lines,promotion=await _priced_lines(cart,rules,session,lock=True)
         total=sum(x['total_minor'] for x in lines)
-        if total!=body.expected_total_minor or body.quote_fingerprint!=_fingerprint(cart,lines,issuer,evidence):
+        if total!=body.expected_total_minor or body.quote_fingerprint!=_fingerprint(cart,lines,issuer,evidence,promotion):
             fail(409,'POS_QUOTE_CHANGED','Review the current price and tax quote.')
         year=datetime.now(ZoneInfo('Europe/Nicosia')).year
         if not await db.invoice_sequences.find_one({'series_id':f'POS-{year}','status':'active','year':year},{'_id':0,'series_id':1},session=session):
@@ -54,7 +54,9 @@ async def reserve_card(cart_id,body,user):
             provider_location_id=terminal['revolut_location_id'],subtotal_minor=sum(x['subtotal_minor'] for x in lines),
             tax_minor=sum(x['tax_minor'] for x in lines),amount_total_minor=total,tax_status='approved',
             issuer_snapshot=issuer,tax_evidence_reference=evidence,status='pending_provider_payment',
-            payment_status='pending',provider_phase='ready',request_key=key,request_hash=fingerprint)
+            payment_status='pending',provider_phase='ready',request_key=key,request_hash=fingerprint,
+            promotion_snapshot=promotion,discount_minor=sum(x.get('discount_minor',0) for x in lines))
+        await reserve_pos_coupon(sale,session)
         for line in sorted(lines,key=lambda x:x['stock_key']):
             account=await db.inventory_accounts.find_one({'stock_key':line['stock_key'],'location_id':location['id']},{'_id':0},session=session)
             if not account or account['on_hand']-account['reserved']<line['quantity']:
@@ -159,6 +161,8 @@ async def settle_card(sale,user,payment_id, *, manager=False):
         changed=await db.pos_transactions.update_one({'id':row['id'],'status':'pending_provider_payment'},
             {'$set':values},session=session)
         if not changed.modified_count:fail(409,'POS_PAYMENT_CHANGED','Sale changed.')
+        receipt.update(discount_minor=row.get('discount_minor',0),promotion_code=(row.get('promotion_snapshot') or {}).get('code'))
+        await settle_pos_coupon(row,'redeemed',session)
         await db.pos_receipts.insert_one(receipt.copy(),session=session)
         await audit(user,'pos.card_sale_completed','pos_transaction',row['id'],after={'receipt_no':number,'total_minor':row['amount_total_minor']},session=session)
         return public_sale({**row,**values})
@@ -246,6 +250,7 @@ async def _release_cancelled(sale,user,reason,evidence, *, manager=False):
         changed=await db.pos_shifts.update_one({'id':row['shift_id'],'status':'open','cashier_user_id':row['cashier_user_id']},
             {'$inc':{'revision':1}},session=session)
         if not changed.modified_count:fail(409,'POS_SHIFT_CHANGED','Shift requires review.')
+        await settle_pos_coupon(row,'released',session)
         await audit(user,'pos.card_sale_cancelled','pos_transaction',row['id'],
             after={'reason':reason,'evidence':evidence,'amount_minor':row['amount_total_minor']},session=session)
         return public_sale({**row,**values,'error_code':None})
