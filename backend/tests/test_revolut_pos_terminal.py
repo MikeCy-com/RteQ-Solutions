@@ -85,3 +85,29 @@ def test_binding_models_require_revision_and_valid_device_ids():
     assert ok.provider_terminal_id==DEVICE
     with pytest.raises(ValidationError):
         pos.RevolutTerminalBinding(location_id='../bad',provider_terminal_id=DEVICE,reason='Pair',revision=1)
+
+
+def test_stripe_pos_refund_uses_exact_payment_intent_and_stable_provider_key(monkeypatch):
+    from payment_gateway import StripeGateway
+    import stripe
+    monkeypatch.setenv('STRIPE_MODE','test')
+    monkeypatch.setenv('STRIPE_SECRET_KEY','sk_test_fixture')
+    calls=[]
+    intent={'id':'pi_fixture','livemode':False,'status':'succeeded','currency':'eur','amount_received':1200}
+    monkeypatch.setattr(stripe.PaymentIntent,'retrieve',lambda *args,**kwargs:SimpleNamespace(to_dict_recursive=lambda:intent))
+    def create(**kwargs):
+        calls.append(kwargs)
+        return SimpleNamespace(id='re_fixture')
+    monkeypatch.setattr(stripe.Refund,'create',create)
+    provider=StripeGateway()
+    result=asyncio.run(provider.refund_pos_payment('pi_fixture',500,'EUR','return-fixture'))
+    assert result=={'provider_refund_id':'re_fixture','status':'processing'}
+    assert calls[0]['payment_intent']=='pi_fixture'
+    assert calls[0]['amount']==500 and calls[0]['metadata']['rteq_refund_id']=='return-fixture'
+    assert calls[0]['idempotency_key']=='rteq-pos-refund:return-fixture'
+    with pytest.raises(HTTPException):
+        asyncio.run(provider.refund_pos_payment('pi_fixture',1300,'EUR','bad'))
+    intent['livemode']=True
+    with pytest.raises(HTTPException):
+        asyncio.run(provider.refund_pos_payment('pi_fixture',500,'EUR','bad-mode'))
+    assert len(calls)==1

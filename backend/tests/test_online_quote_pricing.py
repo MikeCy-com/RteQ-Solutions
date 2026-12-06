@@ -51,6 +51,187 @@ class AsyncRows:
 
 
 class OnlineQuotePricingTests(unittest.TestCase):
+    def test_hosted_checkout_response_is_bound_to_provider_id_and_mode(self):
+        order = {'id': 'order-1', 'provider': 'stripe', 'livemode': False}
+        session = {'session_id': 'cs_test_valid123', 'checkout_url': 'https://checkout.stripe.com/c/pay/valid', 'livemode': False}
+        self.assertEqual(payments._shop_checkout_response(order, session), {
+            'order_id': 'order-1', 'session_id': 'cs_test_valid123',
+            'checkout_url': 'https://checkout.stripe.com/c/pay/valid',
+        })
+        for change in (
+            {'livemode': True}, {'livemode': 0}, {'livemode': None},
+            {'session_id': 'bad'}, {'session_id': None},
+            {'checkout_url': 'https://checkout.stripe.com.evil.example/pay'},
+            {'checkout_url': 'https://user@checkout.stripe.com/pay'},
+            {'checkout_url': 'https://checkout.stripe.com:444/pay'},
+            {'checkout_url': 'http://checkout.stripe.com/pay'},
+            {'checkout_url': 123},
+            {'checkout_url': 'https://checkout.stripe.com/\nredirect'},
+        ):
+            with self.subTest(change=change):
+                self.assertIsNone(payments._shop_checkout_response(order, {**session, **change}))
+        self.assertIsNone(payments._shop_checkout_response(order, None))
+
+    def test_revolut_session_uses_its_own_host_and_uuid(self):
+        order = {'id': 'order-2', 'provider': 'revolut', 'livemode': False}
+        session = {'session_id': '12345678-1234-4234-8234-123456789012',
+                   'checkout_url': 'https://sandbox-checkout.revolut.com/pay', 'livemode': False}
+        self.assertEqual(payments._shop_checkout_response(order, session)['order_id'], 'order-2')
+        self.assertIsNone(payments._shop_checkout_response(order, {**session, 'session_id': 'cs_test_valid'}))
+        self.assertIsNone(payments._shop_checkout_response(order, {**session, 'checkout_url': 'https://checkout.stripe.com/pay'}))
+
+    def test_idempotent_checkout_does_not_redirect_closed_or_review_orders(self):
+        order = {'id': 'order-1', 'provider': 'stripe', 'livemode': False,
+                 'payment_status': 'pending', 'status': 'initiated', 'request_hash': 'hash',
+                 'checkout_url': 'https://checkout.stripe.com/pay', 'provider_session_id': 'cs_test_valid'}
+        self.assertEqual(payments._replay_shop_checkout(order, 'hash')['order_id'], 'order-1')
+        for change, code in (
+            ({'payment_status': 'paid'}, 'CHECKOUT_CLOSED'),
+            ({'payment_status': 'expired'}, 'CHECKOUT_CLOSED'),
+            ({'status': 'review_required'}, 'CHECKOUT_REVIEW_REQUIRED'),
+            ({'status': 'setup_required'}, 'CHECKOUT_REVIEW_REQUIRED'),
+            ({'checkout_url': 'https://evil.example/pay'}, 'CHECKOUT_REVIEW_REQUIRED'),
+            ({'checkout_url': None}, 'CHECKOUT_PENDING'),
+            ({'request_hash': 'other'}, 'IDEMPOTENCY_CONFLICT'),
+        ):
+            with self.subTest(change=change):
+                with self.assertRaises(HTTPException) as caught:
+                    payments._replay_shop_checkout({**order, **change}, 'hash')
+                self.assertEqual(caught.exception.status_code, 409)
+                self.assertEqual(caught.exception.detail['code'], code)
+
+    def test_concurrent_checkout_insert_replays_winner_without_provider_call(self):
+        from pymongo.errors import DuplicateKeyError
+        import hashlib
+        import json
+        body = Cart(items=[CartItem(product_id='product-1', quantity=1)])
+        request_hash = hashlib.sha256(json.dumps(body.model_dump(include={'items','coupon_code'}), sort_keys=True).encode()).hexdigest()
+        winner = {'id': 'winner', 'provider': 'stripe', 'livemode': False,
+                  'payment_status': 'pending', 'status': 'initiated', 'request_hash': request_hash,
+                  'checkout_url': 'https://checkout.stripe.com/pay', 'provider_session_id': 'cs_test_winner'}
+        class Orders:
+            reads = 0
+            async def find_one(self, query, projection):
+                self.reads += 1
+                return None if self.reads == 1 else winner
+            async def insert_one(self, row):
+                raise DuplicateKeyError('concurrent checkout')
+        class Settings:
+            async def find_one(self, query, projection):
+                return {'enabled': True, 'active_provider': 'stripe', 'tax_mode': 'calc_only'}
+        class Provider:
+            id = 'stripe'
+            def is_live(self):
+                return False
+            async def checkout(self, *args):
+                raise AssertionError('duplicate provider call')
+        async def context(user):
+            return 'customer-1', {}, None, 'individual'
+        async def quote_lines(*args):
+            return [{'price_minor': 100, 'quantity': 1, 'currency': 'EUR', 'product_type': 'digital'}]
+        async def coupon(lines, *args):
+            return lines, {}
+        async def no_rate_limit(*args):
+            pass
+        with patch.object(payments, 'db', SimpleNamespace(checkout_orders=Orders(), payment_settings=Settings())), \
+             patch.object(payments, 'gateway', lambda _: Provider()), \
+             patch.object(payments, 'checkout_customer_context', context), \
+             patch.object(payments, 'quote_items', quote_lines), \
+             patch.object(payments, 'apply_coupon', coupon), \
+             patch.object(payments, 'rate_limit', no_rate_limit):
+            result = run_immediate_coroutine(payments.checkout(body, {'id': 'user-1'}, 'retry-key-1'))
+        self.assertEqual(result['order_id'], 'winner')
+
+    def test_uncertain_provider_failure_keeps_order_for_reconciliation(self):
+        class Orders:
+            async def find_one(self, query, projection):
+                return None
+            async def update_one(self, query, update):
+                updates.append((query, update))
+        class Settings:
+            async def find_one(self, query, projection):
+                return {'enabled': True, 'active_provider': 'stripe', 'tax_mode': 'calc_only'}
+        class Provider:
+            id = 'stripe'
+            def is_live(self):
+                return False
+            async def checkout(self, *args):
+                raise payments.PaymentProviderError('response lost')
+        async def context(user):
+            return 'customer-1', {}, None, 'individual'
+        async def quote_lines(*args):
+            return [{'price_minor': 100, 'quantity': 1, 'currency': 'EUR', 'product_type': 'digital'}]
+        async def coupon(lines, *args):
+            return lines, {}
+        async def create(order, user):
+            orders.append(order)
+        async def no_rate_limit(*args):
+            pass
+        async def unexpected_release(*args, **kwargs):
+            raise AssertionError('Do not release reservations on uncertain provider outcomes')
+        orders, updates = [], []
+        with patch.object(payments, 'db', SimpleNamespace(checkout_orders=Orders(), payment_settings=Settings())), \
+             patch.object(payments, 'gateway', lambda _: Provider()), \
+             patch.object(payments, 'checkout_customer_context', context), \
+             patch.object(payments, 'quote_items', quote_lines), \
+             patch.object(payments, 'apply_coupon', coupon), \
+             patch.object(payments, '_create_checkout_order', create), \
+             patch.object(payments, 'set_claim_status', unexpected_release), \
+             patch.object(payments, 'rate_limit', no_rate_limit):
+            with self.assertRaises(HTTPException) as caught:
+                run_immediate_coroutine(payments.checkout(
+                    Cart(items=[CartItem(product_id='product-1', quantity=1)]),
+                    {'id': 'user-1'}, 'retry-key-1'))
+        self.assertEqual(caught.exception.detail['code'], 'CHECKOUT_REVIEW_REQUIRED')
+        self.assertEqual(len(orders), 1)
+        self.assertEqual(updates, [
+            ({'id': orders[0]['id'], 'payment_status': 'pending'},
+             {'$set': {'status': 'review_required', 'provider_error_code': 'PROVIDER_REQUEST_UNCERTAIN'}}),
+        ])
+
+    def test_shipping_quote_requires_explicit_rate_and_matches_country_currency(self):
+        methods = [
+            {'id': 'standard', 'enabled': True, 'countries': ['CY'], 'rate_currency': 'EUR',
+             'flat_rate_minor': 500, 'free_shipping_from_minor': 10000},
+            {'id': 'free', 'enabled': True, 'countries': ['CY'], 'rate_currency': 'EUR',
+             'flat_rate_minor': 0},
+            {'id': 'unpriced', 'enabled': True, 'countries': ['CY'], 'rate_currency': 'EUR'},
+            {'id': 'wrong-country', 'enabled': True, 'countries': ['GR'], 'rate_currency': 'EUR', 'flat_rate_minor': 100},
+            {'id': 'wrong-currency', 'enabled': True, 'countries': ['CY'], 'rate_currency': 'USD', 'flat_rate_minor': 100},
+            {'id': 'disabled', 'enabled': False, 'countries': ['CY'], 'rate_currency': 'EUR', 'flat_rate_minor': 100},
+            {'id': 'invalid', 'enabled': True, 'countries': ['CY'], 'rate_currency': 'EUR', 'flat_rate_minor': True},
+        ]
+        options = payments.shipping_rate_options({'shipping_methods': methods}, 'CY', 'EUR', 9999)
+        self.assertEqual([(x['id'], x['shipping_minor']) for x in options], [('free', 0), ('standard', 500)])
+        options = payments.shipping_rate_options({'shipping_methods': methods}, 'CY', 'EUR', 10000)
+        self.assertEqual([(x['id'], x['shipping_minor']) for x in options], [('free', 0), ('standard', 0)])
+        self.assertTrue(all(x['tax_status'] == 'pending_review' for x in options))
+
+    def test_shipping_selection_rejects_stale_and_modified_quotes(self):
+        settings = {'revision': 7, 'shipping_methods': [{'id': 'courier', 'enabled': True,
+            'countries': ['CY'], 'rate_currency': 'EUR', 'flat_rate_minor': 500}]}
+        values = {'items': [{'product_id': 'product', 'quantity': 1}], 'shipping_country': 'CY',
+            'shipping_method_id': 'courier', 'shipping_quote_minor': 500, 'shipping_settings_revision': 7}
+        selected = payments.select_shipping_rate(Cart(**values), settings, 'eur', 1000)
+        self.assertEqual(selected['shipping_minor'], 500)
+        self.assertEqual(selected['destination_country'], 'CY')
+        for change in ({'shipping_quote_minor': 0}, {'shipping_settings_revision': 6}, {'shipping_country': 'GR'}):
+            with self.assertRaises(HTTPException) as error:
+                payments.select_shipping_rate(Cart(**{**values, **change}), settings, 'eur', 1000)
+            self.assertEqual(error.exception.detail['code'], 'SHIPPING_QUOTE_CHANGED')
+
+    def test_finance_keeps_shipping_outside_merchandise_stock_lines(self):
+        from shop_finance import invoice_draft_lines
+        order = {'currency': 'eur', 'shipping_minor': 500,
+            'shipping_quote': {'shipping_minor': 500, 'currency': 'EUR', 'name_en': 'Courier'},
+            'items': [{'title': 'Tool', 'price_minor': 1000, 'quantity': 1, 'currency': 'EUR'}],
+            'payment_evidence': {'net_minor': 1500}}
+        lines = invoice_draft_lines(order)
+        self.assertEqual(len(lines), 2)
+        self.assertEqual(lines[1]['line_type'], 'shipping')
+        self.assertEqual(lines[1]['subtotal_minor'], 500)
+        self.assertIsNone(lines[1]['tax_minor'])
+
     def test_physical_checkout_destinations_use_only_enabled_shipping_methods(self):
         countries = payments.checkout_shipping_countries({'shipping_methods': [
             {'enabled': False, 'countries': ['US']},

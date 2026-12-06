@@ -21,6 +21,9 @@ from pymongo.errors import DuplicateKeyError
 from auth import current_user
 from core import db, Input, Result, document, fail, require, customer_scope, audit, now, digest, permissions, transaction, rate_limit
 from customer360_models import InvoiceDraft
+from shop_invoice_issue import ShopInvoiceTaxReview, ShopInvoiceIssue, review_shop_invoice, issue_shop_invoice
+from shop_invoice_pdf import invoice_pdf_response, credit_note_pdf_response
+from shop_credit_note_issue import CreditReview, CreditIssue, linked_credit, review_credit, issue_credit
 
 router = APIRouter()
 
@@ -28,11 +31,11 @@ ACCOUNTING_EXPORT_MAX_ROWS = 10000
 ACCOUNTING_EXPORT_MAX_BYTES = 8 * 1024 * 1024
 
 RECORDS = {
-    'invoices': ('invoices', ('id', 'invoice_no', 'customer_id', 'customer_name', 'currency', 'subtotal_minor', 'amount_total_minor', 'total_minor', 'paid_minor', 'status', 'due_date', 'lines', 'notes', 'tax_status', 'revision', 'voided_at', 'voided_by', 'void_reason', 'created_at', 'issued_at')),
+    'invoices': ('invoices', ('id', 'invoice_no', 'customer_id', 'customer_name', 'currency', 'subtotal_minor', 'amount_total_minor', 'total_minor', 'paid_minor', 'status', 'due_date', 'lines', 'notes', 'tax_status', 'revision', 'voided_at', 'voided_by', 'void_reason', 'created_at', 'issued_at', 'shop_order_id', 'tax_minor')),
     'payments': ('payments', ('id', 'customer_id', 'customer_name', 'amount_minor', 'allocated_minor', 'currency', 'status', 'payment_date', 'method', 'reference', 'invoice_id', 'created_at', 'verified_at', 'verified_by', 'reviewed_by', 'verification_reference', 'verification_reason', 'rejected_at', 'provider', 'provider_session_id', 'payment_link_id', 'verified_source')),
     'allocations': ('payment_allocations', ('id', 'customer_id', 'customer_name', 'amount_minor', 'currency', 'status', 'reference', 'invoice_id', 'payment_id', 'created_at')),
-    'credit_notes': ('credit_notes', ('id', 'credit_note_no', 'invoice_id', 'invoice_no', 'customer_id', 'customer_name', 'amount_minor', 'subtotal_minor', 'amount_total_minor', 'currency', 'status', 'reason', 'tax_status', 'revision', 'voided_at', 'void_reason', 'created_at', 'issued_at')),
-    'expenses': ('expenses', ('id', 'expense_no', 'customer_id', 'vendor_name', 'category', 'description', 'amount_minor', 'currency', 'status', 'reference', 'expense_date', 'notes', 'tax_status', 'amount_basis', 'revision', 'submitted_at', 'reviewed_at', 'review_reason', 'voided_at', 'voided_by', 'void_reason', 'created_at')),
+    'credit_notes': ('credit_notes', ('id', 'credit_note_no', 'invoice_id', 'invoice_no', 'customer_id', 'customer_name', 'amount_minor', 'subtotal_minor', 'amount_total_minor', 'currency', 'status', 'reason', 'tax_status', 'revision', 'voided_at', 'void_reason', 'created_at', 'issued_at', 'shop_refund_id', 'tax_minor', 'lines')),
+    'expenses': ('expenses', ('id', 'expense_no', 'customer_id', 'vendor_name', 'category', 'description', 'amount_minor', 'currency', 'status', 'reference', 'expense_date', 'notes', 'tax_status', 'amount_basis', 'revision', 'submitted_at', 'reviewed_at', 'review_reason', 'voided_at', 'voided_by', 'void_reason', 'created_at', 'shop_supplier_invoice_id', 'supplier_id', 'purchase_order_id')),
     'funding_requests': ('funding_requests', ('id', 'customer_id', 'customer_name', 'amount_minor', 'amount_tokens', 'currency', 'method', 'reference', 'status', 'payment_status', 'transaction_date', 'created_at')),
     'refund_requests': ('refund_requests', ('id', 'customer_id', 'customer_name', 'amount_minor', 'amount_tokens', 'currency', 'reference', 'reason', 'status', 'created_at')),
 }
@@ -195,6 +198,8 @@ async def _editable_expense(user, expense_id):
     row = await db.expenses.find_one({'id': expense_id, 'owner_org_id': 'rteq'}, {'_id': 0})
     if not row or row.get('status') not in ('draft', 'rejected'):
         fail(404, 'EXPENSE_DRAFT_NOT_FOUND', 'Expense draft not found.')
+    if row.get('shop_supplier_invoice_id'):
+        fail(409,'SUPPLIER_ACCOUNTING_REVIEW','Inventory procurement requires approved accounting classification before posting.')
     if row.get('created_by') != user['id'] and 'finance.approve' not in permissions(user):
         fail(404, 'EXPENSE_DRAFT_NOT_FOUND', 'Expense draft not found.')
     return row
@@ -210,6 +215,8 @@ async def _editable_invoice(user, invoice_id):
         fail(404, 'INVOICE_DRAFT_NOT_FOUND', 'Invoice draft not found.')
     if row.get('created_by') != user['id'] and 'finance.approve' not in permissions(user):
         fail(404, 'INVOICE_DRAFT_NOT_FOUND', 'Invoice draft not found.')
+    if row.get('shop_order_id'):
+        fail(409, 'SHOP_INVOICE_IMMUTABLE', 'Use the dedicated Shop invoice tax review workflow.')
     return row
 
 
@@ -223,6 +230,8 @@ async def _editable_credit_note(user, credit_note_id):
         fail(404, 'CREDIT_NOTE_DRAFT_NOT_FOUND', 'Credit note draft not found.')
     if row.get('created_by') != user['id'] and 'finance.approve' not in permissions(user):
         fail(404, 'CREDIT_NOTE_DRAFT_NOT_FOUND', 'Credit note draft not found.')
+    if row.get('shop_refund_id'):
+        fail(409,'SHOP_CREDIT_NOTE_IMMUTABLE','Use the dedicated Shop credit note review workflow.')
     return row
 
 
@@ -363,6 +372,34 @@ async def create_accounting_invoice_draft(body: AccountingInvoiceDraft, key: str
     return {k: v for k, v in row.items() if k not in ('request_key', 'request_hash')}
 
 
+@router.get('/finance/accounting/invoices/{invoice_id}/pdf')
+async def shop_invoice_pdf(invoice_id: str, language: Literal['en','el']='en', user=Depends(current_user)):
+    customer_ids = await _customer_ids(user)
+    await rate_limit('invoice-pdf:' + user['id'], 30, 60)
+    row = await db.invoices.find_one({'id': invoice_id, 'customer_id': {'$in': customer_ids}}, {'_id': 0})
+    if not row:
+        fail(404, 'INVOICE_DOCUMENT_NOT_FOUND', 'Issued invoice document not found.')
+    return invoice_pdf_response(row, language)
+
+
+@router.post('/finance/accounting/invoices/{invoice_id}/shop-tax-review', response_model=Result)
+async def shop_invoice_tax_review(invoice_id: str, body: ShopInvoiceTaxReview, user=Depends(current_user)):
+    await require(user, 'finance.approve')
+    if not user.get('_session', {}).get('mfa_verified'):
+        fail(403, 'MFA_REQUIRED', 'MFA is required to review invoice tax.')
+    await rate_limit('shop-invoice-review:' + user['id'], 20, 60)
+    return await review_shop_invoice(invoice_id, body, user, await _customer_ids(user))
+
+
+@router.post('/finance/accounting/invoices/{invoice_id}/shop-issue', response_model=Result)
+async def shop_invoice_issue(invoice_id: str, body: ShopInvoiceIssue, user=Depends(current_user)):
+    await require(user, 'finance.approve')
+    if not user.get('_session', {}).get('mfa_verified'):
+        fail(403, 'MFA_REQUIRED', 'MFA is required to issue invoices.')
+    await rate_limit('shop-invoice-issue:' + user['id'], 20, 60)
+    return await issue_shop_invoice(invoice_id, body.revision, user, await _customer_ids(user))
+
+
 @router.put('/finance/accounting/invoices/{invoice_id}/draft', response_model=Result)
 async def update_accounting_invoice_draft(invoice_id: str, body: AccountingInvoiceDraftUpdate, user=Depends(current_user)):
     old = await _editable_invoice(user, invoice_id)
@@ -417,6 +454,8 @@ async def create_credit_note_draft(body: AccountingCreditNoteDraft, key: str | N
         fail(404, 'INVOICE_NOT_FOUND', 'Invoice not found for this customer.')
     if body.currency != invoice.get('currency', 'EUR'):
         fail(422, 'CURRENCY_MISMATCH', 'The credit note currency must match its invoice.')
+    if invoice.get('shop_order_id'):
+        fail(409,'SHOP_CREDIT_NOTE_REQUIRED','Prepare a credit note from the verified Shop refund.')
     await _validate_credit_note_amount(invoice, body.amount_minor)
     payload = _credit_note_payload(body)
     request_key = digest(user['id'] + ':credit-note:' + key)
@@ -444,6 +483,41 @@ async def create_credit_note_draft(body: AccountingCreditNoteDraft, key: str | N
         'customer_id': body.customer_id, 'invoice_id': invoice['id'], 'amount_minor': body.amount_minor,
     })
     return {k: v for k, v in row.items() if k not in ('request_key', 'request_hash')}
+
+
+@router.get('/finance/accounting/credit-notes/{note_id}/shop-review')
+async def shop_credit_review_details(note_id:str,user=Depends(current_user)):
+    await require(user,'finance.approve')
+    note,order,invoice=await linked_credit(note_id,await _customer_ids(user),None)
+    return {'id':note_id,'revision':note['revision'],'amount_minor':note['amount_minor'],'currency':note['currency'],
+        'lines':[{k:line.get(k) for k in ('description','subtotal_minor','tax_minor','tax_treatment')} for line in invoice.get('lines',[])],
+        'reviewed_lines':note.get('lines',[])}
+
+
+@router.post('/finance/accounting/credit-notes/{note_id}/shop-tax-review',response_model=Result)
+async def shop_credit_review(note_id:str,body:CreditReview,user=Depends(current_user)):
+    await require(user,'finance.approve')
+    if not user.get('_session',{}).get('mfa_verified'):
+        fail(403,'MFA_REQUIRED','MFA is required to review credit tax.')
+    await rate_limit('shop-credit-review:'+user['id'],20,60)
+    return await review_credit(note_id,body,user,await _customer_ids(user))
+
+
+@router.post('/finance/accounting/credit-notes/{note_id}/shop-issue',response_model=Result)
+async def shop_credit_issue(note_id:str,body:CreditIssue,user=Depends(current_user)):
+    await require(user,'finance.approve')
+    if not user.get('_session',{}).get('mfa_verified'):
+        fail(403,'MFA_REQUIRED','MFA is required to issue credit notes.')
+    await rate_limit('shop-credit-issue:'+user['id'],20,60)
+    return await issue_credit(note_id,body,user,await _customer_ids(user))
+
+
+@router.get('/finance/accounting/credit-notes/{note_id}/pdf')
+async def shop_credit_pdf(note_id:str,language:Literal['en','el']='en',user=Depends(current_user)):
+    await rate_limit('credit-pdf:'+user['id'],30,60)
+    row=await db.credit_notes.find_one({'id':note_id,'customer_id':{'$in':await _customer_ids(user)}},{'_id':0})
+    if not row:fail(404,'CREDIT_NOTE_NOT_FOUND','Credit note not found.')
+    return credit_note_pdf_response(row,language)
 
 
 @router.put('/finance/accounting/credit-notes/{credit_note_id}/draft', response_model=Result)
@@ -632,6 +706,23 @@ async def allocate_verified_payment(payment_id: str, body: PaymentAllocationRequ
             fail(409, 'INVOICE_NOT_PAYABLE', 'Select an issued invoice belonging to this customer.')
         if payment.get('currency', 'EUR') != invoice.get('currency', 'EUR'):
             fail(409, 'CURRENCY_MISMATCH', 'The payment currency must match the invoice.')
+        if payment.get('shop_order_id'):
+            # Shop collections are held for the exact order's approved fiscal
+            # invoice. Do not divert a Shop receipt to unrelated balances.
+            order = await db.checkout_orders.find_one({'id': payment['shop_order_id'],
+                'payment_id': payment_id, 'invoice_id': invoice['id'], 'payment_status': 'paid',
+                'livemode': True, 'verified_source': 'provider_api'},
+                {'_id': 0, 'id': 1}, session=session)
+            if (not order or invoice.get('shop_order_id') != payment['shop_order_id']
+                    or invoice.get('tax_status') not in ('approved', 'verified')
+                    or invoice.get('amount_total_minor') != payment_total):
+                # A changed fiscal total or unresolved tax status requires Finance review.
+                fail(409, 'SHOP_FINANCE_REVIEW_REQUIRED', 'Allocate this Shop receipt only to its reviewed issued invoice.')
+            locked_order = await db.checkout_orders.update_one(
+                {'id': order['id'], 'payment_status': 'paid', 'payment_id': payment_id, 'invoice_id': invoice['id']},
+                {'$inc': {'finance_allocation_revision': 1}}, session=session)
+            if not locked_order.modified_count:
+                fail(409, 'SHOP_FINANCE_REVIEW_REQUIRED', 'Shop payment changed during allocation.')
         total_allocations = await db.payment_allocations.aggregate([
             {'$match': {'payment_id': payment_id, 'customer_id': payment['customer_id'], 'status': {'$in': ['confirmed', 'posted']}}},
             {'$group': {'_id': None, 'total': {'$sum': '$amount_minor'}}},
@@ -1104,6 +1195,26 @@ async def accounting_records(
     rows = rows[:limit]
     if kind == 'invoices' and rows:
         await annotate_verified_invoice_payments(rows)
+        shop_rows = [row for row in rows if row.get('shop_order_id') and row.get('invoice_no')]
+        if shop_rows:
+            keys = ['shop-invoice:' + row['id'] for row in shop_rows]
+            jobs = await db.account_email_outbox.find({'kind': 'shop_invoice', 'delivery_key': {'$in': keys}},
+                {'_id': 0, 'invoice_id': 1, 'state': 1, 'sent_at': 1}).limit(len(keys)).to_list(len(keys))
+            states = {job['invoice_id']: job for job in jobs}
+            for row in shop_rows:
+                job = states.get(row['id']) or {}
+                row['invoice_email_status'] = job.get('state', 'not_queued')
+                if job.get('sent_at'):
+                    row['invoice_email_sent_at'] = job['sent_at']
+    if kind == 'credit_notes' and rows:
+        shop_rows=[row for row in rows if row.get('shop_refund_id') and row.get('credit_note_no')]
+        if shop_rows:
+            keys=['shop-credit-note:'+row['id'] for row in shop_rows]
+            jobs=await db.account_email_outbox.find({'kind':'shop_credit_note','delivery_key':{'$in':keys}},
+                {'_id':0,'credit_note_id':1,'state':1,'sent_at':1}).limit(len(keys)).to_list(len(keys))
+            states={job['credit_note_id']:job for job in jobs}
+            for row in shop_rows:
+                row['credit_email_status']=(states.get(row['id']) or {}).get('state','not_queued')
     if kind == 'payments' and rows:
         payment_ids = [row['id'] for row in rows]
         allocation_totals = await db.payment_allocations.aggregate([

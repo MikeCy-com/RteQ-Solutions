@@ -75,14 +75,20 @@ def product_projection(row,user=None,public=False):
     return result
 
 def order_projection(row,user):
-    allowed={'id','order_no','customer_id','buyer_customer_id','beneficiary_customer_id','dealer_org_id','created_at','updated_at','items','currency','payment_status','fulfilment_status','fulfilment_revision', 'verified_source','provider','verified_at','status','assigned_user_id','invoice_id','payment_id','shipment_ids','customer_note','internal_note','note_revision','billing_address','shipping_address','shipping_address_verified','shipping_address_issue','promotion_id','promotion_code','promotion_name','promotion_snapshot'}
+    allowed={'id','order_no','customer_id','buyer_customer_id','beneficiary_customer_id','dealer_org_id','created_at','updated_at','items','currency','payment_status','fulfilment_status','fulfilment_revision', 'verified_source','provider','verified_at','status','assigned_user_id','invoice_id','payment_id','shipment_ids','refund_review_status','license_fulfilment_status','license_fulfilments','customer_note','internal_note','note_revision','billing_address','shipping_address','shipping_address_verified','shipping_address_issue','promotion_id','promotion_code','promotion_name','promotion_snapshot'}
     financial={'subtotal_minor','discount_minor','tax_minor','shipping_minor','total_minor','amount_total_minor','refunded_minor'}
     out={k:v for k,v in row.items() if k in allowed|financial}
     if 'shop.pricing.view' not in permissions(user) and staff(user):
         for k in financial:out.pop(k,None)
         out['items']=[{k:v for k,v in i.items() if k not in ('price_minor','unit_price_minor','discount_minor','tax_minor','line_total_minor','pricing_trace')} for i in row.get('items',[])]
+    if staff(user) and 'shop.refunds.view' not in permissions(user):
+        out.pop('refund_review_status',None)
+    if not staff(user):
+        out.pop('refund_review_status',None)
     if 'shop.promotions.manage' not in permissions(user):
         out.pop('promotion_snapshot',None)
+    if 'license_fulfilments' in out:
+        out['license_fulfilments']=[{k:v for k,v in receipt.items() if k not in ('previous_coverage','issued_record_version')} for receipt in out['license_fulfilments']]
     if not staff(user):
         # Do not expose internal pricing decisions or cost metadata inside items.
         private_item_fields={'price_rule_id','price_source','pricing_trace','cost_price_minor','cost_minor','internal_supplier_notes'}

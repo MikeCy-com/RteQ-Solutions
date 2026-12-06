@@ -10,8 +10,12 @@ from pymongo.errors import DuplicateKeyError
 from auth import current_user
 from core import db, client, Input, Result, document, now, uid, fail, audit, require, staff, permissions
 from shop_pricing import resolve_price
+from pos_customer import search_customers, customer_context
 from shop_inventory import stock_key, _stock_status
 from payment_gateway import gateway
+from pos_cash_sale import CASH_GATES,CashQuote,CashFinalize,cash_quote,finalize_cash
+from pos_card_sale import CardStart,start_card,check_card,public_sale,CardCancel,CardRecover,cancel_card,recover_card
+from pos_stripe_terminal import start_stripe_sale
 
 router = APIRouter(prefix='/pos')
 
@@ -188,7 +192,7 @@ async def release_gates():
         {'id': 'financial_approvals', 'ready': {'wallet_policy', 'tax_policy', 'lawful_catalog'}.issubset(approved), 'description': 'Existing signed finance, tax and lawful catalogue approvals'},
         {'id': 'checkout_implementation', 'ready': False, 'description': 'Central idempotent sale, tender, stock movement and receipt posting implementation'},
     ]
-    return {'sales_finalization_enabled': False, 'offline_sales_enabled': False, 'gates': gates}
+    return {'sales_finalization_enabled': False, 'cash_finalization_enabled': transaction_db and CASH_GATES.issubset(approved), 'card_finalization_enabled': transaction_db and (CASH_GATES|{'pos_revolut_checkout'}).issubset(approved), 'stripe_card_finalization_enabled': transaction_db and (CASH_GATES|{'pos_stripe_terminal_checkout','pos_stripe_native_acceptance'}).issubset(approved), 'offline_sales_enabled': False, 'gates': gates}
 
 
 @router.get('/bootstrap', response_model=Result)
@@ -202,7 +206,10 @@ async def bootstrap(terminal_id: str = '', user=Depends(current_user)):
         shift = await db.pos_shifts.find_one({'terminal_id': terminal['id'], 'cashier_user_id': user['id'], 'status': 'open'}, {'_id': 0})
     if 'pos.sell' in user_permissions:
         available = await db.pos_terminals.find({'status': 'active'}, {'_id': 0, 'id': 1, 'name': 1, 'location_name': 1, 'location_country': 1, 'timezone': 1, 'receipt_width_mm': 1, 'inventory_location_id': 1}).sort('location_name', 1).limit(100).to_list(100)
+    pending_card=bool(shift and await db.pos_transactions.find_one({'shift_id':shift['id'],'cashier_user_id':user['id'],
+        'payment_method':'card','status':'pending_provider_payment'},{'_id':1}))
     return {
+        'pending_card_sale':pending_card,
         'country': 'CY', 'timezone': 'Europe/Nicosia', 'currency': 'EUR',
         'terminal': terminal, 'available_terminals': available, 'shift': shift, 'gates': await release_gates(),
         'offline_policy': 'No offline sale finalization. Drafts are stored centrally and require connectivity.',
@@ -260,7 +267,7 @@ async def bind_revolut_terminal(terminal_id: str, body: RevolutTerminalBinding, 
         {'$set':{'payment_provider':'revolut','revolut_location_id':location,
                  'revolut_terminal_id':provider_terminal,'revolut_terminal_name':device['name'],
                  'revolut_terminal_online':device['online'],
-                 'payment_terminal_verified_at':now(),'updated_at':now()},'$inc':{'revision':1}})
+                 'payment_terminal_verified_at':now(),'updated_at':now()},'$unset':{'stripe_location_id':'','stripe_location_name':''},'$inc':{'revision':1}})
     if not changed.modified_count:
         fail(409,'VERSION_CONFLICT','Register configuration changed. Reload and retry.')
     await audit(user,'pos.revolut_terminal_bound','pos_terminal',terminal_id,
@@ -274,6 +281,7 @@ async def unbind_revolut_terminal(terminal_id:str,body:RevolutTerminalUnbind,use
     if not user.get('_session',{}).get('mfa_verified'):
         fail(403,'MFA_REQUIRED','MFA is required to unpair card terminals.')
     current=await get_terminal(terminal_id,include_disabled=True)
+    if current.get('payment_provider')!='revolut':fail(409,'POS_PROVIDER_MISMATCH','This register is not configured for Revolut.')
     if await db.pos_shifts.find_one({'terminal_id':terminal_id,'status':'open'},{'_id':1}):
         fail(409,'POS_SHIFT_OPEN','Close the cashier shift before unpairing a terminal.')
     changed=await db.pos_terminals.update_one({'id':terminal_id,'revision':body.revision},
@@ -359,6 +367,30 @@ async def change_terminal(terminal_id: str, body: TerminalStatus, user=Depends(c
         fail(409, 'VERSION_CONFLICT', 'Terminal changed. Reload before updating it.')
     await audit(user, 'pos.terminal_status_changed', 'pos_terminal', terminal_id, before={'status': old['status'], 'inventory_location_id': old.get('inventory_location_id', 'main')}, after={'status': body.status, 'inventory_location_id': location_id, 'reason': body.reason})
     return await get_terminal(terminal_id, include_disabled=True)
+
+
+class ReceiptPrinterSettings(Input):
+    revision:int=Field(strict=True,ge=1)
+    receipt_printer_name:str=Field(max_length=160)
+    receipt_width_mm:Literal[58,80]
+    auto_print_receipts:bool=False
+
+
+@router.put('/terminals/{terminal_id}/receipt-printer',response_model=Result)
+async def set_receipt_printer(terminal_id:str,body:ReceiptPrinterSettings,user=Depends(current_user)):
+    await _card_manager(user)
+    old=await get_terminal(terminal_id,include_disabled=True)
+    name=body.receipt_printer_name.strip()
+    if any(ord(c)<32 for c in name) or (body.auto_print_receipts and not name):
+        fail(422,'POS_PRINTER_REQUIRED','Select an installed printer before enabling automatic printing.')
+    values={'receipt_printer_name':name,'receipt_width_mm':body.receipt_width_mm,
+        'auto_print_receipts':body.auto_print_receipts}
+    changed=await db.pos_terminals.update_one({'id':terminal_id,'revision':body.revision},
+        {'$set':{**values,'updated_at':now(),'updated_by':user['id']},'$inc':{'revision':1}})
+    if not changed.modified_count:fail(409,'VERSION_CONFLICT','Terminal changed. Reload printer configuration.')
+    await audit(user,'pos.receipt_printer_configured','pos_terminal',terminal_id,
+        before={k:old.get(k) for k in values},after=values)
+    return await get_terminal(terminal_id,include_disabled=True)
 
 
 @router.post('/terminals/{terminal_id}/heartbeat', response_model=Result)
@@ -497,41 +529,30 @@ async def cash_movement(shift_id: str, body: CashMovement,
     shift = await owned_shift(user, shift_id)
     key = cash_movement_idempotency_key(user['id'], idempotency_key)
 
-    async def previous_movement():
-        old = await db.pos_cash_movements.find_one({'shift_id': shift_id, 'idempotency_key': key}, {'_id': 0})
-        if old and (old.get('direction') != body.direction or old.get('amount_minor') != body.amount_minor or old.get('reason') != body.reason):
-            fail(409, 'IDEMPOTENCY_KEY_REUSE', 'That request key was already used for a different cash movement.')
-        return old
-
-    async def ensure_movement_audit(movement_row):
-        action = 'pos.cash_movement_recorded'
-        if await db.audit_events.find_one({'action': action, 'entity_id': movement_row['id']}, {'_id': 1}):
-            return
-        try:
-            await audit(user, action, 'pos_cash_movement', movement_row['id'], after={
-                'shift_id': shift_id, 'direction': body.direction,
-                'amount_minor': body.amount_minor, 'reason': body.reason,
-            })
-        except DuplicateKeyError:
-            pass
-
-    old = await previous_movement()
-    if old:
-        await ensure_movement_audit(old)
-        return old
-    row = document(shift_id=shift_id, terminal_id=shift['terminal_id'], cashier_user_id=shift['cashier_user_id'],
-        idempotency_key=key,
-        direction=body.direction, amount_minor=body.amount_minor, reason=body.reason.strip(), created_by=user['id'])
-    try:
-        await db.pos_cash_movements.insert_one(row.copy())
-    except DuplicateKeyError:
-        old = await previous_movement()
+    async def commit(tx):
+        old=await db.pos_cash_movements.find_one({'shift_id':shift_id,'idempotency_key':key},{'_id':0},session=tx)
         if old:
-            await ensure_movement_audit(old)
+            if old.get('direction')!=body.direction or old.get('amount_minor')!=body.amount_minor or old.get('reason')!=body.reason.strip():
+                fail(409,'IDEMPOTENCY_KEY_REUSE','That request key was already used for a different cash movement.')
             return old
-        raise
-    await ensure_movement_audit(row)
-    return row
+        current=await db.pos_shifts.find_one({'id':shift_id,'status':'open','cashier_user_id':shift['cashier_user_id']},{'_id':0},session=tx)
+        if not current:fail(409,'POS_SHIFT_CHANGED','Cashier shift changed.')
+        changed=await db.pos_shifts.update_one({'id':shift_id,'status':'open','revision':current['revision']},
+            {'$inc':{'revision':1}},session=tx)
+        if not changed.modified_count:fail(409,'POS_SHIFT_CHANGED','Cashier shift changed.')
+        row=document(shift_id=shift_id,terminal_id=current['terminal_id'],cashier_user_id=current['cashier_user_id'],
+            idempotency_key=key,direction=body.direction,amount_minor=body.amount_minor,reason=body.reason.strip(),created_by=user['id'])
+        await db.pos_cash_movements.insert_one(row.copy(),session=tx)
+        await audit(user,'pos.cash_movement_recorded','pos_cash_movement',row['id'],after={
+            'shift_id':shift_id,'direction':body.direction,'amount_minor':body.amount_minor,'reason':body.reason.strip()},session=tx)
+        return row
+
+    # Serialize drawer changes against refund settlement and shift closure.
+    hello=await client.admin.command('hello')
+    if not hello.get('setName') and hello.get('msg')!='isdbgrid':
+        fail(503,'TRANSACTIONS_REQUIRED','Cash movements require a transaction-capable database.')
+    async with await client.start_session() as tx:
+        return await tx.with_transaction(commit)
 
 
 @router.get('/shifts/{shift_id}/cash-movements', response_model=list[Result])
@@ -549,13 +570,15 @@ async def cash_movements(shift_id: str, user=Depends(current_user)):
 async def close_shift(shift_id: str, body: ShiftClose, user=Depends(current_user)):
     await authorize(user, 'pos.sell')
     shift = await owned_shift(user, shift_id)
-    pending = await db.pos_carts.find_one({'shift_id': shift_id, 'status': 'draft'}, {'_id': 0, 'id': 1})
+    pending = await db.pos_carts.find_one({'shift_id': shift_id, 'status': {'$in':['draft','payment_pending']}}, {'_id': 0, 'id': 1})
     if pending:
         fail(409, 'POS_DRAFTS_REMAIN', 'Resume or abandon this cashier’s open sale drafts before closing the shift.')
+    if await db.pos_returns.find_one({'shift_id':shift_id,'status':{'$in':['requested','approved']}},{'_id':1}):
+        fail(409,'POS_RETURNS_REMAIN','Resolve pending returns before closing this shift.')
     movements = await db.pos_cash_movements.find({'shift_id': shift_id}, {'_id': 0, 'direction': 1, 'amount_minor': 1}).to_list(10000)
     cash_in = sum(r['amount_minor'] for r in movements if r['direction'] == 'in')
     cash_out = sum(r['amount_minor'] for r in movements if r['direction'] == 'out')
-    expected = expected_cash(shift['opening_float_minor'], shift.get('cash_sales_minor', 0), cash_in, cash_out)
+    expected = expected_cash(shift['opening_float_minor'], shift.get('cash_sales_minor', 0), cash_in, cash_out)-shift.get('cash_refunds_minor',0)
     variance = body.counted_cash_minor - expected
     reason = body.reason.strip()
     if variance != 0 and len(reason) < 3:
@@ -594,7 +617,7 @@ async def create_cart(terminal_id: str, shift_id: str, idempotency_key: str = He
     return row
 
 
-async def prepare_cart_lines(body, user):
+async def prepare_cart_lines(body, user, customer_id=None, dealer_id=None):
     lines = []
     for request_line in body.lines:
         product = await db.products.find_one({'id': request_line.product_id, 'status': 'published', 'purchase_mode': 'purchase'}, {'_id': 0})
@@ -605,7 +628,7 @@ async def prepare_cart_lines(body, user):
             variant = next((v for v in product.get('variants', []) if v.get('id') == request_line.variant_id and v.get('status', 'active') == 'active'), None)
             if not variant:
                 fail(422, 'POS_VARIANT_UNAVAILABLE', 'Select an active variant for each product.')
-        price = await resolve_price(product, variant, request_line.quantity, None, None)
+        price = await resolve_price(product, variant, request_line.quantity, customer_id, dealer_id)
         if price['unit_price_minor'] <= 0:
             fail(422, 'POS_PRICE_REQUIRED', 'A positive approved retail price is required before adding this product.')
         title = product.get('publication', {}).get('title') or product.get('title') or {}
@@ -625,6 +648,96 @@ async def prepare_cart_lines(body, user):
     if currencies and currencies != {'EUR'}:
         fail(422, 'POS_UNSUPPORTED_CURRENCY', 'Cyprus POS drafts must use the configured EUR retail currency.')
     return lines
+
+
+class CartCustomer(Input):
+    revision:int=Field(strict=True,ge=1)
+    customer_id:str|None=Field(default=None,min_length=1,max_length=100)
+
+
+@router.get('/customers/search',response_model=list[Result])
+async def pos_customer_search(q:str=Query(...,min_length=2,max_length=100),user=Depends(current_user)):
+    from core import rate_limit
+    await authorize(user,'pos.sell')
+    await rate_limit('pos-customer-search:'+user['id'],30,60)
+    return await search_customers(user,q)
+
+
+@router.put('/carts/{cart_id}/customer',response_model=Result)
+async def set_cart_customer(cart_id:str,body:CartCustomer,user=Depends(current_user)):
+    await authorize(user,'pos.sell')
+    old=await db.pos_carts.find_one({'id':cart_id,'cashier_user_id':user['id'],'status':'draft','revision':body.revision},{'_id':0})
+    if not old:fail(409,'POS_CART_CHANGED','Reload the current sale draft.')
+    await owned_shift(user,old['shift_id'])
+    customer,dealer_id=await customer_context(user,body.customer_id)
+    if body.customer_id is None and old.get('customer_id'):
+        await require(user,'customer.read')
+    request=CartUpdate(revision=body.revision,lines=[{'product_id':line['product_id'],'variant_id':line.get('variant_id'),'quantity':line['quantity']} for line in old['lines']])
+    lines=await prepare_cart_lines(request,user,body.customer_id,dealer_id)
+    changed=await db.pos_carts.update_one({'id':cart_id,'cashier_user_id':user['id'],'status':'draft','revision':body.revision},
+        {'$set':{'customer_id':body.customer_id,'customer_snapshot':customer,'dealer_org_id':dealer_id,
+            'lines':lines,'subtotal_minor':sum(x['subtotal_minor'] for x in lines),'tax_minor':None,
+            'amount_total_minor':None,'tax_status':'pending_review','updated_at':now()},'$inc':{'revision':1}})
+    if not changed.modified_count:fail(409,'POS_CART_CHANGED','Reload the current sale draft.')
+    await audit(user,'pos.customer_selected','pos_cart',cart_id,after={'customer_id':body.customer_id})
+    return await db.pos_carts.find_one({'id':cart_id},{'_id':0})
+
+
+from pos_manual_discount import ManualRequest,ManualReview,ManualRemove,request_discount,review_discount,remove_discount
+
+
+@router.post('/carts/{cart_id}/manual-discount',response_model=Result)
+async def request_manual_discount(cart_id:str,body:ManualRequest,user=Depends(current_user)):
+    from core import rate_limit
+    await authorize(user,'pos.sell')
+    await rate_limit('pos-manual-discount:'+user['id'],20,60)
+    return await request_discount(cart_id,body,user)
+
+
+@router.post('/carts/{cart_id}/manual-discount/remove',response_model=Result)
+async def clear_manual_discount(cart_id:str,body:ManualRemove,user=Depends(current_user)):
+    await authorize(user,'pos.sell')
+    return await remove_discount(cart_id,body,user)
+
+
+@router.get('/manual-discounts/pending',response_model=list[Result])
+async def pending_manual_discounts(user=Depends(current_user)):
+    await _card_manager(user)
+    rows=await db.pos_carts.find({'status':'draft','manual_discount.status':'requested',
+        '$expr':{'$eq':['$revision','$manual_discount.bound_revision']}},
+        {'_id':0,'id':1,'revision':1,'terminal_id':1,'cashier_user_id':1,'subtotal_minor':1,
+         'manual_discount':1,'lines.name':1,'lines.quantity':1,'lines.id':1,'lines.unit_price_minor':1}
+        ).sort('manual_discount.requested_at',1).limit(100).to_list(100)
+    return rows
+
+
+@router.post('/carts/{cart_id}/manual-discount/review',response_model=Result)
+async def review_manual_discount(cart_id:str,body:ManualReview,user=Depends(current_user)):
+    from core import rate_limit
+    await _card_manager(user)
+    await rate_limit('pos-manual-review:'+user['id'],20,60)
+    return await review_discount(cart_id,body,user)
+
+
+class CartCoupon(Input):
+    revision:int=Field(strict=True,ge=1)
+    coupon_code:str|None=Field(default=None,min_length=3,max_length=40,pattern=r'^[A-Za-z0-9][A-Za-z0-9_-]{2,39}$')
+
+
+@router.put('/carts/{cart_id}/coupon',response_model=Result)
+async def set_cart_coupon(cart_id:str,body:CartCoupon,user=Depends(current_user)):
+    from core import rate_limit
+    await authorize(user,'pos.sell')
+    await rate_limit('pos-coupon:'+user['id'],20,60)
+    old=await db.pos_carts.find_one({'id':cart_id,'cashier_user_id':user['id'],'status':'draft','revision':body.revision},{'_id':0})
+    if not old:fail(409,'POS_CART_CHANGED','Reload the current sale draft.')
+    await owned_shift(user,old['shift_id'])
+    code=body.coupon_code.upper() if body.coupon_code else None
+    changed=await db.pos_carts.update_one({'id':cart_id,'cashier_user_id':user['id'],'status':'draft','revision':body.revision},
+        {'$set':{'coupon_code':code,'tax_minor':None,'amount_total_minor':None,'tax_status':'pending_review','updated_at':now()},'$inc':{'revision':1}})
+    if not changed.modified_count:fail(409,'POS_CART_CHANGED','Reload the current sale draft.')
+    await audit(user,'pos.coupon_selected','pos_cart',cart_id,after={'coupon_code':code})
+    return await db.pos_carts.find_one({'id':cart_id,'cashier_user_id':user['id']},{'_id':0})
 
 
 @router.get('/carts/{cart_id}', response_model=Result)
@@ -654,7 +767,8 @@ async def update_cart(cart_id: str, body: CartUpdate, user=Depends(current_user)
     if not old:
         fail(404, 'POS_CART_NOT_FOUND', 'Sale draft not found.')
     await owned_shift(user, old['shift_id'])
-    lines = await prepare_cart_lines(body, user)
+    customer, dealer_id = await customer_context(user, old.get('customer_id'))
+    lines = await prepare_cart_lines(body, user, old.get('customer_id'), dealer_id)
     subtotal = sum(line['subtotal_minor'] for line in lines)
     blockers = ['cyprus_vat_review_required', 'checkout_not_implemented']
     if any(line['stock_tracking'] for line in lines):
@@ -692,3 +806,225 @@ async def finalize_cart(cart_id: str, user=Depends(current_user)):
     gates = await release_gates()
     blockers = checkout_blockers(gates)
     fail(503, 'POS_RELEASE_GATED', 'POS sales cannot be finalized until Cyprus tax, devices, receipt archive, accounting and secure checkout gates are implemented and approved. ' + ', '.join(blockers))
+
+
+@router.post('/carts/{cart_id}/cash-quote',response_model=Result)
+async def quote_cash_sale(cart_id:str,body:CashQuote,user=Depends(current_user)):
+    await authorize(user,'pos.sell')
+    return await cash_quote(cart_id,body,user)
+
+
+@router.post('/carts/{cart_id}/finalize-cash',response_model=Result)
+async def finalize_cash_sale(cart_id:str,body:CashFinalize,user=Depends(current_user)):
+    from core import rate_limit
+    await authorize(user,'pos.sell')
+    await rate_limit('pos-cash:'+user['id'],30,60)
+    return await finalize_cash(cart_id,body,user)
+
+
+@router.get('/receipts',response_model=list[Result])
+async def list_sale_receipts(shift_id:str=Query(...,min_length=1,max_length=100),user=Depends(current_user)):
+    await authorize(user,'pos.read')
+    shift=await db.pos_shifts.find_one({'id':shift_id},{'_id':0,'cashier_user_id':1})
+    if not shift or (shift['cashier_user_id']!=user['id'] and not permissions(user)&{'pos.manage','pos.report.read'}):
+        fail(404,'POS_SHIFT_NOT_FOUND','Shift not found.')
+    return await db.pos_receipts.find({'shift_id':shift_id},{'_id':0}).sort('issued_at',-1).limit(100).to_list(100)
+
+
+@router.get('/receipts/{receipt_id}',response_model=Result)
+async def get_sale_receipt(receipt_id:str,user=Depends(current_user)):
+    await authorize(user,'pos.read')
+    query={'id':receipt_id}
+    if not permissions(user)&{'pos.manage','pos.report.read'}:
+        query['cashier_user_id']=user['id']
+    receipt=await db.pos_receipts.find_one(query,{'_id':0})
+    if not receipt:fail(404,'POS_RECEIPT_NOT_FOUND','Receipt not found.')
+    return receipt
+
+
+@router.post('/carts/{cart_id}/start-card',response_model=Result)
+async def start_card_sale(cart_id:str,body:CardStart,user=Depends(current_user)):
+    from core import rate_limit
+    await authorize(user,'pos.sell')
+    await rate_limit('pos-card-start:'+user['id'],20,60)
+    return await start_card(cart_id,body,user)
+
+
+@router.post('/card-sales/{sale_id}/verify',response_model=Result)
+async def verify_card_sale(sale_id:str,user=Depends(current_user)):
+    from core import rate_limit
+    await authorize(user,'pos.sell')
+    await rate_limit('pos-card-verify:'+user['id'],30,60)
+    return await check_card(sale_id,user)
+
+
+@router.get('/card-sales',response_model=list[Result])
+async def pending_card_sales(shift_id:str=Query(...,min_length=1,max_length=100),include_completed:bool=False,user=Depends(current_user)):
+    await authorize(user,'pos.sell')
+    scope={'shift_id':shift_id,'cashier_user_id':user['id'],'payment_method':'card'}
+    rows=await db.pos_transactions.find({**scope,'status':'pending_provider_payment'},{'_id':0}).sort('created_at',-1).limit(100).to_list(100)
+    if include_completed:
+        recent=await db.pos_transactions.find({**scope,'provider':'stripe','status':'completed','receipt_id':{'$type':'string'}},{'_id':0}).sort('paid_at',-1).limit(10).to_list(10)
+        rows+=recent
+    return [public_sale(row) for row in rows]
+
+
+async def _card_manager(user):
+    await authorize(user,'pos.manage')
+    if not user.get('_session',{}).get('mfa_verified'):
+        fail(403,'MFA_REQUIRED','MFA is required for manager payment recovery.')
+
+
+@router.post('/card-sales/{sale_id}/cancel',response_model=Result)
+async def cancel_card_sale(sale_id:str,body:CardCancel,user=Depends(current_user)):
+    from core import rate_limit
+    await authorize(user,'pos.sell')
+    await rate_limit('pos-card-cancel:'+user['id'],20,60)
+    return await cancel_card(sale_id,body,user)
+
+
+@router.get('/card-sales/recovery',response_model=list[Result])
+async def list_card_recovery(user=Depends(current_user)):
+    await _card_manager(user)
+    rows=await db.pos_transactions.find({'payment_method':'card','status':'pending_provider_payment'},
+        {'_id':0}).sort('created_at',1).limit(100).to_list(100)
+    return [{**public_sale(row),'terminal_id':row['terminal_id'],'terminal_name':row.get('terminal_name'),
+        'shift_id':row['shift_id'],'created_at':row.get('created_at')} for row in rows]
+
+
+@router.post('/card-sales/{sale_id}/recover',response_model=Result)
+async def recover_card_sale(sale_id:str,body:CardRecover,user=Depends(current_user)):
+    from core import rate_limit
+    await _card_manager(user)
+    await rate_limit('pos-card-recovery:'+user['id'],20,60)
+    return await recover_card(sale_id,body,user)
+
+
+@router.post('/card-sales/{sale_id}/manager-verify',response_model=Result)
+async def manager_verify_card(sale_id:str,user=Depends(current_user)):
+    from core import rate_limit
+    await _card_manager(user)
+    await rate_limit('pos-card-recovery:'+user['id'],20,60)
+    return await check_card(sale_id,user,manager=True)
+
+
+@router.post('/card-sales/{sale_id}/manager-cancel',response_model=Result)
+async def manager_cancel_card(sale_id:str,body:CardCancel,user=Depends(current_user)):
+    from core import rate_limit
+    await _card_manager(user)
+    await rate_limit('pos-card-recovery:'+user['id'],20,60)
+    return await cancel_card(sale_id,body,user,manager=True)
+
+
+from pos_cash_returns import CashReturnRequest,CashReturnReview,CashReturnConfirm,request_cash_return,review_cash_return,confirm_cash_return,view as return_view
+
+
+@router.get('/return-receipts',response_model=list[Result])
+async def return_receipts(shift_id:str,q:str=Query(...,min_length=3,max_length=100),user=Depends(current_user)):
+    from core import rate_limit
+    await authorize(user,'pos.sell')
+    await rate_limit('pos-return-search:'+user['id'],30,60)
+    shift=await owned_shift(user,shift_id)
+    if shift['cashier_user_id']!=user['id']:fail(403,'POS_SHIFT_CHANGED','Use your own open cashier shift.')
+    rows=await db.pos_receipts.find({'terminal_id':shift['terminal_id'],'receipt_no':q.strip(),'payment_method':{'$in':['cash','card']}},
+        {'_id':0,'id':1,'receipt_no':1,'issued_at':1,'amount_total_minor':1,'currency':1,
+         'payment_method':1,'provider':1,'lines.id':1,'lines.name':1,'lines.quantity':1,'lines.total_minor':1}).limit(5).to_list(5)
+    return rows
+
+
+@router.post('/receipts/{receipt_id}/cash-return',response_model=Result)
+async def create_cash_return(receipt_id:str,body:CashReturnRequest,user=Depends(current_user)):
+    from core import rate_limit
+    await authorize(user,'pos.sell')
+    await rate_limit('pos-return:'+user['id'],20,60)
+    return await request_cash_return(receipt_id,body,user)
+
+
+@router.get('/cash-returns',response_model=list[Result])
+async def list_cash_returns(shift_id:str,user=Depends(current_user)):
+    await authorize(user,'pos.sell')
+    rows=await db.pos_returns.find({'shift_id':shift_id,'cashier_user_id':user['id']},{'_id':0}).sort('created_at',-1).limit(100).to_list(100)
+    return [return_view(row) for row in rows]
+
+
+@router.get('/cash-returns/review',response_model=list[Result])
+async def pending_cash_returns(user=Depends(current_user)):
+    await _card_manager(user)
+    rows=await db.pos_returns.find({'$or':[{'status':'requested'},{'payment_method':'card','status':{'$in':['approved','submitting','processing','review_required']}}]},{'_id':0}).sort('created_at',1).limit(100).to_list(100)
+    return [return_view(row) for row in rows]
+
+
+@router.post('/cash-returns/{return_id}/review',response_model=Result)
+async def decide_cash_return(return_id:str,body:CashReturnReview,user=Depends(current_user)):
+    await _card_manager(user)
+    row=await db.pos_returns.find_one({'id':return_id},{'_id':0,'payment_method':1})
+    if row and row.get('payment_method')=='card':await require(user,'finance.approve')
+    return await review_cash_return(return_id,body,user)
+
+
+@router.post('/cash-returns/{return_id}/confirm',response_model=Result)
+async def settle_cash_return(return_id:str,body:CashReturnConfirm,user=Depends(current_user)):
+    await authorize(user,'pos.sell')
+    return await confirm_cash_return(return_id,body,user)
+
+
+from pos_card_returns import CardRefundCommand,CardRefundVerify,execute_card_refund,verify_card_refund
+
+
+@router.post('/receipts/{receipt_id}/card-return',response_model=Result)
+async def create_card_return(receipt_id:str,body:CashReturnRequest,user=Depends(current_user)):
+    from core import rate_limit
+    await authorize(user,'pos.sell')
+    await rate_limit('pos-return:'+user['id'],20,60)
+    return await request_cash_return(receipt_id,body,user,method='card')
+
+
+@router.post('/card-returns/{return_id}/execute',response_model=Result)
+async def submit_card_refund(return_id:str,body:CardRefundCommand,user=Depends(current_user)):
+    from core import rate_limit
+    await _card_manager(user)
+    await require(user,'finance.approve')
+    await rate_limit('pos-card-refund:'+user['id'],20,60)
+    return await execute_card_refund(return_id,body,user)
+
+
+@router.post('/card-returns/{return_id}/verify',response_model=Result)
+async def reconcile_card_refund(return_id:str,body:CardRefundVerify,user=Depends(current_user)):
+    from core import rate_limit
+    await _card_manager(user)
+    await require(user,'finance.approve')
+    await rate_limit('pos-card-refund:'+user['id'],30,60)
+    return await verify_card_refund(return_id,body,user)
+
+
+class StripeLocationBinding(Input):
+    revision:int=Field(strict=True,ge=1)
+    location_id:str=Field(pattern=r'^tml_[A-Za-z0-9_]{1,197}$')
+    reason:str=Field(min_length=5,max_length=500)
+
+
+@router.put('/terminals/{terminal_id}/stripe-binding',response_model=Result)
+async def bind_stripe_location(terminal_id:str,body:StripeLocationBinding,user=Depends(current_user)):
+    await _card_manager(user)
+    old=await get_terminal(terminal_id)
+    if await db.pos_shifts.find_one({'terminal_id':terminal_id,'status':'open'},{'_id':1}):
+        fail(409,'POS_SHIFT_OPEN','Close the cashier shift before switching terminal providers.')
+    location=await gateway('stripe').pos_location(body.location_id)
+    changed=await db.pos_terminals.update_one({'id':terminal_id,'status':'active','revision':body.revision},
+        {'$set':{'payment_provider':'stripe','stripe_location_id':location['id'],'stripe_location_name':location['name'],
+                 'updated_at':now()},'$unset':{'revolut_terminal_id':'','revolut_location_id':'','revolut_terminal_name':'',
+                 'revolut_terminal_online':''},'$inc':{'revision':1}})
+    if not changed.modified_count:fail(409,'VERSION_CONFLICT','Terminal changed.')
+    await audit(user,'pos.stripe_location_bound','pos_terminal',terminal_id,
+        before={'provider':old.get('payment_provider')},after={'provider':'stripe','location_id':location['id'],'reason':body.reason})
+    return await get_terminal(terminal_id)
+
+
+@router.post('/carts/{cart_id}/start-stripe',response_model=Result)
+async def start_stripe_card_sale(cart_id:str,body:CardStart,user=Depends(current_user)):
+    from core import rate_limit
+    await authorize(user,'pos.sell')
+    await rate_limit('pos-stripe-start:'+user['id'],20,60)
+    return await start_stripe_sale(cart_id,body,user)
+
+

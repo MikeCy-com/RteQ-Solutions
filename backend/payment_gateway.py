@@ -1,3 +1,4 @@
+import re
 """Provider-neutral contract; adding a provider never changes wallet business commands."""
 import os,asyncio,hashlib,hmac,json,uuid,time
 from urllib.parse import urlsplit
@@ -48,6 +49,19 @@ class StripeGateway(Gateway):
                 lines.append({'price_data':{'currency':'eur','unit_amount':net_minor,'product_data':{'name':title,'tax_code':'txcd_99999999'},'tax_behavior':'exclusive'},'quantity':1})
             else:
                 lines.append({'price_data':{'currency':'eur','unit_amount':item['price_minor'],'product_data':{'name':item['title'],'tax_code':'txcd_99999999'},'tax_behavior':'exclusive'},'quantity':item['quantity']})
+        shipping=order.get('shipping_quote') or {}
+        shipping_minor=order.get('shipping_minor',0)
+        if type(shipping_minor) is not int or shipping_minor<0 or (shipping_minor and shipping.get('shipping_minor')!=shipping_minor):
+            fail(409,'SHIPPING_QUOTE_INVALID','The delivery charge requires review.')
+        if shipping_minor:
+            product={'name':'Delivery — '+str(shipping.get('name_en') or shipping.get('code') or 'Shipping')[:150]}
+            if tax_mode=='calc_only':
+                code=shipping.get('stripe_tax_code')
+                if not isinstance(code,str) or not re.fullmatch(r'txcd_[0-9]{8}',code):
+                    fail(503,'SHIPPING_TAX_GATED','Configure an approved shipping tax classification.')
+                product['tax_code']=code
+            lines.append({'price_data':{'currency':order['currency'].lower(),'unit_amount':shipping_minor,
+                'product_data':product,'tax_behavior':'exclusive'},'quantity':1})
         kwargs={'api_key':self.key(),'line_items':lines,'mode':'payment','payment_method_types':['card'],
             'success_url':success_url,'cancel_url':cancel_url,'client_reference_id':order['id'],
             'metadata':{'rteq_order_id':order['id'],'customer_id':order['customer_id']},'idempotency_key':'checkout:'+order['id'],
@@ -62,6 +76,198 @@ class StripeGateway(Gateway):
     async def retrieve(self,session_id):
         s=await asyncio.to_thread(stripe.checkout.Session.retrieve,session_id,api_key=self.key())
         return s.to_dict_recursive()
+    async def refund_order(self,session_id,amount_minor,currency,request_id):
+        live=self.is_live()
+        session=await self.retrieve(session_id)
+        intent=session.get('payment_intent')
+        if (session.get('id')!=session_id or session.get('livemode') is not live
+                or session.get('payment_status')!='paid' or session.get('currency')!=currency.lower()
+                or not isinstance(intent,str) or not re.fullmatch(r'pi_[A-Za-z0-9_]{1,197}',intent)
+                or type(amount_minor) is not int or not 0<amount_minor<=session.get('amount_total',0)):
+            fail(409,'REFUND_ORDER_MISMATCH','The original payment is not eligible for refund.')
+        refund=await asyncio.to_thread(stripe.Refund.create,payment_intent=intent,amount=amount_minor,
+            metadata={'rteq_refund_id':request_id},idempotency_key='rteq-refund:'+request_id,api_key=self.key())
+        if not isinstance(refund.id,str) or not re.fullmatch(r're_[A-Za-z0-9_]{1,197}',refund.id):
+            raise PaymentProviderError('Invalid Stripe refund reference')
+        return {'provider_refund_id':refund.id,'status':'processing'}
+
+    async def pos_location(self,location_id):
+        self.is_live()
+        if not isinstance(location_id,str) or not re.fullmatch(r'tml_[A-Za-z0-9_]{1,197}',location_id):
+            fail(422,'POS_LOCATION_INVALID','Invalid Stripe Terminal location.')
+        location=await asyncio.to_thread(stripe.terminal.Location.retrieve,location_id,api_key=self.key())
+        raw=location.to_dict_recursive()
+        if raw.get('id')!=location_id or (raw.get('address') or {}).get('country')!='CY':
+            fail(409,'POS_LOCATION_INVALID','Use a verified Cyprus Stripe Terminal location.')
+        return {'id':location_id,'name':str(raw.get('display_name') or '')[:100]}
+
+    async def create_pos_payment_intent(self,sale):
+        live=self.is_live()
+        if sale.get('status')!='pending_provider_payment' or sale.get('tax_status')!='approved' or sale.get('provider')!='stripe' or sale.get('currency')!='EUR':
+            fail(409,'POS_AMOUNT_INVALID','A locked approved Stripe POS sale is required.')
+        amount=sale.get('amount_total_minor')
+        if type(amount) is not int or not 0<amount<=10000000000:
+            fail(409,'POS_AMOUNT_INVALID','Invalid approved sale amount.')
+        intent=await asyncio.to_thread(stripe.PaymentIntent.create,amount=amount,currency='eur',
+            payment_method_types=['card_present'],capture_method='automatic',
+            metadata={'rteq_pos_sale_id':sale['id'],'rteq_pos_location_id':sale['provider_location_id']},
+            idempotency_key='rteq-pos-intent:'+sale['id'],api_key=self.key())
+        raw=intent.to_dict_recursive()
+        if raw.get('livemode') is not live or raw.get('amount')!=amount or raw.get('currency')!='eur':
+            raise PaymentProviderError('Stripe POS intent does not match the sale')
+        return raw
+
+    async def pos_connection_token(self,location_id):
+        await self.pos_location(location_id)
+        token=await asyncio.to_thread(stripe.terminal.ConnectionToken.create,location=location_id,api_key=self.key())
+        secret=getattr(token,'secret',None)
+        if not isinstance(secret,str) or not secret:raise PaymentProviderError('Invalid Stripe Terminal token')
+        return secret
+
+    async def cancel_pos_payment_intent(self,intent_id,request_id):
+        await self.retrieve_pos_payment_intent(intent_id)
+        intent=await asyncio.to_thread(stripe.PaymentIntent.cancel,intent_id,
+            idempotency_key='rteq-pos-cancel:'+request_id,api_key=self.key())
+        return intent.to_dict_recursive()
+
+    async def retrieve_pos_payment_intent(self,intent_id):
+        live=self.is_live()
+        if not isinstance(intent_id,str) or not re.fullmatch(r'pi_[A-Za-z0-9_]{1,197}',intent_id):
+            fail(422,'REFUND_REFERENCE_INVALID','Invalid Stripe POS payment reference.')
+        intent=await asyncio.to_thread(stripe.PaymentIntent.retrieve,intent_id,api_key=self.key())
+        raw=intent.to_dict_recursive()
+        if raw.get('id')!=intent_id or raw.get('livemode') is not live:
+            fail(409,'REFUND_ORDER_MISMATCH','Stripe POS payment identity or mode differs.')
+        return raw
+
+    async def refund_pos_payment(self,intent_id,amount_minor,currency,request_id):
+        intent=await self.retrieve_pos_payment_intent(intent_id)
+        if (intent.get('status')!='succeeded' or intent.get('currency')!=currency.lower()
+                or type(intent.get('amount_received')) is not int or type(amount_minor) is not int
+                or not 0<amount_minor<=intent['amount_received']):
+            fail(409,'REFUND_ORDER_MISMATCH','The original Stripe POS payment is not eligible for refund.')
+        refund=await asyncio.to_thread(stripe.Refund.create,payment_intent=intent_id,amount=amount_minor,
+            metadata={'rteq_refund_id':request_id},idempotency_key='rteq-pos-refund:'+request_id,api_key=self.key())
+        if not isinstance(refund.id,str) or not re.fullmatch(r're_[A-Za-z0-9_]{1,197}',refund.id):
+            raise PaymentProviderError('Invalid Stripe POS refund reference')
+        return {'provider_refund_id':refund.id,'status':'processing'}
+
+    async def retrieve_refund(self,refund_id):
+        self.is_live()
+        if not isinstance(refund_id,str) or not re.fullmatch(r're_[A-Za-z0-9_]{1,197}',refund_id):
+            fail(422,'REFUND_REFERENCE_INVALID','Invalid refund reference.')
+        refund=await asyncio.to_thread(stripe.Refund.retrieve,refund_id,api_key=self.key())
+        result=refund.to_dict_recursive()
+        if result.get('id')!=refund_id:
+            fail(409,'REFUND_ORDER_MISMATCH','Provider refund identity mismatch.')
+        return result
+
+    async def retrieve_payment_charge(self,intent_id):
+        self.is_live()
+        if not isinstance(intent_id,str) or not re.fullmatch(r'pi_[A-Za-z0-9_]{1,197}',intent_id):
+            fail(422,'REFUND_REFERENCE_INVALID','Invalid payment reference.')
+        intent=await asyncio.to_thread(stripe.PaymentIntent.retrieve,intent_id,api_key=self.key())
+        raw=intent.to_dict_recursive()
+        if raw.get('id')!=intent_id or raw.get('status')!='succeeded':
+            fail(409,'REFUND_ORDER_MISMATCH','Original payment is not confirmed.')
+        return await self.retrieve_refunded_charge(raw.get('latest_charge'))
+
+    async def retrieve_payout(self,payout_id):
+        if self.is_live() is not True:fail(409,'SETTLEMENT_MODE_MISMATCH','Live provider evidence required.')
+        if not isinstance(payout_id,str) or not re.fullmatch(r'po_[A-Za-z0-9_]{1,197}',payout_id):
+            fail(422,'PAYOUT_REFERENCE_INVALID','Invalid Stripe payout reference.')
+        raw=(await asyncio.to_thread(stripe.Payout.retrieve,payout_id,api_key=self.key())).to_dict_recursive()
+        if raw.get('id')!=payout_id or raw.get('livemode') is not True:
+            fail(409,'PAYOUT_IDENTITY_MISMATCH','Payout identity or mode differs.')
+        return {'id':payout_id,'status':raw.get('status'),'amount_minor':raw.get('amount'),
+            'currency':str(raw.get('currency','')).upper(),'automatic':raw.get('automatic'),
+            'arrival_date':raw.get('arrival_date'),'created':raw.get('created'),'destination_id':raw.get('destination')}
+
+    async def payout_balance_entries(self,payout_id):
+        payout=await self.retrieve_payout(payout_id)
+        if payout.get('status')!='paid' or payout.get('automatic') is not True:
+            fail(409,'PAYOUT_REVIEW_REQUIRED','Only paid automatic payouts have supported transaction attribution.')
+        rows=[];cursor=None
+        for _ in range(10):
+            params={'payout':payout_id,'limit':100,'api_key':self.key()}
+            if cursor:params['starting_after']=cursor
+            page=(await asyncio.to_thread(stripe.BalanceTransaction.list,**params)).to_dict_recursive()
+            if not isinstance(page.get('data'),list):fail(409,'PAYOUT_REVIEW_REQUIRED','Invalid balance transaction page.')
+            for row in page['data']:
+                rows.append({k:row.get(k) for k in ('id','source','type','currency','amount','fee','net','status')})
+            if page.get('has_more') is False:return payout,rows
+            if not page['data'] or not page.get('has_more'):break
+            cursor=page['data'][-1].get('id')
+            if not cursor:break
+        fail(409,'PAYOUT_REVIEW_REQUIRED','Complete payout transaction history required.')
+
+    async def settlement_transactions(self,intent_id):
+        """Read charge and succeeded-refund ledger entries, not estimated fees."""
+        if self.is_live() is not True:
+            fail(409,'SETTLEMENT_MODE_MISMATCH','Live provider evidence required.')
+        charge=await self.retrieve_payment_charge(intent_id)
+        if charge.get('refunds_pending') is not False:
+            fail(409,'SETTLEMENT_PENDING','Resolve pending refunds before reconciliation.')
+        page=(await asyncio.to_thread(stripe.Refund.list,charge=charge['id'],limit=100,api_key=self.key())).to_dict_recursive()
+        if page.get('has_more') or not isinstance(page.get('data'),list):
+            fail(409,'SETTLEMENT_REVIEW','Complete refund history required.')
+        refs=[(charge['id'],charge.get('balance_transaction'),'payment',charge['amount'])]
+        seen=set()
+        for row in page['data']:
+            ref=row.get('id')
+            if not isinstance(ref,str) or not ref.startswith('re_') or ref in seen or row.get('charge')!=charge['id'] or row.get('payment_intent')!=intent_id:
+                fail(409,'SETTLEMENT_REVIEW','Refund identity mismatch.')
+            seen.add(ref)
+            if row.get('status')=='succeeded':
+                refs.append((ref,row.get('balance_transaction'),'refund',-row['amount']))
+            elif row.get('status') not in ('failed','canceled'):
+                fail(409,'SETTLEMENT_PENDING','Resolve pending refunds.')
+        entries=[]
+        for source,balance,kind,amount in refs:
+            if not isinstance(balance,str) or not re.fullmatch(r'txn_[A-Za-z0-9_]{1,197}',balance):
+                fail(409,'SETTLEMENT_PENDING','Provider balance transaction is not available.')
+            raw=(await asyncio.to_thread(stripe.BalanceTransaction.retrieve,balance,api_key=self.key())).to_dict_recursive()
+            if raw.get('id')!=balance or raw.get('source')!=source:
+                fail(409,'SETTLEMENT_REVIEW','Balance transaction source mismatch.')
+            entries.append({'id':balance,'source_id':source,'kind':kind,'currency':raw.get('currency'),
+                'gross_minor':raw.get('amount'),'fee_minor':raw.get('fee'),'net_minor':raw.get('net'),
+                'status':raw.get('status'),'expected_gross_minor':amount,'available_on':raw.get('available_on')})
+        return charge,entries
+
+    async def retrieve_refunded_charge(self,charge_id):
+        """Retrieve the current cumulative refund evidence, never trust webhook totals alone."""
+        self.is_live()
+        if not isinstance(charge_id,str) or not re.fullmatch(r'ch_[A-Za-z0-9_]{1,197}',charge_id):
+            fail(422,'REFUND_REFERENCE_INVALID','Invalid charge reference.')
+        charge=await asyncio.to_thread(stripe.Charge.retrieve,charge_id,api_key=self.key())
+        result=charge.to_dict_recursive()
+        if result.get('id')!=charge_id:
+            fail(409,'REFUND_ORDER_MISMATCH','Provider charge reference mismatch.')
+        refunds=await asyncio.to_thread(stripe.Refund.list,charge=charge_id,limit=100,api_key=self.key())
+        page=refunds.to_dict_recursive()
+        if page.get('has_more') or not isinstance(page.get('data'),list):
+            fail(409,'REFUND_REVIEW_REQUIRED','Refund history requires manual verification.')
+        seen=set()
+        succeeded=0
+        pending=False
+        for refund in page['data']:
+            ref=refund.get('id')
+            if not isinstance(ref,str) or not ref.startswith('re_') or ref in seen or refund.get('charge')!=charge_id or refund.get('currency')!=result.get('currency'):
+                fail(409,'REFUND_ORDER_MISMATCH','Provider refund history does not match the charge.')
+            seen.add(ref)
+            if refund.get('status') not in ('succeeded','failed','canceled'):
+                pending=True
+            if refund.get('status')=='succeeded':
+                amount=refund.get('amount')
+                if type(amount) is not int or amount<=0:
+                    fail(409,'REFUND_AMOUNT_UNVERIFIED','Provider refund history contains invalid amounts.')
+                succeeded+=amount
+        if type(result.get('amount_refunded')) is not int or succeeded>result['amount_refunded']:
+            fail(409,'REFUND_AMOUNT_UNVERIFIED','Provider refund history does not reconcile.')
+        result['amount_refunded']=succeeded
+        result['refunds_pending']=pending
+        return result
+
     async def expire(self,session_id):
         self.is_live()
         s=await asyncio.to_thread(stripe.checkout.Session.expire,session_id,api_key=self.key())
@@ -266,6 +472,53 @@ class RevolutGateway(Gateway):
                 'refunded_amount':raw.get('refunded_amount',0),
                 'url':self.safe_checkout_url(raw.get('checkout_url'))}
 
+    async def retrieve_payout(self,payout_id):
+        if self.is_live() is not True:fail(409,'SETTLEMENT_MODE_MISMATCH','Live provider evidence required.')
+        try:payout_id=str(uuid.UUID(payout_id))
+        except (ValueError,TypeError):fail(422,'PAYOUT_REFERENCE_INVALID','Invalid Revolut payout reference.')
+        raw=await asyncio.to_thread(self._request,'GET','/payouts/'+payout_id)
+        if raw.get('id')!=payout_id:fail(409,'PAYOUT_IDENTITY_MISMATCH','Merchant payout identity differs.')
+        return {'id':payout_id,'status':raw.get('state'),'amount_minor':raw.get('amount'),
+            'currency':raw.get('currency'),'created':raw.get('created_at'),'destination_type':raw.get('destination_type')}
+
+    async def settlement_report_status(self,report_id):
+        """Read a report's authoritative lifecycle state without trusting file URLs."""
+        if self.is_live() is not True:
+            fail(409,'SETTLEMENT_MODE_MISMATCH','Live provider evidence required.')
+        try:report_id=str(uuid.UUID(report_id))
+        except (ValueError,TypeError,AttributeError):fail(422,'SETTLEMENT_REPORT_INVALID','Use a Merchant report UUID.')
+        details=await asyncio.to_thread(self._request,'GET','/report-runs/'+report_id)
+        if (not isinstance(details,dict) or details.get('report_run_id')!=report_id
+                or details.get('status') not in ('processing','completed','failed','expired')):
+            fail(409,'SETTLEMENT_REPORT_INVALID','Merchant report identity or status differs.')
+        return {'report_run_id':report_id,'status':details['status']}
+
+    async def settlement_report(self,report_id):
+        """Fetch an existing completed report from a fixed Merchant API route."""
+        details=await self.settlement_report_status(report_id)
+        report_id=details['report_run_id']
+        if details['status'] in ('failed','expired'):
+            fail(409,'SETTLEMENT_REPORT_UNAVAILABLE','Merchant report failed or expired; generate a new report.')
+        if details['status']!='completed':
+            fail(409,'SETTLEMENT_REPORT_PENDING','A completed Merchant settlement report is required.')
+        def download():
+            headers={'Authorization':'Bearer '+self.key(),'Revolut-Api-Version':self.API_VERSION,'Accept':'text/csv'}
+            try:
+                # Never follow the provider-supplied file URL or redirects.
+                with requests.get(self._url('/report-runs/'+report_id+'/file'),headers=headers,
+                    timeout=(5,30),allow_redirects=False,stream=True) as response:
+                    if response.status_code!=200 or 'text/csv' not in response.headers.get('Content-Type','').lower():
+                        raise PaymentProviderError('Merchant settlement report unavailable')
+                    parts=[];size=0
+                    for part in response.iter_content(chunk_size=65536):
+                        size+=len(part)
+                        if size>5_000_000:raise PaymentProviderError('Merchant settlement report too large')
+                        parts.append(part)
+                    return b''.join(parts).decode('utf-8-sig')
+            except (requests.RequestException,UnicodeError):
+                raise PaymentProviderError('Merchant settlement report unavailable') from None
+        return await asyncio.to_thread(download)
+
     async def expire(self,session_id):
         try:uuid.UUID(session_id)
         except (ValueError,TypeError):fail(404,'PAYMENT_NOT_FOUND','Invalid Revolut order reference.')
@@ -385,7 +638,8 @@ class RevolutGateway(Gateway):
         if raw.get('id')!=ref or raw.get('state') not in (
             'pending','processing','completed','failed','cancelled'):
             raise PaymentProviderError('Invalid terminal intent state')
-        response={'id':ref,'state':raw['state'],'order_id':raw.get('order_id')}
+        response={'id':ref,'state':raw['state'],'order_id':raw.get('order_id'),
+                  'terminal_id':raw.get('terminal_id'),'amount_minor':raw.get('amount'),'currency':raw.get('currency')}
         if raw['state']=='completed':
             response['payment_id']=self.merchant_uuid(raw.get('payment_id'),'Payment')
         return response
@@ -395,7 +649,7 @@ class RevolutGateway(Gateway):
         raw=await asyncio.to_thread(self._request,'GET','/payments/'+ref)
         if raw.get('id')!=ref:raise PaymentProviderError('Payment identity mismatch')
         result=self.verified_pos_payment(raw,approved_amount,currency)
-        return {**result,'payment_id':ref}
+        return {**result,'payment_id':ref,'order_id':raw.get('order_id')}
 
     async def cancel_pos_intent(self,payment_intent_id):
         ref=self.merchant_uuid(payment_intent_id,'Payment intent')

@@ -9,12 +9,16 @@ from urllib.parse import urlsplit
 import stripe
 from pymongo.errors import DuplicateKeyError
 from auth import current_user
-from core import db,Input,Result,document,now,fail,require,audit,customer_record,customer_scope,scoped_rows,ORIGIN,transaction,rate_limit,permissions,staff,digest
+from core import db,client,Input,Result,document,now,fail,require,audit,customer_record,customer_scope,scoped_rows,ORIGIN,transaction,rate_limit,permissions,staff,digest
 from payment_gateway import gateway,GATEWAYS,PaymentProviderError
 from payment_status_policy import (claim_provider_poll,valid_public_session_id,status_client_key,
                                    PUBLIC_STATUS_IP_LIMIT,PROVIDER_STATUS_LIMIT)
 from shop_pricing import resolve_price
 from shop_promotions import apply_coupon, reserve_coupon, set_claim_status, release_expired_claims
+from shop_stock_reservations import reserve_checkout_stock, settle_checkout_stock
+from shop_finance import provider_tax_evidence, prepare_shop_finance
+from shop_license_fulfilment import snapshot_license_grants, auto_fulfil_paid_licenses
+from shop_refund_reconciliation import refund_values, verified_stripe_refund_amount
 
 router=APIRouter();webhook_router=APIRouter()
 class CartItem(Input):
@@ -32,6 +36,10 @@ class CartShippingAddress(Input):
 
 class Cart(Input):
     shipping_address:CartShippingAddress|None=None
+    shipping_country:str|None=Field(default=None,pattern=r'^[A-Z]{2}$')
+    shipping_method_id:str|None=Field(default=None,min_length=1,max_length=128)
+    shipping_quote_minor:int|None=Field(default=None,strict=True,ge=0,le=10000000)
+    shipping_settings_revision:int|None=Field(default=None,strict=True,ge=1)
     items:list[CartItem]=Field(min_length=1,max_length=30)
     coupon_code:str|None=Field(default=None,min_length=3,max_length=40,pattern=r'^[A-Za-z0-9_-]+$')
     campaign_session_id:UUID|None=None
@@ -178,6 +186,144 @@ async def customer_quote(body:Cart,user=Depends(current_user)):
     lines,promotion=await apply_coupon(lines,body.coupon_code,cid,customer_type,dealer_org_id)
     return quote_projection(lines,promotion)
 
+def shipping_rate_options(settings, country, currency, merchandise_minor):
+    """Quote only explicit rates; missing prices never imply free delivery."""
+    options=[]
+    if type(merchandise_minor) is not int or merchandise_minor<0:
+        fail(409,'SHIPPING_QUOTE_INVALID','The merchandise total requires review.')
+    for method in settings.get('shipping_methods',[]):
+        if not isinstance(method,dict) or method.get('enabled') is not True:
+            continue
+        if country not in (method.get('countries') or []) or method.get('rate_currency')!=currency:
+            continue
+        rate=method.get('flat_rate_minor')
+        threshold=method.get('free_shipping_from_minor')
+        if type(rate) is not int or not 0<=rate<=10000000 or not method.get('id'):
+            continue
+        if threshold is not None and (type(threshold) is not int or threshold<=0):
+            continue
+        charge=0 if threshold is not None and merchandise_minor>=threshold else rate
+        options.append({**{k:method.get(k) for k in ('id','code','name_en','name_el','carrier','service_level')},
+            'shipping_minor':charge,'currency':currency,'free_shipping_from_minor':threshold,
+            'tax_status':'pending_review'})
+    return sorted(options,key=lambda row:(row['shipping_minor'],row['id']))
+
+
+@router.post('/payments/shipping-quote',response_model=Result)
+async def customer_shipping_quote(body:Cart,user=Depends(current_user)):
+    await rate_limit('shop-shipping-quote:'+user['id'],20,300)
+    cid,customer,dealer_org_id,customer_type=await checkout_customer_context(user)
+    lines=await quote_items(body.items,cid,dealer_org_id)
+    lines,promotion=await apply_coupon(lines,body.coupon_code,cid,customer_type,dealer_org_id)
+    quote=quote_projection(lines,promotion)
+    if not any(line.get('product_type') in SHIPPABLE_PRODUCT_TYPES for line in lines):
+        return {'shipping_required':False,'options':[],'currency':quote['currency'],'tax_status':'pending_review'}
+    country=shipping_destination(body)
+    settings=await db.shop_settings.find_one({'id':'shop'},{'_id':0,'shipping_methods':1,'revision':1}) or {}
+    options=shipping_rate_options(settings,country,quote['currency'].upper(),quote['payable_subtotal_minor'])
+    return {'shipping_required':True,'options':options,'currency':quote['currency'],
+        'settings_revision':settings.get('revision'),'tax_status':'pending_review',
+        'checkout_shipping_charge_enabled':bool(options)}
+
+
+def shipping_destination(body):
+    country=body.shipping_country or (body.shipping_address.country_code if body.shipping_address else None)
+    if not country:
+        fail(422,'SHIPPING_ADDRESS_REQUIRED','Enter your delivery destination.')
+    if body.shipping_address and body.shipping_address.country_code!=country:
+        fail(409,'SHIPPING_COUNTRY_MISMATCH','Delivery address and selected country must match.')
+    return country
+
+
+def select_shipping_rate(body,settings,currency,merchandise_minor):
+    country=shipping_destination(body)
+    if not body.shipping_method_id or body.shipping_quote_minor is None or body.shipping_settings_revision is None:
+        fail(422,'SHIPPING_METHOD_REQUIRED','Choose a quoted delivery method before checkout.')
+    if body.shipping_settings_revision!=settings.get('revision'):
+        fail(409,'SHIPPING_QUOTE_CHANGED','Delivery rates changed. Refresh your quote.')
+    options=shipping_rate_options(settings,country,currency.upper(),merchandise_minor)
+    selected=next((x for x in options if x['id']==body.shipping_method_id),None)
+    if not selected or selected['shipping_minor']!=body.shipping_quote_minor:
+        fail(409,'SHIPPING_QUOTE_CHANGED','Delivery rates changed. Refresh your quote.')
+    return {**selected,'destination_country':country,'settings_revision':settings['revision']}
+
+
+def _shop_checkout_response(order, session):
+    """Only hand off to a known hosted checkout in the order's original mode."""
+    if not isinstance(session, Mapping):
+        return None
+    provider_id=order.get('provider')
+    session_id=session.get('session_id')
+    valid_id=(provider_id=='stripe' and isinstance(session_id,str)
+              and bool(re.fullmatch(r'cs_[A-Za-z0-9_]{1,197}',session_id))) or (
+              provider_id=='revolut' and valid_revolut_uuid(session_id))
+    url=_verified_checkout_url(session.get('checkout_url'),provider_id)
+    if not valid_id or not url or type(session.get('livemode')) is not bool or session['livemode'] is not order.get('livemode'):
+        return None
+    return {'checkout_url':url,'session_id':session_id,'order_id':order['id']}
+
+
+def _replay_shop_checkout(previous, request_hash):
+    if previous.get('request_hash')!=request_hash:
+        fail(409,'IDEMPOTENCY_CONFLICT','This checkout identifier belongs to a different cart.')
+    if previous.get('payment_status')!='pending':
+        fail(409,'CHECKOUT_CLOSED','This order is no longer awaiting payment. Review your order history.')
+    if previous.get('status') in ('setup_required','review_required'):
+        fail(409,'CHECKOUT_REVIEW_REQUIRED','This checkout requires review. Contact support before trying another payment.')
+    if previous.get('status')=='initiated' and previous.get('checkout_url'):
+        response=_shop_checkout_response(previous,{'checkout_url':previous.get('checkout_url'),
+            'session_id':previous.get('provider_session_id'),'livemode':previous.get('livemode')})
+        if response:
+            return response
+        fail(409,'CHECKOUT_REVIEW_REQUIRED','The saved payment session requires review.')
+    fail(409,'CHECKOUT_PENDING','This checkout is being prepared. Retry shortly.')
+
+
+async def _checkout_stock_transaction(callback):
+    # This operation records a reservation, not financial posting. Existing
+    # payment-provider and finance approvals remain independently enforced.
+    hello=await client.admin.command('hello')
+    if not hello.get('setName') and hello.get('msg')!='isdbgrid':
+        fail(503,'TRANSACTIONS_REQUIRED','Stock and coupon checkout requires a transaction-capable database.')
+    async with await client.start_session() as tx:
+        return await tx.with_transaction(callback)
+
+
+async def _create_checkout_order(order,user):
+    physical=any(line.get('product_type') in SHIPPABLE_PRODUCT_TYPES for line in order['items'])
+    if not physical and not order.get('promotion_id'):
+        await db.checkout_orders.insert_one(order.copy())
+        return
+    async def commit(tx):
+        await db.checkout_orders.insert_one(order.copy(),session=tx)
+        if physical:
+            await reserve_checkout_stock(order['id'],user,tx)
+        if order.get('promotion_id'):
+            await reserve_coupon(order['promotion_id'],order['customer_id'],order['id'],session=tx)
+    await _checkout_stock_transaction(commit)
+
+
+async def _verified_order_transition(order,values):
+    """Apply provider-confirmed status, coupon use and stock in one transaction."""
+    async def commit(tx):
+        result=await db.checkout_orders.update_one(
+            {'id':order['id'],'payment_status':'pending'}, {'$set':values},session=tx)
+        if not result.modified_count:
+            return False
+        paid=values['payment_status']=='paid'
+        if order.get('stock_reservation'):
+            await settle_checkout_stock(order['id'],{'id':'system:payment-provider'},
+                'capture' if paid else 'release',tx)
+        if order.get('promotion_id'):
+            await set_claim_status(order['id'],'redeemed' if paid else 'released',session=tx)
+        return True
+    if order.get('stock_reservation') or order.get('promotion_id'):
+        return await _checkout_stock_transaction(commit)
+    result=await db.checkout_orders.update_one(
+        {'id':order['id'],'payment_status':'pending'},{'$set':values})
+    return bool(result.modified_count)
+
+
 @router.post('/payments/checkout',response_model=Result)
 async def checkout(body:Cart,user=Depends(current_user),idempotency_key:str=Header(...,alias='Idempotency-Key')):
     if len(idempotency_key)<8 or len(idempotency_key)>120:fail(422,'INVALID_IDEMPOTENCY_KEY','Invalid checkout request identifier.')
@@ -187,12 +333,13 @@ async def checkout(body:Cart,user=Depends(current_user),idempotency_key:str=Head
     request_fields=body.model_dump(include={'items','coupon_code'})
     if body.shipping_address is not None:
         request_fields['shipping_address']=body.shipping_address.model_dump()
+    for field in ('shipping_country','shipping_method_id','shipping_quote_minor','shipping_settings_revision'):
+        value=getattr(body,field)
+        if value is not None:request_fields[field]=value
     request_hash=hashlib.sha256(json.dumps(request_fields,sort_keys=True).encode()).hexdigest()
     previous=await db.checkout_orders.find_one({'customer_id':cid,'idempotency_key':idempotency_key},{'_id':0})
     if previous:
-        if previous['request_hash']!=request_hash:fail(409,'IDEMPOTENCY_CONFLICT','This checkout identifier belongs to a different cart.')
-        if previous.get('checkout_url'):return {'checkout_url':previous['checkout_url'],'session_id':previous['provider_session_id'],'order_id':previous['id']}
-        fail(409,'CHECKOUT_PENDING','This checkout is being prepared. Retry shortly.')
+        return _replay_shop_checkout(previous,request_hash)
     settings=await db.payment_settings.find_one({'id':'gateways'},{'_id':0})
     if not settings or not settings['enabled']:fail(503,'CHECKOUT_NOT_ENABLED','Online checkout awaits payment and tax setup. Please request a quote.')
     provider=gateway(settings['active_provider'])
@@ -207,16 +354,29 @@ async def checkout(body:Cart,user=Depends(current_user),idempotency_key:str=Head
     campaign_session_id=None
     if body.campaign_session_id and body.campaign_consent is True and body.campaign_consent_version=='v2':
         campaign_session_id=str(body.campaign_session_id)
-    shipping_countries=[]
-    if any(line.get('product_type') in SHIPPABLE_PRODUCT_TYPES for line in lines):
-        shop_settings=await db.shop_settings.find_one({'id':'shop'},{'_id':0,'shipping_methods':1}) or {}
-        shipping_countries=checkout_shipping_countries(shop_settings)
-        if not shipping_countries:
-            fail(503,'SHIPPING_NOT_CONFIGURED','Physical product checkout requires an enabled shipping method with supported destinations.')
     subtotal=sum(i['price_minor']*i['quantity'] for i in lines)
     discount=promotion.get('discount_minor',0)
+    shipping_countries=[]
+    shipping=None
+    if any(line.get('product_type') in SHIPPABLE_PRODUCT_TYPES for line in lines):
+        shop_settings=await db.shop_settings.find_one({'id':'shop'},{'_id':0,'shipping_methods':1,'revision':1}) or {}
+        shipping=select_shipping_rate(body,shop_settings,currency,subtotal-discount)
+        shipping_countries=[shipping['destination_country']]
+        if is_live or (provider.id=='stripe' and settings['tax_mode']=='calc_only' and shipping['shipping_minor']>0):
+            approval=await db.launch_approvals.find_one({'gate':'shop_shipping_checkout','status':'approved',
+                'evidence_reference':{'$type':'string','$ne':''}},{'_id':0})
+            if not approval:
+                fail(503,'SHIPPING_CHECKOUT_GATED','Shipping charges await approved delivery and tax policy.')
+            if provider.id=='stripe' and settings['tax_mode']=='calc_only' and shipping['shipping_minor']>0:
+                code=approval.get('stripe_shipping_tax_code')
+                if not isinstance(code,str) or not re.fullmatch(r'txcd_[0-9]{8}',code):
+                    fail(503,'SHIPPING_TAX_GATED','Configure an approved shipping tax classification.')
+                shipping['stripe_tax_code']=code
+    elif any(getattr(body,k) is not None for k in ('shipping_method_id','shipping_quote_minor','shipping_settings_revision','shipping_address','shipping_country')):
+        fail(422,'SHIPPING_NOT_REQUIRED','Digital-only orders do not need delivery.')
+    shipping_minor=shipping['shipping_minor'] if shipping else 0
     order=document(customer_id=cid,created_by=user['id'],dealer_org_id=dealer_org_id,items=lines,subtotal_minor=subtotal,
-        discount_minor=discount,checkout_subtotal_minor=subtotal-discount,
+        discount_minor=discount,checkout_subtotal_minor=subtotal-discount+shipping_minor,
         promotion_id=(promotion.get('promotion') or {}).get('id'),promotion_code=(promotion.get('promotion') or {}).get('code'),
         promotion_name=(promotion.get('promotion') or {}).get('name'),promotion_snapshot=promotion.get('promotion_snapshot'),currency=currency,
         provider=provider.id,status='initiated',payment_status='pending',idempotency_key=idempotency_key,request_hash=request_hash,tax_mode=settings['tax_mode'],livemode=is_live)
@@ -231,19 +391,30 @@ async def checkout(body:Cart,user=Depends(current_user),idempotency_key:str=Head
         if revolut_shipping['country_code'] not in shipping_countries:
             fail(409,'SHIPPING_COUNTRY_UNAVAILABLE','Delivery is not available for this country.')
         revolut_shipping['country']=revolut_shipping['country_code']
-    if shipping_countries:order['shipping_address_countries']=shipping_countries
+    if shipping_countries:
+        order.update(shipping_address_countries=shipping_countries,shipping_quote=shipping,
+                     shipping_minor=shipping_minor,shipping_method_id=shipping['id'])
     if revolut_shipping:
         order.update(shipping_address=revolut_shipping,shipping_address_verified=False,
                      shipping_address_source='customer_supplied',
                      shipping_address_issue='warehouse_review_required')
+    grants=await snapshot_license_grants(lines)
+    if grants:
+        if is_live:
+            approval=await db.launch_approvals.find_one({'gate':'shop_license_fulfilment','status':'approved',
+                'evidence_reference':{'$type':'string','$ne':''}},{'_id':0,'gate':1})
+            if not approval:fail(503,'LICENSE_FULFILMENT_GATED','Licence fulfilment awaits approved operational policy.')
+        order.update(license_grants=grants,license_fulfilment_status='awaiting_payment',license_fulfilments=[])
     # Persist identity and immutable quote BEFORE the external provider call; SDK retries use this ID.
-    await db.checkout_orders.insert_one(order.copy())
-    if order.get('promotion_id'):
-        try:
-            await reserve_coupon(order['promotion_id'], cid, order['id'])
-        except Exception:
-            await db.checkout_orders.delete_one({'id':order['id'],'status':'initiated','payment_status':'pending'})
-            raise
+    try:
+        await _create_checkout_order(order,user)
+    except DuplicateKeyError:
+        # A concurrent request won the unique customer/idempotency-key index.
+        # Never create a second hosted provider session for that request.
+        previous=await db.checkout_orders.find_one({'customer_id':cid,'idempotency_key':idempotency_key},{'_id':0})
+        if previous:
+            return _replay_shop_checkout(previous,request_hash)
+        raise
     if campaign_session_id:
         try:
             consented_session=await db.campaign_sessions.find_one({
@@ -261,15 +432,28 @@ async def checkout(body:Cart,user=Depends(current_user),idempotency_key:str=Head
             logging.warning('campaign_order_attribution_capture_failed')
     try:
         session=await provider.checkout(order,ORIGIN+'/payment/success?session_id={CHECKOUT_SESSION_ID}',ORIGIN+'/cart?cancelled=1',settings['tax_mode'])
-    except (stripe.StripeError,PaymentProviderError) as exc:
-        if campaign_session_id:
-            await db.campaign_order_attributions.delete_one({'order_id':order['id']})
-        await db.checkout_orders.update_one({'id':order['id']},{'$set':{'status':'setup_required','provider_error_code':'PROVIDER_REQUEST_FAILED' if isinstance(exc,PaymentProviderError) else getattr(exc,'code',None)}})
-        await set_claim_status(order['id'],'released')
-        fail(503,'PAYMENT_SETUP_REQUIRED','Payment provider setup is incomplete. Check the tax settings and account configuration.')
-    await db.checkout_orders.update_one({'id':order['id']},{'$set':{**session,'provider_session_id':session['session_id']}})
+    except (stripe.StripeError,PaymentProviderError,HTTPException):
+        # The request may have reached the provider even if the response was lost.
+        # Never release the reservation or coupon without authoritative evidence.
+        await db.checkout_orders.update_one({'id':order['id'],'payment_status':'pending'},
+            {'$set':{'status':'review_required','provider_error_code':'PROVIDER_REQUEST_UNCERTAIN'}})
+        fail(503,'CHECKOUT_REVIEW_REQUIRED','Payment setup could not be confirmed. Contact support before trying another payment.')
+    response=_shop_checkout_response(order,session)
+    if response is None:
+        # Provider may have created an order even when its response is invalid.
+        # Retain the immutable order and coupon claim for reconciliation.
+        await db.checkout_orders.update_one({'id':order['id'],'payment_status':'pending'},
+            {'$set':{'status':'review_required','provider_error_code':'PROVIDER_SESSION_INVALID'}})
+        fail(503,'CHECKOUT_REVIEW_REQUIRED','The provider returned an invalid payment session. Contact support before trying another payment.')
+    saved=await db.checkout_orders.update_one({'id':order['id'],'payment_status':'pending',
+        '$or':[{'provider_session_id':{'$exists':False}},{'provider_session_id':None},
+               {'provider_session_id':response['session_id']}]},{'$set':{
+        'session_id':response['session_id'],'checkout_url':response['checkout_url'],
+        'provider_session_id':response['session_id']}})
+    if not saved.matched_count:
+        fail(409,'CHECKOUT_REVIEW_REQUIRED','The order payment state changed. Check your order history.')
     await audit(user,'checkout.created','checkout_order',order['id'])
-    return {**session,'order_id':order['id']}
+    return {**response,'livemode':is_live}
 
 def valid_revolut_uuid(value):
     try:
@@ -283,6 +467,8 @@ def _payment_link_public(row):
         'currency','status','expires_at','provider','created_at','created_by','verified_at','review_code') if row.get(key) is not None}
 
 def _verified_checkout_url(value,provider_id='stripe'):
+    if not isinstance(value,str) or not value or any(ord(c)<33 or ord(c)==127 for c in value):
+        return None
     try:
         parsed=urlsplit(value or '')
         port=parsed.port
@@ -634,27 +820,88 @@ async def _record_payment_link_session_if_present(provider_id,session):
     await _record_verified_payment_link_session(provider_id,session,row)
     return True
 
+def _validate_shop_provider_session(provider_id,session,order):
+    metadata=session.get('metadata')
+    session_id=session.get('id')
+    valid_id=(provider_id=='stripe' and isinstance(session_id,str)
+              and bool(re.fullmatch(r'cs_[A-Za-z0-9_]{1,197}',session_id))) or (
+              provider_id=='revolut' and valid_revolut_uuid(session_id))
+    if (not valid_id or provider_id!=order.get('provider') or session.get('mode')!='payment'
+        or (provider_id=='revolut' and session.get('provider_type')!='payment')
+        or not isinstance(metadata,Mapping) or metadata.get('rteq_order_id')!=order['id']
+        or metadata.get('customer_id')!=order['customer_id']
+        or session.get('client_reference_id')!=order['id']
+        or session.get('currency')!=order['currency']
+        or type(session.get('livemode')) is not bool or session['livemode'] is not order.get('livemode')
+        or (order.get('provider_session_id') and order['provider_session_id']!=session_id)):
+        fail(409,'PAYMENT_MISMATCH','Payment does not match the order.')
+    expected_subtotal=order.get('checkout_subtotal_minor',order['subtotal_minor'])
+    if type(session.get('amount_subtotal')) is not int or session['amount_subtotal']!=expected_subtotal:
+        fail(409,'PAYMENT_MISMATCH','The verified payment subtotal differs from the approved quote.')
+    if session.get('payment_status')=='paid':
+        total=session.get('amount_total')
+        tax=(session.get('total_details') or {}).get('amount_tax',0)
+        if type(total) is not int or type(tax) is not int or tax<0 or total!=expected_subtotal+tax:
+            fail(409,'PAYMENT_MISMATCH','The verified payment total requires reconciliation.')
+
+
+async def _recover_shop_provider_session(provider_id,session,expected_order_id=None):
+    """Attach an existing provider session; never create another payment on retry."""
+    metadata=session.get('metadata')
+    if not isinstance(metadata,Mapping):
+        return None
+    order_id=metadata.get('rteq_order_id')
+    if not isinstance(order_id,str) or not valid_public_session_id(order_id):
+        return None
+    if expected_order_id is not None and order_id!=expected_order_id:
+        fail(409,'PAYMENT_MISMATCH','Payment does not match the requested order.')
+    order=await db.checkout_orders.find_one({'id':order_id,'provider':provider_id},{'_id':0})
+    if not order:
+        return None
+    _validate_shop_provider_session(provider_id,session,order)
+    if order.get('provider_session_id'):
+        return order
+    if order.get('payment_status')!='pending' or order.get('status') not in ('initiated','review_required','setup_required'):
+        fail(409,'PAYMENT_MISMATCH','This order cannot recover a payment session.')
+    values={'provider_session_id':session['id'],'session_id':session['id'],
+            'provider_session_recovered_at':now()}
+    if session.get('status')=='open' and session.get('payment_status')!='paid':
+        url=_verified_checkout_url(session.get('url'),provider_id)
+        if url:
+            values.update(checkout_url=url,status='initiated')
+    result=await db.checkout_orders.update_one(
+        {'id':order_id,'provider':provider_id,'payment_status':'pending',
+         '$or':[{'provider_session_id':{'$exists':False}},{'provider_session_id':None}]},
+        {'$set':values})
+    current=await db.checkout_orders.find_one({'id':order_id,'provider':provider_id},{'_id':0})
+    if not current or current.get('provider_session_id')!=session['id']:
+        fail(409,'PAYMENT_MISMATCH','The order already has a different payment session.')
+    return current
+
+
 async def record_verified_session(provider_id,session):
     if await _record_payment_link_session_if_present(provider_id,session):return
     order=await db.checkout_orders.find_one({'provider':provider_id,'provider_session_id':session['id']},{'_id':0})
+    if not order:
+        order=await _recover_shop_provider_session(provider_id,session)
     if not order:return
-    if session.get('client_reference_id')!=order['id'] or session.get('metadata',{}).get('customer_id')!=order['customer_id'] or session.get('currency')!=order['currency'] or bool(session.get('livemode'))!=order['livemode']:
-        fail(409,'PAYMENT_MISMATCH','Payment does not match the order.')
-    expected_subtotal=order.get('checkout_subtotal_minor',order['subtotal_minor'])
-    if session.get('amount_subtotal')!=expected_subtotal:fail(409,'PAYMENT_MISMATCH','The verified payment subtotal differs from the approved quote.')
+    _validate_shop_provider_session(provider_id,session,order)
     # Complete is not enough: asynchronous or unpaid sessions must not fulfill.
     if provider_id=='revolut' and session.get('provider_state')!='completed' and session.get('status')!='expired':
         return
     if session.get('payment_status')=='paid':
-        update={'payment_status':'paid','status':'paid_awaiting_fulfilment','payment_intent':session.get('payment_intent'),'amount_total_minor':session.get('amount_total'),
+        evidence=provider_tax_evidence(provider_id,session,order)
+        update={'payment_status':'paid','status':'paid_awaiting_fulfilment','payment_evidence':evidence,
+            'payment_intent':session.get('payment_intent'),'amount_total_minor':session.get('amount_total'),
             'tax_minor':session.get('total_details',{}).get('amount_tax',0),'verified_at':now(),'verified_source':'provider_api'}
         if order.get('shipping_address_countries') and provider_id=='stripe':
             shipping_address=verified_checkout_shipping_address(session,order['shipping_address_countries'])
             update.update({'shipping_address':shipping_address,'shipping_address_verified':shipping_address is not None,
                 'shipping_address_source':provider_id+'_checkout','shipping_address_issue':None if shipping_address else 'missing_or_unverified'})
-        await set_claim_status(order['id'],'redeemed')
-        recorded=await db.checkout_orders.update_one({'id':order['id'],'payment_status':'pending'},{'$set':update})
-        if getattr(recorded,'modified_count',0):
+        if order.get('license_grants'):
+            update['license_fulfilment_status']='awaiting_activation'
+        recorded=await _verified_order_transition(order,update)
+        if recorded:
             try:
                 from notification_center import notify
                 await notify('shop.order_paid',order['id'],customer_id=order.get('customer_id'),
@@ -664,10 +911,9 @@ async def record_verified_session(provider_id,session):
             except Exception:
                 logging.warning('shop_paid_staff_alert_failed order_id=%s',order['id'])
     elif session.get('status')=='expired':
-        result=await db.checkout_orders.update_one({'id':order['id'],'payment_status':'pending'},{'$set':{'status':'expired','payment_status':'expired'}})
-        if result.modified_count:
+        recorded=await _verified_order_transition(order,{'status':'expired','payment_status':'expired'})
+        if recorded:
             await db.campaign_order_attributions.delete_one({'order_id':order['id']})
-            await set_claim_status(order['id'],'released')
 
 async def _refresh_public_payment(collection,row,state_key,allowed_states):
     if not await claim_provider_poll(collection,row,state_key,allowed_states):
@@ -798,13 +1044,13 @@ async def reconcile_revolut_refund_order(refund_session):
                 or source.get('amount_total')!=order.get('amount_total_minor')
                 or bool(source.get('livemode'))!=bool(order.get('livemode'))):
             fail(409,'REFUND_ORDER_MISMATCH','Provider refund does not match the original RTEQ order.')
-        full=amount==order['amount_total_minor']
+        values=refund_values(order,'revolut',amount,original_id)
         await db.checkout_orders.update_one({
             'id':order['id'],'provider':'revolut',
             'payment_status':{'$in':['paid','partially_refunded','refunded']},
-            '$or':[{'refunded_minor':{'$exists':False}},{'refunded_minor':{'$lt':amount}}],
-        },{'$set':{'refunded_minor':amount,'payment_status':'refunded' if full else 'partially_refunded',
-                   'updated_at':now(),'refund_verified_source':'revolut_merchant_api'}})
+            '$or':[{'refunded_minor':{'$exists':False}},{'refunded_minor':{'$lt':amount}},
+                   {'refunded_minor':amount,'refund_verified_source':{'$ne':'revolut_merchant_api'}}],
+        },{'$set':values})
         return True
     link=await db.payment_links.find_one({'provider':'revolut','provider_session_id':original_id},{'_id':0})
     if link:
@@ -847,12 +1093,21 @@ async def process_payment_event(event):
         # Retrieve authoritative provider state; signed event metadata alone cannot credit an order.
         await record_verified_session('stripe',await gateway('stripe').retrieve(data['object_id']))
     elif event_type=='charge.refunded' and data.get('payment_intent'):
-        orders=await db.checkout_orders.find({'provider':'stripe','payment_intent':data['payment_intent']},{'_id':0,'id':1,'refunded_minor':1,'amount_total_minor':1}).to_list(100)
-        for order in orders:
-            refunded=max(order.get('refunded_minor',0),data['amount_refunded'])
-            total=order.get('amount_total_minor')
-            payment_status='refunded' if isinstance(total,int) and refunded>=total else 'partially_refunded'
-            await db.checkout_orders.update_one({'id':order['id']},{'$set':{'refunded_minor':refunded,'payment_status':payment_status,'updated_at':now()}})
+        orders=await db.checkout_orders.find({'provider':'stripe','payment_intent':data['payment_intent']},{'_id':0}).limit(2).to_list(2)
+        if len(orders)>1:
+            fail(409,'REFUND_ORDER_MISMATCH','Multiple orders reference the same provider payment.')
+        if orders:
+            order=orders[0]
+            charge=await gateway('stripe').retrieve_refunded_charge(data['object_id'])
+            if charge.get('amount_refunded')==0:
+                fail(409,'REFUND_PENDING','No succeeded provider refund is available yet.')
+            amount=verified_stripe_refund_amount(charge,order,data['object_id'])
+            values=refund_values(order,'stripe',amount,data['object_id'])
+            await db.checkout_orders.update_one({'id':order['id'],'provider':'stripe',
+                'payment_status':{'$in':['paid','partially_refunded','refunded']},
+                '$or':[{'refunded_minor':{'$exists':False}},{'refunded_minor':{'$lt':amount}},
+                       {'refunded_minor':amount,'refund_verified_source':{'$ne':'stripe_charge_api'}}]},
+                {'$set':values})
     elif event_type=='charge.dispute.created':
         await db.financial_exceptions.update_one({'provider_ref':data['object_id']},{'$setOnInsert':document(
             provider='stripe',provider_ref=data['object_id'],kind='chargeback',status='review_required',payment_intent=data.get('payment_intent'))},upsert=True)
@@ -896,6 +1151,88 @@ async def run_payment_event(event):
         logging.warning('payment_event_processing_failed event_id=%s error_code=%s',event['event_id'],update['last_error_code'])
         return False
 
+async def reconcile_pending_shop_orders(limit=3):
+    """Bounded worker sweep with a shared database cooldown; no provider create calls."""
+    moment=datetime.now(timezone.utc)
+    rows=await db.checkout_orders.find({
+        'payment_status':'pending','provider':{'$in':['stripe','revolut']},
+        'provider_session_id':{'$type':'string','$ne':''},
+        'created_at':{'$lte':(moment-timedelta(minutes=2)).isoformat()},
+        '$or':[{'status_poll_after':{'$exists':False}},{'status_poll_after':{'$lte':moment}}],
+    },{'_id':0}).sort([('status_poll_after',1),('created_at',1)]).limit(limit).to_list(limit)
+    async def reconcile(row):
+        if not await claim_provider_poll(db.checkout_orders,row,'payment_status',('pending',)):
+            return
+        try:
+            provider=gateway(row['provider'])
+            if provider.is_live() is not row.get('livemode'):
+                fail(409,'PAYMENT_MODE_MISMATCH','Stored order payment mode differs from configured provider.')
+            session=await provider.retrieve(row['provider_session_id'])
+            await record_verified_session(row['provider'],session)
+        except Exception as exc:
+            await db.checkout_orders.update_one({'id':row['id'],'payment_status':'pending'},
+                {'$set':{'reconciliation_error_code':_event_error_code(exc),
+                         'status_poll_after':datetime.now(timezone.utc)+timedelta(minutes=5)}})
+            logging.warning('shop_order_reconciliation_failed order_id=%s',row['id'])
+        else:
+            await db.checkout_orders.update_one({'id':row['id']},
+                {'$set':{'reconciled_at':now()},'$unset':{'reconciliation_error_code':''}})
+    await asyncio.gather(*(reconcile(row) for row in rows))
+
+
+class ShopPaymentRecovery(Input):
+    provider_session_id:str=Field(min_length=1,max_length=200)
+
+
+@router.post('/admin/shop/payment-reconciliation/{order_id}',response_model=Result)
+async def recover_shop_order_payment(order_id:str,body:ShopPaymentRecovery,user=Depends(current_user)):
+    await require(user,'payments.events.retry')
+    await rate_limit('shop-payment-recovery:'+user['id'],10,60)
+    order=await db.checkout_orders.find_one({'id':order_id},{'_id':0})
+    if not order:
+        fail(404,'ORDER_NOT_FOUND','Order not found.')
+    provider_id=order.get('provider')
+    if not ((provider_id=='stripe' and re.fullmatch(r'cs_[A-Za-z0-9_]{1,197}',body.provider_session_id))
+            or (provider_id=='revolut' and valid_revolut_uuid(body.provider_session_id))):
+        fail(422,'INVALID_PAYMENT_REFERENCE','Enter a valid payment provider reference.')
+    if order.get('provider_session_id') and order['provider_session_id']!=body.provider_session_id:
+        fail(409,'PAYMENT_MISMATCH','The order already has a different payment session.')
+    provider=gateway(provider_id)
+    if provider.is_live() is not order.get('livemode'):
+        fail(409,'PAYMENT_MODE_MISMATCH','Stored order payment mode differs from configured provider.')
+    session=await provider.retrieve(body.provider_session_id)
+    if session.get('id')!=body.provider_session_id:
+        fail(409,'PAYMENT_MISMATCH','The provider returned a different payment reference.')
+    _validate_shop_provider_session(provider_id,session,order)
+    recovered=await _recover_shop_provider_session(provider_id,session,order_id)
+    if not recovered:
+        fail(409,'PAYMENT_MISMATCH','Payment cannot be associated with the order.')
+    await record_verified_session(provider_id,session)
+    current=await db.checkout_orders.find_one({'id':order_id},{'_id':0,'status':1,'payment_status':1})
+    await audit(user,'shop.payment_reconciled','checkout_order',order_id,after={'payment_status':current['payment_status']})
+    return {'order_id':order_id,'status':current['status'],'payment_status':current['payment_status']}
+
+
+async def prepare_pending_shop_finance(limit=3):
+    """Retry Finance handoff independently of the already verified payment state."""
+    moment=datetime.now(timezone.utc)
+    rows=await db.checkout_orders.find({
+        'payment_status':'paid','livemode':True,'verified_source':'provider_api',
+        'payment_evidence':{'$type':'object'},'finance_handoff.state':{'$ne':'prepared'},
+        '$or':[{'finance_retry_after':{'$exists':False}},{'finance_retry_after':{'$lte':moment}}],
+    },{'_id':0,'id':1}).sort([('finance_retry_after',1),('verified_at',1)]).limit(limit).to_list(limit)
+    for row in rows:
+        try:
+            await prepare_shop_finance(row['id'])
+        except Exception as exc:
+            await db.checkout_orders.update_one(
+                {'id':row['id'],'payment_status':'paid','finance_handoff.state':{'$ne':'prepared'}},
+                {'$set':{'finance_handoff.state':'review_required',
+                         'finance_handoff.error_code':_event_error_code(exc),
+                         'finance_retry_after':datetime.now(timezone.utc)+timedelta(minutes=10)}})
+            logging.warning('shop_finance_preparation_failed order_id=%s',row['id'])
+
+
 async def payment_event_worker():
     """Process persisted events; the database claim is safe across app replicas."""
     last_promotion_claim_sweep=0.0
@@ -903,6 +1240,9 @@ async def payment_event_worker():
         try:
             current_time=asyncio.get_running_loop().time()
             if current_time-last_promotion_claim_sweep>=60:
+                await reconcile_pending_shop_orders()
+                await prepare_pending_shop_finance()
+                await auto_fulfil_paid_licenses()
                 await release_expired_claims()
                 last_promotion_claim_sweep=current_time
             stamp=now()
@@ -982,15 +1322,27 @@ async def providers(user=Depends(current_user)):
     try:tax=await gateway('stripe').tax_status()
     except Exception:tax={'ready':False,'status':'unavailable'}
     cfg=cfg or {'id':'gateways','active_provider':'stripe','enabled':False,'tax_mode':'calc_only','version':0}
+    readiness={}
+    for provider_id in ('stripe','revolut'):
+        try:
+            live=gateway(provider_id).is_live()
+            webhook=bool(os.environ.get('STRIPE_WEBHOOK_SECRET','').strip()) if provider_id=='stripe' else True
+            readiness[provider_id]={'credential_mode_valid':True,'webhook_configured':webhook,'live_mode':live}
+        except Exception:
+            readiness[provider_id]={'credential_mode_valid':False,'webhook_configured':False,'live_mode':False}
     return {**cfg,'providers':[
         {'id':'stripe','name':'Stripe','implemented':True,
-         'configured':bool(os.environ.get('STRIPE_SECRET_KEY')),'mode':os.environ.get('STRIPE_MODE'),
-         'supports_invoice_links':True,'supports_physical_shipping':True},
+         'configured':readiness['stripe']['credential_mode_valid'] and readiness['stripe']['webhook_configured'],
+         'mode':os.environ.get('STRIPE_MODE'),**readiness['stripe'],
+         'supports_invoice_links':True,'supports_physical_shipping':True,
+         'pos_card_path':'tap_to_pay_mobile_required','pos_card_checkout_implemented':False,'pos_refund_implemented':True},
         {'id':'revolut','name':'Revolut Business','implemented':True,
          'configured':bool(os.environ.get('REVOLUT_SECRET_KEY') and os.environ.get('REVOLUT_WEBHOOK_SECRET')
                            and os.environ.get('REVOLUT_MODE') in ('sandbox','live')),
-         'mode':os.environ.get('REVOLUT_MODE'),'supports_invoice_links':True,
-         'supports_physical_shipping':True}
+         'mode':os.environ.get('REVOLUT_MODE'),**readiness['revolut'],'supports_invoice_links':True,
+         'supports_physical_shipping':True,'pos_card_path':'revolut_terminal',
+         'pos_card_checkout_implemented':True,'pos_refund_implemented':True,
+         'live_parity_approved':os.environ.get('REVOLUT_PARITY_LIVE_APPROVED')=='1'}
     ],'tax':tax,'mode':os.environ.get('STRIPE_MODE'),
        'claim_url':os.environ.get('STRIPE_ONBOARDING_URL'),'currency':'EUR'}
 
@@ -1006,7 +1358,10 @@ async def choose_provider(body:ProviderChoice,user=Depends(current_user)):
     await require(user,'settings.write');adapter=gateway(body.active_provider)
     if body.active_provider=='revolut' and body.tax_mode!='diy':
         fail(422,'TAX_MODE_UNSUPPORTED','Revolut requires externally calculated VAT.')
-    if body.enabled:adapter.is_live()
+    if body.enabled:
+        adapter.is_live()
+        if body.active_provider=='stripe' and not os.environ.get('STRIPE_WEBHOOK_SECRET','').strip():
+            fail(503,'WEBHOOK_NOT_CONFIGURED','Configure Stripe webhook signing before enabling payments.')
     if body.tax_mode=='diy' and not body.confirm_diy:fail(422,'TAX_ACKNOWLEDGEMENT_REQUIRED','Explicitly confirm that you will manage tax outside the payment provider.')
     if body.enabled and body.tax_mode=='calc_only':
         tax=await adapter.tax_status()

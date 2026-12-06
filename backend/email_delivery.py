@@ -73,13 +73,16 @@ def account_action_link(path, token, environ=None):
     return f"{base}{path}#token={token}"
 
 
-def _send(settings, recipient, subject, text_body, html_body):
+def _send(settings, recipient, subject, text_body, html_body, attachment=None):
     message = EmailMessage()
     message["From"] = settings.sender
     message["To"] = recipient
     message["Subject"] = subject
     message.set_content(text_body)
     message.add_alternative(html_body, subtype="html")
+    if attachment is not None:
+        data, filename = attachment
+        message.add_attachment(data, maintype="application", subtype="pdf", filename=filename)
     context = ssl.create_default_context()
     try:
         if settings.security == "ssl":
@@ -99,7 +102,7 @@ def _send(settings, recipient, subject, text_body, html_body):
         raise EmailDeliveryError(type(exc).__name__) from None
 
 
-async def send_account_email(recipient, subject, text_body, html_body, environ=None):
+async def send_account_email(recipient, subject, text_body, html_body, environ=None, *, attachment=None):
     if environ is None:
         from delivery_settings import managed_smtp_settings
         settings = await managed_smtp_settings()
@@ -107,7 +110,14 @@ async def send_account_email(recipient, subject, text_body, html_body, environ=N
         settings = smtp_settings(environ)
     if settings is None or not public_app_url(environ):
         raise EmailDeliveryError("SMTP relay is not configured")
-    await asyncio.to_thread(_send, settings, recipient, subject, text_body, html_body)
+    if attachment is None:
+        await asyncio.to_thread(_send, settings, recipient, subject, text_body, html_body)
+    else:
+        await asyncio.to_thread(_send, settings, recipient, subject, text_body, html_body, attachment)
+
+
+async def send_invoice_email(recipient, subject, text_body, html_body, pdf, filename):
+    await send_account_email(recipient, subject, text_body, html_body, attachment=(pdf, filename))
 
 
 def account_email_content(kind, name, link, language="en"):
