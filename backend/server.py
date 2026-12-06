@@ -22,6 +22,7 @@ import sales,sales_quotes,sales_social,sales_partners,campaign_tracking
 import pos
 import pos_mobile_auth
 import provider_settlements
+import provider_payouts
 import tuning_catalog
 import email_outbox_ops
 import shop_suppliers
@@ -128,6 +129,7 @@ api.include_router(campaign_tracking.router)
 api.include_router(pos.router)
 api.include_router(pos_mobile_auth.router)
 api.include_router(provider_settlements.router)
+api.include_router(provider_payouts.router)
 api.include_router(partner_locations.router)
 api.include_router(website_chat.router)
 api.include_router(notification_center.router)
