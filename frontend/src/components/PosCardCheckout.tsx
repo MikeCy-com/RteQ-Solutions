@@ -1,10 +1,11 @@
 import React,{useState} from 'react';
 import {api} from '../api';
+import {automaticReceiptPrint} from './posReceiptPrinting';
 import {useApp} from '../context';
 import {useResourceEffect} from '../hooks';
 import {Button,Field,Modal,Notice} from './Elements';
 
-export default function PosCardCheckout({cart,shiftId,enabled,disabled,onChanged}:{cart:any;shiftId:string;enabled:boolean;disabled:boolean;onChanged:()=>Promise<void>}){
+export default function PosCardCheckout({cart,terminal,shiftId,enabled,disabled,onChanged}:{cart:any;terminal?:any;shiftId:string;enabled:boolean;disabled:boolean;onChanged:()=>Promise<void>}){
  const {language,error}=useApp(),el=language==='el',t=(en:string,gr:string)=>el?gr:en;
  const [quote,setQuote]=useState<any>(null),[attempt,setAttempt]=useState<any>(null),[sales,setSales]=useState<any[]>([]),[receipt,setReceipt]=useState<any>(null),[busy,setBusy]=useState(false),[cancelling,setCancelling]=useState<any>(null),[reason,setReason]=useState('');
  const money=(minor:number)=>(minor/100).toLocaleString(el?'el-CY':'en-CY',{style:'currency',currency:'EUR'});
@@ -15,7 +16,7 @@ export default function PosCardCheckout({cart,shiftId,enabled,disabled,onChanged
  const sale=await api('/pos/carts/'+encodeURIComponent(quote.cart_id)+'/start-card','POST',body);
  setSales(rows=>[sale,...rows.filter(x=>x.id!==sale.id)]);setQuote(null);setAttempt(null);await onChanged();await refresh();
  }catch(e){error(e);}finally{setBusy(false);}};
- const verify=async(sale:any)=>{if(busy)return;setBusy(true);try{const result=await api('/pos/card-sales/'+encodeURIComponent(sale.id)+'/verify','POST');if(result.receipt_id&&result.status==='completed'){setReceipt(await api('/pos/receipts/'+encodeURIComponent(result.receipt_id)));await onChanged();}await refresh();}catch(e){error(e);}finally{setBusy(false);}};
+ const verify=async(sale:any)=>{if(busy)return;setBusy(true);try{const result=await api('/pos/card-sales/'+encodeURIComponent(sale.id)+'/verify','POST');if(result.receipt_id&&result.status==='completed'){setReceipt(await api('/pos/receipts/'+encodeURIComponent(result.receipt_id)));void automaticReceiptPrint(result.receipt_id,terminal,language).catch(error);await onChanged();}await refresh();}catch(e){error(e);}finally{setBusy(false);}};
  const cancel=async(e:React.FormEvent)=>{e.preventDefault();if(busy||!cancelling)return;setBusy(true);try{
  const result=await api('/pos/card-sales/'+encodeURIComponent(cancelling.id)+'/cancel','POST',{reason:reason.trim()});
  if(result.status==='cancelled'){setCancelling(null);setReason('');await onChanged();}await refresh();

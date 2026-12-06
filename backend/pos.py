@@ -367,6 +367,30 @@ async def change_terminal(terminal_id: str, body: TerminalStatus, user=Depends(c
     return await get_terminal(terminal_id, include_disabled=True)
 
 
+class ReceiptPrinterSettings(Input):
+    revision:int=Field(strict=True,ge=1)
+    receipt_printer_name:str=Field(max_length=160)
+    receipt_width_mm:Literal[58,80]
+    auto_print_receipts:bool=False
+
+
+@router.put('/terminals/{terminal_id}/receipt-printer',response_model=Result)
+async def set_receipt_printer(terminal_id:str,body:ReceiptPrinterSettings,user=Depends(current_user)):
+    await _card_manager(user)
+    old=await get_terminal(terminal_id,include_disabled=True)
+    name=body.receipt_printer_name.strip()
+    if any(ord(c)<32 for c in name) or (body.auto_print_receipts and not name):
+        fail(422,'POS_PRINTER_REQUIRED','Select an installed printer before enabling automatic printing.')
+    values={'receipt_printer_name':name,'receipt_width_mm':body.receipt_width_mm,
+        'auto_print_receipts':body.auto_print_receipts}
+    changed=await db.pos_terminals.update_one({'id':terminal_id,'revision':body.revision},
+        {'$set':{**values,'updated_at':now(),'updated_by':user['id']},'$inc':{'revision':1}})
+    if not changed.modified_count:fail(409,'VERSION_CONFLICT','Terminal changed. Reload printer configuration.')
+    await audit(user,'pos.receipt_printer_configured','pos_terminal',terminal_id,
+        before={k:old.get(k) for k in values},after=values)
+    return await get_terminal(terminal_id,include_disabled=True)
+
+
 @router.post('/terminals/{terminal_id}/heartbeat', response_model=Result)
 async def heartbeat(terminal_id: str, body: Heartbeat, user=Depends(current_user)):
     await authorize(user, 'pos.sell')
