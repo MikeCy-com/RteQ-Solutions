@@ -43,6 +43,9 @@ jobs:
           cache-dependency-path: mobile/package-lock.json
       - run: npm ci
         working-directory: mobile
+      - name: Check React versions against the Expo SDK
+        run: npx --no-install expo install react react-dom --check
+        working-directory: mobile
       - run: npm test
         working-directory: mobile
       - run: npm run typecheck
