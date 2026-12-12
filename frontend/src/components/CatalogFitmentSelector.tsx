@@ -20,24 +20,24 @@ export default function CatalogFitmentSelector({enabled,services,language,vehicl
 
  useResourceEffect(()=>{
   if(!enabled||!vehicleType){setMakes([]);setModels([]);setVariants([]);setUnits([]);setCompatibility({});setMakeId('');setModelId('');setVariantId('');setUnitIds([]);return;}
+  setMakeId('');setModelId('');setVariantId('');setUnitIds([]);setMakes([]);setModels([]);setVariants([]);setUnits([]);setCompatibility({});
   let active=true;api(`/tuning-catalog/public/vehicle-makes?vehicle_type=${encodeURIComponent(vehicleType)}`).then(rows=>{if(active)setMakes(rows);}).catch(error);return()=>{active=false;};
  },[enabled,vehicleType]);
  useResourceEffect(()=>{
   if(!enabled||!makeId){setModels([]);return;}
-  let active=true;api(`/tuning-catalog/public/vehicle-models?make_id=${encodeURIComponent(makeId)}`).then(rows=>{if(active)setModels(rows);}).catch(error);return()=>{active=false;};
- },[enabled,makeId]);
+  setModels([]);let active=true;api(`/tuning-catalog/public/vehicle-models?make_id=${encodeURIComponent(makeId)}&vehicle_type=${encodeURIComponent(vehicleType)}`).then(rows=>{if(active)setModels(rows);}).catch(error);return()=>{active=false;};
+ },[enabled,makeId,vehicleType]);
  useResourceEffect(()=>{
   if(!enabled||!modelId){setVariants([]);return;}
-  let active=true;api(`/tuning-catalog/public/vehicle-variants?model_id=${encodeURIComponent(modelId)}`).then(rows=>{if(active)setVariants(rows);}).catch(error);return()=>{active=false;};
+  setVariants([]);let active=true;api(`/tuning-catalog/public/vehicle-variants?model_id=${encodeURIComponent(modelId)}`).then(rows=>{if(active)setVariants(rows);}).catch(error);return()=>{active=false;};
  },[enabled,modelId]);
  useResourceEffect(()=>{
   if(!enabled||!variantId){setUnits([]);setCompatibility({});return;}
-  let active=true;api(`/tuning-catalog/public/control-units?variant_id=${encodeURIComponent(variantId)}`).then(rows=>{if(active)setUnits(rows);}).catch(error);return()=>{active=false;};
+  setUnits([]);let active=true;api(`/tuning-catalog/public/control-units?variant_id=${encodeURIComponent(variantId)}`).then(rows=>{if(active)setUnits(rows);}).catch(error);return()=>{active=false;};
  },[enabled,variantId]);
  useResourceEffect(()=>{
   if(!enabled||!variantId||!serviceKey){setCompatibility({});return;}
   let active=true;setCompatibility({});const ids=serviceKey.split(',');
-  const check=(serviceId:string,unitId?:string)=>api(`/tuning-catalog/public/compatibility?service_id=${encodeURIComponent(serviceId)}&variant_id=${encodeURIComponent(variantId)}${unitId?`&control_unit_id=${encodeURIComponent(unitId)}`:''}`);
   const aggregate=(rows:any[])=>{
    const states=rows.map(row=>row?.state||'needs_review');
    const state=states.includes('restricted')?'restricted':states.includes('unsupported')?'unsupported':states.every(value=>value==='confirmed')?'confirmed':'needs_review';
@@ -47,11 +47,9 @@ export default function CatalogFitmentSelector({enabled,services,language,vehicl
     confidence:state==='confirmed'&&confidence.length?Math.min(...confidence):null,
     message:rows.find(row=>row?.message)?.message,control_units:unitIds.map((id,index)=>({id,state:states[index]||'needs_review'}))};
   };
-  Promise.all(ids.map(async serviceId=>{
-   const results=unitIds.length?await Promise.all(unitIds.map(unitId=>check(serviceId,unitId))):[await check(serviceId)];
-   return [serviceId,aggregate(results)] as const;
-  }))
-   .then(rows=>{if(active)setCompatibility(Object.fromEntries(rows));}).catch(error);
+  api('/tuning-catalog/public/compatibility-batch','POST',{service_ids:ids,variant_id:variantId,control_unit_ids:unitIds})
+   .then((rows:any[])=>{if(active)setCompatibility(Object.fromEntries(ids.map(id=>[id,aggregate(rows.map(row=>row[id]))])));})
+   .catch(failure=>{if(active)error(failure);});
   return()=>{active=false;};
  },[enabled,variantId,unitKey,serviceKey]);
 
@@ -70,9 +68,10 @@ export default function CatalogFitmentSelector({enabled,services,language,vehicl
  return <section className="catalog-fitment-selector" data-testid="catalog-fitment-selector">
   <h3>{language==='el'?'Επαληθευμένη εφαρμογή οχήματος':'Verified vehicle fitment'}</h3>
   {!vehicleType&&<Notice>{language==='el'?'Επιλέξτε τύπο οχήματος για να φορτωθούν οι αντίστοιχες μάρκες.':'Choose a vehicle type to load catalogue makes for that vehicle class.'}</Notice>}  <div className="form-grid">
-   <Field label={language==='el'?'Τύπος οχήματος':'Vehicle type'}><select data-testid="fitment-vehicle-type" value={vehicleType} onChange={e=>{const type=e.target.value;setMakeId('');setModelId('');setVariantId('');setUnitIds([]);onChange({vehicle_type:type||null,catalog_variant_id:null,control_unit_id:null,control_unit_ids:[],clearVehicle:true});}}><option value="">—</option>{[['car','Car','Αυτοκίνητο'],['van','Van','Βαν'],['truck','Truck','Φορτηγό'],['bus','Bus','Λεωφορείο'],['motorcycle','Motorcycle','Μοτοσικλέτα'],['agricultural','Agricultural','Γεωργικό'],['marine','Marine','Θαλάσσιο'],['other','Other','Άλλο']].map(([id,en,el])=><option key={id} value={id}>{language==='el'?el:en}</option>)}</select></Field>
+   <Field label={language==='el'?'Τύπος οχήματος':'Vehicle type'}><select data-testid="fitment-vehicle-type" value={vehicleType} onChange={e=>{const type=e.target.value;setMakeId('');setModelId('');setVariantId('');setUnitIds([]);onChange({vehicle_type:type||null,catalog_variant_id:null,control_unit_id:null,control_unit_ids:[],clearVehicle:true});}}><option value="">—</option>{[['car','Car','Αυτοκίνητο'],['van','Van','Βαν'],['truck','Truck','Φορτηγό'],['bus','Bus','Λεωφορείο'],['motorcycle','Motorcycle','Μοτοσικλέτα'],['agricultural','Agricultural','Γεωργικό'],['marine','Marine','Θαλάσσιο'],['construction','Construction','Κατασκευαστικά'],['industrial','Industrial','Βιομηχανικά'],['atv','ATV','ATV'],['other','Other','Άλλο']].map(([id,en,el])=><option key={id} value={id}>{language==='el'?el:en}</option>)}</select></Field>
    <Field label={language==='el'?'Μάρκα':'Make'}><select data-testid="fitment-make" disabled={!vehicleType} value={makeId} onChange={e=>{const id=e.target.value;setMakeId(id);setModelId('');setVariantId('');setUnitIds([]);setFitment('',[]);}}><option value="">—</option>{makes.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</select></Field>
-   <Field label={language==='el'?'Μοντέλο':'Model'}><select data-testid="fitment-model" value={modelId} disabled={!makeId} onChange={e=>{setModelId(e.target.value);setVariantId('');setUnitIds([]);setFitment('',[]);}}><option value="">—</option>{models.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</select></Field>
+   <Field label={language==='el'?'Μοντέλο':'Model'}><select data-testid="fitment-model" value={modelId} disabled={!makeId} onChange={e=>{const id=e.target.value;setModelId(id);setVariantId('');setUnitIds([]);const name=models.find(row=>row.id===id)?.name;
+    onChange({vehicle_type:vehicleType,catalog_variant_id:null,control_unit_id:null,control_unit_ids:[],clearVehicle:!id,vehicleLabel:id?[make?.name,name].filter(Boolean).join(' '):'',catalogMake:make?.name,catalogModel:name});}}><option value="">—</option>{models.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</select></Field>
    <Field label={language==='el'?'Έκδοση οχήματος':'Vehicle variant'}><select data-testid="fitment-variant" value={variantId} disabled={!modelId} onChange={e=>{const id=e.target.value;setVariantId(id);setUnitIds([]);const next=variants.find(row=>row.id===id);onChange({vehicle_type:vehicleType||null,catalog_variant_id:id||null,control_unit_id:null,control_unit_ids:[],vehicleLabel:next?[make?.name,model?.name,next.name].filter(Boolean).join(' '):'',ecuLabel:next?.engine_code||'',clearVehicle:!next});}}><option value="">—</option>{variants.map(row=><option key={row.id} value={row.id}>{[row.generation,row.name,row.model_year_start&&`${row.model_year_start}–${row.model_year_end||'current'}`,row.engine_code].filter(Boolean).join(' · ')}</option>)}</select></Field>
   </div>
   <Field label={language==='el'?'Μονάδες ECU / TCU (επιλέξτε όλες)':'ECU / TCU control units (select all that apply)'}>

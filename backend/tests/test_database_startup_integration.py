@@ -60,6 +60,11 @@ def test_database_startup_preserves_id_constraints(previous_indexes):
                      "import asyncio; from initialize import initialize; asyncio.run(initialize())"],
                     cwd=Path(__file__).resolve().parents[1], env=env, check=True, timeout=120,
                 )
+            assert database.vehicle_makes.count_documents({'source':'RTEQ starter directory'}) == 96
+            assert database.vehicle_models.count_documents({'catalogue_only':True}) == 520
+            assert database.vehicle_models.count_documents({'vehicle_types':'truck'}) == 95
+            assert database.vehicle_variants.count_documents({}) == 0
+            assert database.file_service_compatibility.count_documents({}) == 0
             assert database.products.count_documents({'id':{'$in':['blank-a','blank-b']},
                                                        'barcode_keys':{'$exists':False}})==2
             assert database.products.find_one({'id':'coded'})['barcode_keys']==['xyz-1']
@@ -142,4 +147,52 @@ def test_editor_recovery_and_admin_queues(monkeypatch):
             await client.drop_database(db.name)
             client.close()
 
+    asyncio.run(verify())
+
+def test_large_catalogue_and_compatibility_matrix(monkeypatch):
+    import asyncio
+    from motor.motor_asyncio import AsyncIOMotorClient
+    import tuning_catalog as catalog
+    uri = os.environ.get('RTEQ_TEST_MONGO_URI')
+    if not uri:
+        pytest.skip('Requires the disposable CI replica set')
+    assert uri.startswith(('mongodb://127.0.0.1:', 'mongodb://localhost:')) and '@' not in uri
+
+    async def verify():
+        client = AsyncIOMotorClient(uri)
+        db = client['rteq_vehicle_test_' + uuid4().hex]
+        monkeypatch.setattr(catalog, 'db', db)
+        try:
+            await catalog.init_catalog()
+            owner={'id':'cataloguer','roles':['super_admin']}
+            page=await catalog.browse('models',page=11,user=owner)
+            assert page['total']==520 and len(page['items'])==20
+            make=await db.vehicle_makes.find_one({'slug':'mercedes-benz'})
+            truck_models=await catalog.public_vehicle_models(make_id=make['id'],vehicle_type='truck')
+            assert 'Actros' in {x['name'] for x in truck_models}
+            assert 'A-Class' not in {x['name'] for x in truck_models}
+            model=truck_models[0]
+            await db.vehicle_models.update_one({'id':model['id']},{'$set':{'status':'archived','name':'Archived'}})
+            await catalog.init_catalog()
+            assert await db.vehicle_models.count_documents({})==520
+            assert await db.vehicle_models.find_one({'id':model['id'],'status':'archived','name':'Archived'})
+            verified={'status':'active','verification_state':'confirmed','source_reference':'test','verified_on':'2026-01-01','confidence':90}
+            await db.vehicle_variants.insert_one(dict(verified,id='v',model_id=truck_models[1]['id']))
+            await db.vehicle_control_units.insert_many([dict(verified,id=i,variant_id='v') for i in ('a','b')])
+            await db.file_services.insert_many([{'id':i,'status':'active'} for i in ('one','two')])
+            await db.launch_approvals.insert_one({'gate':'lawful_catalog','status':'approved','evidence_reference':'test'})
+            await db.file_service_compatibility.insert_many([
+                dict(verified,service_id='one',variant_id='v',state='confirmed'),
+                dict(verified,service_id='one',variant_id='v',control_unit_id='b',state='restricted')])
+            request=catalog.FitmentBatch(variant_id='v',service_ids=['one','two'],control_unit_ids=['a','b'])
+            rows=await catalog.public_compatibility_batch(request)
+            assert rows[0]['one']['state']=='confirmed' and rows[1]['one']['state']=='restricted'
+            assert rows[1]['two']['state']=='needs_review'
+            await db.vehicle_variants.update_one({'id':'v'},{'$set':{'verification_state':'needs_review'}})
+            assert (await catalog.public_compatibility_batch(request))[0]['one']['state']=='needs_review'
+            await db.vehicle_makes.update_one({'id':make['id']},{'$set':{'status':'archived'}})
+            assert await catalog.public_vehicle_variants(model_id=truck_models[1]['id'])==[]
+        finally:
+            await client.drop_database(db.name)
+            client.close()
     asyncio.run(verify())

@@ -564,7 +564,7 @@ class ReportedControlUnit(Input):
 
 
 class ReportedVehicleIntake(Input):
-    vehicle_type:Literal['car','van','truck','bus','motorcycle','agricultural','marine','other']|None=None
+    vehicle_type:Literal['car','van','truck','bus','motorcycle','agricultural','marine','construction','industrial','atv','other']|None=None
     make:str=Field(default='',max_length=100)
     model:str=Field(default='',max_length=120)
     generation:str=Field(default='',max_length=100)

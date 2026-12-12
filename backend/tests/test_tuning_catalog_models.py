@@ -829,3 +829,30 @@ def test_file_retention_audit_fields_are_hidden_from_file_order_asset_views():
         'retention_reviewed_by':'admin-secret','retention_review_reason':'private review notes'}
     visible=visible_file_assets([asset],{'items':[]},{'permissions':['file.read'],'roles':['customer']})
     assert visible==[{'id':'original-1','role':'input','category':'original'}]
+
+def test_directory_names_are_unique_typed_and_never_technical_approvals():
+    from vehicle_directory import directory_rows, STARTER_MAKES
+    groups = {slug: types.split(',') for slug, _, types in STARTER_MAKES}
+    rows = list(directory_rows())
+    assert len(groups) == len(STARTER_MAKES) >= 96
+    assert len(rows) >= 520
+    assert len({(make,slug) for make, _, _, slug in rows}) == len(rows)
+    assert sum(kind == 'truck' for _, kind, _, _ in rows) >= 95
+    for make, kind, name, slug in rows:
+        assert kind in groups[make]
+        tuning_catalog.Model(make_id=make,name=name,slug=slug,vehicle_types=[kind])
+    assert ('daf','truck','XG+','xg-plus') in rows
+    assert ('mercedes-benz','truck','Actros','actros') in rows
+    assert ('mercedes-benz','van','Sprinter','sprinter') in rows
+    assert ('mercedes-benz','car','Actros','actros') not in rows
+
+
+def test_model_classification_and_bounded_fitment_requests():
+    assert tuning_catalog.model_categories({'vehicle_types':['truck']},{})==['truck']
+    for make, model in [(['car','truck'],{}),(['car'],{'vehicle_types':['truck']})]:
+        with pytest.raises(ValueError):
+            tuning_catalog.model_categories({'vehicle_types':make},model)
+    with pytest.raises(ValidationError):
+        tuning_catalog.FitmentBatch(variant_id='v',service_ids=['s','s'])
+    with pytest.raises(ValidationError):
+        tuning_catalog.FitmentBatch(variant_id='v',service_ids=['s'],control_unit_ids=[str(i) for i in range(21)])
