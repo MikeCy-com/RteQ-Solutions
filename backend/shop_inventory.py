@@ -3,6 +3,7 @@
 Inventory adjustments are operational only. This module does not reserve stock
 for checkout or create financial/valuation entries.
 """
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import re
@@ -295,8 +296,30 @@ async def inventory_balances(product_id: str = Query(..., min_length=1, max_leng
              'revision': int(indexed.get(location['id'], {}).get('revision', 0))} for location in locations]
 
 
+async def add_restock_estimates(items, location_id):
+    """Measure gross outbound sale units for this page only. Never place orders."""
+    if not items:
+        return
+    end = datetime.now(timezone.utc)
+    pipeline = [
+        {'$match': {'stock_key': {'$in': [item['stock_key'] for item in items]},
+                    'location_id': location_id, 'movement_type': {'$in': ['checkout_capture', 'pos_sale']},
+                    'created_at': {'$gte': (end - timedelta(days=30)).isoformat(), '$lt': end.isoformat()},
+                    'quantity_delta': {'$lt': 0}}},
+        {'$group': {'_id': '$stock_key', 'units': {'$sum': {'$multiply': [-1, '$quantity_delta']}}}},
+    ]
+    volumes = await db.inventory_movements.aggregate(pipeline).to_list(len(items))
+    sold = {row['_id']: row['units'] for row in volumes}
+    for item in items:
+        units = sold.get(item['stock_key'], 0)
+        # Round two weeks' demand up, and clear the configured low stock warning.
+        target = max(item['threshold'] + 1, (units * 14 + 29) // 30)
+        item['sold_30d'] = units
+        item['restock_units'] = max(0, target - item['available'])
+
+
 @router.get('/inventory', response_model=Result)
-async def inventory(q: str = '', status: Literal['', 'in_stock', 'low_stock', 'out_of_stock'] = '',
+async def inventory(q: str = '', status: Literal['', 'in_stock', 'low_stock', 'out_of_stock', 'restock'] = '',
                     location_id: str = Query(DEFAULT_LOCATION_ID, min_length=1, max_length=100),
                     page: int = Query(1, ge=1), page_size: int = Query(25, ge=1, le=100), user=Depends(current_user)):
     await action(user, 'shop.inventory.view')
@@ -304,14 +327,20 @@ async def inventory(q: str = '', status: Literal['', 'in_stock', 'low_stock', 'o
     if not location:
         fail(404, 'INVENTORY_LOCATION_NOT_FOUND', 'Inventory location not found.')
     pipeline = stock_items_pipeline(_tracked_product_query(q), location_id)
-    if status:
+    sort = {'name': 1, 'stock_key': 1}
+    if status == 'restock':
+        pipeline.append({'$match': {'status': {'$in': ['low_stock', 'out_of_stock']}}})
+        sort = {'available': 1, **sort}
+    elif status:
         pipeline.append({'$match': {'status': status}})
     pipeline.append({'$facet': {
-        'items': [{'$sort': {'name': 1, 'stock_key': 1}}, {'$skip': (page - 1) * page_size}, {'$limit': page_size}],
+        'items': [{'$sort': sort}, {'$skip': (page - 1) * page_size}, {'$limit': page_size}],
         'total_items': [{'$count': 'count'}],
         'total_products': [{'$group': {'_id': '$product_id'}}, {'$count': 'count'}],
     }})
     result = (await db.products.aggregate(pipeline, allowDiskUse=True).to_list(1))[0]
+    if status == 'restock':
+        await add_restock_estimates(result['items'], location_id)
     total_items = result['total_items'][0]['count'] if result['total_items'] else 0
     total_products = result['total_products'][0]['count'] if result['total_products'] else 0
     return {'items': result['items'], 'total_items': total_items, 'total_products': total_products,

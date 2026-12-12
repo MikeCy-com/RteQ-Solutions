@@ -3,10 +3,12 @@
 Vehicle records here describe catalogue facts only. They do not assert that an
 unreviewed variant is supported, and they contain no customer VIN or plate data.
 """
+import csv
+import io
 import re
 import asyncio
 from pymongo import UpdateOne
-from vehicle_directory import STARTER_MAKES, directory_rows
+from vehicle_directory import STARTER_MAKES, directory_rows, label_slug
 import json
 import unicodedata
 from datetime import date, datetime, timedelta, timezone
@@ -160,8 +162,50 @@ class CompatibilityRule(Versioned):
         return self
 
 
+def vehicle_csv_rows(source: str) -> list[dict]:
+    """Accept an explicit flat schema. Verification and eligibility are never file inputs."""
+    if len(source.encode('utf-8')) > 1_000_000 or '\x00' in source:
+        raise ValueError('Use a UTF-8 catalogue CSV up to 1 MB without null characters.')
+    required = {'vehicle_type', 'make', 'model', 'variant'}
+    optional = {'make_slug', 'model_slug', 'generation', 'model_year_start', 'model_year_end',
+                'production_year_start', 'production_year_end', 'engine_code', 'fuel_type', 'power_kw',
+                'transmission', 'market', 'displacement_cc', 'cylinders', 'body_style', 'drivetrain', 'source_reference'}
+    result, categories = [], {}
+    try:
+        reader = csv.reader(io.StringIO(source.lstrip('\ufeff'), newline=''), strict=True)
+        headers = [name.strip().lower() for name in next(reader, [])]
+        if len(set(headers)) != len(headers) or not required <= set(headers) or set(headers) - required - optional:
+            raise ValueError('Check the CSV headers against the catalogue template.')
+        for values in reader:
+            if not values:
+                continue
+            if len(result) >= 500 or len(values) != len(headers):
+                raise ValueError(f'Check column count and the 500 row limit at line {reader.line_num}.')
+            row = {key: value.strip() for key, value in zip(headers, values)}
+            kind = row.pop('vehicle_type').lower()
+            make, model, name = row.pop('make'), row.pop('model'), row.pop('variant')
+            slug = row.pop('make_slug', '') or label_slug(make)
+            model_slug = row.pop('model_slug', '') or label_slug(model)
+            kinds = categories.setdefault(slug, [])
+            if kind not in kinds:
+                kinds.append(kind)
+            result.append({'make': {'name':make, 'slug':slug, 'vehicle_types':kinds},
+                           'model': {'name':model, 'slug':model_slug, 'vehicle_types':[kind]},
+                           'variant': {'name':name, **{k:v for k,v in row.items() if v}}})
+    except csv.Error as exc:
+        raise ValueError('Invalid CSV quoting or field size.') from exc
+    return result
+
+
 class VehicleImportPreviewRequest(Input):
     rows: list[dict[str, Any]] = Field(min_length=1, max_length=500)
+
+    @model_validator(mode='before')
+    @classmethod
+    def from_upload(cls, value):
+        if isinstance(value, dict) and set(value) == {'csv'} and isinstance(value['csv'], str):
+            return {'rows': vehicle_csv_rows(value['csv'])}
+        return value
 
 
 class VehicleImportCommitRequest(Input):
@@ -742,6 +786,8 @@ async def update_model(record_id: str, body: Model, user=Depends(current_user)):
     if not make:
         fail(422, 'INVALID_MAKE', 'Select an available vehicle make.')
     data = body.model_dump(exclude={'record_version'})
+    if 'vehicle_types' not in body.model_fields_set and old.get('vehicle_types'):
+        data['vehicle_types'] = old['vehicle_types']
     try:
         data['vehicle_types'] = model_categories(make, data)
     except ValueError as exc:
@@ -1238,7 +1284,7 @@ async def resolve_compatibility(service_id: str, variant_id: str, control_unit_i
 
 
 async def resolve_compatibility_batch(service_ids: list[str], variant_id: str, control_unit_id: str | None = None, session=None):
-    return (await _compatibility_matrix(service_ids, variant_id, [control_unit_id] if control_unit_id else [], session))[0]
+    return (await resolve_compatibility_matrix(service_ids, variant_id, [control_unit_id] if control_unit_id else [], session))[0]
 
 
 class FitmentBatch(Input):
@@ -1256,10 +1302,27 @@ class FitmentBatch(Input):
 
 @router.post('/public/compatibility-batch', response_model=list[Result])
 async def public_compatibility_batch(body: FitmentBatch):
-    return await _compatibility_matrix(body.service_ids, body.variant_id, body.control_unit_ids)
+    return await resolve_compatibility_matrix(body.service_ids, body.variant_id, body.control_unit_ids)
 
 
-async def _compatibility_matrix(service_ids, variant_id, unit_ids, session=None):
+def report_matches_hierarchy(report, make, model):
+    if not report:
+        return True
+    if report.get('vehicle_type'):
+        try:
+            if report['vehicle_type'] not in model_categories(make, model):
+                return False
+        except ValueError:
+            return False
+    for key, row in (('make', make), ('model', model)):
+        value = report.get(key)
+        if value and _normalized_vehicle_name(value) not in {
+                _normalized_vehicle_name(item) for item in [row.get('name', ''), *row.get('aliases', [])]}:
+            return False
+    return True
+
+
+async def resolve_compatibility_matrix(service_ids, variant_id, unit_ids, session=None, report=None):
     service_ids=list(dict.fromkeys(service_ids))
     if not service_ids:return [{}]
     variant_id = await canonical_vehicle_variant_id(variant_id, session=session)
@@ -1268,10 +1331,12 @@ async def _compatibility_matrix(service_ids, variant_id, unit_ids, session=None)
     services=await db.file_services.find({'id':{'$in':service_ids},'status':'active'},
         {'_id':0,'id':1},session=session).to_list(len(service_ids))
     variant = await db.vehicle_variants.find_one({'id': variant_id, 'status': 'active'}, {'_id': 0, 'id': 1, 'model_id': 1, 'verification_state':1, 'verified_on':1, 'source_reference':1, 'confidence':1}, session=session)
-    model = await db.vehicle_models.find_one({'id': variant.get('model_id') if variant else None, 'status': 'active'}, {'_id': 0, 'make_id': 1}, session=session)
-    make = await db.vehicle_makes.find_one({'id': model.get('make_id') if model else None, 'status': 'active'}, {'_id': 0, 'id': 1}, session=session)
+    model = await db.vehicle_models.find_one({'id': variant.get('model_id') if variant else None, 'status': 'active'}, {'_id': 0, 'make_id': 1, 'name':1, 'aliases':1, 'vehicle_types':1}, session=session)
+    make = await db.vehicle_makes.find_one({'id': model.get('make_id') if model else None, 'status': 'active'}, {'_id': 0, 'id': 1, 'name':1, 'aliases':1, 'vehicle_types':1}, session=session)
     if len(services)!=len(service_ids) or not variant or not model or not make:
         fail(404, 'NOT_FOUND', 'Service or vehicle variant not found.')
+    if not report_matches_hierarchy(report, make, model):
+        fail(409, 'FITMENT_REVIEW_REQUIRED', 'Check the reported vehicle type, make and model against the selected variant.')
     units = {}
     if unit_ids:
         found = await db.vehicle_control_units.find({'id':{'$in':unit_ids}, 'variant_id':variant_id, 'status':'active'},

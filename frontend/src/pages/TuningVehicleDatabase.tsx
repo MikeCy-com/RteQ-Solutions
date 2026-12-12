@@ -134,8 +134,9 @@ export default function TuningVehicleDatabase(){
  const previewImport=async(e:React.FormEvent)=>{
   e.preventDefault();setBusy(true);setImportPreview(null);
   try{
-   const payload=JSON.parse(importText);
-   if(!Array.isArray(payload.rows)||payload.rows.length<1)throw new Error('The JSON file must contain a non-empty rows array.');
+   const content=importText.trim();
+   const payload=content.startsWith('{')?JSON.parse(content):{csv:content};
+   if(!payload?.csv&&(!Array.isArray(payload?.rows)||payload.rows.length<1))throw new Error('The JSON file must contain a non-empty rows array.');
    const result=await api('/tuning-catalog/vehicle-import/preview','POST',payload);
    setImportPreview(result);
   }catch(e){error(e);}finally{setBusy(false);}
@@ -202,7 +203,7 @@ export default function TuningVehicleDatabase(){
   <div className="tuning-catalog-toolbar">
    <div><strong>{loading?'…':failed?'—':total}</strong><span>{groupLabels[section].toLowerCase()}</span></div>
    {canManage&&<div className="tuning-catalog-toolbar-actions">
-    <Button variant="secondary" data-testid="tuning-catalog-import" onClick={()=>{setImportOpen(true);setImportText('');setImportPreview(null);}}>Import catalogue JSON</Button>
+    <Button variant="secondary" data-testid="tuning-catalog-import" onClick={()=>{setImportOpen(true);setImportText('');setImportPreview(null);}}>Import catalogue JSON or CSV</Button>
     {mergeable&&mergeSource?.group===section&&<Button variant="secondary" data-testid="tuning-catalog-merge" onClick={()=>{setMergeTargetId('');setMergeOpen(true);}}>Merge selected record…</Button>}
     <Button data-testid="tuning-catalog-create" onClick={openNew}>＋ Add {groupLabels[section].replace(/s$/,'')}</Button>
    </div>}
@@ -238,8 +239,17 @@ export default function TuningVehicleDatabase(){
   </Field>)}</div><FormActions busy={busy} onClose={()=>setEditing(null)}/></form></Modal>}
   {importOpen&&<Modal open onClose={()=>{if(!busy){setImportOpen(false);setImportPreview(null);}}} title="Import vehicle catalogue" description="Preview validates duplicates and relationships first. New variants enter as Needs Review; this does not approve compatibility or service eligibility.">
    <form onSubmit={previewImport}>
-    <Field label="Catalogue JSON file"><input type="file" accept=".json,application/json" onChange={async e=>{const file=e.target.files?.[0];if(file){setImportText(await file.text());setImportPreview(null);}}}/></Field>
-    <Field label="JSON data"><textarea rows={12} value={importText} onChange={e=>{setImportText(e.target.value);setImportPreview(null);}} placeholder="Upload a JSON file containing a rows array with make, model and variant objects."/></Field>
+    <p>CSV columns for up to 500 variants. Use commas and UTF-8. Include the existing make and model slugs when they differ from the generated names.</p>
+    <p><code style={{overflowWrap:'anywhere'}}>vehicle_type,make,model,variant,make_slug,model_slug,generation,model_year_start,model_year_end,engine_code,fuel_type,power_kw,source_reference</code></p>
+    <Field label="Catalogue JSON or CSV file"><input type="file" disabled={busy} accept=".json,.csv,application/json,text/csv" onChange={async e=>{
+     const file=e.target.files?.[0];if(!file)return;
+     setImportPreview(null);setImportText('');
+     if(file.size>1000000){toast.error('Use a catalogue file up to 1 MB.');return;}
+     setBusy(true);
+     try{setImportText(new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer()));}
+     catch{toast.error('Choose a readable UTF-8 file.');}finally{setBusy(false);}
+    }}/></Field>
+    <Field label="JSON or CSV data"><textarea disabled={busy} rows={12} value={importText} onChange={e=>{setImportText(e.target.value);setImportPreview(null);}} placeholder="Paste CSV with column headers or JSON containing a rows array with make, model and variant objects."/></Field>
     <div className="form-actions"><Button type="button" variant="secondary" disabled={busy} onClick={()=>{setImportOpen(false);setImportPreview(null);}}>Cancel</Button><Button type="submit" disabled={busy||!importText}>{busy?'Checking…':'Preview import'}</Button></div>
    </form>
    {importPreview&&<div className="tuning-import-preview" data-testid="tuning-import-preview">

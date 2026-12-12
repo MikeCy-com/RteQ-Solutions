@@ -280,17 +280,17 @@ def test_submission_fitment_rechecks_every_selected_control_unit(monkeypatch):
             assert session=='transaction-session'
             return Cursor()
 
-    async def resolve(service_ids, variant_id, control_unit_id=None, session=None):
-        calls.append((control_unit_id,session))
-        state='needs_review' if control_unit_id=='tcu-1' else 'confirmed'
-        return {'svc-1':{'state':state,'verified_on':'2026-10-20' if state=='confirmed' else None,'confidence':95 if state=='confirmed' else None}}
+    async def resolve(service_ids, variant_id, unit_ids, session=None, report=None):
+        calls.append((service_ids,variant_id,unit_ids,session))
+        return [{'svc-1':{'state':'confirmed','verified_on':'2026-10-20','confidence':95}},
+                {'svc-1':{'state':'needs_review','verified_on':None,'confidence':None}}]
 
     monkeypatch.setattr(finance_files,'db',SimpleNamespace(vehicle_control_units=ControlUnits()))
-    monkeypatch.setattr(finance_files,'resolve_compatibility_batch',resolve)
+    monkeypatch.setattr(finance_files,'resolve_compatibility_matrix',resolve)
 
     result=asyncio.run(resolve_file_order_fitments(['svc-1'],'variant-1',['ecu-1','tcu-1'],'transaction-session'))
 
-    assert calls==[('ecu-1','transaction-session'),('tcu-1','transaction-session')]
+    assert calls==[(['svc-1'],'variant-1',['ecu-1','tcu-1'],'transaction-session')]
     assert result['svc-1']['state']=='needs_review'
     assert result['svc-1']['control_units']==[
         {'id':'ecu-1','state':'confirmed'},{'id':'tcu-1','state':'needs_review'}]
@@ -856,3 +856,38 @@ def test_model_classification_and_bounded_fitment_requests():
         tuning_catalog.FitmentBatch(variant_id='v',service_ids=['s','s'])
     with pytest.raises(ValidationError):
         tuning_catalog.FitmentBatch(variant_id='v',service_ids=['s'],control_unit_ids=[str(i) for i in range(21)])
+
+def test_csv_import_stages_variants_and_handles_multicategory_makes():
+    upload=tuning_catalog.VehicleImportPreviewRequest.model_validate({'csv':(
+        '\ufeffmake,model,vehicle_type,variant,model_year_start,source_reference\r\n'
+        'Example,T-1,truck,"Heavy, 2",2021,test\r\n'
+        'Example,B-2,bus,City,,\r\n')})
+    truck,bus=map(normalize_vehicle_import_row,upload.rows)
+    assert truck['make']['vehicle_types']==['truck','bus']
+    assert truck['model']['vehicle_types']==['truck'] and bus['model']['slug']=='b-2'
+    assert truck['variant']['name']=='Heavy, 2' and truck['variant']['model_year_start']==2021
+    assert bus['variant']['model_year_start'] is None
+    assert truck['variant']['verification_state']=='needs_review'
+
+
+@pytest.mark.parametrize('csv_text', [
+    'make,model,vehicle_type,variant,verification_state\nX,Y,truck,A,confirmed',
+    'make,model,vehicle_type,variant,variant\nX,Y,truck,A,B',
+    'make,model,variant\nX,Y,A',
+    'make,model,vehicle_type,variant\nX,Y,truck',
+    'make,model,vehicle_type,variant\nX,Y,truck,"A',
+    'make,model,vehicle_type,variant\n'+'X,Y,truck,A\n'*501])
+def test_csv_rejects_bad_headers_quoting_and_excess_rows(csv_text):
+    with pytest.raises(ValidationError):
+        tuning_catalog.VehicleImportPreviewRequest.model_validate({'csv':csv_text})
+
+
+def test_reported_vehicle_cannot_cross_make_model_or_type():
+    make={'name':'Example Motors','aliases':['EM'],'vehicle_types':['bus','truck']}
+    model={'name':'T-1','vehicle_types':['truck']}
+    report={'make':'EM','model':'T-1','vehicle_type':'truck'}
+    matches=tuning_catalog.report_matches_hierarchy
+    assert matches(report,make,model) and matches({},make,model)
+    for conflict in ({'make':'Other'},{'model':'B-1'},{'vehicle_type':'bus'}):
+        assert not matches({**report,**conflict},make,model)
+    assert not matches(report,make,{'name':'T-1'})

@@ -197,6 +197,46 @@ def test_large_catalogue_and_compatibility_matrix(monkeypatch):
             client.close()
     asyncio.run(verify())
 
+def test_inventory_restock_estimates_are_scoped_to_the_location(monkeypatch):
+    import asyncio
+    from motor.motor_asyncio import AsyncIOMotorClient
+    import shop_inventory as inventory
+    uri = os.environ.get('RTEQ_TEST_MONGO_URI')
+    if not uri:
+        pytest.skip('Requires the disposable CI replica set')
+    assert uri.startswith(('mongodb://127.0.0.1:', 'mongodb://localhost:')) and '@' not in uri
+
+    async def verify():
+        client = AsyncIOMotorClient(uri)
+        db = client['rteq_restock_test_' + uuid4().hex]
+        monkeypatch.setattr(inventory, 'db', db)
+        async def allow(user, permission):
+            assert permission == 'shop.inventory.view'
+        monkeypatch.setattr(inventory, 'action', allow)
+        try:
+            await db.inventory_locations.insert_one({'id':'main','name':'Shop','status':'active'})
+            await db.products.insert_many([
+                {'id':key,'product_type':'physical','stock_tracking':True,'low_stock_threshold':2}
+                for key in ('low','good','empty')])
+            await db.inventory_accounts.insert_many([
+                {'stock_key':key+':base','location_id':'main','on_hand':qty,'reserved':1}
+                for key, qty in (('low',3),('good',5))])
+            movement={'stock_key':'low:base','quantity_delta':-15,'created_at':inventory.now(),
+                      'movement_type':'pos_sale','location_id':'main'}
+            await db.inventory_movements.insert_many([dict(movement),dict(movement,movement_type='checkout_capture'),
+                dict(movement,location_id='other'),dict(movement,movement_type='transfer'),
+                dict(movement,created_at='2020-01-01'),dict(movement,quantity_delta=1)])
+            result=await inventory.inventory(status='restock', location_id='main',page=1,page_size=25,user={})
+            assert result['total_items']==2
+            assert [(r['product_id'],r['sold_30d'],r['restock_units']) for r in result['items']]==[
+                ('empty',0,3),('low',30,12)]
+            ordinary=await inventory.inventory(status='low_stock',location_id='main',page=1,page_size=25,user={})
+            assert 'restock_units' not in ordinary['items'][0]
+        finally:
+            await client.drop_database(db.name)
+            client.close()
+    asyncio.run(verify())
+
 def test_workshop_isolation_batched_tools_and_ai_totals(monkeypatch):
     import asyncio
     from datetime import datetime, timedelta, timezone
