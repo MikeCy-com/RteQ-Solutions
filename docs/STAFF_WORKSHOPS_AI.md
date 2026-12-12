@@ -4,7 +4,7 @@
 
 1. Sign in as a Super Admin with MFA. Open [Administration → Roles & permissions](/workspace/settings?tab=roles). The previous Integrations link still works.
 2. Use a template such as Sales Manager, Marketing, Technician or Finance Manager, or choose **Create custom role**. Give the role a unique key beginning with `custom_`, and names in English and Greek. Check the permissions and confirm the changes before saving. A template starts with the permissions currently allowed for its scope.
-3. Choose **Assign roles to people**, search by name or email and select the role. Assignments take effect immediately. Ask the staff member to sign in again. Other assigned roles and individual exceptions may also affect access.
+3. Choose **Assign roles to people**, search by name or email and select the role. Check the person and the roles being added or removed in the popup. Assignments take effect on confirmation. Ask the staff member to sign in again. Other assigned roles and individual exceptions may also affect access.
 4. To change one person's access, use their permissions action under **People & access**. Editing a shared role affects everyone who has it. To retire a custom role, remove its assignments first.
 
 Use Admin for administrators and Accountant Read Only for reporting access. The accountant restriction limits combined access as well. A manager can hold more than one compatible staff role. Use the narrowest appropriate scope. An administrator cannot edit the system-locked roles.

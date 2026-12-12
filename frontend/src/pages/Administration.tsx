@@ -1,3 +1,4 @@
+import {useEditConfirmation} from '../components/EditConfirmation';
 import React,{useRef,useState} from 'react';
 import {Link,useSearchParams} from 'react-router-dom';
 import {ShieldCheck,Check,ArrowUpRight} from 'lucide-react';
@@ -37,6 +38,8 @@ const MODULE_ROLE_OPTIONS=[
 const SUPER_ADMIN_CONTROLLED_ROLES=new Set(['admin','super_admin','finance','finance_manager','accountant_read_only']);
 export default function Administration(){
  const{t,error,user,language}=useApp();
+ const roleConfirmation=useEditConfirmation();
+ const [savingRoles,setSavingRoles]=useState(false);
  const[params,setParams]=useSearchParams();
  const requestedTab=params.get('tab')||'security';
  const tab=resolveAdministrationTab(requestedTab);
@@ -85,21 +88,49 @@ export default function Administration(){
  const load=()=>{if(tab==='audit')api('/admin/audit').then(setRows).catch(error);if(tab==='users')api('/admin/users').then(setRows).catch(error);};
  useResourceEffect(()=>{setRows([]);load();},[tab]);
  useResourceEffect(()=>{if(canManagePrivilegedRoles&&tab==='users')api('/admin/roles').then(setCustomRoles).catch(error);else setCustomRoles([]);},[tab,canManagePrivilegedRoles]);
- const changeSalesRole=async(row:any,role:string)=>{try{const roles=row.roles.filter((r:string)=>!['sales_manager','sales_rep'].includes(r));if(role)roles.push(role);await api('/admin/users/'+row.id+'/roles','PATCH',{roles});toast.success(t('saved'));load();}catch(e){error(e);}};
- const changeTuningRole=async(row:any,role:string,granted:boolean)=>{try{const roles=granted?[...new Set([...row.roles,role])]:row.roles.filter((r:string)=>r!==role);await api('/admin/users/'+row.id+'/roles','PATCH',{roles});toast.success(t('saved'));load();}catch(e){error(e);}};
- const changeCustomRole=async(row:any,role:string,granted:boolean)=>{try{const roles=granted?[...new Set([...row.roles,role])]:row.roles.filter((r:string)=>r!==role);await api('/admin/users/'+row.id+'/roles','PATCH',{roles});toast.success(t('saved'));load();}catch(e){error(e);}};
+ const saveRoles=async(row:any,roles:string[])=>{
+  if(savingRoles)return;
+  const added=roles.filter(role=>!row.roles.includes(role));
+  const removed=row.roles.filter((role:string)=>!roles.includes(role));
+  if(!added.length&&!removed.length)return;
+  const roleName=(role:string)=>{
+   const custom=customRoles.find(item=>item.key===role);
+   if(custom)return language==='el'?custom.name_el:custom.name_en;
+   return t(MODULE_ROLE_OPTIONS.find(item=>item.role===role)?.label||role);
+  };
+  const summary=[
+   row.name,row.email,
+   added.length?(language==='el'?'Προσθήκη ':'Add ')+added.map(roleName).join(', '):'',
+   removed.length?(language==='el'?'Αφαίρεση ':'Remove ')+removed.map(roleName).join(', '):'',
+   language==='el'?'Άμεση εφαρμογή':'Takes effect immediately',
+  ].filter(Boolean).join(' · ');
+  if(roleConfirmation.quick&&!await roleConfirmation.ask('save',summary))return;
+  setSavingRoles(true);
+  try{
+   await api('/admin/users/'+row.id+'/roles','PATCH',{roles});
+   setRows(current=>current.map(person=>person.id===row.id?{...person,roles}:person));
+   toast.success(t('saved'));
+  }catch(e){error(e);}finally{setSavingRoles(false);}
+ };
+ const changeSalesRole=(row:any,role:string)=>{
+  const roles=row.roles.filter((r:string)=>!['sales_manager','sales_rep'].includes(r));
+  if(role)roles.push(role);
+  return saveRoles(row,roles);
+ };
+ const toggleRole=(row:any,role:string,granted:boolean)=>saveRoles(row,granted?[...new Set<string>([...row.roles,role])]:row.roles.filter((r:string)=>r!==role));
  return <>
   <PageHeading title={language==='el'?'Διαχείριση':'Administration'} subtitle={t('settings_subtitle')}/>
   <Tabs items={tabs.map(key=>({id:key,label:tabLabel(key)}))} value={tab} onChange={value=>setParams(value==='integrations'?{tab:value,integration:'overview'}:{tab:value})}/>
   {tab==='users'&&<div className="access-tools">
    <label>{language==='el'?'Αναζήτηση ατόμων':'Find a person or role'}<input type="search" value={peopleSearch} onChange={e=>setPeopleSearch(e.target.value)}/></label>
    {canManagePrivilegedRoles&&<Button variant="secondary" onClick={()=>setParams({tab:'roles'})}>{language==='el'?'Διαχείριση ρόλων':'Manage roles & permissions'}</Button>}
-   <small>{language==='el'?'Οι αλλαγές ρόλων εφαρμόζονται αμέσως.':'Role assignments take effect immediately. Use Workshop access on the customer record for customers.'}</small>
+   <small>{language==='el'?'Οι αλλαγές ρόλων εφαρμόζονται αμέσως.':'Role changes take effect immediately when saved. For customers, use Workshop access on the customer record.'}</small>
   </div>}
   {tab==='roles'?(canManagePrivilegedRoles?<><div className="access-tools"><Button variant="secondary" onClick={()=>setParams({tab:'users'})}>{language==='el'?'Ανάθεση σε προσωπικό':'Assign roles to people'}</Button></div><RoleCapabilityMatrix/></>:<Notice>Access denied</Notice>):tab==='security'?<><div className="security-banner"><ShieldCheck size={36}/><div><h2 data-testid="mfa-security-title">{t('mfa_enabled')}</h2><p data-testid="security-owner">{user.email}</p></div><Check size={22}/></div>{canManagePrivilegedRoles&&<EmergencySessionRevocation/>}<Sessions/><section className="detail-section"><h2>{t('launch_gates')}</h2><Notice>{t('financial_gate')}</Notice><Notice>{t('remote_unavailable')}</Notice><Notice>{t('email_gate')}</Notice></section></>:
    tab==='operations_alerts'?(user.permissions.includes('operations.alerts.read')?<OperationalAlerts/>:<Notice>{language==='el'?'Δεν επιτρέπεται η πρόσβαση.':'Access denied.'}</Notice>):tab==='integrations'?<><div className="administration-integrations"><Tabs items={integrationTabs.map(key=>({id:key,label:integrationLabel(key)}))} value={selectedIntegrationTab} onChange={value=>setParams({tab:'integrations',integration:value})}/></div>
    {integrationContent()}
-   </>:tab==='dealer_access'?(canManageDealerAccess?<DealerAccessAdmin/>:<Notice>{language==='el'?'Δεν επιτρέπεται η πρόσβαση.':'Access denied.'}</Notice>):visibleRows.length?<div className="table-wrap"><table><thead><tr>{(tab==='users'?['name','email','role','sales_access','module_access','status','actions']:['date','name','activity','reference']).map(key=><th key={key}>{t(key)}</th>)}</tr></thead><tbody>{visibleRows.map(row=><tr key={row.id} data-testid={tab+'-row-'+row.id}>{tab==='users'?<><td>{row.name}</td><td>{row.email}</td><td>{row.roles.join(', ')}</td><td><select aria-label={'Sales role for '+row.name} data-testid={'sales-role-'+row.id} value={row.roles.find((x:string)=>['sales_manager','sales_rep'].includes(x))||''} disabled={row.id===user.id||row.bootstrap_owner||row.roles.some((r:string)=>['customer','dealer'].includes(r))} onChange={e=>changeSalesRole(row,e.target.value)}><option value="">{t('none')}</option><option value="sales_manager">{t('sales_manager')}</option><option value="sales_rep">{t('sales_rep')}</option></select></td><td><div className="role-checks" aria-label={'Module roles for '+row.name}>{MODULE_ROLE_OPTIONS.map(({role,label})=><label key={role}><input type="checkbox" data-testid={'module-role-'+role+'-'+row.id} checked={row.roles.includes(role)} disabled={row.id===user.id||row.bootstrap_owner||row.roles.some((r:string)=>['customer','dealer'].includes(r))||(SUPER_ADMIN_CONTROLLED_ROLES.has(role)&&!canManagePrivilegedRoles)} onChange={e=>changeTuningRole(row,role,e.target.checked)}/>{t(label)}</label>)}</div>{canManagePrivilegedRoles&&customRoles.length>0&&!row.roles.some((role:string)=>["customer","dealer"].includes(role))&&<div className="role-checks" aria-label={"Custom roles for "+row.name}>{customRoles.map((customRole:any)=><label key={customRole.key}><input type="checkbox" data-testid={"custom-role-"+customRole.key+"-"+row.id} checked={row.roles.includes(customRole.key)} disabled={row.id===user.id||row.bootstrap_owner||row.roles.some((r:string)=>['customer','dealer'].includes(r))} onChange={event=>changeCustomRole(row,customRole.key,event.target.checked)}/>{language==="el"?customRole.name_el:customRole.name_en}</label>)}</div>}</td><td><Badge value={row.status}/></td><td>{canManagePrivilegedRoles&&row.id!==user.id&&!row.bootstrap_owner&&<button className="text-link" data-testid={'user-permissions-'+row.id} onClick={()=>setPermissionTarget(row)}>{language==='el'?'Δικαιώματα':'Permissions'}</button>}{row.id!==user.id&&<button className="text-link" data-testid={'user-toggle-'+row.id} onClick={()=>setConfirm(row)}>{t(row.status==='active'?'revoke':'enabled')}</button>}</td></>:<><td><DateText value={row.created_at}/></td><td>{row.actor_name}</td><td>{row.action}</td><td className="mono">{row.entity_id?.slice(0,8)||'—'}</td></>}</tr>)}</tbody></table></div>:<Empty/>}
+   </>:tab==='dealer_access'?(canManageDealerAccess?<DealerAccessAdmin/>:<Notice>{language==='el'?'Δεν επιτρέπεται η πρόσβαση.':'Access denied.'}</Notice>):visibleRows.length?<div className="table-wrap"><table><thead><tr>{(tab==='users'?['name','email','role','sales_access','module_access','status','actions']:['date','name','activity','reference']).map(key=><th key={key}>{t(key)}</th>)}</tr></thead><tbody>{visibleRows.map(row=><tr key={row.id} data-testid={tab+'-row-'+row.id}>{tab==='users'?<><td>{row.name}</td><td>{row.email}</td><td>{row.roles.join(', ')}</td><td><select aria-label={'Sales role for '+row.name} data-testid={'sales-role-'+row.id} value={row.roles.find((x:string)=>['sales_manager','sales_rep'].includes(x))||''} disabled={savingRoles||row.id===user.id||row.bootstrap_owner||row.roles.some((r:string)=>['customer','dealer'].includes(r))} onChange={e=>changeSalesRole(row,e.target.value)}><option value="">{t('none')}</option><option value="sales_manager">{t('sales_manager')}</option><option value="sales_rep">{t('sales_rep')}</option></select></td><td><div className="role-checks" aria-label={'Module roles for '+row.name}>{MODULE_ROLE_OPTIONS.map(({role,label})=><label key={role}><input type="checkbox" data-testid={'module-role-'+role+'-'+row.id} checked={row.roles.includes(role)} disabled={savingRoles||row.id===user.id||row.bootstrap_owner||row.roles.some((r:string)=>['customer','dealer'].includes(r))||(SUPER_ADMIN_CONTROLLED_ROLES.has(role)&&!canManagePrivilegedRoles)} onChange={e=>toggleRole(row,role,e.target.checked)}/>{t(label)}</label>)}</div>{canManagePrivilegedRoles&&customRoles.length>0&&!row.roles.some((role:string)=>["customer","dealer"].includes(role))&&<div className="role-checks" aria-label={"Custom roles for "+row.name}>{customRoles.map((customRole:any)=><label key={customRole.key}><input type="checkbox" data-testid={"custom-role-"+customRole.key+"-"+row.id} checked={row.roles.includes(customRole.key)} disabled={savingRoles||row.id===user.id||row.bootstrap_owner||row.roles.some((r:string)=>['customer','dealer'].includes(r))} onChange={event=>toggleRole(row,customRole.key,event.target.checked)}/>{language==="el"?customRole.name_el:customRole.name_en}</label>)}</div>}</td><td><Badge value={row.status}/></td><td>{canManagePrivilegedRoles&&row.id!==user.id&&!row.bootstrap_owner&&<button className="text-link" data-testid={'user-permissions-'+row.id} onClick={()=>setPermissionTarget(row)}>{language==='el'?'Δικαιώματα':'Permissions'}</button>}{row.id!==user.id&&<button className="text-link" data-testid={'user-toggle-'+row.id} onClick={()=>setConfirm(row)}>{t(row.status==='active'?'revoke':'enabled')}</button>}</td></>:<><td><DateText value={row.created_at}/></td><td>{row.actor_name}</td><td>{row.action}</td><td className="mono">{row.entity_id?.slice(0,8)||'—'}</td></>}</tr>)}</tbody></table></div>:<Empty/>}
+  {roleConfirmation.dialog}
   <Modal open={!!confirm} onClose={()=>setConfirm(null)} title={t('confirm_action')} description={t('confirm_text')}><p data-testid="user-change-target">{confirm?.email}</p><div className="form-actions"><Button variant="secondary" data-testid="user-change-cancel" onClick={()=>setConfirm(null)}>{t('cancel')}</Button><Button data-testid="user-change-confirm" onClick={async()=>{try{await api('/admin/users/'+confirm.id,'PATCH',{status:confirm.status==='active'?'disabled':'active'});setConfirm(null);load();toast.success(t('saved'));}catch(e){error(e);}}}>{t('continue')}</Button></div></Modal>
  {permissionTarget&&<UserPermissionOverrides target={permissionTarget} onClose={()=>setPermissionTarget(null)} onSaved={load}/>}
  </>;
