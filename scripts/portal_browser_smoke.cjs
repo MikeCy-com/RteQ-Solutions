@@ -37,7 +37,7 @@ function respond(url,staff) {
   switch(endpoint) {
     case '/public/config': return config;
     case '/auth/session': return {user:staff?admin:customer};
-    case '/shop/saved-cart': return {tag:'test',items:[],idle:false};
+    case '/shop/saved-cart': return {tag:'test',items:[{product_id:'adapter',quantity:1}],idle:true};
     case '/shop/device-matches/shop': return [{id:'adapter',title:{en:'Workshop adapter'},slug:'adapter',tools:['Tool active']}];
     case '/support/request-accounts': return [{id:'shop',name:'Test Workshop'}];
     case '/support/ticket-options': return {vehicles:[car],tools:['missing','expired','active'].map(id=>({id,name:'Tool '+id}))};
@@ -99,6 +99,10 @@ async function smoke(browser,width,staff) {
       console.log(width,'staff catalogue, parent, category and import dialog passed');
     } else {
       await visit('/portal/support');
+      const reminder=test('cart-recovery');
+      assert.equal(await reminder.getByRole('link').getAttribute('href'),'/cart');
+      await reminder.getByRole('button',{name:'Later'}).click();
+      assert.equal(await reminder.count(),0);
       await test('new-ticket-button').click();
       const tool=test('ticket-tool'), subject=test('ticket-subject');
       for(const [state,message] of [['missing',/do not have a support licence/],['expired',/has expired/]]){

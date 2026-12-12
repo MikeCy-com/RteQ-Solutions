@@ -5,7 +5,7 @@ import {api} from './api';
 import {addCartItem,normalizeCartItems,setCartItemQuantity} from './shop-cart';
 
 type Item={product_id:string;variant_id?:string;quantity:number};
-type Cart={items:Item[];count:number;add:(id:string,variantId?:string)=>void;quantity:(id:string,n:number,variantId?:string)=>void;clear:()=>void};
+type Cart={items:Item[];count:number;add:(id:string,variantId?:string)=>void;quantity:(id:string,n:number,variantId?:string)=>void;clear:()=>void;paymentConfirmed?:()=>void};
 const Context=createContext<Cart>(null!);
 export const useCart=()=>useContext(Context);
 
@@ -83,8 +83,24 @@ export const CartProvider=({children}:{children:React.ReactNode})=>{
  };
  const add=(id:string,variantId?:string)=>save(addCartItem(current.current,id,variantId));
  const quantity=(id:string,n:number,variantId?:string)=>save(setCartItemQuantity(current.current,id,n,variantId));
+ // Reconcile against this account's actual orders. A payment return URL
+ // alone cannot establish that the current cart was the one purchased.
+ const paymentConfirmed=async()=>{
+  if(!owner)return;
+  const token=generation.current;
+  await pending.current;
+  const tag=revision.current,rows=current.current;
+  if(token!==generation.current||!tag||!rows.length)return;
+  try{
+   const data=await api('/shop/saved-cart');
+   if(token===generation.current&&tag===revision.current&&rows===current.current&&
+      data.tag===tag&&data.checked_out===true){
+    update([]);setReminder(false);
+   }
+  }catch{ /* Keep the cart while the network is unavailable. */ }
+ };
  const inCart=/[/]cart[/]?$/.test(pathname);
- return <Context.Provider value={{items,count:items.reduce((sum,item)=>sum+item.quantity,0),add,quantity,clear:()=>save([])}}>
+ return <Context.Provider value={{items,count:items.reduce((sum,item)=>sum+item.quantity,0),add,quantity,clear:()=>{if(current.current.length)save([]);},paymentConfirmed}}>
   {owner&&cart.owner===owner&&reminder&&items.length>0&&!inCart&&!pathname.startsWith('/workspace')&&!pathname.includes('/payment')&&
    <aside className="cart-recovery" data-testid="cart-recovery">
     <Link to={cartPath} onClick={()=>setReminder(false)}>{el?'Συνέχεια αγορών':'Resume your cart'} ({items.length}) →</Link>

@@ -34,7 +34,7 @@ A clean database starts with 96 distinct makes and 520 model family labels. Make
 | industrial | 4 | 12 |
 | marine | 4 | 16 |
 
-Truck coverage includes pickups and heavy trucks. Renault Trucks and Ford Trucks have separate entries. Review any older mixed records and unclassified models on multi-type makes. The directory does not include VIN decoding or manufacturer-verified engine data.
+Truck coverage includes pickups and heavy trucks. Renault Trucks and Ford Trucks have separate entries. Review any older mixed records and unclassified models on multi-type makes. The directory does not decode VINs. A separate [manufacturer reference list](../frontend/src/manufacturer-references.json) provides engine codes or families for selected models. Check the market, year and exact vehicle before using a code. See [coverage and rollout](RELEASE_AND_CUSTOMER_FEATURES.md).
 
 ## Customer and staff workflows
 
@@ -47,8 +47,8 @@ Truck coverage includes pickups and heavy trucks. Renault Trucks and Ford Trucks
 
 Open **Dashboard → Storage readiness → Run checks** after signing in with MFA. The check is read-only and shows the time it ran. In restricted mode it checks the runtime account's explicit collection grants and indexes. Otherwise it checks indexes only. The check does not create roles, change privileges, write test data or approve a release.
 
-- **Review database permissions** means that access is incomplete. Include the two feature collections in the reviewed inventory during staging. Do not assign broader database roles.
-- **Check database indexes** means the expected indexes are missing or unsuitable. Inspect the unique workshop job ID, the history and due-date indexes and the draft expiry index.
+- **Review database permissions** means that access is incomplete. Include all three feature collections in the reviewed inventory during staging. Do not assign broader database roles.
+- **Check database indexes** means the expected indexes are missing or unsuitable. Inspect the unique workshop job ID, the history and due-date indexes and both draft and cart expiry indexes.
 - If access was restored after startup, repeat application startup in an approved maintenance window. A verification failure or timeout is an unknown state.
 - The restricted role fixture exercises job edits, draft expiry index creation, recovery deletion and audit protections in an isolated database. It cannot prove live role configuration.
 
@@ -58,7 +58,7 @@ The GitHub frontend job launches the compiled application in Chrome with an isol
 
 ## Checks before any future release
 
-- Use an isolated staging copy. Review the restricted database collection inventory for `workshop_jobs` and `editor_recovery`, including job indexes and the seven-day recovery expiry index. Follow [restricted database role guidance](RESTRICTED_DATABASE_ROLE_20261125.md). Do not broaden audit privileges.
+- Use an isolated staging copy. Review the restricted database collection inventory for `workshop_jobs`, `editor_recovery` and `shop_saved_carts`, including job indexes and the seven-day draft and 30-day cart expiry policies. Follow [restricted database role guidance](RESTRICTED_DATABASE_ROLE_20261125.md). Do not broaden audit privileges.
 - Initialize twice. Check for duplicate labels and preserved staff edits. Verify a multi-type make, archived records, 50-row pagination and a category mismatch. Test valid and malformed imports, duplicate rows and rejected stale previews.
 - With separate test accounts check view-only, write, disabled portal and cross-customer access. Confirm the selected vehicle reaches the support or file request and a missing or expired device licence blocks technical support. Change the selected vehicle and check that stale control units disappear.
 - Compare inventory suggestions against stock movements for two locations. Check the quote form without sending. Confirm that a human handoff remains available and stale knowledge is excluded when the policy is enabled.

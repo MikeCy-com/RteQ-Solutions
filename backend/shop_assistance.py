@@ -59,14 +59,16 @@ async def read_cart(response:Response,user=Depends(current_user)):
     if not row:
         return {'tag':'','items':[],'idle':False,'removed':0}
     items=row['items']
+    checked_out=False
     if items:
-        latest=await db.checkout_orders.find_one({'created_by':user['id'],'created_at':{'$gte':row['updated']},
-            'payment_status':{'$in':['pending','paid']}},{'_id':0,'items':1},sort=[('created_at',-1)])
+        orders=await db.checkout_orders.find({'created_by':user['id'],'created_at':{'$gte':row['updated']},
+            'payment_status':{'$in':['pending','paid']}},{'_id':0,'items':1}).sort('created_at',-1).limit(20).to_list(20)
         signature=lambda lines: {(i['product_id'],i.get('variant_id'),i['quantity']) for i in lines if i.get('product_id')}
-        if latest and signature(latest.get('items',[]))==signature(items):
+        if any(signature(order.get('items',[]))==signature(items) for order in orders):
+            checked_out=True
             items=[]
     visible=await published_lines(items)
-    return {'tag':row['tag'],'items':visible,'removed':len(items)-len(visible),
+    return {'tag':row['tag'],'items':visible,'checked_out':checked_out,'removed':len(items)-len(visible),
             'idle':bool(visible) and row['updated']<=(stamp-timedelta(minutes=30)).isoformat()}
 
 

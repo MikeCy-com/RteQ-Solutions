@@ -262,6 +262,14 @@ def test_resolution_requires_public_staff_reply_and_independent_review(monkeypat
             assert same.value.status_code==403
             approved=await ai_knowledge.approve_article(row['id'],review,dict(writer,id='reviewer'))
             assert approved['ai_ready'] and not approved['website_visible']
+            await ai_knowledge.index_article(await db.knowledge_articles.find_one({},{'_id':0}))
+            assert not await ai_knowledge.retrieve(writer,'renewal')
+            await db.ai_settings.insert_one({'id':'gateway','use_approved_resolutions':True})
+            matches=await ai_knowledge.retrieve(writer,'renewal')
+            assert len(matches)==1 and matches[0]['text']==body.guidance
+            assert not await ai_knowledge.retrieve_public('renewal')
+            await ai_knowledge.approve_article(row['id'],review.model_copy(update={'action':'withdraw','revision':2}),dict(writer,id='reviewer'))
+            assert not await ai_knowledge.retrieve(writer,'renewal')
             assert await db.knowledge_articles.count_documents({})==1
         finally:
             await client.drop_database(db.name)
@@ -305,7 +313,21 @@ def test_cart_recovery_recommendations_and_wholesale(monkeypatch):
             assert not await shop.device_matches('a',res,owner)
             line={'product_id':'adapter','quantity':3}
             body=shop.CartEdit(owner='me',items=[line])
-            tag=await shop.save_cart(body,owner)
+            from fastapi import FastAPI
+            from httpx import ASGITransport, AsyncClient
+            app=FastAPI()
+            app.include_router(shop.router,prefix='/api/v1')
+            app.dependency_overrides[shop.current_user]=lambda:owner
+            async with AsyncClient(transport=ASGITransport(app=app),base_url='http://test') as browser:
+                url='/api/v1/shop/saved-cart'
+                assert (await browser.put(url,json={'owner':'other','items':[line]})).status_code==409
+                saved=await browser.put(url,json=body.model_dump(exclude_none=True))
+                assert saved.status_code==200
+                tag=saved.json()
+                loaded=await browser.get(url)
+                assert loaded.headers['cache-control']=='private, no-store'
+                assert loaded.json()['items']==[line] and loaded.json()['tag']==tag['tag']
+                assert (await browser.put(url,json=body.model_dump())).status_code==409
             with pytest.raises(HTTPException):
                 await shop.save_cart(body,owner)
             assert not (await shop.read_cart(res,dict(owner,id='other')))['items']
@@ -321,7 +343,10 @@ def test_cart_recovery_recommendations_and_wholesale(monkeypatch):
                 assert quote[0]['price_minor']==price
             await db.checkout_orders.insert_one({'created_by':'me','created_at':datetime.now(timezone.utc).isoformat(),
                 'payment_status':'paid','items':[line]})
-            assert not (await shop.read_cart(res,owner))['items']
+            await db.checkout_orders.insert_one({'created_by':'me','created_at':datetime.now(timezone.utc).isoformat(),
+                'payment_status':'paid','items':[dict(line,quantity=1)]})
+            paid=await shop.read_cart(res,owner)
+            assert paid['checked_out'] and not paid['items']
             await db.products.update_one({'id':'adapter'},{'$unset':{'publication':''}})
             assert not await shop.compatible('tool')
             with pytest.raises(HTTPException):
