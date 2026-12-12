@@ -1,9 +1,11 @@
 """Portal vehicle history and workshop job cards. No implicit tool or service entitlement."""
 from datetime import date, datetime, timedelta, timezone
-from typing import Literal
+from typing import Annotated, Literal
+from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import Field
 from auth import current_user
+from feature_storage import ensure_available
 from core import Input, Result, audit, customer_record, db, document, fail, now, rate_limit, staff
 from customer360_policy import allowed
 from customer360_records import effective_status, query_for
@@ -42,14 +44,48 @@ FIELDS={'_id':0,'id':1,'title':1,'due':1,'technician':1,'branch':1,'work':1,
 
 
 @router.get('/overview',response_model=Result)
-async def overview(cid:str,response:Response,user=Depends(current_user)):
+async def overview(cid:str, response:Response, user=Depends(current_user),
+                   page:Annotated[int,Query(ge=1,le=100000)]=1,
+                   branch:Annotated[str,Query(max_length=80)]='',
+                   state:Literal['','planned','working','waiting']='',
+                   due:Literal['','overdue','today','unscheduled']=''):
     check_portal(user,cid)
     response.headers['Cache-Control']='private, no-store'
     await customer_record(user,cid,'tools.read')
     write=await allowed(user,cid,'tools.write')
-    queue=await db.workshop_jobs.find({'customer_id':cid,'status':{'$in':['planned','working','waiting']}},
-        FIELDS).sort([('due',1),('id',1)]).limit(30).to_list(30)
-    return {'can_write':write,'open_jobs':queue}
+    ensure_available('workshop_jobs')
+    today=datetime.now(ZoneInfo('Asia/Nicosia')).date().isoformat()
+    query={}
+    if branch:
+        query['branch']=branch
+    if state:
+        query['status']=state
+    if due=='overdue':
+        query['due']={'$type':'string','$gt':'','$lt':today}
+    elif due=='today':
+        query['due']=today
+    elif due=='unscheduled':
+        query['due']={'$in':[None,'']}
+    # Filter inside the customer boundary, before pagination. Keep branch choices
+    # stable across pages. Dated jobs come first, even with many undated cards.
+    size=30
+    pipeline=[
+        {'$match':{'customer_id':cid,'status':{'$in':['planned','working','waiting']}}},
+        {'$project':FIELDS},
+        {'$facet':{
+            'branches':[{'$match':{'branch':{'$type':'string','$ne':''}}},
+                        {'$group':{'_id':'$branch'}},{'$sort':{'_id':1}}],
+            'count':[{'$match':query},{'$count':'value'}],
+            'jobs':[{'$match':query},
+                    {'$set':{'undated':{'$in':[{'$ifNull':['$due','']},['']]}}},
+                    {'$sort':{'undated':1,'due':1,'id':1}},
+                    {'$skip':(page-1)*size},{'$limit':size},{'$unset':'undated'}],
+        }},
+    ]
+    result=(await db.workshop_jobs.aggregate(pipeline).to_list(1))[0]
+    return {'can_write':write,'open_jobs':result['jobs'], 'page':page,'page_size':size,
+            'total':result['count'][0]['value'] if result['count'] else 0,'today':today,
+            'branches':[entry['_id'] for entry in result['branches']]}
 
 
 @router.get('/renewals',response_model=Result)
@@ -79,6 +115,7 @@ async def history(cid:str,vehicle_id:str,response:Response,user=Depends(current_
     await linked(user,cid,vehicle_id)
     response.headers['Cache-Control']='private, no-store'
     query={'customer_id':cid,'vehicle_id':vehicle_id}
+    ensure_available('workshop_jobs')
     result={'jobs':await db.workshop_jobs.find(query,FIELDS).sort('updated_at',-1).limit(50).to_list(50)}
     if await allowed(user,cid,'support.read'):
         result['tickets']=await db.tickets.find(query,{'_id':0,'id':1,'ticket_no':1,'created_at':1,
@@ -98,6 +135,7 @@ async def history(cid:str,vehicle_id:str,response:Response,user=Depends(current_
 @router.post('/vehicles/{vehicle_id}/jobs',response_model=Result)
 async def create_job(cid:str,vehicle_id:str,body:Job,user=Depends(current_user)):
     await linked(user,cid,vehicle_id,True)
+    ensure_available('workshop_jobs')
     await rate_limit('garage:'+user['id'],30,60)
     data=body.model_dump(mode='json',exclude={'record_version'})
     row=document(**data,customer_id=cid,vehicle_id=vehicle_id,created_by=user['id'])
@@ -110,6 +148,7 @@ async def create_job(cid:str,vehicle_id:str,body:Job,user=Depends(current_user))
 async def update_job(cid:str,vehicle_id:str,job_id:str,body:Job,user=Depends(current_user)):
     await linked(user,cid,vehicle_id,True)
     data=body.model_dump(mode='json',exclude={'record_version'})
+    ensure_available('workshop_jobs')
     result=await db.workshop_jobs.update_one({'customer_id':cid,'vehicle_id':vehicle_id,'id':job_id,
         'record_version':body.record_version},{'$set':{**data,'updated_at':now(),'updated_by':user['id']},'$inc':{'record_version':1}})
     if not result.modified_count:

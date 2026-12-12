@@ -891,3 +891,34 @@ def test_reported_vehicle_cannot_cross_make_model_or_type():
     for conflict in ({'make':'Other'},{'model':'B-1'},{'vehicle_type':'bus'}):
         assert not matches({**report,**conflict},make,model)
     assert not matches(report,make,{'name':'T-1'})
+
+def test_optional_storage_diagnostics_and_denied_startup_are_isolated(monkeypatch):
+    from unittest.mock import AsyncMock, MagicMock
+    from pymongo.errors import OperationFailure
+    import feature_storage as storage
+
+    def privileges(name, actions):
+        return {'authenticatedUserPrivileges':[{'resource':{'db':'test','collection':name},'actions':list(actions)}]}
+
+    assert storage.missing_access(privileges('workshop_jobs',storage.ACTIONS),'test','editor_recovery')
+    assert storage.missing_access(privileges('editor_recovery',storage.ACTIONS),'test','editor_recovery')
+    assert not storage.missing_access(privileges('editor_recovery',storage.ACTIONS|{'remove'}),'test','editor_recovery')
+    assert not storage.valid_indexes('editor_recovery', {'index':{'key':[('expires_at',1)],'expireAfterSeconds':3600}})
+    assert not storage.valid_indexes('editor_recovery', {'index':{'key':[('expires_at',1)],'expireAfterSeconds':0,'sparse':True}})
+    monkeypatch.setattr(storage,'_unavailable',set())
+    db=MagicMock()
+    denied=AsyncMock()
+    denied.create_index.side_effect=OperationFailure('not authorized',code=13)
+    permitted=AsyncMock()
+    db.__getitem__.side_effect={'workshop_jobs':denied,'editor_recovery':permitted}.__getitem__
+    asyncio.run(storage.prepare_optional_storage(db,True))
+    assert storage._unavailable=={'workshop_jobs'}
+    permitted.create_index.assert_awaited_once()
+    with pytest.raises(HTTPException) as unavailable:
+        storage.ensure_available('workshop_jobs')
+    assert unavailable.value.status_code==503
+    with pytest.raises(OperationFailure):
+        asyncio.run(storage.prepare_optional_storage(db,False))
+    denied.create_index.side_effect=OperationFailure('index conflict',code=85)
+    with pytest.raises(OperationFailure):
+        asyncio.run(storage.prepare_optional_storage(db,True))

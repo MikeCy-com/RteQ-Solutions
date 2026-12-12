@@ -46,17 +46,26 @@ export default function Garage({cid,version,onEdit,refresh}:{cid:string;version:
  const {language,error}=useApp();const el=language==='el',tr=(en:string,gr:string)=>el?gr:en;
  const [vehicle,setVehicle]=useState<any>(null),[form,setForm]=useState<any>(null),[busy,setBusy]=useState(false);
  const base='/garage/'+encodeURIComponent(cid);
- const status=useQueue(base+'/overview',version);
+ const [branch,setBranch]=useState(''),[due,setDue]=useState(''),[state,setState]=useState('');
+ const [page,setPage]=useState(1);
+ const filters=new URLSearchParams();
+ if(branch)filters.set('branch',branch);
+ if(state)filters.set('state',state);
+ if(due)filters.set('due',due);
+ if(page>1)filters.set('page',String(page));
+ const status=useQueue(base+'/overview'+(filters.toString()?'?'+filters.toString():''),version);
  const path=vehicle?base+'/vehicles/'+encodeURIComponent(vehicle.id):'';
  const history=useQueue(path,version);
  const canEdit=!!status?.value?.can_write;
- const [branch,setBranch]=useState('');
  const jobs:any[]=status?.value?.open_jobs||[];
- const branches=Array.from(new Set<string>(jobs.map(j=>j.branch).filter(Boolean)));
+ const branches:string[]=Array.from(new Set<string>([...(status?.value?.branches||[]),branch].filter(Boolean)));
+ const total=status?.value?.total??jobs.length;
+ const pages=Math.max(1,Math.ceil(total/(status?.value?.page_size||30)));
+ useEffect(()=>{if(status?.value&&page>pages)setPage(pages);},[status,page,pages]);
  const showJob=(job:any)=><article key={job.id}>
   <span><strong>{job.title}</strong> · {stateName(job.status,el)}<br/>
    <small>{[job.branch,job.technician,job.due].filter(Boolean).join(' · ')}</small>
-   {job.due&&job.due<new Date().toISOString().slice(0,10)&&!['completed','cancelled'].includes(job.status)&&<strong className="garage-overdue"> · {tr('Overdue','Εκπρόθεσμο')}</strong>}
+   {job.due&&job.due<(status?.value?.today||new Date().toISOString().slice(0,10))&&!['completed','cancelled'].includes(job.status)&&<strong className="garage-overdue"> · {tr('Overdue','Εκπρόθεσμο')}</strong>}
   </span>
   <Button type="button" variant="secondary small" onClick={()=>{if(!vehicle)setVehicle({id:job.vehicle_id});setForm(job);}}>{tr('Job card','Καρτέλα εργασίας')}</Button>
  </article>;
@@ -71,13 +80,29 @@ export default function Garage({cid,version,onEdit,refresh}:{cid:string;version:
  const detail=history?.value;
  return <>
   <section className="garage-box">
-   <header><h2>{tr('Open workshop jobs','Ανοιχτές εργασίες συνεργείου')}</h2>
-    {branches.length>0&&<select aria-label={tr('Branch','Παράρτημα')} value={branch} onChange={event=>setBranch(event.target.value)}>
-     <option value="">{tr('All branches','Όλα τα παραρτήματα')}</option>{branches.map(b=><option key={b}>{b}</option>)}</select>}
+   <header><h2>{tr('Open workshop jobs','Ανοιχτές εργασίες συνεργείου')}{status?.value?' · '+total:''}</h2>
+    <div className="garage-filters">
+     {(branches.length>0||branch)&&<select aria-label={tr('Branch','Παράρτημα')} value={branch} onChange={event=>{setBranch(event.target.value);setPage(1);}}>
+      <option value="">{tr('All branches','Όλα τα παραρτήματα')}</option>{branches.map(b=><option key={b}>{b}</option>)}</select>}
+     <select aria-label={tr('Job status','Κατάσταση εργασίας')} value={state} onChange={event=>{setState(event.target.value);setPage(1);}}>
+      <option value="">{tr('All open jobs','Όλες οι ανοιχτές εργασίες')}</option>
+      {states.slice(0,3).map(s=><option value={s} key={s}>{stateName(s,el)}</option>)}
+     </select>
+     <select aria-label={tr('Due date filter','Φίλτρο προθεσμίας')} value={due} onChange={event=>{setDue(event.target.value);setPage(1);}}>
+      <option value="">{tr('All dates','Όλες οι ημερομηνίες')}</option>
+      <option value="overdue">{tr('Overdue','Εκπρόθεσμες')}</option>
+      <option value="today">{tr('Due today','Για σήμερα')}</option>
+      <option value="unscheduled">{tr('No due date','Χωρίς προθεσμία')}</option>
+     </select>
+     {(branch||state||due)&&<button type="button" className="text-link" onClick={()=>{setBranch('');setState('');setDue('');setPage(1);}}>{tr('Clear filters','Καθαρισμός')}</button>}
+    </div>
    </header>
    {status?.failed?<Notice>{tr('Job list unavailable. Check workshop access.','Ελέγξτε την πρόσβαση συνεργείου.')}</Notice>:!status?<span role="status">…</span>:
-    jobs.length?<><small>{tr('Up to 30 open jobs · Open a vehicle for its history.','Έως 30 εργασίες · Ανοίξτε ένα όχημα για το ιστορικό του.')}</small>{jobs.filter(j=>!branch||branch===j.branch).map(showJob)}</>:
-    <p>{tr('Open a vehicle below to see its history or add a job.','Ανοίξτε ένα όχημα για ιστορικό ή προσθήκη εργασίας.')}</p>}
+    jobs.length?<>{jobs.map(showJob)}{pages>1&&<div className="garage-pages">
+     <Button variant="secondary small" disabled={page<=1} onClick={()=>setPage(p=>p-1)}>{tr('Previous','Προηγούμενη')}</Button>
+     <span>{page} / {pages}</span>
+     <Button variant="secondary small" disabled={page>=pages} onClick={()=>setPage(p=>p+1)}>{tr('Next','Επόμενη')}</Button>
+    </div>}</>:<p>{branch||state||due?tr('No jobs match these filters.','Δεν βρέθηκαν εργασίες.'):tr('Open a vehicle below to see its history or add a job.','Ανοίξτε ένα όχημα για ιστορικό ή προσθήκη εργασίας.')}</p>}
   </section>
   <RecordsPanel cid={cid} kind="vehicles" version={version} canWrite={canEdit} onEdit={onEdit} refresh={refresh}
    vehicleActions={row=><Button variant="secondary small" onClick={()=>setVehicle(row)}>{tr('Jobs & service history','Εργασίες και ιστορικό')}</Button>}/>

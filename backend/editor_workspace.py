@@ -11,6 +11,8 @@ from auth import current_user
 from core import Input, Result, db, digest, fail, now, permissions, rate_limit, require, staff, uid
 from editorial import COLLECTIONS
 from operational_alerts import _authorize_read
+from audit_index_policy import restricted_database_mode
+from feature_storage import ensure_available, inspect_storage
 from operations_dashboard_policy import registration_review_query
 
 router = APIRouter()
@@ -37,6 +39,7 @@ async def recovery_key(area, target, user):
         await require(user, 'cms.write')
     else:
         fail(404, 'UNKNOWN_EDITOR', 'Unknown editor.')
+    ensure_available('editor_recovery')
     # Never reveal an old copy after a cost or other access permission is removed.
     return digest(json.dumps([user['id'], sorted(permissions(user)), area, target]))
 
@@ -107,6 +110,21 @@ async def discard_copy(area: str, target: str, tag: str = Query(min_length=1, ma
 async def site_history(user=Depends(current_user)):
     await require(user, 'cms.write')
     return await db.site_history.find({}, {'_id': 0, 'id': 1, 'created_at': 1, 'snapshot': 1}).sort('created_at', -1).limit(20).to_list(20)
+
+
+@router.get('/admin/storage-readiness', response_model=Result)
+async def storage_readiness(response: Response, user=Depends(current_user)):
+    if 'super_admin' not in user.get('roles', []):
+        fail(403, 'FORBIDDEN', 'Super Admin access required.')
+    await _authorize_read(user)
+    await rate_limit('storage-check:' + user['id'], 12, 60)
+    response.headers['Cache-Control'] = 'private, no-store'
+    restricted = restricted_database_mode()
+    try:
+        checks = await asyncio.wait_for(inspect_storage(db, restricted), timeout=8)
+    except asyncio.TimeoutError:
+        fail(503, 'CHECK_TIMEOUT', 'The storage check timed out. Please try again.')
+    return {'checks': checks, 'restricted': restricted, 'checked': now()}
 
 
 @router.get('/admin/editor-overview', response_model=Result)

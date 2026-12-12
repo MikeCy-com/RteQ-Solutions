@@ -32,3 +32,10 @@
 .editor-queues strong {font-size:1.35rem}
 .editor-overview .operational-health {margin:12px 0}
 @media(max-width:600px){.editor-overview,.editor-compare,.editor-checklist{padding:10px}.editor-queues{grid-template-columns:1fr 1fr}.editor-queues strong{font-size:1rem}}
+
+.storage-readiness{border-top:1px solid #8794a54d;margin-top:12px;padding-top:12px}
+.storage-readiness :is(header,dl>div){display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.storage-readiness dl>div{padding-block:6px}
+.storage-readiness h3,.storage-readiness dd{margin:0}
+.storage-readiness dd{font-weight:600}
+.storage-readiness dd[data-ready=false]{border-left:3px solid #ed792d;padding-left:9px}

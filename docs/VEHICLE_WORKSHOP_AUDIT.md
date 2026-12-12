@@ -38,10 +38,23 @@ Truck coverage includes pickups and heavy trucks. Renault Trucks and Ford Trucks
 
 ## Customer and staff workflows
 
-- **My Garage → Jobs & service history** at `/portal/vehicles` lists recent job cards, support requests and file orders according to account access. Select **Add job** to record work, mileage, status, due date, technician and branch. The first 30 open jobs appear in the overview. Branch and technician are labels visible to the workshop, not separate access groups. Read-only contacts cannot write job cards. Confirm permissions before entering customer data.
+- **My Garage → Jobs & service history** at `/portal/vehicles` lists recent job cards, support requests and file orders according to account access. Select **Add job** to record work, mileage, status, due date, technician and branch. Use the branch, status and due date filters to search open jobs. The overview shows 30 at a time, with dated work first. Due today and overdue follow the Cyprus calendar. Use Previous and Next for the remaining jobs. Branch and technician are labels visible to the workshop, not separate access groups. Read-only contacts cannot write job cards. Confirm permissions before entering customer data.
 - **Tools → Request renewal** at `/portal/tools` opens an editable sales enquiry. The reminder covers selectable 7, 30, 60 and 90 day periods and includes recently expired records. The customer decides whether to submit. A request does not activate a licence, take payment or send a marketing campaign.
 - **Inventory → Stock status → Restock review** shows low or unavailable tracked items at a location. Gross units count checkout captures and point-of-sale sales in the preceding 30 days. Reservations reduce available units. Suggested replenishment equals the higher of 14 days of gross sales rounded up or the warning threshold plus one, minus available stock, with a minimum of zero. Check returns, seasonal demand, other locations and pending deliveries manually. No purchase orders are created.
 - **AI settings → Assistant performance** shows 30-day usage and separates requests for a person from unanswered questions. Review suggested subjects and refresh articles in **Knowledge**. The optional 180-day approval limit applies to website chat. Aggregate results do not publish conversations or train a model automatically.
+
+## Super Admin storage checks
+
+Open **Dashboard → Storage readiness → Run checks** after signing in with MFA. The check is read-only and shows the time it ran. In restricted mode it checks the runtime account's explicit collection grants and indexes. Otherwise it checks indexes only. The check does not create roles, change privileges, write test data or approve a release.
+
+- **Review database permissions** means that access is incomplete. Include the two feature collections in the reviewed inventory during staging. Do not assign broader database roles.
+- **Check database indexes** means the expected indexes are missing or unsuitable. Inspect the unique workshop job ID, the history and due-date indexes and the draft expiry index.
+- If access was restored after startup, repeat application startup in an approved maintenance window. A verification failure or timeout is an unknown state.
+- The restricted role fixture exercises job edits, draft expiry index creation, recovery deletion and audit protections in an isolated database. It cannot prove live role configuration.
+
+## Browser and performance checks
+
+The GitHub frontend job launches the compiled application in Chrome with an isolated, synthetic API at 1440 and 390 CSS pixels. It rejects unexpected writes and checks support eligibility changes, workshop filters, vehicle selection, renewal enquiries, catalogue parent selection and the import dialog. No live sessions or backend credentials are needed. Initial compressed entry assets have regression limits of 270,000 bytes for JavaScript and 70,000 for CSS. These limits are based on the current split build with headroom. They exclude later route downloads.
 
 ## Checks before any future release
 

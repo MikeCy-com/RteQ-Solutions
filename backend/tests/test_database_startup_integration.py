@@ -60,6 +60,8 @@ def test_database_startup_preserves_id_constraints(previous_indexes):
                      "import asyncio; from initialize import initialize; asyncio.run(initialize())"],
                     cwd=Path(__file__).resolve().parents[1], env=env, check=True, timeout=120,
                 )
+            assert database.workshop_jobs.index_information()['id_1']['unique'] is True
+            assert database.editor_recovery.index_information()['editor_recovery_expiry']['expireAfterSeconds']==0
             assert database.vehicle_makes.count_documents({'source':'RTEQ starter directory'}) == 96
             assert database.vehicle_models.count_documents({'catalogue_only':True}) == 520
             assert database.vehicle_models.count_documents({'vehicle_types':'truck'}) == 95
@@ -141,6 +143,19 @@ def test_editor_recovery_and_admin_queues(monkeypatch):
             await db.site_drafts.insert_one({'id': 'site', 'workflow': 'in_review'})
             await db.products.insert_many([{'status': 'draft'}, {'status': 'published'}])
             await db.customer_registration_requests.insert_one({'status': 'pending', 'purge_at': past})
+            import feature_storage
+            monkeypatch.setattr(editor, 'restricted_database_mode', lambda:False)
+            for unauthorized in (dict(owner, roles=['admin']),dict(owner, _session={})):
+                with pytest.raises(HTTPException):
+                    await editor.storage_readiness(res, unauthorized)
+            before = await editor.storage_readiness(res, owner)
+            assert before['checks']=={'workshop_jobs':'indexes','editor_recovery':'ready'}
+            assert 'no-store' in res.headers['Cache-Control']
+            await feature_storage.prepare_optional_storage(db, False)
+            after = await editor.storage_readiness(res, owner)
+            assert set(after['checks'].values())=={'ready'}
+            assert await db.workshop_jobs.count_documents({})==0
+            assert 'Private draft' not in str(after)
             counts = (await editor.overview(res, owner))['counts']
             assert counts == {'site': 1, 'entries': 1, 'products': 1, 'registrations': 0}
         finally:
@@ -298,6 +313,23 @@ def test_workshop_isolation_batched_tools_and_ai_totals(monkeypatch):
             assert (await workshop.renewals('a',res,days=7,user=owner))['items'][0]['id']=='licence'
             await db.customer_contacts.insert_one({'customer_id':'a','portal_user_id':'me','portal_enabled':True,'portal_permissions':['tools.read']})
             assert not (await workshop.overview('a',res,owner))['can_write']
+            await db.workshop_jobs.insert_many([
+                {'id':str(i),'customer_id':'a','vehicle_id':'v','status':'planned','branch':'North'} for i in range(32)
+            ] + [
+                {'id':'urgent','customer_id':'a','vehicle_id':'v','status':'waiting','branch':'West','due':'2021-03-10'},
+                {'id':'other','customer_id':'b','vehicle_id':'other','status':'planned','branch':'Private'},
+                {'id':'done','customer_id':'a','vehicle_id':'v','status':'completed','branch':'Closed'},
+            ])
+            first=await workshop.overview('a',res,owner)
+            second=await workshop.overview('a',res,owner,page=2)
+            assert first['total']==34 and len(first['open_jobs'])==30 and len(second['open_jobs'])==4
+            assert first['open_jobs'][0]['id']=='urgent'
+            assert len({j['id'] for j in first['open_jobs']+second['open_jobs']})==34
+            assert first['branches']==['East','North','West']
+            assert (await workshop.overview('a',res,owner,branch='North',due='unscheduled'))['total']==32
+            assert (await workshop.overview('a',res,owner,branch='West',state='waiting',due='overdue'))['total']==1
+            assert (await workshop.overview('a',res,owner,branch='Private'))['total']==0
+            assert (await workshop.overview('a',res,owner,due='today'))['total']==0
             assert 'tickets' not in await workshop.history('a','v',res,owner)
             with pytest.raises(HTTPException):
                 await workshop.create_job('a','v',job,owner)

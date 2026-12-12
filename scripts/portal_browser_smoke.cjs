@@ -7,6 +7,21 @@ const fs = require('node:fs');
 const path = require('node:path');
 const origin = 'https://rteq.invalid';
 const build = path.resolve(__dirname, '../frontend/build');
+// Catch a return to eager loading. These are compressed asset sizes, not page timings.
+function checkEntrySizes(){
+  const {entrypoints}=JSON.parse(fs.readFileSync(path.join(build,'asset-manifest.json'),'utf8'));
+  for(const [suffix,limit] of [['.js',270000],['.css',70000]]){
+    const assets=entrypoints.filter(file=>file.endsWith(suffix));
+    assert.ok(assets.length>0,'Missing entry assets for '+suffix);
+    const bytes=assets.reduce((sum,file)=>{
+      const asset=path.resolve(build,file.replace(/^[/]+/,''));
+      assert.ok(asset.startsWith(build+path.sep));
+      return sum+require('node:zlib').gzipSync(fs.readFileSync(asset)).length;
+    },0);
+    console.log('Initial '+suffix+' transfer budget',bytes,'gzip bytes of',limit);
+    assert.ok(bytes<=limit,'Review the initial bundle before raising the '+suffix+' budget');
+  }
+}
 const car = {id:'truck', make:'DAF', model:'XF', year:2020};
 const make = {id:'daf', name:'DAF', slug:'daf', status:'active', vehicle_types:['truck']};
 const config = {
@@ -26,7 +41,11 @@ function respond(url,staff) {
     case '/support/ticket-options': return {vehicles:[car],tools:['missing','expired','active'].map(id=>({id,name:'Tool '+id}))};
     case '/support/tool-coverage': return {state:url.searchParams.get('tool_id'),ends_at:'2032-05-01'};
     case '/customers/shop/360/records/vehicles': return [car];
-    case '/garage/shop/overview': return {can_write:false,open_jobs:[],branches:[]};
+    case '/garage/shop/overview': {
+      const match=url.searchParams.get('branch')==='East' && url.searchParams.get('due')==='overdue';
+      return {can_write:false,branches:['East','West'],total:match?1:0,open_jobs:match?
+        [{id:'one',title:'Inspection due',status:'working',branch:'East',due:'2020-03-10'}]:[]};
+    }
     case '/garage/shop/vehicles/truck': return {jobs:[],tickets:[],orders:[]};
     case '/garage/shop/renewals': return {items:[{id:'lic',name:'Workshop cover',kind:'support-licenses',state:'active',ends_at:'2032-05-01'}]};
     case '/tuning-catalog/browse/makes': return {items:[make],total:1,page_size:50,related:{}};
@@ -90,6 +109,9 @@ async function smoke(browser,width,staff) {
       await subject.waitFor();
       assert.equal(await subject.inputValue(),'');
       await visit('/portal/vehicles');
+      await page.getByLabel('Branch',{exact:true}).selectOption('East');
+      await page.getByLabel('Due date filter').selectOption('overdue');
+      await page.getByText('Inspection due',{exact:true}).waitFor();
       await test('c360-vehicles-truck').getByRole('button',{name:'Jobs & service history'}).click();
       const support=page.getByRole('link',{name:'Request support',exact:true});
       await support.waitFor();
@@ -113,6 +135,7 @@ async function smoke(browser,width,staff) {
   } finally {await context.close();}
 }
 (async()=>{
+  checkEntrySizes();
   const browser=await chromium.launch({channel:'chrome',headless:true});
   try {
     for(const width of [1440,390])for(const staff of [false,true])await smoke(browser,width,staff);

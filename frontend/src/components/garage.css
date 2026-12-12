@@ -6,3 +6,8 @@
 .garage-overdue{color:#c45416}
 .vehicle-picker{display:grid;gap:5px;min-width:0}
 .vehicle-picker select{max-width:100%}
+
+.garage-filters,.garage-pages{display:flex;align-items:center;gap:8px;flex-wrap:wrap;max-width:100%}
+.garage-pages{justify-content:flex-end;margin-top:12px}
+.garage-filters select{min-width:0;min-height:40px}
+@media(max-width:540px){.garage-filters{width:100%}.garage-filters select{flex:1 1 144px}}

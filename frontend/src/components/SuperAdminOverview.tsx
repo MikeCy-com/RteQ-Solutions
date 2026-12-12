@@ -46,7 +46,43 @@ export default function SuperAdminOverview({el}:{el:boolean}){
      <strong>{report.counts[key]??(el?'Μη διαθέσιμο':'Unavailable')}</strong>
     </Link>)}
   </nav><small>{el?'Έλεγχος':'Checked'} · {new Date(report.checked).toLocaleTimeString(el?'el-GR':'en-GB')}</small></>}
+  <StorageReadiness el={el}/>
   <OperationalHealth compact/>
   <Link className="text-link" to="/workspace/settings?tab=operations_alerts">{el?'Διαχείριση ειδοποιήσεων':'Review operational alerts'} ↗</Link>
+ </section>;
+}
+
+export function StorageReadiness({el}:{el:boolean}){
+ const [report,setReport]=useState<any>(null);
+ const [busy,setBusy]=useState(false),[failed,setFailed]=useState(false);
+ const t=(en:string,gr:string)=>el?gr:en;
+ async function check(){
+  if(busy)return;
+  setBusy(true);setFailed(false);setReport(null);
+  try{
+   const next=await api('/admin/storage-readiness');
+   if(!next?.checks)throw new Error();
+   setReport(next);
+  }catch{setFailed(true);}finally{setBusy(false);}
+ }
+ const status:Record<string,string>={
+  ready:t('Checks passed','Επιτυχής έλεγχος'),
+  access:t('Review database permissions','Ελέγξτε τα δικαιώματα βάσης'),
+  restart:t('Access changed. Repeat startup during maintenance.','Επαναλάβετε την εκκίνηση κατά τη συντήρηση.'),
+  indexes:t('Check database indexes before rollout','Ελέγξτε τα ευρετήρια πριν τη διάθεση'),
+  unknown:t('Could not verify','Δεν ήταν δυνατή η επαλήθευση'),
+ };
+ return <section className="storage-readiness" aria-busy={busy}>
+  <header><h3>{t('Storage readiness','Ετοιμότητα αποθήκευσης')}</h3>
+   <button className="btn small secondary" data-testid="check-storage" type="button" disabled={busy} onClick={check}>
+    {busy?t('Checking…','Έλεγχος…'):t('Run checks','Εκτέλεση ελέγχων')}
+   </button>
+  </header>
+  {failed&&<p role="alert">{t('Storage could not be verified. Check your session and retry.','Αποτυχία ελέγχου. Ελέγξτε τη σύνδεσή σας και δοκιμάστε ξανά.')}</p>}
+  {report&&<div role="status">
+   <small>{report.restricted?t('Restricted database access and indexes','Περιορισμένη πρόσβαση και ευρετήρια'):t('Index checks only','Έλεγχος ευρετηρίων μόνο')} · {new Date(report.checked).toLocaleTimeString(el?'el-GR':'en-GB')}</small>
+   <dl>{[['workshop_jobs',t('Workshop jobs','Εργασίες συνεργείου')],['editor_recovery',t('Draft recovery','Ανάκτηση πρόχειρων')]].map(([key,title])=>
+    <div key={key}><dt>{title}</dt><dd data-ready={report.checks[key]==='ready'}>{status[report.checks[key]]||status.unknown}</dd></div>)}</dl>
+  </div>}
  </section>;
 }
