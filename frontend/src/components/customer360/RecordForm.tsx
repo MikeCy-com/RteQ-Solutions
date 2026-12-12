@@ -73,9 +73,13 @@ export const RecordForm=({cid,kind,initial,options,onClose,onSaved}:{cid:string;
     portal_permissions:Array.from(new Set([...(f.portal_permissions||[]),'customer.read','support.read','support.write']))})}>
    {language==='el'?'Προσθήκη πρόσβασης υποστήριξης':'Allow reading and submitting support requests'}
   </Button>
+  <p>{language==='el'?'Πρόσβαση γκαράζ για συνδεδεμένα μέλη':'Garage access for linked members'}</p>
+  {(['read','write'] as const).map(mode=><Button type="button" key={mode} variant="secondary small" disabled={busy}
+   onClick={()=>setF({...f,portal_permissions:[...(f.portal_permissions||[]).filter((p:string)=>!['tools.read','tools.write'].includes(p)),'tools.read',...(mode==='write'?['tools.write']:[])]})}>
+    {mode==='read'?(language==='el'?'Προβολή οχημάτων και εργαλείων':'View vehicles and tools'):(language==='el'?'Διαχείριση οχημάτων και εργασιών':'Manage vehicles and jobs')}</Button>)}
  </fieldset>}
  {kind==='support-licenses'&&<p className="c360-licence-form-help">{language==='el'?'Για τεχνική υποστήριξη, συνδέστε το συγκεκριμένο εργαλείο και επιλέξτε Τεχνική.':'For portal support, select the purchased tool and the Technical category. An unlinked licence will not unlock device requests.'}</p>}
- <Fields specs={specs} f={displayF} setF={editFields} options={options} readonly={[...(license&&initial?['status',...(initial.starts_at?['starts_at']:[]),...(initial.ends_at?['ends_at']:[])]:[]),...(kind==='vehicles'&&initial&&!sensitiveOpen?['vin','license_plate']:[])]}/>{kind==='vehicles'&&<fieldset className="c360-endpoints c360-vehicle-control-units" data-testid="c360-vehicle-control-units">
+ <Fields specs={kind==='vehicles'&&!staffUser?specs.filter(s=>s.key!=='internal_notes'):specs} f={displayF} setF={editFields} options={options} readonly={[...(license&&initial?['status',...(initial.starts_at?['starts_at']:[]),...(initial.ends_at?['ends_at']:[])]:[]),...(kind==='vehicles'&&initial&&!sensitiveOpen?['vin','license_plate']:[])]}/>{kind==='vehicles'&&<fieldset className="c360-endpoints c360-vehicle-control-units" data-testid="c360-vehicle-control-units">
    <legend>{vehicleUnitLabel(language,'Reported control units','Μονάδες ελέγχου')}</legend>
    <p>{vehicleUnitLabel(language,'Add the ECU, TCU or other control units installed in this vehicle. Enter one identifier per line.','Προσθέστε τις ECU, TCU ή άλλες μονάδες ελέγχου του οχήματος. Καταχωρίστε ένα αναγνωριστικό ανά γραμμή.')}</p>
    {technicalUnits.map((unit,i)=><div className="c360-endpoint-editor" key={i} data-testid={'c360-vehicle-control-unit-'+i}>

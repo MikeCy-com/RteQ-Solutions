@@ -5,7 +5,7 @@ This is independent of authenticated customer support requests: anonymous visito
 must never be allowed to open entitled portal sessions or see account records.
 """
 import asyncio,base64,binascii,hashlib,io,json,re,secrets
-from datetime import datetime,timezone
+from datetime import datetime,timezone,timedelta
 from typing import Literal
 from zoneinfo import ZoneInfo
 from fastapi import APIRouter,Depends,Request,Response
@@ -324,7 +324,11 @@ async def auto_answer(question,lang,category=None):
         if re.search(r'looking for a product|find a product|looking for a tool|ψάχνω ένα προϊόν|ψάχνω προϊόν|Ψάχνω ένα προϊόν',question,re.I) or len(product_tokens(question) - {'looking','searching','interested','some','product','price','shop','buy','purchase','tool','diagnostic','scanner','find','want','need','help','ψάχνω','προϊόν','προϊόντα','εργαλείο','εργαλεία'})==0:
             return templates['product_prompt'],False,[],[]
         return templates['product_missing'],True,[],[]
-    sources=rank_public(await retrieve_public(redact(question),limit=6),policy,lang)[:4]
+    candidates=await retrieve_public(redact(question),limit=6)
+    if policy.get('fresh_chat_sources_only'):
+        cutoff=(datetime.now(timezone.utc)-timedelta(days=180)).isoformat()
+        candidates=[source for source in candidates if (source.get('approved_at') or '')>=cutoff]
+    sources=rank_public(candidates,policy,lang)[:4]
     if not sources:return templates['handoff'],True,[],[]
     from ai_gateway import public_sources_current
     response=None
@@ -376,6 +380,8 @@ async def send_website_message(id:str,text:str,language:str,row:dict,request:Req
     if needs_agent and not answer:answer=PROMPTS[language]['handoff']
     agent_message=document(chat_id=id,role='assistant',body=answer,
         mode='handoff' if needs_agent else 'knowledge' if sources else 'guided',
+        topic=category, escalation=('requested' if request_agent or wants_agent(question) else
+            'specialist' if needs_specialist(question) else 'unanswered') if needs_agent else None,
         language=language,links=links,source_ids=sources) if answer else None
     new_status='waiting_agent' if needs_agent and row['status']!='human' else row['status']
     category=category if category!='general' else row.get('category','general')

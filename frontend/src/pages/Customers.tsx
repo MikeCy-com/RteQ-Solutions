@@ -1,3 +1,4 @@
+import Garage,{Renewals} from '../components/Garage';
 import React,{useRef,useState} from 'react';
 import {useResourceEffect} from '../hooks';
 import {Link,Navigate,useLocation} from 'react-router-dom';
@@ -71,5 +72,7 @@ export const PortalRecords=({kind}:{kind:string})=>{
  const{user,language}=useApp();const cid=user.customer_ids?.[0];const[tab,setTab]=useState(kind),[version,setVersion]=useState(0),[editor,setEditor]=useState<any>(null);
  if(kind==='devices')return <Navigate to="/portal/tools" replace/>;
  if(!cid)return <Empty/>;
- return <div className="customer360"><PageHeading title={cLabel(kind,language)}/>{kind==='tools'&&<div className="c360-subnav">{['tools','updates','support-licenses','subscriptions'].map(k=><button data-testid={`portal-asset-tab-${k}`} className={tab===k?'active':''} key={k} onClick={()=>setTab(k)}>{cLabel(k,language)}</button>)}</div>}<RecordsPanel cid={cid} kind={kind==='vehicles'?'vehicles':tab} version={version} canWrite={kind==='vehicles'&&!!user.permissions?.includes('tools.write')} onEdit={(k,r)=>setEditor({kind:k,initial:r})} refresh={()=>setVersion(v=>v+1)}/>{editor&&<RecordForm cid={cid} kind={editor.kind} initial={editor.initial} options={{}} onClose={()=>setEditor(null)} onSaved={()=>setVersion(v=>v+1)}/>}</div>;
+ return <div className="customer360"><PageHeading title={kind==='vehicles'?(language==='el'?'Το γκαράζ μου':'My Garage'):cLabel(kind,language)}/>
+ {kind==='tools'&&<Renewals key={cid} cid={cid}/>}
+ {kind==='tools'&&<div className="c360-subnav">{['tools','updates','support-licenses','subscriptions'].map(k=><button data-testid={`portal-asset-tab-${k}`} className={tab===k?'active':''} key={k} onClick={()=>setTab(k)}>{cLabel(k,language)}</button>)}</div>}{kind==='vehicles'?<Garage key={cid} cid={cid} version={version} onEdit={(k,r)=>setEditor({kind:k,initial:r})} refresh={()=>setVersion(v=>v+1)}/>:<RecordsPanel cid={cid} kind={tab} version={version} canWrite={false} onEdit={(k,r)=>setEditor({kind:k,initial:r})} refresh={()=>setVersion(v=>v+1)}/>} {editor&&<RecordForm cid={cid} kind={editor.kind} initial={editor.initial} options={{}} onClose={()=>setEditor(null)} onSaved={()=>setVersion(v=>v+1)}/>}</div>;
 };

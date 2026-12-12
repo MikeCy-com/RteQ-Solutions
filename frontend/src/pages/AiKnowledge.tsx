@@ -22,9 +22,10 @@ export default function KnowledgeBase(){
  const canManage=user.permissions.includes('knowledge.write'),canApprove=user.permissions.includes('ai.knowledge.approve'),canPublish=canManage&&user.permissions.includes('cms.publish');
  const[rows,setRows]=useState<any[]>([]),[customers,setCustomers]=useState<any[]>([]),[cid,setCid]=useState(params.get('customer')||(!canManage?user.customer_ids?.[0]:'')||''),[q,setQ]=useState('');
  const[editing,setEditing]=useState<any>(null),[editLang,setEditLang]=useState('en'),[review,setReview]=useState<any>(null),[ack,setAck]=useState(false),[reason,setReason]=useState(''),[busy,setBusy]=useState(false),[failure,setFailure]=useState<any>(null),[reading,setReading]=useState<any>(null);
- const endpoint=canManage?'/ai/knowledge':'/knowledge';
- const load=()=>api(endpoint+(cid?'?customer_id='+cid:'')).then(setRows).catch(setFailure);
- useResourceEffect(()=>{let active=true;setRows([]);setFailure(null);api(endpoint+(cid?'?customer_id='+cid:'')).then(r=>{if(active)setRows(r);}).catch(e=>{if(active)setFailure(e);});return()=>{active=false;};},[cid,endpoint]);
+ const due=canManage&&params.get('review')==='due';
+ const endpoint=due?'/ai/knowledge?review_due=true':canManage?'/ai/knowledge':'/knowledge';
+ const load=()=>api(endpoint+(!due&&cid?'?customer_id='+encodeURIComponent(cid):'')).then(setRows).catch(setFailure);
+ useResourceEffect(()=>{let active=true;setRows([]);setFailure(null);api(endpoint+(!due&&cid?'?customer_id='+encodeURIComponent(cid):'')).then(r=>{if(active)setRows(r);}).catch(e=>{if(active)setFailure(e);});return()=>{active=false;};},[cid,endpoint]);
  useResourceEffect(()=>{api('/ai/customers').then(setCustomers).catch(setFailure);},[]);
  const text=(r:any,key:string)=>r.translations?.[language]?.[key]||(r.language===language?r[key]:'')||r[key]||'';
  const startEdit=(r:any)=>{setEditing({...emptyArticle,...r,translations:r.translations||{},content:r.content||r.body||''});setEditLang(r.language||language);setFailure(null);};
@@ -40,6 +41,7 @@ export default function KnowledgeBase(){
  return <>
   {edit.dialog}<PageHeading title={t('knowledge')} subtitle={t('knowledge_unified_subtitle')} action={<div className="knowledge-page-actions"><Link className="btn secondary" data-testid="knowledge-open-ai-assistant" to={portal?'/portal/assistant':AI_ADMIN_ROOT}><BrainCircuit size={16}/>{t('ai_assistant')}</Link>{canManage&&<Button data-testid="ai-knowledge-create" onClick={()=>startEdit({...emptyArticle,language})}><Plus size={17}/>{t('new_article')}</Button>}</div>}/>
   <InlineError error={!editing&&!review?failure:null} id="ai-knowledge-error"/>
+  {due&&<Notice>{language==='el'?'Δημόσια άρθρα χωρίς πρόσφατη έγκριση (180 ημέρες)':'Public articles without a recent approval (180 days)'} · <Link to="/workspace/knowledge">{language==='el'?'Προβολή όλων':'Show all'}</Link></Notice>}
   {canManage&&<Notice>{t('knowledge_review_note')}</Notice>}
   <div className="ai-library-toolbar"><SearchInput value={q} onChange={setQ} placeholder={t('search')}/><select data-testid="ai-knowledge-customer" value={cid} onChange={e=>setCid(e.target.value)} aria-label={t('customer')}><option value="" label={t('ai_scope_customer')}/>{customers.map(c=><option key={c.id} value={c.id} label={c.business_name||c.name}/>)}</select></div>
   {rows.length?<div className="ai-library-grid">{rows.filter(r=>(text(r,'title')+' '+r.category+' '+(r.tags||[]).join(' ')).toLowerCase().includes(q.toLowerCase())).map(r=><article className="ai-library-card" key={r.id} data-testid={`ai-article-${r.id}`}>

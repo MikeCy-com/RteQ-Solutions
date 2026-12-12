@@ -107,6 +107,7 @@ class GatewayEdit(StepUp):
     knowledge_only_enabled:bool=True
     website_faq_enabled:bool=False
     learn_from_staff:bool=False
+    fresh_chat_sources_only:bool=False
     reset_learning:bool=False
     revision:int
     daily_limit:int=Field(ge=1,le=500)
@@ -116,7 +117,7 @@ class GatewayEdit(StepUp):
 @router.put('',response_model=Result)
 async def set_gateway(body:GatewayEdit,user=Depends(current_user)):
     await admin(user)
-    if {'learn_from_staff','reset_learning','website_faq_enabled'} & body.model_fields_set and 'super_admin' not in user.get('roles',[]):
+    if {'learn_from_staff','reset_learning','website_faq_enabled','fresh_chat_sources_only'} & body.model_fields_set and 'super_admin' not in user.get('roles',[]):
         fail(403,'SUPER_ADMIN_REQUIRED','Only a Super Admin can change learning controls.')
     p=await db.ai_provider_configs.find_one({'id':body.active_provider},{'_id':0})
     if not p:fail(422,'PROVIDER_NOT_FOUND','Choose a configured provider profile.')
@@ -140,3 +141,48 @@ async def active_provider():
     try:key=crypto.decrypt(p['encrypted_key'].encode()).decode()
     except InvalidToken:fail(503,'AI_PROVIDER_NOT_READY','The stored provider key cannot be read. Replace it and validate again.')
     return g,p,key
+
+@router.get('/insights',response_model=Result)
+async def insights(user=Depends(current_user)):
+    """Only coarse operational totals. Never return visitor text, identifiers or prompts."""
+    from datetime import datetime, timedelta, timezone
+    import asyncio
+    await admin(user)
+    if 'super_admin' not in user.get('roles', []):
+        fail(403,'SUPER_ADMIN_REQUIRED','Super Admin access required.')
+    stamp=datetime.now(timezone.utc)
+    since=(stamp-timedelta(days=30)).isoformat()
+    cutoff=(stamp-timedelta(days=180)).isoformat()
+    runs, replies, stale, waiting = await asyncio.gather(
+        db.ai_runs.aggregate([
+            {'$match':{'created_at':{'$gte':since}}},
+            {'$group':{'_id':None,'runs':{'$sum':1},
+                'failed':{'$sum':{'$cond':[{'$eq':['$status','failed']},1,0]}},
+                'metered':{'$sum':{'$cond':[{'$isNumber':'$usage.total_tokens'},1,0]}},
+                'tokens':{'$sum':'$usage.total_tokens'}}}
+        ]).to_list(1),
+        db.website_chat_messages.aggregate([
+            {'$match':{'created_at':{'$gte':since},'role':'assistant','mode':{'$in':['knowledge','guided','handoff']}}},
+            {'$group':{'_id':{'mode':'$mode','reason':'$escalation','topic':'$topic'},'n':{'$sum':1}}}
+        ]).to_list(200),
+        db.knowledge_articles.count_documents({'ai_approval.state':'approved','website_visible':True,
+            'approved_snapshot.visibility':'customer','approved_snapshot.customer_id':None,
+            '$or':[{'ai_approval.approved_at':{'$lt':cutoff}},{'ai_approval.approved_at':None}]}),
+        db.website_chats.count_documents({'status':'waiting_agent'}))
+    report={k:(runs[0].get(k,0) if runs else 0) for k in ('runs','failed','tokens','metered')}
+    report.update(knowledge=0,guided=0,handoff=0,requested=0,specialist=0,unanswered=0,
+                  awaiting_agent=waiting,review_due=stale,topics={},since=since)
+    for row in replies:
+        bucket=row['_id']
+        mode=bucket['mode']
+        report[mode]+=row['n']
+        reason=bucket.get('reason')
+        if mode!='handoff' or reason not in ('requested','specialist','unanswered'):
+            continue
+        report[reason]+=row['n']
+        if reason=='unanswered':
+            topic=bucket.get('topic')
+            if topic not in ('product','hours','location','key_quote','general'):
+                topic='general'
+            report['topics'][topic]=report['topics'].get(topic,0)+row['n']
+    return report

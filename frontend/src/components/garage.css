@@ -1,0 +1,8 @@
+.garage-box{padding:16px;margin-block:12px;border:1px solid #8794a54d;border-radius:12px;min-width:0}
+.garage-box header,.garage-box article{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}
+.garage-box h2,.garage-box h3{margin:8px 0}
+.garage-box article{padding:10px 0;border-bottom:1px solid #8794a536;overflow-wrap:anywhere}
+.garage-box select{width:auto;max-width:100%}
+.garage-overdue{color:#c45416}
+.vehicle-picker{display:grid;gap:5px;min-width:0}
+.vehicle-picker select{max-width:100%}

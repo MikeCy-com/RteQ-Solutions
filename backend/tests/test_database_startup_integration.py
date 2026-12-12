@@ -196,3 +196,76 @@ def test_large_catalogue_and_compatibility_matrix(monkeypatch):
             await client.drop_database(db.name)
             client.close()
     asyncio.run(verify())
+
+def test_workshop_isolation_batched_tools_and_ai_totals(monkeypatch):
+    import asyncio
+    from datetime import datetime, timedelta, timezone
+    from motor.motor_asyncio import AsyncIOMotorClient
+    from fastapi import HTTPException, Response
+    from unittest.mock import AsyncMock
+    import core
+    import workshop
+    import ai_settings
+    import customer360_records as records
+    import customer360_policy
+    uri=os.environ.get('RTEQ_TEST_MONGO_URI')
+    if not uri:
+        pytest.skip('Requires the disposable CI replica set')
+    assert uri.startswith(('mongodb://127.0.0.1:', 'mongodb://localhost:')) and '@' not in uri
+
+    async def verify():
+        client=AsyncIOMotorClient(uri)
+        db=client['rteq_workshop_test_'+uuid4().hex]
+        for module in (core,workshop,ai_settings,records,customer360_policy):
+            monkeypatch.setattr(module,'db',db)
+        monkeypatch.setattr(workshop,'audit',AsyncMock())
+        monkeypatch.setattr(workshop,'rate_limit',AsyncMock())
+        monkeypatch.setattr(core,'audit',AsyncMock())
+        owner={'roles':['customer'],'id':'me','customer_ids':['a']}
+        res=Response()
+        try:
+            await db.customers.insert_many([{'id':'a','status':'active'},{'id':'b','status':'active'}])
+            await db.vehicles.insert_many([{'id':'v','customer_id':'a','make':'MAN','model':'TGX','vin':'never-return'},
+                {'id':'other','customer_id':'b'}])
+            for cid,vid in [('a','other'),('b','other')]:
+                with pytest.raises(HTTPException):
+                    await workshop.history(cid,vid,res,owner)
+            job=workshop.Job(title='Workshop visit',branch='East',status='planned')
+            created=await workshop.create_job('a','v',job,owner)
+            await workshop.update_job('a','v',created['id'],job.model_copy(update={'status':'working'}),owner)
+            with pytest.raises(HTTPException) as conflict:
+                await workshop.update_job('a','v',created['id'],job,owner)
+            assert conflict.value.status_code==409
+            assert 'vin' not in await workshop.selection('a','v',owner)
+            await db.tickets.insert_many([{'customer_id':'a','vehicle_id':'v','id':'ticket','tool_id':'t','private':'never-return'},
+                {'customer_id':'b','vehicle_id':'v','id':'never-return'}])
+            await db.customer_tools.insert_many([{'customer_id':'a','id':t,'name':t} for t in ('t','x')])
+            expires=(datetime.now(timezone.utc)+timedelta(days=5)).isoformat()
+            await db.entitlements.insert_one({'customer_id':'a','type':'support','status':'active','id':'licence',
+                'tool_id':'t','ends_at':expires,'name':'Support'})
+            await db.remote_authorizations.insert_one({'customer_id':'a','tool_id':'t','started_at':'2026-01-01'})
+            tools={row['id']:row for row in await records.list_records('a','tools',0,200,owner)}
+            assert tools['t']['support_license_status']=='active' and tools['x']['support_license_status']=='none'
+            assert tools['t']['last_remote_session']=='2026-01-01'
+            result=await workshop.history('a','v',res,owner)
+            assert 'never-return' not in str(result) and result['jobs'][0]['status']=='working'
+            assert (await workshop.renewals('a',res,days=7,user=owner))['items'][0]['id']=='licence'
+            await db.customer_contacts.insert_one({'customer_id':'a','portal_user_id':'me','portal_enabled':True,'portal_permissions':['tools.read']})
+            assert not (await workshop.overview('a',res,owner))['can_write']
+            assert 'tickets' not in await workshop.history('a','v',res,owner)
+            with pytest.raises(HTTPException):
+                await workshop.create_job('a','v',job,owner)
+            with pytest.raises(HTTPException):
+                await workshop.renewals('a',res,days=7,user=owner)
+            admin={'id':'root','roles':['super_admin'],'_session':{'mfa_verified':True}}
+            await db.website_chat_messages.insert_one({'created_at':core.now(),'role':'assistant','mode':'handoff',
+                'topic':'product','escalation':'unanswered','body':'never-return'})
+            await db.ai_runs.insert_one({'created_at':core.now(),'status':'complete','usage':{'total_tokens':50}})
+            report=await ai_settings.insights(admin)
+            assert report['topics']=={'product':1} and report['tokens']==50 and 'never-return' not in str(report)
+            with pytest.raises(HTTPException):
+                await ai_settings.insights(dict(admin,_session={}))
+        finally:
+            await client.drop_database(db.name)
+            client.close()
+    asyncio.run(verify())

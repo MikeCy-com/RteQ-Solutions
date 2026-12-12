@@ -76,10 +76,17 @@ def manager_view(row):
         'has_draft_changes':bool(live and row.get('status')!='published'),'approved_title':live['title'] if live else None}
 
 @router.get('',response_model=list[Result])
-async def list_articles(customer_id:str|None=None,user=Depends(current_user)):
+async def list_articles(customer_id:str|None=None,user=Depends(current_user),review_due:bool=False):
     await require(user,'knowledge.write')
     if customer_id:await customer_record(user,customer_id,'customer.read')
-    rows=await db.knowledge_articles.find(scope_filter(user,customer_id),{'_id':0}).sort('updated_at',-1).to_list(200)
+    query=scope_filter(user,customer_id)
+    if review_due:
+        from datetime import datetime, timezone, timedelta
+        cutoff=(datetime.now(timezone.utc)-timedelta(days=180)).isoformat()
+        query={'$and':[query,{'ai_approval.state':'approved','website_visible':True,
+            'approved_snapshot.visibility':'customer','approved_snapshot.customer_id':None,
+            '$or':[{'ai_approval.approved_at':{'$lt':cutoff}},{'ai_approval.approved_at':None}]}]}
+    rows=await db.knowledge_articles.find(query,{'_id':0}).sort('updated_at',-1).to_list(200)
     return [manager_view(r) for r in rows]
 
 async def list_readable(user,customer_id=None):
@@ -228,7 +235,7 @@ async def retrieve_public(question,limit=4):
         article=approved_view(row)
         if not article or article.get('visibility')!='customer' or article.get('customer_id') or content_hash(article)!=chunk['content_hash']:continue
         result.append({'id':'kb:'+article['id'],'kind':'knowledge','title':chunk['title'],'text':chunk['text'],'content_hash':chunk['content_hash'],
-            'article_id':article['id'],'path':'/knowledge/'+article['slug'] if article.get('slug') else '/knowledge','language':chunk['language'],'category':article['category'],'score':round(float(score),3)})
+            'article_id':article['id'],'approved_at':article.get('approved_at'),'path':'/knowledge/'+article['slug'] if article.get('slug') else '/knowledge','language':chunk['language'],'category':article['category'],'score':round(float(score),3)})
         seen.add(article['id'])
         if len(result)>=limit:break
     return result

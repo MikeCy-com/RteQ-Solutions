@@ -26,6 +26,7 @@ export default function Support(){
  const[accounts,setAccounts]=useState<any[]|null>(null),[cid,setCid]=useState('');
  const[coverage,setCoverage]=useState<any>(null),[refresh,setRefresh]=useState(0),[failed,setFailed]=useState(false);
  const requestKey=useRef('');
+ const initialSelection=useRef(location.state as {cid?:string;vehicleId?:string;renewal?:{id:string;kind:string}}|null);
  const[rows,setRows]=useState<any[]>([]),[vehicles,setVehicles]=useState<any[]>([]),[tools,setTools]=useState<any[]>([]);
  const[busy,setBusy]=useState(false),[optionsBusy,setOptionsBusy]=useState(false),[search,setSearch]=useState(''),[f,setF]=useState<any>(newForm()),[files,setFiles]=useState<File[]>([]);
  const[createdTicketId,setCreatedTicketId]=useState(''),[attachmentProgress,setAttachmentProgress]=useState('');
@@ -38,7 +39,7 @@ export default function Support(){
   setFailed(false);
   api<any[]>('/support/request-accounts').then(values=>{
    if(!live)return;
-   setAccounts(values);setCid(old=>values.some(a=>a.id===old)?old:values[0]?.id||'');
+   setAccounts(values);setCid(old=>values.some(a=>a.id===old)?old:values.find(a=>a.id===initialSelection.current?.cid)?.id||values[0]?.id||'');
   }).catch(()=>{if(live)setFailed(true);});
   return()=>{live=false;};
  },[creating,canRequest,user.id,refresh]);
@@ -46,7 +47,23 @@ export default function Support(){
   if(!creating||!cid)return;
   let live=true;setOptionsBusy(true);setTools([]);setVehicles([]);
   api('/support/ticket-options?customer_id='+encodeURIComponent(cid)).then(data=>{
-   if(live){setTools(data.tools||[]);setVehicles(data.vehicles||[]);}
+   if(!live)return;
+   setTools(data.tools||[]);setVehicles(data.vehicles||[]);
+   const requested=initialSelection.current;initialSelection.current=null;
+   if(!requested||requested.cid!==cid)return;
+   if(requested.vehicleId&&data.vehicles?.some((v:any)=>v.id===requested.vehicleId))
+    setF((previous:any)=>({...previous,vehicle_id:requested.vehicleId!}));
+   if(requested.renewal){
+    const ref=requested.renewal;
+    return api('/garage/'+encodeURIComponent(cid)+'/renewals?days=90&record='+encodeURIComponent(ref.id)).then(list=>{
+     if(!live)return;
+     const row=list.items?.find((item:any)=>item.id===ref.id&&item.kind===ref.kind);
+     if(!row){toast.error(tr('Reopen the licence to check renewal availability.','Ελέγξτε τη διαθεσιμότητα ανανέωσης.'));return;}
+     const subject=tr('Licence renewal','Ανανέωση άδειας')+' · '+row.name;
+     setF({...newForm(),category:'sales',subject:subject.slice(0,200),
+      description:tr('Please send a renewal quote for ','Ζητώ προσφορά ανανέωσης για ')+row.name+' ('+row.ends_at.slice(0,10)+') · '+row.id});
+    });
+   }
   }).catch(()=>{if(live)setFailed(true);}).finally(()=>{if(live)setOptionsBusy(false);});
   return()=>{live=false;};
  },[creating,cid,refresh]);
@@ -61,7 +78,7 @@ export default function Support(){
  },[creating,cid,f.tool_id,refresh,createdTicketId]);
  const cancel=()=>navigate('/portal/support');
  const ready=!!cid&&!failed&&!optionsBusy&&(f.category==='sales'||(!!f.tool_id&&coverage?.state==='active'));
- const changeTool=(id:string)=>{setF({...newForm(),tool_id:id});setCoverage(null);setFiles([]);requestKey.current='';};
+ const changeTool=(id:string)=>{setF((current:any)=>({...newForm(),tool_id:id,vehicle_id:current.vehicle_id}));setCoverage(null);setFiles([]);requestKey.current='';};
  const visible=rows.filter(x=>(x.subject+x.ticket_no+x.customer_name).toLowerCase().includes(search.toLowerCase()));
  const attachmentStatus=(count:number)=>language==='el'?count+' συνημμένα μεταφορτώθηκαν':count+' attachment'+(count===1?'':'s')+' uploaded';
  const submitTicket=async()=>{
@@ -110,7 +127,7 @@ export default function Support(){
    :failed?<Notice>{tr('Could not load your account or tools.','Δεν φορτώθηκαν τα στοιχεία σας.')} <Button onClick={()=>setRefresh(r=>r+1)}>{tr('Retry','Επανάληψη')}</Button></Notice>
    :!accounts?<p role="status">{t('loading')}</p>:<>
    <fieldset disabled={busy||!!createdTicketId}>
-    {accounts.length>1&&<Field label={t('customer')}><select value={cid} onChange={event=>{changeTool('');setTools([]);setVehicles([]);setCid(event.target.value);}}>{accounts.map(a=><option key={a.id} value={a.id}>{a.business_name}</option>)}</select></Field>}
+    {accounts.length>1&&<Field label={t('customer')}><select value={cid} onChange={event=>{changeTool('');setF(newForm());setTools([]);setVehicles([]);setCid(event.target.value);}}>{accounts.map(a=><option key={a.id} value={a.id}>{a.business_name}</option>)}</select></Field>}
     <Field label={t('category')}><select data-testid="ticket-category" value={f.category} onChange={event=>{changeTool('');setF({...newForm(),category:event.target.value});}}>{['technical','sales'].map(value=><option value={value} key={value}>{t(value)}</option>)}</select></Field>
     {f.category==='technical'&&<Field label={tr('1. Select your tool','1. Επιλέξτε εργαλείο')}><select data-testid="ticket-tool" disabled={optionsBusy||!tools.length} value={f.tool_id} onChange={event=>changeTool(event.target.value)}>
      <option value="">{optionsBusy?t('loading'):tr('Choose a device','Επιλέξτε συσκευή')}</option>

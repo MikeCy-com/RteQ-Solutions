@@ -142,20 +142,35 @@ async def list_records(cid:str,kind:str,skip:int=Query(0,ge=0),limit:int=Query(2
     if kind not in KINDS:fail(404,'NOT_FOUND','Record type not found.')
     collection,_,domain=KINDS[kind];c=await authorize(user,cid,domain+'.read')
     rows=await db[collection].find(query_for(cid,kind),{'_id':0}).sort([('pinned',-1),('created_at',-1)]).skip(skip).limit(limit).to_list(limit)
-    if kind=='tools':
+    if kind=='tools' and rows:
+        by_id={row['id']:row for row in rows}
         for row in rows:
             row['warranty_status']='unknown' if not row.get('warranty_end') else 'expired' if row['warranty_end']<now()[:10] else 'active'
-            if await allowed(user,cid,'licenses.read'):
-                for col,key,extra in [('update_licenses','update_license_status',{}),('entitlements','support_license_status',{'type':{'$in':['support','Support']},'migrated_to':{'$exists':False}})]:
-                    scope={'tool_id':row['id']} if col=='update_licenses' else {'$or':[{'tool_id':row['id']},{'tool_id':None}]}
-                    licenses=await db[col].find({'customer_id':cid,**scope,**extra},{'_id':0,'status':1,'starts_at':1,'ends_at':1}).to_list(200)
-                    statuses=[effective_status(l) for l in licenses]
-                    row[key]='active' if 'active' in statuses else statuses[0] if statuses else 'none'
-            if await allowed(user,cid,'remote.read'):
-                remote_query={'customer_id':cid,'tool_id':row['id'],'started_at':{'$exists':True}}
-                if 'technician' in user['roles'] and not set(user['roles'])&{'admin','super_admin'}:remote_query['technician_id']=user['id']
-                last=await db.remote_authorizations.find_one(remote_query,{'_id':0,'started_at':1},sort=[('started_at',-1)])
-                row['last_remote_session']=(last or {}).get('started_at')
+        if await allowed(user,cid,'licenses.read'):
+            for col,key,extra in [('update_licenses','update_license_status',{}),
+                    ('entitlements','support_license_status',{'type':{'$in':['support','Support']},'migrated_to':{'$exists':False}})]:
+                ids=list(by_id)
+                if col=='entitlements':
+                    ids.append(None)
+                grouped={}
+                async for license_row in db[col].find({'customer_id':cid,'tool_id':{'$in':ids},**extra},
+                        {'_id':0,'tool_id':1,'status':1,'starts_at':1,'ends_at':1}):
+                    tid=license_row.get('tool_id')
+                    state=effective_status(license_row)
+                    if state=='active' or tid not in grouped:
+                        grouped[tid]=state
+                for tid, row in by_id.items():
+                    state=grouped.get(tid,grouped.get(None,'none'))
+                    row[key]='active' if grouped.get(None)=='active' else state
+        if await allowed(user,cid,'remote.read'):
+            remote_query={'customer_id':cid,'tool_id':{'$in':list(by_id)},'started_at':{'$exists':True}}
+            if 'technician' in user['roles'] and not set(user['roles'])&{'admin','super_admin'}:
+                remote_query['technician_id']=user['id']
+            sessions=await db.remote_authorizations.aggregate([{'$match':remote_query},
+                {'$group':{'_id':'$tool_id','latest':{'$max':'$started_at'}}}]).to_list(len(by_id))
+            latest={item['_id']:item['latest'] for item in sessions}
+            for tid,row in by_id.items():
+                row['last_remote_session']=latest.get(tid)
     for r in rows:
         if kind=='contacts':r['primary']=c.get('primary_contact_id')==r['id']
         if kind in ('updates','support-licenses','subscriptions'):r['effective_status']=effective_status(r)

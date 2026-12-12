@@ -16,7 +16,7 @@ export default function AiSettings({embedded=false}:{embedded?:boolean}){
  const[apiKey,setApiKey]=useState(''),[clear,setClear]=useState(false),[busy,setBusy]=useState(false);
  const[failure,setFailure]=useState<any>(null),[action,setAction]=useState<'provider'|'gateway'|null>(null);
  const[proof,setProof]=useState({current_password:'',current_code:''});
- const savedPolicy=(d:any)=>({...(d.can_manage_learning?{website_faq_enabled:d.website_faq_enabled??false,learn_from_staff:d.learn_from_staff??false,reset_learning:false}:{}),active_provider:d.active_provider,enabled:d.enabled,knowledge_only_enabled:d.knowledge_only_enabled??true,daily_limit:d.daily_limit,max_output_tokens:d.max_output_tokens,timeout_seconds:d.timeout_seconds,revision:d.revision});
+ const savedPolicy=(d:any)=>({...(d.can_manage_learning?{website_faq_enabled:d.website_faq_enabled??false,learn_from_staff:d.learn_from_staff??false,fresh_chat_sources_only:d.fresh_chat_sources_only??false,reset_learning:false}:{}),active_provider:d.active_provider,enabled:d.enabled,knowledge_only_enabled:d.knowledge_only_enabled??true,daily_limit:d.daily_limit,max_output_tokens:d.max_output_tokens,timeout_seconds:d.timeout_seconds,revision:d.revision});
  const accept=(d:any)=>{
   setData(d);
   setPolicy(savedPolicy(d));
@@ -63,6 +63,7 @@ export default function AiSettings({embedded=false}:{embedded?:boolean}){
     <p>{el?'Αποθηκεύστε και ελέγξτε τον πάροχο. Επιλέξτε τον ως ενεργό, ενεργοποιήστε την παραγωγή και αποθηκεύστε.':'Save and validate a provider, choose it as active, enable generation and save. Editing the active provider turns generation off until you validate and enable it again.'}</p>
    </div>
   </section>}
+  {data?.can_manage_learning&&<AssistantInsights el={el}/>}
   {data&&provider&&<div className="ai-settings-layout">
    <section className="ai-provider-section">
     <div className="ai-panel-heading"><KeyRound size={19}/><h2>{t('ai_provider')}</h2></div>
@@ -93,6 +94,7 @@ export default function AiSettings({embedded=false}:{embedded?:boolean}){
      {data.can_manage_learning&&<fieldset className="assistant-controls">
       <legend>{el?'Εκμάθηση βοηθού':'Assistant learning'}</legend>
       <label className="checkbox-label"><input type="checkbox" data-testid="website-faq-enabled" disabled={busy||!!dirty} checked={policy.website_faq_enabled} onChange={event=>setPolicy({...policy,website_faq_enabled:event.target.checked})}/>{el?'Απαντήσεις από δημοσιευμένες συχνές ερωτήσεις του ιστοτόπου':'Answer matching questions from current published website FAQs'}</label>
+      <label className="checkbox-label"><input type="checkbox" data-testid="fresh-chat-sources" disabled={busy||!!dirty} checked={policy.fresh_chat_sources_only} onChange={event=>setPolicy({...policy,fresh_chat_sources_only:event.target.checked})}/>{el?'Χρήση άρθρων που εγκρίθηκαν τις τελευταίες 180 ημέρες στη συνομιλία':'Use only articles approved within 180 days for website chat answers'}</label>
       <label className="checkbox-label"><input type="checkbox" data-testid="learn-from-staff" disabled={busy||!!dirty} checked={policy.learn_from_staff} onChange={event=>setPolicy({...policy,learn_from_staff:event.target.checked})}/>{el?'Προτεραιότητα σε δημόσια άρθρα που αναφέρουν τεχνικοί και διαχειριστές':'Prioritise public articles cited by technicians and administrators'}</label>
       <p>{el?'Μόνο εγκεκριμένα άρθρα, χωρίς αντιγραφή μηνυμάτων. Τα τεχνικά θέματα παραπέμπονται στην ομάδα.':'The assistant uses current approved articles and published shop listings. Staff links and matching public passages improve ranking. Private replies stay private. Specialist work goes to the team.'}</p>
       <p>{el?'Πρόσφατες αναφορές (έως 200)':'Recent matches (up to 200)'} · {el?'Συνομιλίες':'Chat'} {data.learning_counts?.chat||0} · {el?'Μηνύματα':'Messages'} {data.learning_counts?.message||0} · {el?'Υποστήριξη':'Support'} {data.learning_counts?.support||0}</p>
@@ -116,4 +118,27 @@ export default function AiSettings({embedded=false}:{embedded?:boolean}){
    </form>
   </Modal>
  </>;
+}
+
+function AssistantInsights({el}:{el:boolean}){
+ const [report,setReport]=useState<any>(null),[busy,setBusy]=useState(false),[failed,setFailed]=useState(false);
+ const t=(en:string,gr:string)=>el?gr:en;
+ const load=async()=>{if(busy)return;setBusy(true);setFailed(false);
+  try{setReport(await api('/ai/settings/insights'));}catch{setFailed(true);}finally{setBusy(false);}
+ };
+ const labels:Record<string,string>={product:t('Product','Προϊόν'),hours:t('Hours','Ωράριο'),location:t('Location','Τοποθεσία'),key_quote:t('Key quote','Προσφορά κλειδιού'),general:t('General','Γενικά')};
+ return <section className="detail-section" data-testid="assistant-insights">
+  <h2>{t('Assistant performance · 30 days','Απόδοση βοηθού · 30 ημέρες')}</h2>
+  <Button type="button" variant="secondary small" disabled={busy} onClick={load}>{report?t('Refresh','Ανανέωση'):t('Check coverage and usage','Έλεγχος κάλυψης και χρήσης')}</Button>
+  {failed&&<Notice>{t('Refresh failed. Previous data may be stale.','Η ανανέωση απέτυχε.')}</Notice>}
+  {report&&<>
+   <div className="shop-kpis">{[['knowledge','Article answers','Απαντήσεις άρθρων'],['guided','Guided replies','Καθοδηγούμενες απαντήσεις'],
+    ['handoff','All handoffs','Παραπομπές'],['requested','Agent requested','Αίτημα εκπροσώπου'],['specialist','Specialist needed','Χρειάζεται τεχνικός'],
+    ['unanswered','No confirmed answer','Χωρίς επιβεβαιωμένη απάντηση']].map(([key,en,gr])=><div key={key}><strong>{report[key]}</strong> {t(en,gr)}</div>)}</div>
+   <p>{t('Recorded AI runs','Καταγεγραμμένες εκτελέσεις')} {report.runs} · {report.failed} {t('failed','αποτυχίες')} · {report.tokens} tokens ({report.metered} {t('metered runs','μετρημένες εκτελέσεις')})</p>
+   <p>{t('Topics to review','Θέματα για έλεγχο')} · {Object.keys(report.topics).sort((a,b)=>report.topics[b]-report.topics[a]).map(k=>labels[k]+' '+report.topics[k]).join(' · ')||'—'}</p>
+   <p><a className="text-link" href="/workspace/messages?tab=live">{report.awaiting_agent} {t('waiting for an agent','σε αναμονή')}</a> · <a className="text-link" href="/workspace/knowledge?review=due">{report.review_due} {t('public articles due for review','δημόσια άρθρα προς έλεγχο')}</a></p>
+   <small>{t('Handoff reasons are counted from the date tracking began. Token totals include only runs with reported usage.','Οι λόγοι παραπομπής μετρώνται από την έναρξη καταγραφής. Μόνο διαθέσιμες μετρήσεις token.')}</small>
+  </>}
+ </section>;
 }
