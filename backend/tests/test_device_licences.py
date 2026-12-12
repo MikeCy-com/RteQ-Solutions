@@ -53,3 +53,24 @@ def test_publication_rechecks_tools_and_all_required_definitions(monkeypatch):
         assert exc.value.status_code==422
     asyncio.run(shop_catalog.validate_licence_targets(dict(product,eligible_tool_ids=['tool']),[definition]))
     asyncio.run(shop_catalog.validate_licence_targets({'product_type':'support_license','support_scope':'customer'},[]))
+
+
+def test_catalogue_continuation_returns_lightweight_tools_in_stable_order(monkeypatch):
+    class Products:
+        def find(self,query,fields):
+            assert query['status']=={'$nin':['archived','discontinued']}
+            assert query['id']=={'$gt':'cursor'}
+            assert 'physical' in query['product_type']['$in']
+            assert 'variants' not in fields and 'sku' in fields
+            return self
+        def sort(self,key,direction):
+            assert (key,direction)==('id',1)
+            return self
+        def limit(self,size):
+            assert size==500
+            return self
+        async def to_list(self,size):
+            return [{'id':'next'}]
+    monkeypatch.setattr(shop_catalog,'db',SimpleNamespace(products=Products()))
+    monkeypatch.setattr(shop_catalog,'permissions',lambda user:{'shop.products.view'})
+    assert asyncio.run(shop_catalog.selectors({},after='cursor'))==[{'id':'next'}]

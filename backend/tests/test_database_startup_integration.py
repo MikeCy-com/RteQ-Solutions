@@ -453,10 +453,15 @@ def test_workshop_isolation_batched_tools_and_ai_totals(monkeypatch):
             await db.customer_tools.insert_many([{'customer_id':'a','id':t,'name':t} for t in ('t','x')])
             expires=(datetime.now(timezone.utc)+timedelta(days=5)).isoformat()
             await db.entitlements.insert_one({'customer_id':'a','type':'support','status':'active','id':'licence',
-                'tool_id':'t','ends_at':expires,'name':'Support'})
+                'tool_id':'t','starts_at':(datetime.now(timezone.utc)-timedelta(days=1)).isoformat(),
+                'ends_at':expires,'name':'Support'})
+            await db.entitlements.insert_one({'customer_id':'a','type':'support','status':'active','id':'undated',
+                'tool_id':'x','ends_at':expires,'name':'Undated support'})
             await db.remote_authorizations.insert_one({'customer_id':'a','tool_id':'t','started_at':'2026-01-01'})
             tools={row['id']:row for row in await records.list_records('a','tools',0,200,owner)}
-            assert tools['t']['support_license_status']=='active' and tools['x']['support_license_status']=='none'
+            assert tools['t']['support_license_status']=='active' and tools['x']['support_license_status']=='missing'
+            assert tools['t']['support_until']==expires and 'support_until' not in tools['x']
+            await db.entitlements.delete_one({'id':'undated'})
             assert tools['t']['last_remote_session']=='2026-01-01'
             result=await workshop.history('a','v',res,owner)
             assert 'never-return' not in str(result) and result['jobs'][0]['status']=='working'

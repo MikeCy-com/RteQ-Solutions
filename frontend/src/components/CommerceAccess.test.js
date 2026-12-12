@@ -1,5 +1,6 @@
 import React,{act} from 'react';
 import {createRoot} from 'react-dom/client';
+import {api} from '../api';
 import {searchSources} from './AdminSearch';
 import RolePreview,{compareCapabilities} from './RolePreview';
 import LicenceTargets,{eligibleTools} from './shop/LicenceTargets';
@@ -48,4 +49,18 @@ test('licence selector only offers the intersection and keeps old choices for ex
  expect(change).not.toHaveBeenCalled();
  act(()=>node.querySelector('button').click());
  expect(change).toHaveBeenCalledWith([]);
+});
+
+test('licence selector loads later tools and retains a previously selected device',async()=>{
+ api.mockResolvedValueOnce([{id:'next',title:{en:'Next device'},sku:'TEST-2'}]);
+ const product={eligible_tool_ids:['next'],license_definition_ids:['d']};
+ const definitions=[{id:'d',status:'active',requires_tool:true,eligible_product_ids:['next']}];
+ act(()=>root.render(<LicenceTargets product={product} tools={[]} definitions={definitions}
+  nextAfter="last/id" onChange={jest.fn()} canManage={false}/>));
+ expect(node.textContent).toContain('Not loaded yet');
+ await act(async()=>{node.querySelector('[data-testid="more-licence-tools"]').click();});
+ expect(api).toHaveBeenCalledWith('/shop/products/select?after=last%2Fid');
+ expect(node.textContent).toContain('Next device');
+ expect(node.querySelector('input[type="checkbox"]').checked).toBe(true);
+ expect(node.querySelector('[data-testid="more-licence-tools"]')).toBeNull();
 });

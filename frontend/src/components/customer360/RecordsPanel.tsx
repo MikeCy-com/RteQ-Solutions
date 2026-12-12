@@ -10,12 +10,13 @@ import {cLabel} from '../../customer360-labels';
 
 export const RecordsPanel=({cid,kind,version,canWrite,onEdit,refresh,onAssign,vehicleActions,recordActions,options={},toolFilter=''}:{cid:string;kind:string;version:number;canWrite:boolean;onEdit:(k:string,r?:any)=>void;refresh:()=>void;onAssign?:(tool:any)=>void;options?:any;toolFilter?:string;recordActions?:(row:any)=>React.ReactNode;vehicleActions?:(row:any)=>React.ReactNode})=>{
  const{language,error,user}=useApp();const L=(k:string)=>cLabel(k,language);const[rows,setRows]=useState<any[]>([]),[search,setSearch]=useState(''),[selected,setSelected]=useState<any>(null),[action,setAction]=useState<any>(null),[reason,setReason]=useState(''),[end,setEnd]=useState(''),[busy,setBusy]=useState(false),[failure,setFailure]=useState<any>(null),[more,setMore]=useState(false),[linked,setLinked]=useState<any[]>([]);
+ const license=['updates','support-licenses','subscriptions'].includes(kind);
  const token=React.useRef(0);
  const load=(append=false)=>{
   const id=++token.current;
-  return api(`/customers/${cid}/360/records/${kind}?skip=${append?rows.length:0}`).then(r=>{if(id===token.current){setRows(append?[...rows,...r]:r);setMore(r.length===200);}}).catch(e=>{if(id===token.current)error(e);});
+  return api(`/customers/${cid}/360/records/${kind}?skip=${append?rows.length:0}${license&&toolFilter?'&tool_id='+encodeURIComponent(toolFilter):''}`).then(r=>{if(id===token.current){setRows(append?[...rows,...r]:r);setMore(r.length===200);}}).catch(e=>{if(id===token.current)error(e);});
  };
- useResourceEffect(()=>{setSearch('');setSelected(null);setRows([]);setMore(false);load();return()=>{token.current+=1;};},[cid,kind,version]);
+ useResourceEffect(()=>{setSearch('');setSelected(null);setRows([]);setMore(false);load();return()=>{token.current+=1;};},[cid,kind,version,toolFilter]);
  const [linkedStatus,setLinkedStatus]=useState('loading');
  useResourceEffect(()=>{
   let live=true;
@@ -30,7 +31,6 @@ export const RecordsPanel=({cid,kind,version,canWrite,onEdit,refresh,onAssign,ve
   }
   return()=>{live=false;};
  },[selected?.id,cid,kind,version]);
- const license=['updates','support-licenses','subscriptions'].includes(kind);
  const columns=kind==='tools'?['name','brand','serial_number','internal_tool_id','purchase_date','warranty_status','update_license_status','support_license_status','last_remote_session','status']:kind==='contacts'?['name','email','phone','position']:kind==='vehicles'?['make','model','year','engine']:license?['name','tool_id','starts_at','ends_at','status']:['text','category','priority'];
  const toolName=(toolId:string|null)=>toolId?
   (options.tools||[]).find((tool:any)=>tool.id===toolId)?.name||'—':

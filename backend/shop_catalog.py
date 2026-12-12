@@ -399,9 +399,15 @@ async def products(q:str=Query('',max_length=100),status:str='',product_type:str
     return {'items':[product_projection(r,user) for r in rows],'total':total,'page':page,'page_size':page_size}
 
 @router.get('/products/select',response_model=list[Result])
-async def selectors(user=Depends(current_user)):
+async def selectors(user=Depends(current_user),after:str|None=None):
     if not {'shop.products.view','shop.presentation.edit','customer.write'}&permissions(user):await action(user,'shop.products.view')
-    return await db.products.find({'status':{'$nin':['archived','discontinued']}},{'_id':0,'id':1,'title':1,'sku':1,'brand_id':1,'brand':1,'image':1,'status':1,'product_type':1,'support_scope':1,'variants':1,'publication.title':1}).limit(500).to_list(500)
+    query={'status':{'$nin':['archived','discontinued']}}
+    fields={'_id':0,'id':1,'title':1,'sku':1,'product_type':1}
+    if after:
+        query.update({'id':{'$gt':after},'product_type':{'$in':['physical','software','accessory']}})
+    else:
+        fields.update({'brand_id':1,'brand':1,'image':1,'status':1,'support_scope':1,'variants':1,'publication.title':1})
+    return await db.products.find(query,fields).sort('id',1).limit(500).to_list(500)
 
 @router.get('/products/{id}',response_model=Result)
 async def product(id:str,user=Depends(current_user)):
