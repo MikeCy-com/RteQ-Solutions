@@ -58,3 +58,18 @@ esac
         self.assertLess(source.index('repo=/tmp/candidate'),source.index('git init'))
         self.assertLess(source.index('git cat-file'),source.index('git reset'))
         self.assertLess(source.index('then exit 0; fi'),source.index('git reset'))
+
+class PublicationPatch(unittest.TestCase):
+    def test_patch_requires_matching_scan_and_publication(self):
+        from mongo_release_patch import PACKAGE, patch
+        compose = (ROOT / 'docker-compose.hostinger.yml').read_text()
+        digest = 'sha256:' + 'b'*64
+        proof = dict(source_commit=SHA, target='mongo-server', platform='linux/amd64', high=0,
+                     critical=0, digest=digest, private_ref=PACKAGE + digest, report_sha256='1'*64)
+        diff = patch(compose, proof, SHA)
+        self.assertEqual(diff.count('+    image: ' + PACKAGE + digest),2)
+        for changes in (dict(high=1),dict(critical=1),dict(private_ref='other'),dict(source_commit='0'*40)):
+            with self.assertRaises(ValueError):
+                patch(compose,{**proof,**changes},SHA)
+        with self.assertRaises(ValueError):
+            patch(compose.replace('  mongo-init:', '  other:'),proof,SHA)

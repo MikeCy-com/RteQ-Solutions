@@ -259,3 +259,30 @@ jobs:
           path: ${{ runner.temp }}/verified/publication.json
           if-no-files-found: error
           retention-days: 30
+
+  prepare-mongo-review:
+    needs: promote
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: published-${{ github.run_id }}-${{ github.run_attempt }}-mongo-server
+          path: ${{ runner.temp }}/published
+      - name: Prepare a two-service patch for separate review
+        run: |
+          python deployment/mongo_release_patch.py "$RUNNER_TEMP/published/publication.json" "$GITHUB_SHA" > "$RUNNER_TEMP/mongodb.patch"
+          if test -s "$RUNNER_TEMP/mongodb.patch"; then
+            git apply --check "$RUNNER_TEMP/mongodb.patch"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: mongodb-review-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/mongodb.patch
+          retention-days: 14

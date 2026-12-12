@@ -256,6 +256,12 @@ jobs:
         working-directory: backend
         env:
           RTEQ_TEST_MONGO_URI: mongodb://127.0.0.1:27018/?directConnection=true
+      - name: Exercise encrypted backup and rollback in two isolated disposable databases
+        timeout-minutes: 5
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends age
+          bash deployment/ci-recovery-drill.sh
       - name: Remove disposable supplier integration database
         if: always()
         run: docker rm --force --volumes rteq-supplier-tests || true
