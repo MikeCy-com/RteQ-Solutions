@@ -280,17 +280,17 @@ def test_submission_fitment_rechecks_every_selected_control_unit(monkeypatch):
             assert session=='transaction-session'
             return Cursor()
 
-    async def resolve(service_ids, variant_id, control_unit_id=None, session=None):
-        calls.append((control_unit_id,session))
-        state='needs_review' if control_unit_id=='tcu-1' else 'confirmed'
-        return {'svc-1':{'state':state,'verified_on':'2026-10-20' if state=='confirmed' else None,'confidence':95 if state=='confirmed' else None}}
+    async def resolve(service_ids, variant_id, unit_ids, session=None, report=None):
+        calls.append((service_ids,variant_id,unit_ids,session))
+        return [{'svc-1':{'state':'confirmed','verified_on':'2026-10-20','confidence':95}},
+                {'svc-1':{'state':'needs_review','verified_on':None,'confidence':None}}]
 
     monkeypatch.setattr(finance_files,'db',SimpleNamespace(vehicle_control_units=ControlUnits()))
-    monkeypatch.setattr(finance_files,'resolve_compatibility_batch',resolve)
+    monkeypatch.setattr(finance_files,'resolve_compatibility_matrix',resolve)
 
     result=asyncio.run(resolve_file_order_fitments(['svc-1'],'variant-1',['ecu-1','tcu-1'],'transaction-session'))
 
-    assert calls==[('ecu-1','transaction-session'),('tcu-1','transaction-session')]
+    assert calls==[(['svc-1'],'variant-1',['ecu-1','tcu-1'],'transaction-session')]
     assert result['svc-1']['state']=='needs_review'
     assert result['svc-1']['control_units']==[
         {'id':'ecu-1','state':'confirmed'},{'id':'tcu-1','state':'needs_review'}]
@@ -829,3 +829,118 @@ def test_file_retention_audit_fields_are_hidden_from_file_order_asset_views():
         'retention_reviewed_by':'admin-secret','retention_review_reason':'private review notes'}
     visible=visible_file_assets([asset],{'items':[]},{'permissions':['file.read'],'roles':['customer']})
     assert visible==[{'id':'original-1','role':'input','category':'original'}]
+
+def test_directory_names_are_unique_typed_and_never_technical_approvals():
+    from vehicle_directory import directory_rows, STARTER_MAKES
+    groups = {slug: types.split(',') for slug, _, types in STARTER_MAKES}
+    rows = list(directory_rows())
+    assert len(groups) == len(STARTER_MAKES) >= 96
+    assert len(rows) >= 520
+    assert len({(make,slug) for make, _, _, slug in rows}) == len(rows)
+    assert sum(kind == 'truck' for _, kind, _, _ in rows) >= 95
+    for make, kind, name, slug in rows:
+        assert kind in groups[make]
+        tuning_catalog.Model(make_id=make,name=name,slug=slug,vehicle_types=[kind])
+    assert ('daf','truck','XG+','xg-plus') in rows
+    assert ('mercedes-benz','truck','Actros','actros') in rows
+    assert ('mercedes-benz','van','Sprinter','sprinter') in rows
+    assert ('mercedes-benz','car','Actros','actros') not in rows
+
+
+def test_model_classification_and_bounded_fitment_requests():
+    assert tuning_catalog.model_categories({'vehicle_types':['truck']},{})==['truck']
+    for make, model in [(['car','truck'],{}),(['car'],{'vehicle_types':['truck']})]:
+        with pytest.raises(ValueError):
+            tuning_catalog.model_categories({'vehicle_types':make},model)
+    with pytest.raises(ValidationError):
+        tuning_catalog.FitmentBatch(variant_id='v',service_ids=['s','s'])
+    with pytest.raises(ValidationError):
+        tuning_catalog.FitmentBatch(variant_id='v',service_ids=['s'],control_unit_ids=[str(i) for i in range(21)])
+
+def test_csv_import_stages_variants_and_handles_multicategory_makes():
+    upload=tuning_catalog.VehicleImportPreviewRequest.model_validate({'csv':(
+        '\ufeffmake,model,vehicle_type,variant,model_year_start,source_reference,verified_on\r\n'
+        'Example,T-1,truck,"Heavy, 2",2021,test,2026-01-01\r\n'
+        'Example,B-2,bus,City,,,\r\n')})
+    truck,bus=map(normalize_vehicle_import_row,upload.rows)
+    assert truck['make']['vehicle_types']==['truck','bus']
+    assert truck['model']['vehicle_types']==['truck'] and bus['model']['slug']=='b-2'
+    assert truck['variant']['name']=='Heavy, 2' and truck['variant']['model_year_start']==2021
+    assert bus['variant']['model_year_start'] is None
+    assert truck['variant']['verification_state']=='needs_review'
+
+
+@pytest.mark.parametrize('csv_text', [
+    'make,model,vehicle_type,variant,verification_state\nX,Y,truck,A,confirmed',
+    'make,model,vehicle_type,variant,variant\nX,Y,truck,A,B',
+    'make,model,variant\nX,Y,A',
+    'make,model,vehicle_type,variant\nX,Y,truck',
+    'make,model,vehicle_type,variant\nX,Y,truck,"A',
+    'make,model,vehicle_type,variant\n'+'X,Y,truck,A\n'*501])
+def test_csv_rejects_bad_headers_quoting_and_excess_rows(csv_text):
+    with pytest.raises(ValidationError):
+        tuning_catalog.VehicleImportPreviewRequest.model_validate({'csv':csv_text})
+
+
+def test_reported_vehicle_cannot_cross_make_model_or_type():
+    make={'name':'Example Motors','aliases':['EM'],'vehicle_types':['bus','truck']}
+    model={'name':'T-1','vehicle_types':['truck']}
+    report={'make':'EM','model':'T-1','vehicle_type':'truck'}
+    matches=tuning_catalog.report_matches_hierarchy
+    assert matches(report,make,model) and matches({},make,model)
+    for conflict in ({'make':'Other'},{'model':'B-1'},{'vehicle_type':'bus'}):
+        assert not matches({**report,**conflict},make,model)
+    assert not matches(report,make,{'name':'T-1'})
+
+def test_optional_storage_diagnostics_and_denied_startup_are_isolated(monkeypatch):
+    from unittest.mock import AsyncMock, MagicMock
+    from pymongo.errors import OperationFailure
+    import feature_storage as storage
+
+    def privileges(name, actions):
+        return {'authenticatedUserPrivileges':[{'resource':{'db':'test','collection':name},'actions':list(actions)}]}
+
+    assert storage.missing_access(privileges('workshop_jobs',storage.ACTIONS),'test','editor_recovery')
+    assert storage.missing_access(privileges('editor_recovery',storage.ACTIONS),'test','editor_recovery')
+    assert not storage.missing_access(privileges('editor_recovery',storage.ACTIONS|{'remove'}),'test','editor_recovery')
+    assert not storage.valid_indexes('editor_recovery', {'index':{'key':[('expires_at',1)],'expireAfterSeconds':3600}})
+    assert not storage.valid_indexes('editor_recovery', {'index':{'key':[('expires_at',1)],'expireAfterSeconds':0,'sparse':True}})
+    monkeypatch.setattr(storage,'_unavailable',set())
+    db=MagicMock()
+    denied=AsyncMock()
+    denied.create_index.side_effect=OperationFailure('not authorized',code=13)
+    permitted=AsyncMock()
+    db.__getitem__.side_effect={'workshop_jobs':denied,'editor_recovery':permitted,'shop_saved_carts':AsyncMock()}.__getitem__
+    asyncio.run(storage.prepare_optional_storage(db,True))
+    assert storage._unavailable=={'workshop_jobs'}
+    permitted.create_index.assert_awaited_once()
+    with pytest.raises(HTTPException) as unavailable:
+        storage.ensure_available('workshop_jobs')
+    assert unavailable.value.status_code==503
+    with pytest.raises(OperationFailure):
+        asyncio.run(storage.prepare_optional_storage(db,False))
+    denied.create_index.side_effect=OperationFailure('index conflict',code=85)
+    with pytest.raises(OperationFailure):
+        asyncio.run(storage.prepare_optional_storage(db,True))
+
+def test_guided_languages_and_ticket_topics_are_advisory():
+    from customer_assistance import guide, classify
+    from assistant_policy import rank_public
+    config={'hours':'09–17','location':'Limassol'}
+    for question in ('[de] Öffnungszeiten','[fr] Horaires','[es] Horario','[it] Orari','[bg] Работно време'):
+        text,escalate,links,sources=guide(question,config)
+        assert not escalate and '09–17' in text and not links and not sources
+    assert guide('[de] Adresse',config)[1] is False
+    assert guide('[es] Dirección',{})[1] is True
+    assert guide('[bg] Подновяване на лиценз',config)[1] is False
+    assert guide('[fr] ECU diagnostic',config)[1] is True
+    assert guide('[it] operatore',config)[1] is True
+    assert guide('ordinary message',config) is None
+    assert classify('Ανανέωση άδειας','')['topic']=='licence'
+    assert classify('Invoice','Payment')['topic']=='billing'
+    assert classify('ECU error','')['specialist'] is True
+    source={'kind':'knowledge','content_hash':'hash','article_id':'a','language':'en','resolution_origin':True,
+            'text':'Open your order list to check delivery progress.'}
+    assert not rank_public([source],{},'en')
+    assert rank_public([source],{'use_approved_resolutions':True},'en')==[source]
+    assert not rank_public([source],{'use_approved_resolutions':True},'el')

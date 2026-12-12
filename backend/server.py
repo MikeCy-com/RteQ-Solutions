@@ -36,7 +36,7 @@ import file_scan_admin
 import file_retention_admin
 import loyalty
 import partner_locations
-import operational_alerts
+import operational_alerts,editor_workspace,workshop,shop_assistance
 import inbound_support
 import mobile_push
 import website_chat,notification_center,event_registration,event_automations,event_rescheduling,event_schedule_acceptance,delivery_settings,marketing_consent,marketing_readiness
@@ -112,6 +112,9 @@ async def unexpected_error(request,exc):
 
 api=APIRouter(prefix='/api/v1')
 for module in (auth,cms,crm,support,inbound_support,support_attachments,finance_files,accounting,storage,admin,editorial,seo,payments,remote_workflow,file_workflow,vies,profile,ai_data,ai_settings,ai_knowledge,ai_gateway,tuning_catalog,email_outbox_ops,ai_outbox_admin,file_scan_admin,file_retention_admin,loyalty,operational_alerts):api.include_router(module.router)
+api.include_router(editor_workspace.router)
+api.include_router(workshop.router)
+api.include_router(shop_assistance.router)
 api.include_router(event_registration.router)
 api.include_router(customer_invites.router)
 api.include_router(registration_review.router)

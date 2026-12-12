@@ -1,3 +1,4 @@
+import {useEditConfirmation} from './EditConfirmation';
 import React,{useState} from 'react';
 import {Check,Plus,Save} from 'lucide-react';
 import {toast} from 'sonner';
@@ -14,24 +15,25 @@ export default function SupportRoutingRules(){
  const{t,user,error,language}=useApp();
  const[config,setConfig]=useState<any>({policies:[],vehicle_makes:[],products:[],technicians:[],skill_options:[]});
  const[policy,setPolicy]=useState<any>(null),[policySkillsText,setPolicySkillsText]=useState(''),[technicianSkillsText,setTechnicianSkillsText]=useState(''),[selectedTech,setSelectedTech]=useState(''),[techReason,setTechReason]=useState(''),[busy,setBusy]=useState(false);
+ const confirmation=useEditConfirmation();
  const el=language==='el';
  const load=()=>api('/support/routing').then((data:any)=>{setConfig(data);setSelectedTech((current:string)=>{const id=current||data.technicians?.[0]?.id||'';setTechnicianSkillsText((data.technicians.find((row:any)=>row.id===id)?.technician_skills||[]).join('\n'));return id;});}).catch(error);
  useResourceEffect(()=>{load();},[user.id]);
  const editPolicy=(row?:any)=>{setPolicy(row?{...row,required_technician_skills:[...(row.required_technician_skills||[])]}:blankPolicy());setPolicySkillsText((row?.required_technician_skills||[]).join('\n'));};
  const savePolicy=async(e:React.FormEvent)=>{
-  e.preventDefault();if(!policy)return;setBusy(true);
+  e.preventDefault();if(!policy||busy||!await confirmation.ask('save',el?'Κανόνας ανάθεσης':'Support routing rule',policy.revision))return;setBusy(true);
   const{id,...details}=policy;
   const payload={...details,vehicle_make_id:policy.vehicle_make_id||null,product_id:policy.product_id||null,required_technician_skills:splitSkills(policySkillsText)};
   try{await api(policy.id?`/support/routing-policies/${policy.id}`:'/support/routing-policies',policy.id?'PUT':'POST',payload);toast.success(t('saved'));setPolicy(null);await load();}
   catch(e){error(e);}finally{setBusy(false);}
  };
  const saveTechnician=async(e:React.FormEvent)=>{
-  e.preventDefault();const tech=config.technicians.find((row:any)=>row.id===selectedTech);if(!tech)return;setBusy(true);
-  try{await api(`/support/technicians/${tech.id}/skills`,'PUT',{revision:tech.technician_skills_revision||1,skills:splitSkills(technicianSkillsText),reason:techReason});toast.success(t('saved'));setTechReason('');await load();}
+  e.preventDefault();const tech=config.technicians.find((row:any)=>row.id===selectedTech);if(!tech||busy||!await confirmation.ask('save',tech.name||selectedTech,tech.technician_skills_revision||1))return;setBusy(true);
+  try{await api(`/support/technicians/${tech.id}/skills`,'PUT',{revision:tech.technician_skills_revision||1,skills:splitSkills(technicianSkillsText),reason:confirmation.note(techReason,'update','technician skills',tech.technician_skills_revision||1)});toast.success(t('saved'));setTechReason('');await load();}
   catch(e){error(e);}finally{setBusy(false);}
  };
  const currentTech=config.technicians.find((row:any)=>row.id===selectedTech);
- return <section className="workspace-section support-routing" data-testid="support-routing-rules">
+ return <section className="workspace-section support-routing" data-testid="support-routing-rules">{confirmation.dialog}
   <div className="section-header"><div><h2>{el?'Καθοδήγηση υποστήριξης':'Support routing'}</h2><p>{el?'Κανόνες βάσει δεξιοτήτων, προϊόντος και μάρκας οχήματος.':'Route requests by technician skills, product and vehicle make.'}</p></div><Button type="button" data-testid="support-add-routing-rule" onClick={()=>editPolicy()}><Plus size={16}/>{el?'Νέος κανόνας':'Add rule'}</Button></div>
   <div className="support-routing-grid">
    <div className="support-routing-list">
@@ -40,7 +42,7 @@ export default function SupportRoutingRules(){
    <form className="support-technician-skills" onSubmit={saveTechnician}>
     <h3>{el?'Δεξιότητες τεχνικών':'Technician skills'}</h3>
     <Field label={el?'Τεχνικός':'Technician'}><select data-testid="support-skill-technician" value={selectedTech} onChange={e=>{const id=e.target.value;setSelectedTech(id);const next=config.technicians.find((row:any)=>row.id===id);setTechnicianSkillsText((next?.technician_skills||[]).join('\n'));setTechReason('');}}><option value="">—</option>{config.technicians.map((tech:any)=><option key={tech.id} value={tech.id}>{tech.name}</option>)}</select></Field>
-    {currentTech&&<><Field label={el?'Δεξιότητες (μία ανά γραμμή)':'Skills (one per line)'}><textarea data-testid="support-technician-skills" rows={5} value={technicianSkillsText} onChange={e=>setTechnicianSkillsText(e.target.value)} placeholder="diagnostics\nECU calibration"/></Field><Field label={el?'Αιτιολογία αλλαγής':'Change reason'}><input data-testid="support-technician-skills-reason" required minLength={3} value={techReason} onChange={e=>setTechReason(e.target.value)}/></Field><Button type="submit" disabled={busy} data-testid="support-save-technician-skills"><Save size={15}/>{el?'Αποθήκευση δεξιοτήτων':'Save skills'}</Button></>}
+    {currentTech&&<><Field label={el?'Δεξιότητες (μία ανά γραμμή)':'Skills (one per line)'}><textarea data-testid="support-technician-skills" rows={5} value={technicianSkillsText} onChange={e=>setTechnicianSkillsText(e.target.value)} placeholder="diagnostics\nECU calibration"/></Field>{!confirmation.quick&&<Field label={el?'Αιτιολογία αλλαγής':'Change reason'}><input data-testid="support-technician-skills-reason" required minLength={3} value={techReason} onChange={e=>setTechReason(e.target.value)}/></Field>}<Button type="submit" disabled={busy} data-testid="support-save-technician-skills"><Save size={15}/>{el?'Αποθήκευση δεξιοτήτων':'Save skills'}</Button></>}
    </form>
   </div>
   {policy&&<div className="support-routing-editor" role="dialog" aria-modal="true" aria-label={el?'Κανόνας δρομολόγησης':'Routing rule'}>

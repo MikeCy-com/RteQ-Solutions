@@ -12,7 +12,7 @@ const licenseKinds=['all','updates','support-licenses','subscriptions'];
 
 export const LicensesPanel=()=>{
  const{language,error,user}=useApp();
- const[tab,setTab]=useState('records'),[kind,setKind]=useState('all'),[status,setStatus]=useState(''),[search,setSearch]=useState(''),[appliedSearch,setAppliedSearch]=useState(''),[data,setData]=useState<any>(null),[busy,setBusy]=useState(false);
+ const[tab,setTab]=useState(()=>new URLSearchParams(window.location.search).get('tab')==='definitions'?'definitions':'records'),[kind,setKind]=useState('all'),[status,setStatus]=useState(''),[search,setSearch]=useState(''),[appliedSearch,setAppliedSearch]=useState(''),[data,setData]=useState<any>(null),[busy,setBusy]=useState(false);
  const english=language!=='el';
  const load=async(skip=0,append=false)=>{
   setBusy(true);

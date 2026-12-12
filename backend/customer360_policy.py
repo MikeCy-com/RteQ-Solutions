@@ -41,7 +41,7 @@ def customer_view(row,user):
         # A scoped settings writer needs actual saved values, not the UI's
         # permissive defaults. This is not permission to read private notes,
         # remote-access secrets, financial ledgers or other customer fields.
-        fields+=('portal_enabled','mobile_enabled','support_enabled',
+        fields+=('onboarding_state','business_approval_state','portal_enabled','mobile_enabled','support_enabled',
             'file_services_enabled','wallet_enabled','notification_in_app',
             'notification_email','account_manager_id',
             'default_technician_group','relationship_source')

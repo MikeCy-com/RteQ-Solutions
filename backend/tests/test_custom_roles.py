@@ -120,4 +120,6 @@ def test_custom_role_login_loads_capabilities_and_existing_data_scope(monkeypatc
 
     assert permissions(user) == {'support.read'}
     assert user['_role_scope_profiles'] == ['technician']
-    assert 'users.write' in PERMISSIONS['admin']
+    assert 'users.write' not in permissions(user)
+    assert 'users.write' in PERMISSIONS['super_admin']
+    assert 'users.write' not in PERMISSIONS['admin']

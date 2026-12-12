@@ -3,6 +3,12 @@
  <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/brand/rteq-180.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="RteQ" />
+  <meta name="application-name" content="RteQ" />
   <meta name="theme-color" content="#101114" />
   <meta name="referrer" content="no-referrer" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' %REACT_APP_BACKEND_URL% wss:; object-src 'none'; frame-src https://www.google.com https://maps.google.com; base-uri 'self'; form-action 'self'; worker-src 'self' blob:" />
@@ -11,6 +17,32 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <title>RTEQ Solutions | Automotive Software & Technical Support</title>
+  <style>
+   #rteq-launch{display:none;position:fixed;inset:0;z-index:2147483647;place-items:center;background:radial-gradient(ellipse at 50% 45%,#20242a,#101114 68%);color:#fff;font:700 36px/1.1 system-ui,sans-serif}
+   html[data-rteq-app] #rteq-launch{display:grid}
+   @media(display-mode:standalone){#rteq-launch{display:grid}}
+   #rteq-launch .rq-lockup{text-align:center;transform:translateY(-3vh)}
+   #rteq-launch .rq-dial{position:relative;display:grid;place-items:center;width:158px;height:158px;margin:auto}
+   #rteq-launch .rq-dial:before{content:"";position:absolute;inset:0;border-radius:50%;background:repeating-conic-gradient(#505760 0 1.2deg,transparent 1.2deg 6deg);mask:radial-gradient(closest-side,transparent 92%,black 93%)}
+   #rteq-launch .rq-dial:after{content:"";position:absolute;inset:12px;border:2px solid #373b42;border-top-color:#ffa51b;border-right-color:#ffa51b;border-radius:50%;animation:rq-sweep 1.5s cubic-bezier(.42,0,.32,1) infinite}
+   #rteq-launch svg{width:91px;height:91px;animation:rq-mark .76s cubic-bezier(.21,.85,.27,1) both}
+   #rteq-launch .rq-name{margin:19px 0 0;letter-spacing:-.04em;animation:rq-label .58s .32s ease-out both}
+   #rteq-launch .rq-name span{color:#ffa51b}
+   #rteq-launch a{position:absolute;bottom:15%;color:#ffa51b;font:600 16px system-ui;animation:rq-retry 0s 14s backwards}
+   @keyframes rq-sweep{from{transform:rotate(-135deg)}to{transform:rotate(225deg)}}
+   @keyframes rq-mark{from{opacity:0;transform:translateX(-22px) scale(.8)}to{opacity:1;transform:none}}
+   @keyframes rq-label{from{opacity:0;transform:translateY(7px)}to{opacity:1;transform:none}}
+   @keyframes rq-retry{from{visibility:hidden}to{visibility:visible}}
+   @media(prefers-reduced-motion:reduce){#rteq-launch .rq-dial:after,#rteq-launch svg,#rteq-launch .rq-name{animation:none}}
+  </style>
  </head>
- <body><noscript>Enable JavaScript to use RTEQ Solutions. Ενεργοποιήστε τη JavaScript για να χρησιμοποιήσετε το RTEQ Solutions.</noscript><div id="root"></div></body>
+ <body><noscript>Enable JavaScript to use RTEQ Solutions. Ενεργοποιήστε τη JavaScript για να χρησιμοποιήσετε το RTEQ Solutions.</noscript>
+  <div id="rteq-launch" data-testid="rteq-launch" role="status" aria-label="RteQ">
+   <div class="rq-lockup" aria-hidden="true">
+    <div class="rq-dial"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 900" role="img" aria-label="RTEQ icon"><path transform="translate(0 176)" fill="#ffa51b" d="M51,13 173,110 603,110 604,112 563,192 135,192 13,460 13,463 196,463 272,295 274,293 300,293 635,534 886,534 538,288 554,286 615,284 657,278 693,267 713,256 727,244 742,224 760,191 804,85 809,63 809,48 805,35 794,23 778,16 761,13Z"/></svg></div>
+    <div class="rq-name">Rte<span>Q</span></div>
+   </div>
+   <a href="/app">Retry · Επανάληψη</a>
+  </div>
+  <div id="root"></div></body>
 </html>

@@ -24,7 +24,7 @@ module.exports=function createSeoMiddleware(readTemplate){
   }
   if(path.startsWith('/__emergent_overlay__'))return next();
   const bookingForm=/^\/(?:(?:el|en)\/)?(?:events\/[^/]+\/register|appointments\/request)\/?$/.test(path);
-  if(bookingForm||/^\/(workspace|portal|login|register|setup|payment)(\/|$)/.test(path)){
+  if(bookingForm||/^\/(app|workspace|portal|login|register|setup|payment|customer-invitation|verify-email|password-reset|quote-response)(\/|$)/.test(path)){
    if(req.headers.accept&&!req.headers.accept.includes('text/html')&&!req.headers.accept.includes('*/*'))return next();
    try{return res.set('X-Robots-Tag','noindex').type('html').send(secureHTML(await readTemplate(),res));}catch{return next();}
   }

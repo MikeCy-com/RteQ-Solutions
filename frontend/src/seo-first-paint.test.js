@@ -1,7 +1,7 @@
 // Ensure the SEO server response never flashes an unstyled content dump.
 const createMiddleware=require('../seo-middleware.cjs');
 
-test.each(['/events/crete/register','/el/events/crete/register?session=one','/appointments/request'])('booking link %s serves the application without a false SEO 404',async path=>{
+test.each(['/app','/app/','/login','/portal','/workspace','/events/crete/register','/el/events/crete/register?session=one','/appointments/request'])('application link %s serves the application without a false SEO 404',async path=>{
  const oldFetch=global.fetch,oldBackend=process.env.REACT_APP_BACKEND_URL;
  process.env.REACT_APP_BACKEND_URL='https://example.invalid';global.fetch=jest.fn();
  const res={set:jest.fn().mockReturnThis(),status:jest.fn().mockReturnThis(),type:jest.fn().mockReturnThis(),send:jest.fn().mockReturnThis()};

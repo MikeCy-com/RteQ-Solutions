@@ -3,7 +3,12 @@
 Vehicle records here describe catalogue facts only. They do not assert that an
 unreviewed variant is supported, and they contain no customer VIN or plate data.
 """
+import csv
+import io
 import re
+import asyncio
+from pymongo import UpdateOne
+from vehicle_directory import STARTER_MAKES, directory_rows, label_slug
 import json
 import unicodedata
 from datetime import date, datetime, timedelta, timezone
@@ -19,7 +24,7 @@ from core import client, db, Input, Result, document, now, fail, require, audit,
 
 router = APIRouter(prefix='/tuning-catalog')
 
-VehicleType = Literal['car', 'van', 'truck', 'bus', 'motorcycle', 'agricultural', 'marine', 'other']
+VehicleType = Literal['car', 'van', 'truck', 'bus', 'motorcycle', 'agricultural', 'marine', 'construction', 'industrial', 'atv', 'other']
 RecordState = Literal['active', 'inactive', 'archived']
 CompatibilityState = Literal['confirmed', 'needs_review', 'unsupported', 'restricted']
 
@@ -32,7 +37,7 @@ class Make(Versioned):
     name: str = Field(min_length=1, max_length=100)
     slug: str = Field(pattern=r'^[a-z0-9][a-z0-9-]{0,99}$')
     aliases: list[str] = Field(default_factory=list, max_length=30)
-    vehicle_types: list[VehicleType] = Field(default_factory=lambda: ['car'], max_length=8)
+    vehicle_types: list[VehicleType] = Field(default_factory=lambda: ['car'], max_length=11)
     status: RecordState = 'active'
 
     @model_validator(mode='after')
@@ -45,6 +50,7 @@ class Make(Versioned):
 
 
 class Model(Versioned):
+    vehicle_types: list[VehicleType] = Field(default_factory=list, max_length=11)
     make_id: str = Field(min_length=1, max_length=100)
     name: str = Field(min_length=1, max_length=120)
     slug: str = Field(pattern=r'^[a-z0-9][a-z0-9-]{0,99}$')
@@ -156,8 +162,50 @@ class CompatibilityRule(Versioned):
         return self
 
 
+def vehicle_csv_rows(source: str) -> list[dict]:
+    """Accept an explicit flat schema. Verification and eligibility are never file inputs."""
+    if len(source.encode('utf-8')) > 1_000_000 or '\x00' in source:
+        raise ValueError('Use a UTF-8 catalogue CSV up to 1 MB without null characters.')
+    required = {'vehicle_type', 'make', 'model', 'variant'}
+    optional = {'make_slug', 'model_slug', 'generation', 'model_year_start', 'model_year_end',
+                'production_year_start', 'production_year_end', 'engine_code', 'fuel_type', 'power_kw',
+                'transmission', 'market', 'displacement_cc', 'cylinders', 'body_style', 'drivetrain', 'source_reference', 'verified_on'}
+    result, categories = [], {}
+    try:
+        reader = csv.reader(io.StringIO(source.lstrip('\ufeff'), newline=''), strict=True)
+        headers = [name.strip().lower() for name in next(reader, [])]
+        if len(set(headers)) != len(headers) or not required <= set(headers) or set(headers) - required - optional:
+            raise ValueError('Check the CSV headers against the catalogue template.')
+        for values in reader:
+            if not values:
+                continue
+            if len(result) >= 500 or len(values) != len(headers):
+                raise ValueError(f'Check column count and the 500 row limit at line {reader.line_num}.')
+            row = {key: value.strip() for key, value in zip(headers, values)}
+            kind = row.pop('vehicle_type').lower()
+            make, model, name = row.pop('make'), row.pop('model'), row.pop('variant')
+            slug = row.pop('make_slug', '') or label_slug(make)
+            model_slug = row.pop('model_slug', '') or label_slug(model)
+            kinds = categories.setdefault(slug, [])
+            if kind not in kinds:
+                kinds.append(kind)
+            result.append({'make': {'name':make, 'slug':slug, 'vehicle_types':kinds},
+                           'model': {'name':model, 'slug':model_slug, 'vehicle_types':[kind]},
+                           'variant': {'name':name, **{k:v for k,v in row.items() if v}}})
+    except csv.Error as exc:
+        raise ValueError('Invalid CSV quoting or field size.') from exc
+    return result
+
+
 class VehicleImportPreviewRequest(Input):
     rows: list[dict[str, Any]] = Field(min_length=1, max_length=500)
+
+    @model_validator(mode='before')
+    @classmethod
+    def from_upload(cls, value):
+        if isinstance(value, dict) and set(value) == {'csv'} and isinstance(value['csv'], str):
+            return {'rows': vehicle_csv_rows(value['csv'])}
+        return value
 
 
 class VehicleImportCommitRequest(Input):
@@ -211,6 +259,16 @@ def merge_aliases(target_name: str, target_aliases: list[str], source_name: str,
     return values
 
 
+def model_categories(make, model):
+    allowed = make.get('vehicle_types', [])
+    selected = list(dict.fromkeys(model.get('vehicle_types', [])))
+    if not selected and len(allowed) == 1:
+        return allowed
+    if not selected or not set(selected).issubset(allowed):
+        raise ValueError('Choose vehicle types supported by this make.')
+    return selected
+
+
 def normalize_vehicle_import_row(raw: dict) -> dict:
     if (not isinstance(raw, dict) or set(raw) != {'make', 'model', 'variant'}
             or not all(isinstance(raw[key], dict) for key in ('make', 'model', 'variant'))):
@@ -218,28 +276,11 @@ def normalize_vehicle_import_row(raw: dict) -> dict:
     make = Make.model_validate({**raw['make'], 'status': 'active'}).model_dump(exclude={'record_version'})
     model = Model.model_validate({**raw['model'], 'make_id': 'pending-make', 'status': 'active'}).model_dump(
         exclude={'record_version', 'make_id'})
+    model['vehicle_types'] = model_categories(make, model)
     variant = Variant.model_validate({
         **raw['variant'], 'model_id': 'pending-model', 'verification_state': 'needs_review', 'status': 'active',
     }).model_dump(exclude={'record_version', 'model_id'})
     return {'make': make, 'model': model, 'variant': variant}
-
-
-STARTER_MAKES = (
-    ('audi', 'Audi', 'car'), ('bmw', 'BMW', 'car'), ('mercedes-benz', 'Mercedes-Benz', 'car'),
-    ('volkswagen', 'Volkswagen', 'car'), ('skoda', 'Škoda', 'car'), ('seat', 'SEAT', 'car'),
-    ('cupra', 'CUPRA', 'car'), ('opel', 'Opel', 'car'), ('ford', 'Ford', 'car,van,truck'),
-    ('renault', 'Renault', 'car,van,truck'), ('peugeot', 'Peugeot', 'car,van'), ('citroen', 'Citroën', 'car,van'),
-    ('fiat', 'Fiat', 'car,van'), ('alfa-romeo', 'Alfa Romeo', 'car'), ('volvo', 'Volvo', 'car,truck,bus'),
-    ('porsche', 'Porsche', 'car'), ('toyota', 'Toyota', 'car,van,truck'), ('lexus', 'Lexus', 'car'),
-    ('honda', 'Honda', 'car,motorcycle'), ('nissan', 'Nissan', 'car,van,truck'), ('mazda', 'Mazda', 'car'),
-    ('subaru', 'Subaru', 'car'), ('mitsubishi', 'Mitsubishi', 'car,truck'), ('suzuki', 'Suzuki', 'car,motorcycle'),
-    ('hyundai', 'Hyundai', 'car,van,truck'), ('kia', 'Kia', 'car,van'), ('genesis', 'Genesis', 'car'),
-    ('chevrolet', 'Chevrolet', 'car,truck'), ('cadillac', 'Cadillac', 'car'), ('gmc', 'GMC', 'truck'),
-    ('tesla', 'Tesla', 'car'), ('byd', 'BYD', 'car,bus,truck'), ('mg', 'MG', 'car'), ('geely', 'Geely', 'car'),
-    ('isuzu', 'Isuzu', 'truck'), ('iveco', 'Iveco', 'truck,bus'), ('man', 'MAN', 'truck,bus'),
-    ('scania', 'Scania', 'truck,bus'), ('jaguar', 'Jaguar', 'car'), ('land-rover', 'Land Rover', 'car'),
-    ('maserati', 'Maserati', 'car'), ('ferrari', 'Ferrari', 'car'), ('lamborghini', 'Lamborghini', 'car'),
-)
 
 
 def _key(*parts: str) -> str:
@@ -308,12 +349,73 @@ async def canonical_vehicle_variant_id(variant_id: str, session=None) -> str | N
 
 
 async def init_catalog():
-    """Seed names only; no model or compatibility data is inferred."""
+    """Add missing names only. Never reactivate archived or rewrite staff-managed records."""
+    source = 'RTEQ starter directory'
+    slugs = [slug for slug, _, _ in STARTER_MAKES]
+    async def current_makes():
+        return await db.vehicle_makes.find({'$or': [
+            {'slug': {'$in': slugs}}, {'directory_key': {'$in': slugs}},
+            {'slug_key': {'$in': slugs}}]},
+            {'_id': 0, 'id': 1, 'slug': 1, 'slug_key':1, 'directory_key':1, 'source':1,
+             'catalogue_only':1, 'name':1, 'vehicle_types':1, 'status':1, 'record_version':1}).to_list(None)
+    existing_makes = await current_makes()
+    claimed = {row.get(key) for row in existing_makes for key in ('slug', 'slug_key', 'directory_key')}
+    writes = []
     for slug, name, types in STARTER_MAKES:
-        await db.vehicle_makes.update_one({'slug': slug}, {'$setOnInsert': document(
-            name=name, slug=slug, slug_key=slug.casefold(), aliases=[], vehicle_types=types.split(','), status='active',
-            source='RTEQ starter directory', catalogue_only=True)}, upsert=True)
-        await db.vehicle_makes.update_one({'slug': slug}, {'$set': {'slug_key': slug.casefold()}})
+        if slug in claimed:
+            continue
+        row = document(name=name, slug=slug, slug_key=slug, directory_key=slug, aliases=[],
+                       vehicle_types=types.split(','), status='active', source=source, catalogue_only=True)
+        writes.append(UpdateOne({'slug': slug}, {'$setOnInsert': row}, upsert=True))
+    if writes:
+        await db.vehicle_makes.bulk_write(writes)
+        existing_makes = await current_makes()
+    makes = {m['slug']: m for m in existing_makes if m.get('slug') in slugs
+             and m.get('directory_key', m['slug']) == m['slug']}
+    repairs = []
+    for slug, name, types in STARTER_MAKES:
+        make = makes.get(slug)
+        if not make:
+            continue
+        if make.get('source') == source and make.get('catalogue_only') and not make.get('directory_key'):
+            repairs.append(UpdateOne({'id': make['id'], 'directory_key':{'$exists':False}},
+                                     {'$set': {'directory_key': slug}}))
+        if not make.get('slug_key'):
+            repairs.append(UpdateOne({'id': make['id']}, {'$set': {'slug_key': slug}}))
+        if (make.get('source') == source and make.get('catalogue_only') and make.get('record_version') == 1
+                and make.get('status') == 'active' and make.get('name') == name
+                and not set(types.split(',')).issubset(make.get('vehicle_types', []))):
+            repairs.append(UpdateOne({'id': make['id'], 'record_version': 1, 'status': 'active'},
+                                     {'$addToSet': {'vehicle_types': {'$each': types.split(',')}}}))
+            make['vehicle_types'] = list(dict.fromkeys([*make.get('vehicle_types', []), *types.split(',')]))
+        if make.get('name', '').casefold() != name.casefold():
+            makes.pop(slug, None)
+    if repairs:
+        await db.vehicle_makes.bulk_write(repairs)
+    known, seeded = set(), set()
+    async for m in db.vehicle_models.find({'make_id': {'$in': [m['id'] for m in makes.values()]}},
+            {'_id': 0, 'make_id': 1, 'name': 1, 'slug': 1, 'aliases': 1, 'directory_key': 1}):
+        if m.get('directory_key'):
+            seeded.add(m['directory_key'])
+        for n in (m.get('name'), m.get('slug'), *(m.get('aliases') or [])):
+            if n:
+                known.add((m['make_id'], str(n).casefold()))
+    models = []
+    for make_slug, category, name, slug in directory_rows():
+        make = makes.get(make_slug)
+        if not make or make.get('status') != 'active' or category not in make.get('vehicle_types', []):
+            continue
+        make_id = make['id']
+        directory_key = make_slug + '/' + slug
+        if directory_key in seeded or (make_id, name.casefold()) in known or (make_id, slug) in known:
+            continue
+        key = _key(make_id, slug)
+        model = document(make_id=make_id, name=name, slug=slug, slug_key=slug, aliases=[],
+            vehicle_types=[category], status='active', source=source, catalogue_only=True,
+            directory_key=directory_key, dedupe_key=key)
+        models.append(UpdateOne({'dedupe_key': key}, {'$setOnInsert': model}, upsert=True))
+    if models:
+        await db.vehicle_models.bulk_write(models)
 
 
 async def _access(user, write=False):
@@ -351,24 +453,25 @@ async def quality_report(user=Depends(current_user)):
         {'$match':{'_control_units':{'$size':0}}},
         {'$count':'count'},
     ]).to_list(1)
-    counts={
-        'active_makes':await db.vehicle_makes.count_documents(active),
-        'active_models':await db.vehicle_models.count_documents(active),
-        'active_variants':await db.vehicle_variants.count_documents(active),
-        'variants_missing_model_years':await db.vehicle_variants.count_documents(missing_year),
-        'variants_missing_engine_codes':await db.vehicle_variants.count_documents(missing_engine),
-        'variants_missing_fuel_types':await db.vehicle_variants.count_documents(missing_fuel),
-        'variants_missing_markets':await db.vehicle_variants.count_documents(missing_market),
-        'variants_needs_review':await db.vehicle_variants.count_documents(variants_needs_review),
-        'variants_confirmed_missing_evidence':await db.vehicle_variants.count_documents(variants_confirmed_missing_evidence),
-        'variants_without_control_units':uncovered[0]['count'] if uncovered else 0,
-        'active_control_units':await db.vehicle_control_units.count_documents(active),
-        'control_units_needs_review':await db.vehicle_control_units.count_documents({**active,'verification_state':'needs_review'}),
-        'control_units_missing_hardware_ids':await db.vehicle_control_units.count_documents(missing_hw),
-        'control_units_missing_software_ids':await db.vehicle_control_units.count_documents(missing_sw),
-        'compatibility_needs_review':await db.file_service_compatibility.count_documents({'state':'needs_review'}),
-        'compatibility_missing_evidence':await db.file_service_compatibility.count_documents(missing_evidence),
+    queries={
+        'active_makes':db.vehicle_makes.count_documents(active),
+        'active_models':db.vehicle_models.count_documents(active),
+        'active_variants':db.vehicle_variants.count_documents(active),
+        'variants_missing_model_years':db.vehicle_variants.count_documents(missing_year),
+        'variants_missing_engine_codes':db.vehicle_variants.count_documents(missing_engine),
+        'variants_missing_fuel_types':db.vehicle_variants.count_documents(missing_fuel),
+        'variants_missing_markets':db.vehicle_variants.count_documents(missing_market),
+        'variants_needs_review':db.vehicle_variants.count_documents(variants_needs_review),
+        'variants_confirmed_missing_evidence':db.vehicle_variants.count_documents(variants_confirmed_missing_evidence),
+        'active_control_units':db.vehicle_control_units.count_documents(active),
+        'control_units_needs_review':db.vehicle_control_units.count_documents({**active,'verification_state':'needs_review'}),
+        'control_units_missing_hardware_ids':db.vehicle_control_units.count_documents(missing_hw),
+        'control_units_missing_software_ids':db.vehicle_control_units.count_documents(missing_sw),
+        'compatibility_needs_review':db.file_service_compatibility.count_documents({'state':'needs_review'}),
+        'compatibility_missing_evidence':db.file_service_compatibility.count_documents(missing_evidence),
     }
+    counts=dict(zip(queries,await asyncio.gather(*queries.values())))
+    counts['variants_without_control_units']=uncovered[0]['count'] if uncovered else 0
     return {'counts':counts,'generated_at':now(),'scope':'active catalogue records; no compatibility or lawful-service approval implied'}
 
 
@@ -445,6 +548,10 @@ async def preview_vehicle_import(body: VehicleImportPreviewRequest, user=Depends
                     row_results.append({'row_number': row['row_number'], 'vehicle': _vehicle_import_label(row), 'action': 'error',
                         'errors': ['The make slug already exists with a different or inactive record.']})
                     continue
+                if not set(row['model']['vehicle_types']).issubset(current.get('vehicle_types', [])):
+                    row_results.append({'row_number':row['row_number'],'vehicle':_vehicle_import_label(row),
+                        'action':'error','errors':['Add the vehicle type to the existing make before importing.']})
+                    continue
                 row['make_id'] = current['id']
             else:
                 current = document(**row['make'], slug_key=slug_key, created_by=user['id'], catalogue_only=False)
@@ -465,6 +572,10 @@ async def preview_vehicle_import(body: VehicleImportPreviewRequest, user=Depends
                 if current.get('status') != 'active' or current.get('name', '').casefold() != row['model']['name'].casefold():
                     row_results.append({'row_number': row['row_number'], 'vehicle': _vehicle_import_label(row), 'action': 'error',
                         'errors': ['The model slug already exists with a different or inactive record.']})
+                    continue
+                if current.get('vehicle_types') and not set(row['model']['vehicle_types']).issubset(current['vehicle_types']):
+                    row_results.append({'row_number':row['row_number'],'vehicle':_vehicle_import_label(row),
+                        'action':'error','errors':['Model classification differs. Review the existing model first.']})
                     continue
                 row['model_id'] = current['id']
             else:
@@ -667,9 +778,14 @@ async def vehicle_models(make_id: str = '', q: str = '', include_archived: bool 
 @router.post('/vehicle-models', response_model=Result)
 async def create_model(body: Model, user=Depends(current_user)):
     await _access(user, True)
-    if not await db.vehicle_makes.find_one({'id': body.make_id, 'status': {'$ne': 'archived'}}, {'_id': 0, 'id': 1}):
+    make = await db.vehicle_makes.find_one({'id': body.make_id, 'status': {'$ne': 'archived'}}, {'_id': 0, 'vehicle_types': 1})
+    if not make:
         fail(422, 'INVALID_MAKE', 'Select an available vehicle make.')
     data = body.model_dump(exclude={'record_version'})
+    try:
+        data['vehicle_types'] = model_categories(make, data)
+    except ValueError as exc:
+        fail(422, 'MODEL_CATEGORY', str(exc))
     data.update(slug_key=data['slug'].casefold(), dedupe_key=_key(body.make_id, body.slug))
     await _unique('vehicle_models', 'dedupe_key', data['dedupe_key'], code='DUPLICATE_MODEL', message='This model already exists for the selected make.')
     row = document(**data, created_by=user['id'])
@@ -687,9 +803,16 @@ async def update_model(record_id: str, body: Model, user=Depends(current_user)):
         fail(404, 'NOT_FOUND', 'Vehicle model not found.')
     if body.record_version != old.get('record_version', 1):
         fail(409, 'VERSION_CONFLICT', 'Vehicle model changed. Reload before saving.')
-    if not await db.vehicle_makes.find_one({'id': body.make_id, 'status': {'$ne': 'archived'}}, {'_id': 0, 'id': 1}):
+    make = await db.vehicle_makes.find_one({'id': body.make_id, 'status': {'$ne': 'archived'}}, {'_id': 0, 'vehicle_types': 1})
+    if not make:
         fail(422, 'INVALID_MAKE', 'Select an available vehicle make.')
     data = body.model_dump(exclude={'record_version'})
+    if 'vehicle_types' not in body.model_fields_set and old.get('vehicle_types'):
+        data['vehicle_types'] = old['vehicle_types']
+    try:
+        data['vehicle_types'] = model_categories(make, data)
+    except ValueError as exc:
+        fail(422, 'MODEL_CATEGORY', str(exc))
     data.update(slug_key=data['slug'].casefold(), dedupe_key=_key(body.make_id, body.slug))
     await _unique('vehicle_models', 'dedupe_key', data['dedupe_key'], record_id, 'DUPLICATE_MODEL', 'This model already exists for the selected make.')
     result = await db.vehicle_models.update_one({'id': record_id, 'record_version': body.record_version},
@@ -1036,6 +1159,8 @@ async def _validate_rule(body: CompatibilityRule):
         {'id': body.control_unit_id, 'variant_id': body.variant_id, 'status': {'$ne': 'archived'}}, {'_id': 0, 'id': 1}):
         fail(422, 'INVALID_CONTROL_UNIT', 'The control unit must belong to the selected vehicle variant.')
     if body.state == 'confirmed':
+        if not await db.vehicle_variants.find_one({'id':body.variant_id,'status':'active','verification_state':'confirmed'}, {'_id':1}):
+            fail(422, 'VARIANT_UNVERIFIED', 'Verify the vehicle variant before confirming compatibility.')
         lawful = await db.launch_approvals.find_one({'gate': 'lawful_catalog', 'status': 'approved',
             'evidence_reference': {'$type': 'string', '$ne': ''}}, {'_id': 0, 'gate': 1})
         if not lawful:
@@ -1102,13 +1227,25 @@ async def public_vehicle_makes(q: str = '', vehicle_type: VehicleType | None = N
 
 
 @router.get('/public/vehicle-models', response_model=list[Result])
-async def public_vehicle_models(make_id: str = '', q: str = ''):
-    if make_id and not await db.vehicle_makes.find_one({'id': make_id, 'status': 'active'}, {'_id': 0, 'id': 1}):
-        return []
-    active_makes = await db.vehicle_makes.distinct('id', {'status': 'active'})
-    query: dict = {'status': 'active', 'make_id': {'$in': active_makes}}
+async def public_vehicle_models(make_id: str = '', q: str = '', vehicle_type: VehicleType | None = None):
+    make_filter = {'status':'active'}
+    if vehicle_type:
+        make_filter['vehicle_types'] = vehicle_type
+    query = {'status':'active'}
     if make_id:
+        make = await db.vehicle_makes.find_one({**make_filter, 'id':make_id}, {'_id':0, 'vehicle_types':1})
+        if not make:
+            return []
         query['make_id'] = make_id
+        if vehicle_type:
+            if len(make.get('vehicle_types', [])) > 1:
+                query['vehicle_types'] = vehicle_type
+            else:
+                query['$and'] = [{'$or':[{'vehicle_types':vehicle_type},{'vehicle_types':{'$exists':False}},{'vehicle_types':[]}]}]
+    else:
+        query['make_id'] = {'$in': await db.vehicle_makes.distinct('id', make_filter)}
+        if vehicle_type:
+            query['vehicle_types'] = vehicle_type
     if q:
         rx = {'$regex': re.escape(q[:80]), '$options': 'i'}
         query['$or'] = [{'name': rx}, {'aliases': rx}]
@@ -1117,13 +1254,15 @@ async def public_vehicle_models(make_id: str = '', q: str = ''):
 
 @router.get('/public/vehicle-variants', response_model=list[Result])
 async def public_vehicle_variants(model_id: str = '', q: str = ''):
-    if model_id and not await db.vehicle_models.find_one({'id': model_id, 'status': 'active'}, {'_id': 0, 'id': 1}):
-        return []
-    active_makes = await db.vehicle_makes.distinct('id', {'status': 'active'})
-    active_models = await db.vehicle_models.distinct('id', {'status': 'active', 'make_id': {'$in': active_makes}})
-    query: dict = {'status': 'active', 'model_id': {'$in': active_models}}
+    query = {'status':'active'}
     if model_id:
+        model = await db.vehicle_models.find_one({'id':model_id,'status':'active'}, {'_id':0,'make_id':1})
+        if not model or not await db.vehicle_makes.find_one({'id':model['make_id'],'status':'active'}, {'_id':1}):
+            return []
         query['model_id'] = model_id
+    else:
+        active_makes = await db.vehicle_makes.distinct('id', {'status':'active'})
+        query['model_id'] = {'$in':await db.vehicle_models.distinct('id', {'status':'active','make_id':{'$in':active_makes}})}
     if q:
         rx = {'$regex': re.escape(q[:80]), '$options': 'i'}
         query['$or'] = [{'name': rx}, {'generation': rx}, {'engine_code': rx}]
@@ -1166,42 +1305,133 @@ async def resolve_compatibility(service_id: str, variant_id: str, control_unit_i
 
 
 async def resolve_compatibility_batch(service_ids: list[str], variant_id: str, control_unit_id: str | None = None, session=None):
+    return (await resolve_compatibility_matrix(service_ids, variant_id, [control_unit_id] if control_unit_id else [], session))[0]
+
+
+class FitmentBatch(Input):
+    variant_id: str = Field(min_length=1, max_length=100)
+    service_ids: list[str] = Field(min_length=1, max_length=20)
+    control_unit_ids: list[str] = Field(default_factory=list, max_length=20)
+
+    @model_validator(mode='after')
+    def distinct_ids(self):
+        for ids in (self.service_ids, self.control_unit_ids):
+            if any(not value or len(value) > 100 for value in ids) or len(ids) != len(set(ids)):
+                raise ValueError('Select distinct catalogue records.')
+        return self
+
+
+@router.post('/public/compatibility-batch', response_model=list[Result])
+async def public_compatibility_batch(body: FitmentBatch):
+    return await resolve_compatibility_matrix(body.service_ids, body.variant_id, body.control_unit_ids)
+
+
+def report_matches_hierarchy(report, make, model):
+    if not report:
+        return True
+    if report.get('vehicle_type'):
+        try:
+            if report['vehicle_type'] not in model_categories(make, model):
+                return False
+        except ValueError:
+            return False
+    for key, row in (('make', make), ('model', model)):
+        value = report.get(key)
+        if value and _normalized_vehicle_name(value) not in {
+                _normalized_vehicle_name(item) for item in [row.get('name', ''), *row.get('aliases', [])]}:
+            return False
+    return True
+
+
+async def resolve_compatibility_matrix(service_ids, variant_id, unit_ids, session=None, report=None):
     service_ids=list(dict.fromkeys(service_ids))
-    if not service_ids:return {}
+    if not service_ids:return [{}]
     variant_id = await canonical_vehicle_variant_id(variant_id, session=session)
     if not variant_id:
         fail(404, 'NOT_FOUND', 'Service or vehicle variant not found.')
     services=await db.file_services.find({'id':{'$in':service_ids},'status':'active'},
         {'_id':0,'id':1},session=session).to_list(len(service_ids))
-    variant = await db.vehicle_variants.find_one({'id': variant_id, 'status': 'active'}, {'_id': 0, 'id': 1, 'model_id': 1}, session=session)
-    model = await db.vehicle_models.find_one({'id': variant.get('model_id') if variant else None, 'status': 'active'}, {'_id': 0, 'make_id': 1}, session=session)
-    make = await db.vehicle_makes.find_one({'id': model.get('make_id') if model else None, 'status': 'active'}, {'_id': 0, 'id': 1}, session=session)
+    variant = await db.vehicle_variants.find_one({'id': variant_id, 'status': 'active'}, {'_id': 0, 'id': 1, 'model_id': 1, 'verification_state':1, 'verified_on':1, 'source_reference':1, 'confidence':1}, session=session)
+    model = await db.vehicle_models.find_one({'id': variant.get('model_id') if variant else None, 'status': 'active'}, {'_id': 0, 'make_id': 1, 'name':1, 'aliases':1, 'vehicle_types':1}, session=session)
+    make = await db.vehicle_makes.find_one({'id': model.get('make_id') if model else None, 'status': 'active'}, {'_id': 0, 'id': 1, 'name':1, 'aliases':1, 'vehicle_types':1}, session=session)
     if len(services)!=len(service_ids) or not variant or not model or not make:
         fail(404, 'NOT_FOUND', 'Service or vehicle variant not found.')
-    control_unit = None
-    if control_unit_id:
-        control_unit = await db.vehicle_control_units.find_one({'id': control_unit_id, 'variant_id': variant_id, 'status': 'active'},
-            {'_id': 0, 'verification_state': 1}, session=session)
-        if not control_unit:fail(404, 'NOT_FOUND', 'Control unit not found for this vehicle variant.')
-    rule_query={'service_id':{'$in':service_ids},'variant_id':variant_id,
-        '$or':[{'control_unit_id':control_unit_id},{'control_unit_id':None},{'control_unit_id':{'$exists':False}}]}
-    if not control_unit_id:rule_query['$or']=[{'control_unit_id':None},{'control_unit_id':{'$exists':False}}]
+    if not report_matches_hierarchy(report, make, model):
+        fail(409, 'FITMENT_REVIEW_REQUIRED', 'Check the reported vehicle type, make and model against the selected variant.')
+    units = {}
+    if unit_ids:
+        found = await db.vehicle_control_units.find({'id':{'$in':unit_ids}, 'variant_id':variant_id, 'status':'active'},
+            {'_id':0,'id':1,'verification_state':1,'source_reference':1,'verified_on':1},session=session).to_list(len(unit_ids))
+        units = {unit['id']:unit for unit in found}
+        if len(units)!=len(unit_ids):
+            fail(404, 'NOT_FOUND', 'Control unit not found for this vehicle variant.')
+    rule_query={'service_id':{'$in':service_ids},'variant_id':variant_id,'control_unit_id':{'$in':[None,*unit_ids]}}
     rules = await db.file_service_compatibility.find(rule_query,
-        {'_id': 0, 'id': 1, 'control_unit_id': 1, 'state': 1, 'confidence': 1, 'verified_on': 1, 'source_reference': 1}, session=session).to_list(100)
-    lawful = await db.launch_approvals.find_one({'gate': 'lawful_catalog', 'status': 'approved',
-        'evidence_reference': {'$type': 'string', '$ne': ''}}, {'_id': 0, 'gate': 1}, session=session)
-    grouped={service_id:[] for service_id in service_ids}
-    for rule in rules:grouped.setdefault(rule['service_id'],[]).append(rule)
-    results={}
-    for service_id in service_ids:
-        rule=choose_rule(grouped.get(service_id,[]),control_unit_id)
-        state=rule['state'] if rule else 'needs_review'
-        if state=='confirmed' and (not lawful or not rule.get('source_reference') or not rule.get('verified_on')
-                or (control_unit and control_unit.get('verification_state')!='confirmed')):
-            state='needs_review'
-        message={'needs_review':'Compatibility and lawful service availability are not fully confirmed.',
-            'unsupported':'This service is not supported for the selected vehicle fitment.',
-            'restricted':'This service is restricted for the selected vehicle fitment.'}.get(state)
-        results[service_id]={'state':state,'verified_on':rule.get('verified_on') if rule and state=='confirmed' else None,
-            'confidence':rule.get('confidence') if rule and state=='confirmed' else None,'final_price_available':False,'message':message}
-    return results
+        {'_id':0,'service_id':1,'control_unit_id':1,'state':1,'confidence':1,'verified_on':1,'source_reference':1},
+        session=session).to_list(len(service_ids)*(len(unit_ids)+1))
+    lawful = await db.launch_approvals.find_one({'gate':'lawful_catalog','status':'approved',
+        'evidence_reference':{'$type':'string','$ne':''}}, {'_id':0,'gate':1}, session=session)
+    grouped={sid:[] for sid in service_ids}
+    for rule in rules:
+        grouped[rule['service_id']].append(rule)
+    def verified(row):
+        return row.get('verification_state')=='confirmed' and row.get('source_reference') and row.get('verified_on')
+    rows=[]
+    for unit_id in unit_ids or [None]:
+        results={}
+        ready=lawful and verified(variant) and variant.get('confidence') is not None and (not unit_id or verified(units[unit_id]))
+        for sid in service_ids:
+            rule=choose_rule(grouped[sid],unit_id)
+            state=rule['state'] if rule else 'needs_review'
+            if state=='confirmed' and (not ready or not rule.get('source_reference') or not rule.get('verified_on')):
+                state='needs_review'
+            message={'needs_review':'Compatibility and lawful service availability are not fully confirmed.',
+                'unsupported':'This service is not supported for the selected vehicle fitment.',
+                'restricted':'This service is restricted for the selected vehicle fitment.'}.get(state)
+            results[sid]={'state':state,'verified_on':rule.get('verified_on') if state=='confirmed' else None,
+                'confidence':rule.get('confidence') if state=='confirmed' else None,'final_price_available':False,'message':message}
+        rows.append(results)
+    return rows
+
+# Server-side browser for the staff catalogue. Existing list routes remain for integrations.
+BROWSE = {
+    'makes': ('vehicle_makes', 'name', ('name','aliases','slug'), None),
+    'models': ('vehicle_models', 'name', ('name','aliases','slug'), 'make_id'),
+    'variants': ('vehicle_variants','name',('name','generation','engine_code','fuel_type','market'), 'model_id'),
+    'control_units': ('vehicle_control_units','manufacturer',('manufacturer','model','hardware_ids','software_ids'),'variant_id'),
+    'compatibility_rules': ('file_service_compatibility','service_id',('service_id','state','variant_id'),'variant_id'),
+}
+
+
+@router.get('/browse/{group}', response_model=Result)
+async def browse(group: str, q: str='', parent: str='', page: int=1, vehicle_type: VehicleType | None=None,
+                 active_only: bool=False, user=Depends(current_user)):
+    await _access(user)
+    if group not in BROWSE or not 1 <= page <= 100000:
+        fail(422,'INVALID_PAGE','Choose a catalogue group and page.')
+    table, order, fields, relation = BROWSE[group]
+    query = {}
+    if parent and relation:
+        query[relation] = parent
+    if vehicle_type and group in ('makes','models'):
+        query['vehicle_types'] = vehicle_type
+    if active_only and group!='compatibility_rules':
+        query['status'] = 'active'
+    if q.strip():
+        regex = {'$regex':re.escape(q.strip()[:80]),'$options':'i'}
+        query['$or'] = [{field:regex} for field in fields]
+    size = 50
+    rows, total = await asyncio.gather(
+        db[table].find(query,{'_id':0}).sort([(order,1),('id',1)]).skip((page-1)*size).limit(size).to_list(size),
+        db[table].count_documents(query))
+    related = {}
+    parents = rows
+    while relation and parents:
+        group = {'make_id':'makes','model_id':'models','variant_id':'variants'}[relation]
+        ids = list({row[relation] for row in parents if row.get(relation)})
+        table, _, _, relation = BROWSE[group]
+        parents = await db[table].find({'id':{'$in':ids}},
+            {'_id':0,'id':1,'name':1,'model_id':1,'make_id':1,'vehicle_types':1,'generation':1,
+             'engine_code':1,'status':1,'record_version':1}).to_list(size)
+        related[group] = parents
+    return {'items':rows,'total':total,'page':page,'page_size':size,'related':related}

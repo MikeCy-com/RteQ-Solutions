@@ -1,3 +1,6 @@
+import RevisionCompare from '../components/RevisionCompare';
+import {useDraftRecovery} from '../components/useDraftRecovery';
+import {useEditConfirmation} from '../components/EditConfirmation';
 import React,{useState,useRef} from 'react';
 import {Link} from 'react-router-dom';
 import {Plus,ArrowUpRight,Save,Eye,FileText,ChevronUp,ChevronDown,Trash2,History,Check,Send,ImagePlus,Copy,Search,Settings2,Layers,ShieldCheck,GripVertical} from 'lucide-react';
@@ -46,20 +49,55 @@ const makeEntry=()=>({title:{en:'',el:''},slug:'',description:{en:'',el:''},body
 const payload=(row:any)=>Object.fromEntries(Object.keys(makeEntry()).map(k=>[k,row[k]??(makeEntry() as any)[k]]));
 
 export default function CmsV2(){
- const{t,local,error,user,refreshConfig,language}=useApp();const[tab,setTab]=useState('layout'),[draft,setDraft]=useState<any>(null),[entries,setEntries]=useState<any[]>([]),[editing,setEditing]=useState<any>(null),[search,setSearch]=useState(''),[busy,setBusy]=useState(false),[sectionId,setSectionId]=useState('hero'),[staticPageId,setStaticPageId]=useState('services'),[reviewAction,setReviewAction]=useState<string|null>(null),[reason,setReason]=useState('');
+ const{t,local,error,user,refreshConfig,language}=useApp();const[tab,setTab]=useState(()=>new URLSearchParams(window.location.search).get('tab')==='review_queue'?'review_queue':'layout'),[draft,setDraft]=useState<any>(null),[entries,setEntries]=useState<any[]>([]),[editing,setEditing]=useState<any>(null),[search,setSearch]=useState(''),[busy,setBusy]=useState(false),[sectionId,setSectionId]=useState('hero'),[staticPageId,setStaticPageId]=useState('services'),[reviewAction,setReviewAction]=useState<'submit'|'publish'|null>(null),[reason,setReason]=useState('');
  const canPublish=user.permissions.includes('cms.publish');
+ const edit=useEditConfirmation();
+ const savedData=useRef<any>(null);
+ const changed=!!draft&&draft.data!==savedData.current;
+ const [siteHistory,setSiteHistory]=useState<any[]|null>(null);
+ const siteCopy=useDraftRecovery('site',draft?'site':'',draft?.revision,draft?.data,changed,
+  data=>setDraft({...draft,data}));
+ const acceptSite=(value:any)=>{savedData.current=value.data;setDraft(value);};
  const sectionDragged=useRef<string|null>(null);
- const loadSite=()=>api('/cms/site').then(setDraft).catch(error);
+ const loadSite=()=>api('/cms/site').then(acceptSite).catch(error);
  const loadEntries=()=>api('/cms/entries/'+tab).then(setEntries).catch(error);
  useResourceEffect(()=>{loadSite();},[]);
  useResourceEffect(()=>{if(KINDS.includes(tab))loadEntries();setSearch('');},[tab]);
- const saveSite=async()=>{setBusy(true);try{const result=await api('/cms/site','PUT',{revision:draft.revision,data:draft.data});setDraft(result);toast.success(t('save_draft'));}catch(e){error(e);}finally{setBusy(false);}};
+ const saveSite=async()=>{
+  if(busy||!await edit.ask('draft',language==='el'?'Ιστότοπος':'Website',draft.revision))return;
+  setBusy(true);
+  try{
+   const result=await api('/cms/site','PUT',{revision:draft.revision,data:draft.data});
+   siteCopy.clear();
+   savedData.current=result.data;
+   setDraft((current:any)=>current.data===draft.data?result:{...result,data:current.data});
+   toast.success(t('save_draft'));
+  }catch(e){error(e);}finally{setBusy(false);}
+ };
+ const reviewSite=async(operation:'submit'|'publish')=>{
+  if(busy||changed)return;
+  if(edit.quick&&!await edit.ask(operation,language==='el'?'Ιστότοπος':'Website',draft.revision))return;
+  setBusy(true);
+  try{
+   const result=await api('/cms/site/review','POST',{action:operation,revision:draft.revision,
+    reason:edit.note(reason,operation,'website',draft.revision)});
+   savedData.current=result.data;
+   setDraft((current:any)=>current.data===draft.data?result:{...result,data:current.data});
+   setReviewAction(null);
+   toast.success(t('saved'));
+   if(operation==='publish')await refreshConfig();
+  }catch(e){error(e);}finally{setBusy(false);}
+ };
+ const beginSite=(operation:'submit'|'publish')=>{
+  if(edit.quick){void reviewSite(operation);return;}
+  setReviewAction(operation);setReason('');
+ };
  const change=(key:string,value:any)=>setDraft({...draft,data:{...draft.data,[key]:value}});
  const changeComposition=(key:string,value:any)=>change('composition',{...draft.data.composition,[key]:value});
  const sections=draft?.data.composition.sections||[];const selected=sections.find((s:any)=>s.id===sectionId);
  const tabs=['layout','design','shop_presentation',...KINDS,SERVICE_CATEGORY_TAB,'partner_centres','navigation','media','seo','translations','review_queue'];
  return <><PageHeading title={t('cms')} subtitle={t('cms_subtitle')} action={<Link to="/" className="btn secondary" data-testid="cms-view-website">{t('preview')}<ArrowUpRight size={16}/></Link>}/><div className="cms-console"><nav className="cms-local-nav" aria-label={t('cms')}>{tabs.map(x=><button key={x} className={tab===x?'active':''} data-testid={`cms-tab-${x}`} onClick={()=>setTab(x)}>{x==='layout'?<Layers size={16}/>:x==='review_queue'?<ShieldCheck size={16}/>:<FileText size={15}/>}<span>{x===SERVICE_CATEGORY_TAB?(language==='el'?'Κατηγορίες υπηρεσιών':'Service categories'):x==='design'?(language==='el'?'Σχεδίαση & γραμματοσειρές':'Design & typography'):t(x)}</span></button>)}<Link className="cms-knowledge-link" data-testid="cms-unified-knowledge" to="/workspace/knowledge"><FileText size={15}/>{t('knowledge')}<ArrowUpRight size={14}/></Link></nav><div className="cms-workbench">
-  {['layout','design','pages',SERVICE_CATEGORY_TAB,'events','training','partner_centres','navigation','seo','translations'].includes(tab)&&draft&&<><div className="cms-savebar"><div><Badge value={draft.workflow}/><span data-testid="site-revision">v{draft.revision}</span></div><div><Button variant="secondary small" data-testid="cms-save-draft" disabled={busy} onClick={saveSite}><Save size={15}/>{t('save_draft')}</Button><Button variant="secondary small" data-testid="cms-submit-site-review" disabled={draft.workflow==='published'||busy} onClick={()=>{setReviewAction('submit');setReason('');}}><Send size={14}/>{t('submit_review')}</Button>{canPublish&&draft.workflow==='in_review'&&<Button variant="small" data-testid="cms-publish-site" onClick={()=>{setReviewAction('publish');setReason('');}}><Check size={15}/>{t('approve_publish')}</Button>}</div></div>
+  {['layout','design','pages',SERVICE_CATEGORY_TAB,'events','training','partner_centres','navigation','seo','translations'].includes(tab)&&draft&&<>{siteCopy.notice}<div className="cms-savebar"><div><Badge value={draft.workflow}/><span data-testid="site-revision">v{draft.revision}</span>{changed&&<small role="status">{language==='el'?'Αποθηκεύστε τις αλλαγές πριν τον έλεγχο':'Save your changes before review'}</small>}</div><div><Button variant="secondary small" data-testid="site-history" onClick={()=>api('/editor/site-history').then(setSiteHistory).catch(error)}><History size={15}/>{t('history')}</Button><Button variant="secondary small" data-testid="cms-save-draft" disabled={busy} onClick={saveSite}><Save size={15}/>{t('save_draft')}</Button><Button variant="secondary small" data-testid="cms-submit-site-review" disabled={draft.workflow==='published'||draft.workflow==='in_review'||busy||changed} onClick={()=>beginSite('submit')}><Send size={14}/>{t('submit_review')}</Button>{canPublish&&draft.workflow==='in_review'&&<Button variant="small" data-testid="cms-publish-site" disabled={busy||changed} onClick={()=>beginSite('publish')}><Check size={15}/>{t('approve_publish')}</Button>}</div></div>
  {tab==='design'&&<CmsDesignStudio value={draft.data.composition?.theme} onChange={value=>changeComposition('theme',value)} language={language}/>}
  {tab==='layout'&&<><CmsVisualCanvas sections={sections} selectedId={sectionId} onSelect={setSectionId} language={language} theme={draft.data.composition?.theme} onChange={next=>changeComposition('sections',next)}/><div className="layout-builder"><aside className="section-outline"><h2>{t('layout')}</h2>{sections.map((s:any,i:number)=><div key={s.id} className={sectionId===s.id?'selected':''} draggable
  onDragStart={event=>{sectionDragged.current=s.id;event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('text/plain',s.id);}}
@@ -78,7 +116,16 @@ export default function CmsV2(){
  {tab==='media'&&<MediaManager/>}{tab==='review_queue'&&<ReviewQueue onOpen={(kind,row)=>{setTab(kind);setEditing(row);}}/>}
  {tab==='shop_presentation'&&<PresentationPanel/>}
  </div></div>{editing&&<EntryEditor kind={tab} initial={editing} onClose={()=>setEditing(null)} onSaved={loadEntries}/>}
- <Modal open={!!reviewAction} onClose={()=>setReviewAction(null)} title={t(reviewAction==='publish'?'approve_publish':'submit_review')}><form onSubmit={async e=>{e.preventDefault();setBusy(true);try{const r=await api('/cms/site/review','POST',{action:reviewAction,revision:draft.revision,reason});setDraft(r);await refreshConfig();setReviewAction(null);toast.success(t('saved'));}catch(e){error(e);}finally{setBusy(false);}}}><Field label={t('reason')}><textarea data-testid="site-review-reason" required minLength={3} value={reason} onChange={e=>setReason(e.target.value)}/></Field><FormActions busy={busy} onClose={()=>setReviewAction(null)}/></form></Modal></>;
+ {edit.dialog}
+ {siteHistory&&<Modal open title={language==='el'?'Ιστορικό δημοσιεύσεων':'Website publication history'} onClose={()=>setSiteHistory(null)}>
+  {siteHistory.length?<RevisionCompare history={siteHistory} current={{...draft.data,revision:draft.revision}}/>:<Empty/>}
+ </Modal>}
+ <Modal open={!!reviewAction} onClose={()=>{if(!busy)setReviewAction(null);}} title={t(reviewAction==='publish'?'approve_publish':'submit_review')}>
+  <form onSubmit={e=>{e.preventDefault();if(reviewAction)void reviewSite(reviewAction);}}>
+   <Field label={t('reason')}><textarea data-testid="site-review-reason" required minLength={3} value={reason} onChange={e=>setReason(e.target.value)}/></Field>
+   <FormActions busy={busy} onClose={()=>setReviewAction(null)}/>
+  </form>
+ </Modal></>;
 }
 
 function CmsModuleLandingEditor({moduleKey,value,onChange,language}:{moduleKey:'events'|'training'|'partner_centres';value:any;onChange:(value:any)=>void;language:string}){
@@ -168,11 +215,40 @@ function ContactMethodsEditor({methods,onChange,language}:{methods:any[];onChang
 
 function EntryEditor({kind,initial,onClose,onSaved}:{kind:string;initial:any;onClose:()=>void;onSaved:()=>void}){
   const{t,local,error,user,language}=useApp();const[blogCategories,setBlogCategories]=useState<any[]>([]);const[row,setRow]=useState({...makeEntry(),...initial,sections:initial.sections||[],event_starts_at:nicosiaLocalDateTime(initial.event_starts_at||''),event_ends_at:nicosiaLocalDateTime(initial.event_ends_at||'')}),[tab,setTab]=useState('content'),[busy,setBusy]=useState(false),[history,setHistory]=useState<any[]>([]),[action,setAction]=useState<string|null>(null),[reason,setReason]=useState('');
+ const edit=useEditConfirmation();
+ const savedRow=useRef(row);
  const[locationBlocks,setLocationBlocks]=useState<LocationBlock[]>(()=>scheduleBlocksFromSessions(initial.event_sessions||[],()=>crypto.randomUUID()));
  const[locationsChanged,setLocationsChanged]=useState(false);
+ const changed=row!==savedRow.current||locationsChanged;
+ const entryCopy=useDraftRecovery(kind,row.id||'new',row.id?row.revision:0,
+  {fields:payload(row),locationBlocks,locationsChanged},changed,value=>{
+   setRow({...row,...payload(value.fields),revision:row.revision});
+   if(kind==='events'){setLocationBlocks(value.locationBlocks);setLocationsChanged(value.locationsChanged);}
+  });
+ const acceptEntry=(value:any)=>{
+  const next={...value,event_starts_at:nicosiaLocalDateTime(value.event_starts_at||''),event_ends_at:nicosiaLocalDateTime(value.event_ends_at||'')};
+  savedRow.current=next;setRow(next);
+  if(kind==='events'){setLocationBlocks(scheduleBlocksFromSessions(value.event_sessions||[],()=>crypto.randomUUID()));setLocationsChanged(false);}
+ };
+ const reviewEntry=async(operation:string)=>{
+  if(changed||busy)return;
+  if(edit.quick&&!await edit.ask(operation==='publish'?'publish':operation==='withdraw'?'withdraw':'submit',local(row.title)||t(kind),row.revision))return;
+  setBusy(true);
+  try{
+   const result=await api('/cms/entries/'+kind+'/'+row.id+'/review','POST',{
+    action:operation,revision:row.revision,reason:edit.note(reason,operation,kind,row.revision)});
+   acceptEntry(result);setAction(null);onSaved();toast.success(t('saved'));
+  }catch(e){error(e);}finally{setBusy(false);}
+ };
+ const beginEntry=(operation:string)=>{
+  if(edit.quick){void reviewEntry(operation);return;}
+  setAction(operation);setReason('');
+ };
  const onLocationsChange=(next:LocationBlock[])=>{setLocationBlocks(next);setLocationsChanged(true);};
  const canPublish=user.permissions.includes('cms.publish');const update=(k:string,v:any)=>setRow({...row,[k]:v});
-  const save=async()=>{setBusy(true);try{
+  const save=async()=>{
+   if(busy||!await edit.ask('draft',local(row.title)||t(kind),row.id?row.revision:undefined))return;
+   setBusy(true);try{
    const data=payload(row);
    if(kind==='events'){
     data.event_gallery=(row.event_gallery||[]).filter((v:string)=>v.trim());
@@ -191,13 +267,12 @@ function EntryEditor({kind,initial,onClose,onSaved}:{kind:string;initial:any;onC
     }
    }
    const r=await api('/cms/entries/'+kind+(row.id?'/'+row.id:''),row.id?'PUT':'POST',data);
-   setRow({...r,event_starts_at:nicosiaLocalDateTime(r.event_starts_at||''),event_ends_at:nicosiaLocalDateTime(r.event_ends_at||'')});
-   if(kind==='events'){setLocationBlocks(scheduleBlocksFromSessions(r.event_sessions||[],()=>crypto.randomUUID()));setLocationsChanged(false);}
+   entryCopy.clear();acceptEntry(r);setAction(null);
    onSaved();toast.success(t('save_draft'));
   }catch(e){error(e);}finally{setBusy(false);}};
  useResourceEffect(()=>{if(tab==='history'&&row.id)api(`/cms/entries/${kind}/${row.id}/history`).then(setHistory).catch(error);},[tab,row.id]);
  useResourceEffect(()=>{if(kind==='blog_posts')api('/cms/entries/blog_categories').then(setBlogCategories).catch(error);},[kind]);
-  return <Modal open onClose={onClose} title={local(row.title)||t(kind)} description={`${t('cms')} · ${t('save_draft')}`}><div className="entry-editor-tabs">{['content','content_blocks',...(kind==='events'&&row.id?['registrations',...(user.permissions.includes('marketing.write')?['automations']:[])]:[]),'seo','preview','history'].map(x=><button key={x} data-testid={`entry-tab-${x}`} className={tab===x?'active':''} onClick={()=>setTab(x)}>{x==='content_blocks'?(language==='el'?'Τμήματα περιεχομένου':'Content blocks'):t(x)}</button>)}</div>
+  return <Modal open onClose={()=>{if(!busy)onClose();}} title={local(row.title)||t(kind)} description={`${t('cms')} · ${t('save_draft')}`}><fieldset disabled={busy} style={{display:'contents'}}>{entryCopy.notice}<div className="entry-editor-tabs">{['content','content_blocks',...(kind==='events'&&row.id?['registrations',...(user.permissions.includes('marketing.write')?['automations']:[])]:[]),'seo','preview','history'].map(x=><button key={x} data-testid={`entry-tab-${x}`} className={tab===x?'active':''} onClick={()=>setTab(x)}>{x==='content_blocks'?(language==='el'?'Τμήματα περιεχομένου':'Content blocks'):t(x)}</button>)}</div>
  {tab==='content'&&<><LocaleField label={t('title')} value={row.title} onChange={v=>update('title',v)} id="entry-title"/><Field label={t('slug')}><div className="slug-field"><span>/{entryBase(kind)}/</span><input data-testid="entry-slug" value={row.slug} onChange={e=>update('slug',e.target.value.toLowerCase().replace(/[^a-z0-9-]/g,'-'))}/></div></Field><LocaleField label={t('description')} value={row.description} onChange={v=>update('description',v)} id="entry-description" multiline/><LocaleField label={t('body')} value={row.body} onChange={v=>update('body',v)} id="entry-body" multiline/><CmsImagePicker label={t('image')} id="entry-image" value={row.image} onChange={next=>update('image',next)}/><LocaleField label="Image alt text / Περιγραφή εικόνας" value={row.alt} onChange={v=>update('alt',v)} id="entry-alt"/>{kind==='events'&&<section className="cms-settings-group" data-testid="entry-event-gallery"><h4>{language==='el'?'Φωτογραφίες εκδήλωσης':'Event photo gallery'}</h4><p>{language==='el'?'Προσθέστε έως 12 φωτογραφίες από τη βιβλιοθήκη ή ανεβάστε νέες. Η κύρια φωτογραφία βρίσκεται πιο πάνω.':'Add up to 12 photos from the media library or upload new photos. The main cover image is selected above.'}</p>{(row.event_gallery||[]).map((photo:string,i:number)=><div key={i} className="event-gallery-editor-item"><CmsImagePicker id={`entry-event-gallery-${i}`} label={`${language==='el'?'Φωτογραφία':'Photo'} ${i+1}`} value={photo} onChange={v=>update('event_gallery',row.event_gallery.map((x:string,j:number)=>j===i?v:x))}/><button type="button" onClick={()=>update('event_gallery',row.event_gallery.filter((_:string,j:number)=>j!==i))}>{language==='el'?'Αφαίρεση φωτογραφίας':'Remove photo'}</button></div>)}<button type="button" data-testid="entry-event-gallery-add" disabled={(row.event_gallery||[]).length>=12} onClick={()=>update('event_gallery',[...(row.event_gallery||[]),''])}>{language==='el'?'Προσθήκη φωτογραφίας':'Add photo'}</button></section>}<div className="form-grid">{kind==='blog_posts'?<Field label={t('blog_categories')}><select data-testid="entry-blog-category" value={row.category_id||''} onChange={e=>update('category_id',e.target.value||null)}><option value="">{t('none')}</option>{blogCategories.map((c:any)=><option key={c.id} value={c.id}>{local(c.title)} · {t('status.'+c.workflow)}</option>)}</select></Field>:<Field label={t('category')}><input data-testid="entry-category" value={row.category} onChange={e=>update('category',e.target.value)}/></Field>}<Field label={t('source')}><input data-testid="entry-source" value={row.source_url} onChange={e=>update('source_url',e.target.value)}/></Field><Field label="Order / Σειρά"><input data-testid="entry-order" type="number" min={0} value={row.order} onChange={e=>update('order',Number(e.target.value))}/></Field><Field label="Tags"><input data-testid="entry-tags" value={row.tags?.join(', ')||''} onChange={e=>update('tags',e.target.value.split(',').map(x=>x.trim()).filter(Boolean))}/></Field></div>{kind==='products'&&<div className="product-editor-fields"><h3>{t('shop')}</h3><div className="form-grid"><Field label={t('sku')}><input data-testid="entry-sku" value={row.sku} onChange={e=>update('sku',e.target.value)}/></Field><Field label={t('brand')}><input data-testid="entry-brand" value={row.brand} onChange={e=>update('brand',e.target.value)}/></Field><Field label={t('price')}><input data-testid="entry-price" type="number" min={0} value={row.price_minor} onChange={e=>update('price_minor',Number(e.target.value))}/></Field><Field label="Purchase availability / Αγορά"><select data-testid="entry-purchase-mode" value={row.purchase_mode} onChange={e=>update('purchase_mode',e.target.value)}><option value="enquiry">{t('price_on_request')}</option><option value="purchase">{t('add_to_cart')}</option></select></Field></div></div>}</>}
  {tab==='content'&&kind==='events'&&row.review_note&&<Notice>{language==='el'?'Ιστορικό προσχέδιο: επιβεβαιώστε τη συμμετοχή της RTEQ, τα στοιχεία της εκδήλωσης και τα δικαιώματα περιεχομένου πριν από τη δημοσίευση.':'Historical draft: confirm RTEQ participation, event details and content rights before publishing.'}</Notice>}
  {tab==='content'&&kind==='events'&&<section className="event-editor-fields" data-testid="event-editor-fields"><h3>{language==='el'?'Στοιχεία εκδήλωσης':'Event details'}</h3><div className="form-grid"><Field label={language==='el'?'Έναρξη':'Starts at'}><input data-testid="entry-event-start" disabled={locationBlocks.length>0} type="datetime-local" value={row.event_starts_at} onChange={e=>update('event_starts_at',e.target.value)}/></Field><Field label={language==='el'?'Λήξη':'Ends at'}><input data-testid="entry-event-end" disabled={locationBlocks.length>0} type="datetime-local" value={row.event_ends_at} onChange={e=>update('event_ends_at',e.target.value)}/></Field><LocaleField label={language==='el'?'Χώρος':'Venue'} disabled={locationBlocks.length>0} value={row.venue} onChange={v=>update('venue',v)} id="entry-event-venue"/><LocaleField label={language==='el'?'Διοργανωτής':'Organizer'} value={row.event_organizer} onChange={v=>update('event_organizer',v)} id="entry-event-organizer"/><Field label={language==='el'?'Αυτόματος σύνδεσμος εγγραφής':'Automatic registration link'}><input data-testid="entry-event-registration" readOnly value={row.slug?'/events/'+row.slug+'/register':''} aria-label="Registration link"/></Field><Field label={language==='el'?'Κατάσταση':'Status'}><select data-testid="entry-event-status" value={row.event_status} onChange={e=>update('event_status',e.target.value)}><option value="scheduled">{language==='el'?'Προγραμματισμένη':'Scheduled'}</option><option value="postponed">{language==='el'?'Αναβλήθηκε':'Postponed'}</option><option value="cancelled">{language==='el'?'Ακυρώθηκε':'Cancelled'}</option><option value="completed">{language==='el'?'Ολοκληρώθηκε':'Completed'}</option></select></Field></div>{locationBlocks.length>0&&<p role="note" className="event-location-hint">{language==='el'?'Οι αρχικές πληροφορίες ημερομηνίας και χώρου προέρχονται από το πρόγραμμα των τοποθεσιών. Αλλάξτε τις ώρες/χώρους παρακάτω.':'Primary date, time and venue are derived from the location schedules. Edit those schedules below.'}</p>}<EventLocationScheduleEditor blocks={locationBlocks} onChange={onLocationsChange} greek={language==='el'} primaryVenue={row.venue} primaryStart={row.event_starts_at} primaryEnd={row.event_ends_at}/></section>}
@@ -206,9 +281,16 @@ function EntryEditor({kind,initial,onClose,onSaved}:{kind:string;initial:any;onC
  {tab==='automations'&&kind==='events'&&row.id&&user.permissions.includes('marketing.write')&&<EventAutomationEditor key={row.id} eventId={row.id}/>}
  {tab==='seo'&&<><LocaleField label={t('seo_title')} value={row.seo_title} onChange={v=>update('seo_title',v)} id="entry-seo-title"/><LocaleField label={t('seo_description')} value={row.seo_description} onChange={v=>update('seo_description',v)} id="entry-seo-description" multiline/><label className="checkbox-label"><input data-testid="entry-noindex" type="checkbox" checked={row.noindex} onChange={e=>update('noindex',e.target.checked)}/>Noindex · exclude this page from search engines</label><div className="search-snippet"><small>{window.location.origin}/{entryBase(kind)}/{row.slug}</small><strong>{local(row.seo_title)||local(row.title)}</strong><p>{local(row.seo_description)||local(row.description)}</p></div></>}
   {tab==='preview'&&<div className="draft-preview" data-testid="draft-preview"><span className="draft-preview-label">{t('draft')} · NOINDEX</span>{row.image&&<img src={row.image} alt={local(row.alt)}/>}<h2>{local(row.title)}</h2><p>{local(row.description)}</p><div>{local(row.body)}</div><ContentBlocksPreview sections={row.sections||[]} local={local}/></div>}
- {tab==='history'&&(history.length?<div className="revision-list">{history.map(h=><div key={h.id} data-testid={`revision-${h.id}`}><div><strong>v{h.snapshot.revision}</strong><DateText value={h.created_at}/><span>{h.snapshot.workflow}</span></div><Button variant="secondary small" data-testid={`restore-${h.id}`} onClick={async()=>{try{const r=await api(`/cms/entries/${kind}/${row.id}/restore`,'POST',{revision_id:h.id,current_revision:row.revision});setRow(r);onSaved();setTab('content');toast.success(t('saved'));}catch(e){error(e);}}}>{t('restore')}</Button></div>)}</div>:<Empty/>)}
- {action&&<div className="review-inline"><h3>{t(action==='publish'?'approve_publish':action==='submit'?'submit_review':action==='withdraw'?'withdraw':'confirm_action')}</h3><Field label={t('reason')}><textarea data-testid="entry-review-reason" value={reason} onChange={e=>setReason(e.target.value)}/></Field><Button data-testid="entry-review-confirm" disabled={busy||reason.length<3} onClick={async()=>{setBusy(true);try{const r=await api(`/cms/entries/${kind}/${row.id}/review`,'POST',{action,revision:row.revision,reason});setRow(r);setAction(null);onSaved();toast.success(t('saved'));}catch(e){error(e);}finally{setBusy(false);}}}>{t('continue')}<Check size={15}/></Button></div>}
- <div className="entry-editor-actions"><div>{row.workflow&&<Badge value={row.workflow}/>}<span>v{row.revision}</span></div><Button variant="secondary small" data-testid="entry-save-draft" disabled={busy} onClick={save}>{t('save_draft')}<Save size={14}/></Button>{row.id&&<Button variant="secondary small" data-testid="entry-submit-review" onClick={()=>{setAction('submit');setReason('');}}>{t('submit_review')}</Button>}{row.id&&canPublish&&row.workflow==='in_review'&&<Button variant="small" data-testid="entry-approve-publish" onClick={()=>{setAction('publish');setReason('');}}>{t('approve_publish')}</Button>}{row.publication&&canPublish&&<button className="text-link" data-testid="entry-withdraw" onClick={()=>{setAction('withdraw');setReason('');}}>{t('withdraw')}</button>}</div>
+ {tab==='history'&&(history.length?<div className="revision-list"><RevisionCompare history={history} current={savedRow.current}/>{history.map(h=><div key={h.id} data-testid={`revision-${h.id}`}><div><strong>v{h.snapshot.revision}</strong><DateText value={h.created_at}/><span>{h.snapshot.workflow}</span></div><Button variant="secondary small" data-testid={`restore-${h.id}`} disabled={busy||changed} onClick={async()=>{if(!await edit.ask('restore',local(row.title)||t(kind),h.snapshot?.revision))return;setBusy(true);try{const r=await api(`/cms/entries/${kind}/${row.id}/restore`,'POST',{revision_id:h.id,current_revision:row.revision});acceptEntry(r);setAction(null);onSaved();setTab('content');toast.success(t('saved'));}catch(e){error(e);}finally{setBusy(false);}}}>{t('restore')}</Button></div>)}</div>:<Empty/>)}
+ </fieldset>
+ {edit.dialog}
+ {changed&&row.id&&<small role="status">{language==='el'?'Αποθηκεύστε τις αλλαγές πριν τον έλεγχο':'Save your changes before review'}</small>}
+ {action&&!changed&&<div className="review-inline">
+  <h3>{t(action==='publish'?'approve_publish':action==='submit'?'submit_review':'withdraw')}</h3>
+  <Field label={t('reason')}><textarea data-testid="entry-review-reason" value={reason} onChange={e=>setReason(e.target.value)}/></Field>
+  <Button data-testid="entry-review-confirm" disabled={busy||reason.trim().length<3} onClick={()=>void reviewEntry(action)}>{t('continue')}<Check size={15}/></Button>
+ </div>}
+ <div className="entry-editor-actions"><div>{row.workflow&&<Badge value={row.workflow}/>}<span>v{row.revision}</span></div><Button variant="secondary small" data-testid="entry-save-draft" disabled={busy} onClick={save}>{t('save_draft')}<Save size={14}/></Button>{row.id&&<Button variant="secondary small" data-testid="entry-submit-review" disabled={busy||changed||row.workflow==='in_review'} onClick={()=>beginEntry('submit')}>{t('submit_review')}</Button>}{row.id&&canPublish&&row.workflow==='in_review'&&<Button variant="small" data-testid="entry-approve-publish" disabled={busy||changed} onClick={()=>beginEntry('publish')}>{t('approve_publish')}</Button>}{row.publication&&canPublish&&<button className="text-link" data-testid="entry-withdraw" disabled={busy||changed} onClick={()=>beginEntry('withdraw')}>{t('withdraw')}</button>}</div>
  </Modal>;
 }
 

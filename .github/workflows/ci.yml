@@ -31,6 +31,8 @@ jobs:
         run: |
           docker compose -f docker-compose.yml config --quiet
           docker compose -f docker-compose.hostinger.yml config --quiet
+          bash -n deployment/preflight-hostinger.sh
+          python -m unittest discover -s deployment -p 'test_hostinger_preflight.py'
 
   mobile-auth:
     runs-on: ubuntu-latest
@@ -70,6 +72,11 @@ jobs:
           CI: true
       - run: yarn build
         working-directory: frontend
+      - name: Check the built portal and catalogue in Chrome with isolated fixtures
+        timeout-minutes: 4
+        run: |
+          npm install --prefix "$RUNNER_TEMP/rteq-browser" --ignore-scripts --no-audit --no-fund --no-save playwright-core@1.58.2
+          NODE_PATH="$RUNNER_TEMP/rteq-browser/node_modules" node scripts/portal_browser_smoke.cjs
 
   desktop-pos-policy:
     runs-on: ubuntu-latest
@@ -137,6 +144,7 @@ jobs:
           tests/test_customer360_settings_projection.py
           tests/test_dealer_access_admin.py
           tests/test_role_capability_matrix.py
+          tests/test_role_admin_policy.py tests/test_custom_roles.py tests/test_ai_extractive.py tests/test_ai_policy_controls.py
           tests/test_role_capability_bundles.py
           tests/test_admin_permission_overrides.py
           tests/test_emergency_session_revocation.py
@@ -248,6 +256,12 @@ jobs:
         working-directory: backend
         env:
           RTEQ_TEST_MONGO_URI: mongodb://127.0.0.1:27018/?directConnection=true
+      - name: Exercise encrypted backup and rollback in two isolated disposable databases
+        timeout-minutes: 5
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends age
+          bash deployment/ci-recovery-drill.sh
       - name: Remove disposable supplier integration database
         if: always()
         run: docker rm --force --volumes rteq-supplier-tests || true

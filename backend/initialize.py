@@ -117,6 +117,15 @@ async def initialize():
     await db.product_categories.create_index([('parent_id',1),('order',1)],name='shop_category_parent_order')
     await db.products.create_index([('product_type',1),('stock_tracking',1)])
     await db.products.create_index([('product_type',1),('variants.stock_tracking',1)])
+    from feature_storage import prepare_optional_storage
+    await prepare_optional_storage(db, restricted)
+    for name in ('tickets','file_orders'):
+        await db[name].create_index([('customer_id',1),('vehicle_id',1),('created_at',-1)])
+    for name in ('vehicle_models','vehicle_makes','vehicle_variants'):
+        await db[name].create_index([('name',1),('id',1)])
+    await db.vehicle_models.create_index([('make_id',1),('vehicle_types',1),('status',1),('name',1)])
+    await db.ai_runs.create_index([('created_at',-1),('status',1)])
+    await db.website_chat_messages.create_index([('role',1),('created_at',-1),('mode',1)])
     await db.vehicle_makes.create_index('slug_key',unique=True,sparse=True)
     await db.vehicle_models.create_index('dedupe_key',unique=True,sparse=True)
     await db.vehicle_models.create_index([('make_id',1),('status',1),('name',1)])

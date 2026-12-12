@@ -1,0 +1,54 @@
+/* Standalone home-screen window only. Keep ordinary web layouts intact. */
+html[data-rteq-app] {
+ --rq-top:env(safe-area-inset-top,0px);
+ --rq-bottom:env(safe-area-inset-bottom,0px);
+ --rq-left:env(safe-area-inset-left,0px);
+ --rq-right:env(safe-area-inset-right,0px);
+ background:#101114;
+ overscroll-behavior-y:contain;
+}
+[data-rteq-app] body {overscroll-behavior-y:contain}
+[data-rteq-app] .workspace-main {
+ min-height:100dvh;
+ padding:var(--rq-top) var(--rq-right) var(--rq-bottom) var(--rq-left);
+ background:var(--paper,#f7f8fa);
+}
+[data-rteq-app] .workspace-sidebar {
+ padding:var(--rq-top) 0 var(--rq-bottom) var(--rq-left);
+ overscroll-behavior:contain;
+}
+[data-rteq-app] .workspace-sidebar nav {overscroll-behavior:contain}
+[data-rteq-app] .workspace-sidebar nav a,
+[data-rteq-app] .workspace-sidebar-bottom :is(a,button) {min-height:44px}
+[data-rteq-app] .auth-page {display:block}
+[data-rteq-app] .auth-panel {
+ margin:auto;max-width:560px;min-height:100dvh;
+ padding:calc(24px + var(--rq-top)) calc(24px + var(--rq-right)) calc(20px + var(--rq-bottom)) calc(24px + var(--rq-left));
+}
+[data-rteq-app] .rq-app-name {display:inline-flex;align-items:center;gap:10px;font:700 24px/1 system-ui;letter-spacing:-.04em}
+[data-rteq-app] .rq-app-name img {width:40px;height:40px;padding:5px;border-radius:11px;background:#101114}
+[data-rteq-app] .auth-panel :is(input,select) {font-size:16px}
+[data-rteq-app] .rq-external {
+ min-height:100dvh;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:24px;
+ color:#f7f8fa;background:#101114;padding:28px;text-align:center;
+}
+[data-rteq-app] .rq-external a:not(.btn) {color:#ffa51b;padding:12px}
+@media(max-width:680px){
+ [data-rteq-app] .mobile-menu-button {
+  top:calc(12px + var(--rq-top));left:calc(9px + var(--rq-left));width:44px;height:44px;
+  background:#101114;color:#ffa51b;border-radius:13px;
+ }
+ [data-rteq-app] .workspace-header {position:sticky;top:var(--rq-top);z-index:25}
+ [data-rteq-app] .workspace-header::before {
+  content:"";position:absolute;bottom:100%;left:0;right:0;height:var(--rq-top);background:#fff;
+ }
+ [data-rteq-app] .workspace-sidebar {width:min(calc(300px + var(--rq-left)),88vw)}
+ [data-rteq-app] .workspace-sidebar:not(.is-open){visibility:hidden}
+ [data-rteq-app] .workspace-shell :is(a,button){touch-action:manipulation}
+}
+@media(max-height:520px) and (max-width:680px){
+ [data-rteq-app] .workspace-sidebar {overflow-y:auto}
+ [data-rteq-app] .workspace-sidebar nav {overflow:visible;flex:none}
+}
+
+.workspace-sidebar-bottom .rq-install-help {margin:0 0 10px;color:#fafafa;font-size:13px;line-height:1.55}

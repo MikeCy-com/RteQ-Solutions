@@ -1,3 +1,4 @@
+import {useEditConfirmation} from '../EditConfirmation';
 import React,{useState} from 'react';
 import {Plus,Pencil,Trash2} from 'lucide-react';
 import {toast} from 'sonner';
@@ -9,6 +10,7 @@ import {InlineError} from '../InlineError';
 
 const empty=()=>({code:'',title:{en:'',el:''},description:{en:'',el:''},values:[] as any[],status:'active',order:0,revision:1});
 export default function SpecificationsPanel(){
+ const confirmation=useEditConfirmation();
  const {language,local,user,error}=useApp();
  const txt=(en:string,el:string)=>language==='el'?el:en;
  const [rows,setRows]=useState<any[]>([]),[editing,setEditing]=useState<any>(false);
@@ -17,7 +19,7 @@ export default function SpecificationsPanel(){
  useResourceEffect(()=>{refresh();},[]);
  const begin=(row?:any)=>{setEditing(row||null);setForm(row?{...row,values:(row.values||[]).map((v:any)=>({...v,title:{...v.title}}))}:empty());setFailure(null);};
  const set=(key:string,v:any)=>setForm((prev:any)=>({...prev,[key]:v}));
- const save=async(e:React.FormEvent)=>{e.preventDefault();setBusy(true);setFailure(null);try{
+ const save=async(e:React.FormEvent)=>{e.preventDefault();if(busy||!await confirmation.ask('save',local(form.title)||form.code,editing?.revision))return;setBusy(true);setFailure(null);try{
   await api('/shop/specifications'+(editing?'/'+editing.id:''),editing?'PUT':'POST',
    {code:form.code,title:form.title,description:form.description,values:form.values,status:form.status,order:Number(form.order),revision:form.revision});
   await refresh();setEditing(false);toast.success(txt('Specification saved','Η προδιαγραφή αποθηκεύτηκε'));
@@ -40,6 +42,6 @@ export default function SpecificationsPanel(){
     </div>)}
     <Button type="button" variant="secondary small" disabled={form.values.length>=60} onClick={()=>set('values',[...form.values,{id:null,title:{en:'',el:''}}])}><Plus size={15}/>{txt('Add preset value','Προσθήκη τιμής')}</Button>
     <FormActions busy={busy} onClose={()=>setEditing(false)}/>
-   </form></Modal>}
+   </form>{confirmation.dialog}</Modal>}
  </section>;
 }

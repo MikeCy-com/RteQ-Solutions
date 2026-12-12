@@ -93,8 +93,8 @@ class Product(Input):
             raise ValueError('Bundle components are only valid for bundle products.')
         if self.product_type not in ('support_license','bundle') and self.support_scope!='none':
             raise ValueError('Support scope applies only to support products and bundles.')
-        if self.product_type not in ('support_license','update_license','subscription') and self.eligible_tool_ids:
-            raise ValueError('Only license products can target purchased tools.')
+        if self.product_type not in ('support_license','update_license','subscription','bundle','accessory') and self.eligible_tool_ids:
+            raise ValueError('Only licences, subscriptions, bundles or accessories can target tools.')
         if self.product_type!='support_license' and self.support_duration_days!=365:
             raise ValueError('Support term applies only to a support license.')
         component_ids=[component.product_id for component in self.bundle_components]
@@ -268,9 +268,11 @@ async def prepare(data,user,old=None):
         fail(422,'BUNDLE_TYPE_REQUIRED','Bundle components can only be added to a bundle product.')
     if len(set(data.get('eligible_tool_ids',[])))!=len(data.get('eligible_tool_ids',[])):
         fail(422,'DUPLICATE_LICENSE_TARGET','Select each eligible tool only once.')
+    if old and old['id'] in data.get('eligible_tool_ids',[]):
+        fail(422,'SELF_REFERENCE','An accessory cannot be its own compatible tool.')
     for tool_id in data.get('eligible_tool_ids',[]):
         tool=await db.products.find_one({'id':tool_id,'product_type':{'$in':['physical','accessory','software']},'status':{'$nin':['archived','discontinued']}},{'_id':0,'id':1})
-        if not tool:fail(422,'INVALID_LICENSE_TARGET','Select an active tool product for this license.')
+        if not tool:fail(422,'INVALID_LICENSE_TARGET','Select an active compatible tool product.')
     if data.get('source_metadata'):
         from cms import validate_text_tree
         validate_text_tree(data['source_metadata'])
@@ -393,6 +395,8 @@ async def product(id:str,user=Depends(current_user)):
 async def create_product(body:Product,user=Depends(current_user)):
     await action(user,'shop.products.create');data=await prepare(body.model_dump(exclude={'revision'}),user)
     row=document(**data,status='draft',workflow='draft',publication=None,revision=1,created_by=user['id'],commerce_schema_version=1)
+    # Empty arrays collide in the unique sparse multikey index. Omit absent lookup keys.
+    if not row.get('barcode_keys'):row.pop('barcode_keys',None)
     try:await db.products.insert_one(row.copy())
     except DuplicateKeyError as exc:duplicate_key_failure(exc)
     await audit(user,'shop.product_created','product',row['id'])
@@ -414,7 +418,11 @@ async def update_product(id:str,body:Product,user=Depends(current_user)):
     product_filter={'id':id,'revision':body.revision}
     if old.get('inventory_revision') is None:product_filter['$or']=[{'inventory_revision':{'$exists':False}},{'inventory_revision':0}]
     else:product_filter['inventory_revision']=old['inventory_revision']
-    try:result=await db.products.update_one(product_filter,{'$set':{**data,'status':'draft','workflow':'draft','updated_at':now(),'updated_by':user['id']},'$inc':{'revision':1}})
+    change={'$set':{**data,'status':'draft','workflow':'draft','updated_at':now(),'updated_by':user['id']},'$inc':{'revision':1}}
+    if not data.get('barcode_keys'):
+        change['$set'].pop('barcode_keys',None)
+        change['$unset']={'barcode_keys':''}
+    try:result=await db.products.update_one(product_filter,change)
     except DuplicateKeyError as exc:duplicate_key_failure(exc)
     if not result.modified_count:fail(409,'VERSION_CONFLICT','Product changed. Reload before saving.')
     await db.product_revisions.insert_one(document(product_id=id,snapshot=old,actor_id=user['id']))
@@ -490,9 +498,9 @@ async def history(id:str,user=Depends(current_user)):
 @router.get('/export/products.csv')
 async def export_products(user=Depends(current_user)):
     await action(user,'shop.products.view');rows=await db.products.find({},{'_id':0}).limit(10000).to_list(10000)
-    out=io.StringIO();w=csv.writer(out);w.writerow(['id','sku','name_en','name_el','slug','product_type','brand_id','category_ids','price_minor','currency','status','bundle_components'])
+    out=io.StringIO();w=csv.writer(out);w.writerow(['id','sku','name_en','name_el','slug','product_type','brand_id','category_ids','price_minor','currency','status','bundle_components','eligible_tool_ids'])
     for p in rows:
-        vals=[p['id'],p['sku'],p.get('title',{}).get('en',''),p.get('title',{}).get('el',''),p.get('slug',''),p.get('product_type'),p.get('brand_id'),'|'.join(p.get('category_ids',[])),p.get('price_minor',0),p.get('currency','EUR'),p.get('status'),json.dumps(p.get('bundle_components',[]),ensure_ascii=False,separators=(',',':'))]
+        vals=[p['id'],p['sku'],p.get('title',{}).get('en',''),p.get('title',{}).get('el',''),p.get('slug',''),p.get('product_type'),p.get('brand_id'),'|'.join(p.get('category_ids',[])),p.get('price_minor',0),p.get('currency','EUR'),p.get('status'),json.dumps(p.get('bundle_components',[]),ensure_ascii=False,separators=(',',':')),'|'.join(p.get('eligible_tool_ids',[]))]
         w.writerow(["'"+str(v) if str(v).startswith(('=','+','-','@')) else v for v in vals])
     await audit(user,'shop.products_exported','products',after={'count':len(rows)})
     return Response('\ufeff'+out.getvalue(),media_type='text/csv',headers={'Content-Disposition':'attachment; filename=rteq-products.csv'})
@@ -528,7 +536,7 @@ async def import_preview(file:UploadFile=File(...),user=Depends(current_user)):
             if r.get('id'):raise ValueError('Imports create new drafts only; remove existing IDs and use new SKUs/slugs.')
             components=json.loads(r.get('bundle_components') or '[]')
             if not isinstance(components,list):raise ValueError('Bundle components must be a JSON array.')
-            p=Product(title={'en':r.get('name_en',''),'el':r.get('name_el','')},slug=r.get('slug',''),sku=r.get('sku',''),product_type=r.get('product_type') or 'physical',brand_id=r.get('brand_id') or None,category_ids=[v.strip() for v in (r.get('category_ids') or '').split('|') if v.strip()],price_minor=int(r.get('price_minor') or 0),bundle_components=components)
+            p=Product(title={'en':r.get('name_en',''),'el':r.get('name_el','')},slug=r.get('slug',''),sku=r.get('sku',''),product_type=r.get('product_type') or 'physical',brand_id=r.get('brand_id') or None,category_ids=[v.strip() for v in (r.get('category_ids') or '').split('|') if v.strip()],price_minor=int(r.get('price_minor') or 0),bundle_components=components,eligible_tool_ids=[v.strip() for v in (r.get('eligible_tool_ids') or '').split('|') if v.strip()])
             data=await prepare(p.model_dump(exclude={'revision'}),user)
             if data['sku'] in seen:raise ValueError('Duplicate SKU within the import.')
             if await db.products.find_one({'$or':[{'sku':data['sku']},{'slug':data['slug']}]},{'_id':0,'id':1}):raise ValueError('SKU or slug already exists.')

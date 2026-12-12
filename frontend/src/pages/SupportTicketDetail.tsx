@@ -30,6 +30,8 @@ export default function SupportTicketDetail(){
  const addAttachments=async(files:FileList|null)=>{if(!files?.length||attachmentLock.current)return;attachmentLock.current=true;setAttachmentBusy(true);let failures=0;try{for(const [index,file] of Array.from(files).entries()){setUploadProgress({index:index+1,total:files.length,percent:0});if(privateFileIssue(file,SUPPORT_EXTENSIONS)){failures++;continue;}try{await uploadFileWithProgress(`/support/tickets/${id}/attachments`,file,undefined,{},percent=>setUploadProgress({index:index+1,total:files.length,percent}));}catch{failures++;}}await load();if(failures)toast.error(language==='el'?`Αποτυχία μεταφόρτωσης ${failures} συνημμένων.`:`${failures} attachment${failures===1?'':'s'} could not be uploaded.`);else toast.success(language==='el'?'Τα συνημμένα μεταφορτώθηκαν':'Attachments uploaded');}finally{attachmentLock.current=false;setAttachmentBusy(false);setUploadProgress({index:0,total:0,percent:0});}}; return <>
   <Link className="back-link" data-testid="ticket-back" to={`${portal?'/portal':'/workspace'}/support`}><ArrowLeft size={16}/>{t('support')}</Link>
   <PageHeading title={d.subject} subtitle={`${d.ticket_no} · ${d.customer_name}`} action={<Badge value={d.status}/>}/>
+  {!portal&&d.suggested_topic&&<p data-testid="ticket-suggested-topic">{language==='el'?'Προτεινόμενο θέμα':'Suggested topic'} · {[d.suggested_topic.topic,...d.suggested_topic.also].join(' / ')}{d.suggested_topic.specialist&&(language==='el'?' · Απαιτείται τεχνικός':' · Specialist review')}</p>}
+  {!portal&&['resolved','closed'].includes(d.status)&&user.permissions?.includes('support.write')&&<ResolutionProposal key={d.id} ticket={d}/>}
   {portal&&!['resolved','closed'].includes(d.status)&&<section className="support-remote-shortcut" data-testid="support-remote-shortcut">
    <div className="support-remote-visual" aria-hidden="true"><Monitor size={22}/><span/><ShieldCheck size={22}/></div>
    <div><h2>{language==='el'?'Χρειάζεστε απομακρυσμένη βοήθεια;':'Need remote assistance?'}</h2>
@@ -56,4 +58,34 @@ export default function SupportTicketDetail(){
    </aside>
   </div>
  </>;
+}
+
+function ResolutionProposal({ticket}:{ticket:any}){
+ const {language,error}=useApp(),el=language==='el';
+ const [busy,setBusy]=useState(false),[done,setDone]=useState(false);
+ const replies=ticket.messages.filter((m:any)=>m.staff_resolution_candidate&&!m.internal);
+ if(!replies.length)return null;
+ if(done)return <Notice>{el?'Το πρόχειρο στάλθηκε για έλεγχο.':'Draft saved for a separate reviewer in Knowledge.'}</Notice>;
+ return <details className="garage-box" data-testid="resolution-proposal">
+  <summary>{el?'Πρόταση λύσης για τη βάση γνώσεων':'Propose resolution for Knowledge'}</summary>
+  <p>{el?'Γράψτε γενικές οδηγίες χωρίς στοιχεία πελάτη ή τεχνικές διαδικασίες.':'Write reusable guidance without customer data, identifiers or workshop procedures. The ticket conversation stays private.'}</p>
+  <form onSubmit={async event=>{
+   event.preventDefault();if(busy)return;
+   const body=Object.fromEntries(new FormData(event.currentTarget).entries());
+   setBusy(true);
+   try{await api('/support/tickets/'+encodeURIComponent(ticket.id)+'/resolution-draft','POST',{...body,redacted:true});setDone(true);}
+   catch(reason){error(reason);}finally{setBusy(false);}
+  }}>
+   <fieldset disabled={busy} className="form-grid">
+    <Field label={el?'Απάντηση προσωπικού':'Staff resolution'}><select name="message_id" required defaultValue="">
+     <option value="">—</option>{replies.map((m:any)=><option key={m.id} value={m.id}>{m.author_name} · {m.created_at?.slice(0,16)} · {m.body.slice(0,50)}</option>)}
+    </select></Field>
+    <Field label={el?'Γλώσσα':'Language'}><select name="language" defaultValue={language}><option value="en">English</option><option value="el">Ελληνικά</option></select></Field>
+    <Field label={el?'Τίτλος':'Title'}><input required name="title" minLength={3} maxLength={180}/></Field>
+    <Field label={el?'Γενική απάντηση':'General answer'}><textarea required name="guidance" minLength={20} maxLength={3000} rows={4}/></Field>
+    <label><input required type="checkbox"/>{el?'Έχω αφαιρέσει όλα τα ιδιωτικά στοιχεία.':'I removed all private details.'}</label>
+    <Button type="submit">{el?'Αποθήκευση για έλεγχο':'Save for review'}</Button>
+   </fieldset>
+  </form>
+ </details>;
 }

@@ -3,11 +3,12 @@ import {createRoot} from 'react-dom/client';
 import {api} from '../api';
 import CmsV2 from './CmsV2';
 
+let mockRoles = [];
 jest.mock('../context', () => ({useApp: () => ({
   t: key => key,
   local: value => typeof value === 'string' ? value : value?.en || value?.el || '',
   error: jest.fn(),
-  user: {permissions: ['cms.write', 'cms.publish']},
+  user: {roles: mockRoles, permissions: ['cms.write', 'cms.publish']},
   refreshConfig: jest.fn(),
   language: 'en',
 })}));
@@ -71,6 +72,7 @@ async function render(element) {
 }
 
 beforeEach(() => {
+  mockRoles = [];
   api.mockImplementation((path, method) => {
     if (path === '/cms/site' && !method) return Promise.resolve(siteDraft());
     if (path.startsWith('/cms/entries/')) return Promise.resolve([]);
@@ -158,6 +160,54 @@ test('Website Pages lists ordinary static pages without duplicating standalone m
     expect(container.querySelector(`[data-testid="cms-static-page-${standalonePageId}"]`)).toBeNull();
   }
 
+  await act(async () => root.unmount());
+  container.remove();
+});
+
+test('Super Admin confirms the saved website revision without typing a reason', async () => {
+  mockRoles = ['super_admin'];
+  let site = siteDraft();
+  api.mockImplementation(async (path, method, body) => {
+    if (path === '/cms/site' && method === 'PUT') site = {...site, data: body.data, revision: 2};
+    if (path === '/cms/site/review') site = {...site, workflow: body.action === 'submit' ? 'in_review' : 'published'};
+    return path.startsWith('/cms/site') ? site : [];
+  });
+  const {container, root} = await render(<CmsV2/>);
+  const get = id => container.querySelector('[data-testid="' + id + '"]');
+  const click = id => act(async () => { get(id).click(); });
+  await click('cms-tab-events');
+  await act(async () => {
+    const input = get('module-page-title-events');
+    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(input, 'New title');
+    input.dispatchEvent(new Event('input', {bubbles: true}));
+  });
+  expect(get('cms-submit-site-review').disabled).toBe(true);
+  await click('cms-save-draft');
+  await click('edit-cancel');
+  expect(api.mock.calls.filter(call => call[1] === 'PUT')).toHaveLength(0);
+  expect(get('module-page-title-events').value).toBe('New title');
+  await click('cms-save-draft');
+  await click('edit-confirm');
+  expect(api.mock.calls.filter(call => call[1] === 'PUT')).toHaveLength(1);
+  await click('cms-submit-site-review');
+  expect(get('site-review-reason')).toBeNull();
+  await click('edit-confirm');
+  await click('cms-publish-site');
+  await click('edit-cancel');
+  expect(api.mock.calls.filter(call => call[0] === '/cms/site/review')).toHaveLength(1);
+  await click('cms-publish-site');
+  await click('edit-confirm');
+  expect(api).toHaveBeenCalledWith('/cms/site/review', 'POST', {
+    action: 'publish', revision: 2, reason: 'Super Admin confirmed publish · website · v2',
+  });
+  await act(async () => root.unmount());
+  container.remove();
+});
+
+test('other website editors still give a review reason', async () => {
+  const {container, root} = await render(<CmsV2/>);
+  await act(async () => { container.querySelector('[data-testid="cms-submit-site-review"]').click(); });
+  expect(container.querySelector('[data-testid="site-review-reason"]').required).toBe(true);
   await act(async () => root.unmount());
   container.remove();
 });

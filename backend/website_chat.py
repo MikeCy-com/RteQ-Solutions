@@ -5,7 +5,7 @@ This is independent of authenticated customer support requests: anonymous visito
 must never be allowed to open entitled portal sessions or see account records.
 """
 import asyncio,base64,binascii,hashlib,io,json,re,secrets
-from datetime import datetime,timezone
+from datetime import datetime,timezone,timedelta
 from typing import Literal
 from zoneinfo import ZoneInfo
 from fastapi import APIRouter,Depends,Request,Response
@@ -16,6 +16,8 @@ from core import db,Input,document,now,fail,rate_limit,require,permissions,staff
 from ai_knowledge import retrieve_public
 from ai_extractive import grounded_extractive_answer
 from ai_text import redact
+from customer_assistance import guide
+from assistant_policy import learn_from_reply,rank_public,needs_specialist,wants_agent,website_faq
 from notification_center import notify
 
 router=APIRouter()
@@ -129,6 +131,8 @@ def product_tokens(value):
     return {t for t in TOKEN_RE.findall(value.casefold()) if t not in common}
 
 async def shop_match(question,lang):
+    shop=await db.shop_settings.find_one({'id':'shop'},{'storefront_enabled':1})
+    if shop and not shop.get('storefront_enabled',False):return None
     qterms=product_tokens(question)
     if not qterms:return None
     escaped=[re.escape(word) for word in sorted(qterms,key=len,reverse=True)[:7]]
@@ -168,6 +172,8 @@ class StartChat(Input):
         return self
 
 class PublicSend(Input):
+    guide_language:Literal['','de','it','fr','es','bg']=''
+    request_agent:bool=False
     token:str=Field(min_length=30,max_length=160)
     text:str=Field(min_length=2,max_length=2000)
     language:Literal['en','el']='en'
@@ -184,6 +190,8 @@ class AccountChatStart(Input):
         return self
 
 class AccountSend(Input):
+    guide_language:Literal['','de','it','fr','es','bg']=''
+    request_agent:bool=False
     text:str=Field(min_length=2,max_length=2000)
     language:Literal['en','el']='en'
 
@@ -230,7 +238,9 @@ class ChatSettings(Input):
 
 @router.get('/public/chat/config')
 async def public_config(language:Literal['en','el']='en'):
-    return await settings_view(language)
+    cfg=await settings_view(language)
+    cfg['guides_enabled']=not bool(await db.ai_settings.find_one({'id':'gateway','multilingual_guides':False},{'_id':1}))
+    return cfg
 
 @router.post('/public/chat/start')
 async def start_chat(body:StartChat,request:Request):
@@ -293,29 +303,52 @@ async def validated_public_ai_answer(question,language,sources):
         allowed={source['id'] for source in sources}
         if not answer.source_ids or not set(answer.source_ids).issubset(allowed) or re.search(r'https?://',answer.answer):
             return None
-        if answer.needs_human:return None
+        if answer.needs_human or needs_specialist(answer.answer):return None
         return {'answer':redact(answer.answer),'source_ids':answer.source_ids}
     except Exception:
         return None
 
 async def auto_answer(question,lang,category=None):
     templates=PROMPTS[lang];cat=category or intent(question);config=await settings_view(lang)
+    if wants_agent(question) or needs_specialist(question):return templates['handoff'],True,[],[]
+    policy=await db.ai_settings.find_one({'id':'gateway'},{'_id':0}) or {}
+    if not policy or not (policy.get('enabled') or policy.get('knowledge_only_enabled',True)):
+        return templates['handoff'],True,[],[]
+    guided=guide(question,config)
+    if guided:
+        return guided if policy.get('multilingual_guides',True) else (templates['handoff'],True,[],[])
+    if policy.get('website_faq_enabled'):
+        faq=await website_faq(question,lang)
+        if faq:return faq['answer'],False,[{'title':faq['title'],'path':faq['path']}],[]
     if cat=='hours':
         value=config['hours'];return (templates['hours'].format(value=value),False,[],[]) if value else (templates['hours_missing'],True,[],[])
     if cat=='location':
         value=config['location'];return (templates['location'].format(value=value),False,[],[]) if value else (templates['location_missing'],True,[],[])
     if cat=='key_quote':
         return templates['quote_prompt'],False,[],[]
-    if cat=='product':
+    if cat=='product' and not re.search(r'\b(?:renew\w*|licen[cs]e|support|warranty|return\w*)\b|ανανεω|αδεια|υποστηριξ|εγγυησ',question,re.I):
         match=await shop_match(question,lang)
         if match:return templates['product'].format(value=match['title']),False,[match],[]
         if re.search(r'looking for a product|find a product|looking for a tool|ψάχνω ένα προϊόν|ψάχνω προϊόν|Ψάχνω ένα προϊόν',question,re.I) or len(product_tokens(question) - {'looking','searching','interested','some','product','price','shop','buy','purchase','tool','diagnostic','scanner','find','want','need','help','ψάχνω','προϊόν','προϊόντα','εργαλείο','εργαλεία'})==0:
             return templates['product_prompt'],False,[],[]
         return templates['product_missing'],True,[],[]
-    sources=await retrieve_public(redact(question),limit=4)
+    candidates=await retrieve_public(redact(question),limit=6)
+    if policy.get('fresh_chat_sources_only'):
+        cutoff=(datetime.now(timezone.utc)-timedelta(days=180)).isoformat()
+        candidates=[source for source in candidates if (source.get('approved_at') or '')>=cutoff]
+    sources=rank_public(candidates,policy,lang)[:4]
     if not sources:return templates['handoff'],True,[],[]
-    response=await validated_public_ai_answer(question,lang,sources)
-    if not response:response=grounded_extractive_answer(redact(question),sources,lang)
+    from ai_gateway import public_sources_current
+    response=None
+    if policy.get('enabled'):
+        await rate_limit('website-chat-provider-day',policy['daily_limit'],86400)
+        response=await validated_public_ai_answer(question,lang,sources)
+    if not response and policy.get('knowledge_only_enabled',True):
+        response=grounded_extractive_answer(redact(question),sources,lang)
+    current=await db.ai_settings.find_one({'id':'gateway'},{'revision':1})
+    if (not response or not current or current['revision']!=policy['revision']
+            or needs_specialist(response['answer']) or not await public_sources_current(sources)):
+        return templates['handoff'],True,[],[]
     if response.get('needs_human',False) or not response['source_ids']:
         return templates['handoff'],True,[],[]
     permitted={source['id']:source for source in sources}
@@ -327,9 +360,9 @@ async def auto_answer(question,lang,category=None):
 async def send_guest(id:str,body:PublicSend,request:Request):
     allowed_origin(request)
     row=await own_session(id,body.token)
-    return await send_website_message(id,body.text,body.language,row,request)
+    return await send_website_message(id,body.text,body.language,row,request,body.request_agent,body.guide_language)
 
-async def send_website_message(id:str,text:str,language:str,row:dict,request:Request):
+async def send_website_message(id:str,text:str,language:str,row:dict,request:Request,request_agent=False,guide_language=''):
     await rate_limit('website-chat-message:'+id,10,60)
     host=request.client.host if request.client else 'unknown'
     await rate_limit('website-chat-ip:'+host,15,60)
@@ -337,28 +370,48 @@ async def send_website_message(id:str,text:str,language:str,row:dict,request:Req
     if row['message_count']>=150:fail(429,'CHAT_LIMIT','This conversation has reached its message limit.')
     question=text.strip()
     category=intent(question)
-    if category=='general' and row.get('category')=='product':category='product'
+    if request_agent or wants_agent(question) or row['status'] in ('waiting_agent','human'):
+        category=row.get('category','general')
     message=document(chat_id=id,role='user',body=question,mode='visitor',language=language)
     await db.website_chat_messages.insert_one(message.copy())
     if row['status'] in ('waiting_agent','human'):
         # An agent owns the thread now; don't send a repeated bot handoff.
         answer,needs_agent,links,sources='',False,[],[]
+    elif request_agent or wants_agent(question):
+        answer=('Σας συνδέουμε με την ομάδα RTEQ. Θα απαντήσουμε εδώ.' if language=='el'
+                else 'Your request is in the RTEQ team’s queue. An agent will reply here.')
+        needs_agent,links,sources=True,[],[]
     else:
-        try:answer,needs_agent,links,sources=await auto_answer(question,language,category)
+        try:answer,needs_agent,links,sources=await auto_answer(
+            ('['+guide_language+'] ' if guide_language else '')+question,language,category)
         except Exception:
             answer,needs_agent,links,sources=PROMPTS[language]['handoff'],True,[],[]
-    if needs_agent:
-        answer=PROMPTS[language]['handoff'] if not answer or row['status']=='bot' else answer
+    if needs_agent and not answer:answer=PROMPTS[language]['handoff']
     agent_message=document(chat_id=id,role='assistant',body=answer,
         mode='handoff' if needs_agent else 'knowledge' if sources else 'guided',
+        topic=category, escalation=('requested' if request_agent or wants_agent(question) else
+            'specialist' if needs_specialist(question) else 'unanswered') if needs_agent else None,
         language=language,links=links,source_ids=sources) if answer else None
-    if agent_message:await db.website_chat_messages.insert_one(agent_message.copy())
     new_status='waiting_agent' if needs_agent and row['status']!='human' else row['status']
     category=category if category!='general' else row.get('category','general')
     roles=recipient_roles(category)
     changes={'updated_at':now(),'last_message_at':now(),'status':new_status,'category':category,'recipient_roles':roles,'subject':question[:120]}
     if category=='product' and links and links[0].get('id'):changes['product_interest']=links[0]
-    await db.website_chats.update_one({'id':id},{'$set':changes,'$inc':{'message_count':1}})
+    # A slow bot response must never move a claimed or queued chat back to the bot.
+    saved=await db.website_chats.update_one({'id':id,'status':row['status']},
+        {'$set':changes,'$inc':{'message_count':1}})
+    if not saved.matched_count:
+        agent_message=None
+        needs_agent=False
+        latest=await db.website_chats.find_one({'id':id},{'_id':0,'token_hash':0})
+        if not latest or latest['status']=='closed':fail(409,'CHAT_CLOSED','Start a new conversation.')
+        row=latest
+        new_status=row['status']
+        category=row.get('category','general')
+        roles=recipient_roles(category)
+        await db.website_chats.update_one({'id':id},{'$set':{'last_message_at':now(),'updated_at':now()},'$inc':{'message_count':1}})
+    elif agent_message:
+        await db.website_chat_messages.insert_one(agent_message.copy())
     await notify('website_chat.message',entity_id=id,assigned_user_id=row.get('assigned_user_id'),
         summary='New website chat message',recipient_roles=roles)
     if needs_agent and row['status']=='bot':
@@ -366,7 +419,7 @@ async def send_website_message(id:str,text:str,language:str,row:dict,request:Req
     await audit(None,'website_chat.message_received','website_chat',id,after={'intent':category,'handoff':needs_agent})
     return {'chat':session_view({**row,'status':new_status,'category':category}),
         'messages':[safe_message(m) for m in [message,agent_message] if m],
-        'handoff':needs_agent,'key_quote_requested':category=='key_quote'}
+        'handoff':new_status=='waiting_agent','key_quote_requested':category=='key_quote' and new_status=='bot'}
 
 def decode_key_photo(value):
     header,sep,data=value.partition(',')
@@ -431,7 +484,7 @@ async def account_owned_chat(id:str,user:dict):
 @router.get('/account/website-chats')
 async def account_chats(user=Depends(current_user)):
     rows=await db.website_chats.find({'user_id':user['id']},
-        {'_id':0,'token_hash':0}).sort('created_at',-1).limit(50).to_list(50)
+        {'_id':0,'token_hash':0}).sort('updated_at',-1).limit(50).to_list(50)
     return {'conversations':[session_view(row) for row in rows]}
 
 @router.get('/account/website-chats/{id}')
@@ -466,7 +519,7 @@ async def start_account_chat(body:AccountChatStart,request:Request,user=Depends(
 async def send_account_chat(id:str,body:AccountSend,request:Request,user=Depends(current_user)):
     row=await account_owned_chat(id,user)
     if row.get('status')=='closed':fail(409,'CHAT_CLOSED','Start a new conversation.')
-    return await send_website_message(id,body.text,body.language,row,request)
+    return await send_website_message(id,body.text,body.language,row,request,body.request_agent,body.guide_language)
 
 @router.post('/account/website-chats/{id}/key-quote')
 async def account_key_quote(id:str,body:AccountKeyQuote,user=Depends(current_user)):
@@ -540,6 +593,7 @@ async def staff_reply(id:str,body:AgentReply,user=Depends(current_user)):
              '$setOnInsert':{'id':document()['id']}},upsert=True)
     except Exception:
         pass
+    await learn_from_reply(user,body.text,'chat')
     await audit(user,'website_chat.agent_replied','website_chat',id)
     return safe_message(msg)
 

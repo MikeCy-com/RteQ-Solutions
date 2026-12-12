@@ -13,7 +13,7 @@ from pydantic import Field, field_validator, model_validator
 from core import db,Input,Result,document,now,uid,fail,audit,event,require,customer_record,customer_scope,scoped_rows,staff,transaction
 from auth import current_user
 from customer360_notifications import create_file_order_status_notice
-from tuning_catalog import resolve_compatibility_batch, variant_matches_customer_vehicle, public_control_unit_view
+from tuning_catalog import resolve_compatibility_matrix, variant_matches_customer_vehicle, public_control_unit_view
 from tuning_skills import normalize_technician_skills
 
 router=APIRouter()
@@ -564,7 +564,7 @@ class ReportedControlUnit(Input):
 
 
 class ReportedVehicleIntake(Input):
-    vehicle_type:Literal['car','van','truck','bus','motorcycle','agricultural','marine','other']|None=None
+    vehicle_type:Literal['car','van','truck','bus','motorcycle','agricultural','marine','construction','industrial','atv','other']|None=None
     make:str=Field(default='',max_length=100)
     model:str=Field(default='',max_length=120)
     generation:str=Field(default='',max_length=100)
@@ -644,18 +644,16 @@ def combine_control_unit_fitments(control_unit_ids,unit_results):
     return combined
 
 
-async def resolve_file_order_fitments(service_ids,variant_id,control_unit_ids=None,session=None):
+async def resolve_file_order_fitments(service_ids,variant_id,control_unit_ids=None,session=None,report=None):
     """Recheck every selected control unit against the current catalogue before submission."""
     unit_ids=list(dict.fromkeys(unit_id for unit_id in (control_unit_ids or []) if isinstance(unit_id,str) and unit_id))
     if not unit_ids:
-        return await resolve_compatibility_batch(service_ids,variant_id,session=session)
+        return (await resolve_compatibility_matrix(service_ids,variant_id,[],session=session,report=report))[0]
     rows=await db.vehicle_control_units.find({'id':{'$in':unit_ids},'variant_id':variant_id,'status':'active'},
         {'_id':0,'id':1},session=session).to_list(len(unit_ids))
     if len({row.get('id') for row in rows})!=len(unit_ids):
         fail(409,'FITMENT_REVIEW_REQUIRED','A selected control unit is no longer active for this vehicle variant.')
-    unit_results=[]
-    for unit_id in unit_ids:
-        unit_results.append(await resolve_compatibility_batch(service_ids,variant_id,unit_id,session=session))
+    unit_results=await resolve_compatibility_matrix(service_ids,variant_id,unit_ids,session=session,report=report)
     return combine_control_unit_fitments(unit_ids,unit_results)
 
 @router.get('/file-orders',response_model=list[Result])
@@ -716,15 +714,11 @@ async def order_create(body:FileOrder,user=Depends(current_user)):
         if len(by_id)!=len(control_unit_ids):fail(422,'INVALID_CONTROL_UNIT','A selected control unit is not active for this vehicle variant.')
         control_units=[public_control_unit_view(by_id[unit_id]) for unit_id in control_unit_ids]
     if body.catalog_variant_id:
-        if control_unit_ids:
-            per_unit=[]
-            for unit_id in control_unit_ids:
-                per_unit.append(await resolve_compatibility_batch(body.service_ids,body.catalog_variant_id,unit_id))
-            fitment_by_service=combine_control_unit_fitments(control_unit_ids,per_unit)
-        else:
-            fitment_by_service=await resolve_compatibility_batch(body.service_ids,body.catalog_variant_id)
+        per_unit=await resolve_compatibility_matrix(body.service_ids,body.catalog_variant_id,control_unit_ids,
+            report=body.technical_intake.vehicle.model_dump(exclude_none=True))
+        fitment_by_service=combine_control_unit_fitments(control_unit_ids,per_unit) if control_unit_ids else per_unit[0]
         if not vehicle_fitment_matches:
-            fitment_by_service={service_id:{**fitment,'state':'needs_review','verified_on':None,'confidence':None,
+            fitment_by_service={service_id:fitment if fitment.get('state') in ('restricted','unsupported') else {**fitment,'state':'needs_review','verified_on':None,'confidence':None,
                 'message':'The selected catalogue fitment does not match the linked customer vehicle.'}
                 for service_id,fitment in fitment_by_service.items()}
     else:
@@ -797,7 +791,8 @@ async def submit_order(order_id:str,user=Depends(current_user)):
                 fail(409,'FITMENT_REVIEW_REQUIRED','The selected catalogue fitment does not match the linked customer vehicle.')
         unit_ids=current.get('control_unit_ids') or ([current['control_unit_id']] if current.get('control_unit_id') else [])
         current_fitments=await resolve_file_order_fitments(
-            [item['service_id'] for item in current['items']],variant_id,unit_ids,session=session)
+            [item['service_id'] for item in current['items']],variant_id,unit_ids,session=session,
+            report=((current.get('technical_intake') or {}).get('customer_report') or {}).get('vehicle'))
         for fitment in current_fitments.values():
             if fitment.get('state')!='confirmed':
                 fail(409,'FITMENT_REVIEW_REQUIRED',fitment.get('message') or 'The selected service fitment requires review.')

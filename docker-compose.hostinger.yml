@@ -11,30 +11,58 @@ services:
     entrypoint: ["/bin/sh", "-ec"]
     command:
       - |
+        set -eu
         umask 077
-        mkdir -p /run/rteq-git
-        chmod 0700 /run/rteq-git
-        if [ ! -f /run/rteq-git/id_ed25519 ]; then
-          ssh-keygen -q -t ed25519 -N "" -C "rteq-hostinger-source" -f /run/rteq-git/id_ed25519
+        repo=/src
+        if [ "$$RTEQ_PREFLIGHT_ONLY" = 1 ]; then
+          repo=/tmp/candidate
+          mkdir -p "$$repo"
         fi
-        printf '%s\n' '[ssh.github.com]:443 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > /run/rteq-git/known_hosts
-        printf 'Add this public key as a READ-ONLY deploy key for MikeCy-com/RteQ-Solutions:\n'
-        cat /run/rteq-git/id_ed25519.pub
-        ssh-keygen -lf /run/rteq-git/id_ed25519.pub
-        export GIT_SSH_COMMAND='ssh -i /run/rteq-git/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o HostKeyAlgorithms=ssh-ed25519 -o UserKnownHostsFile=/run/rteq-git/known_hosts -o BatchMode=yes -o ConnectTimeout=15'
+        case "$$RTEQ_SOURCE_TRANSPORT" in
+          https)
+            remote=https://github.com/MikeCy-com/RteQ-Solutions.git
+            export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+            ;;
+          ssh)
+            remote=ssh://git@ssh.github.com:443/MikeCy-com/RteQ-Solutions.git
+            if [ ! -s /run/rteq-git/id_ed25519 ]; then
+              if [ "$$RTEQ_PREFLIGHT_ONLY" = 1 ]; then
+                echo "Missing read-only deploy key. Check source_keys or select HTTPS for a public repository." >&2
+                exit 1
+              fi
+              chmod 0700 /run/rteq-git
+              ssh-keygen -q -t ed25519 -N "" -C rteq-hostinger-source -f /run/rteq-git/id_ed25519
+              echo 'Register this read-only GitHub deploy key before retrying:'
+              cat /run/rteq-git/id_ed25519.pub
+              exit 1
+            fi
+            printf '%s\n' '[ssh.github.com]:443 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > /tmp/known_hosts
+            export GIT_SSH_COMMAND='ssh -i /run/rteq-git/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o HostKeyAlgorithms=ssh-ed25519 -o UserKnownHostsFile=/tmp/known_hosts -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3'
+            ;;
+          *) echo 'RTEQ_SOURCE_TRANSPORT must be ssh or https' >&2; exit 1 ;;
+        esac
+        case "$$RTEQ_SOURCE_REF" in ''|-*|*:*|*' '*) echo 'Invalid source ref' >&2; exit 1 ;; esac
         umask 022
-        if [ ! -d /src/.git ]; then
-          git init /src
+        git init -q "$$repo"
+        cd "$$repo"
+        echo 'Checking repository access and release files'
+        git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=45 fetch --no-tags --depth=1 "$$remote" "$$RTEQ_SOURCE_REF"
+        sha=$$(git rev-parse --verify 'FETCH_HEAD^{commit}')
+        for file in backend/requirements.txt backend/server.py frontend/package.json frontend/yarn.lock frontend/website-server.cjs deployment/mongo-init.sh; do
+          git cat-file -e "$$sha:$$file" || { echo "Missing release file $$file" >&2; exit 1; }
+        done
+        echo "RTEQ candidate $$sha"
+        if [ "$$RTEQ_PREFLIGHT_ONLY" = 1 ]; then exit 0; fi
+        if git rev-parse --verify HEAD >/dev/null 2>&1; then
+          echo "Previous source $$(git rev-parse HEAD)"
         fi
-        if git -C /src remote get-url origin >/dev/null 2>&1; then
-          git -C /src remote set-url origin ssh://git@ssh.github.com:443/MikeCy-com/RteQ-Solutions.git
-        else
-          git -C /src remote add origin ssh://git@ssh.github.com:443/MikeCy-com/RteQ-Solutions.git
-        fi
-        git -C /src fetch --depth 1 origin "$$RTEQ_SOURCE_REF"
-        git -C /src reset --hard FETCH_HEAD
+        git reset --hard "$$sha"
+        test "$$(git rev-parse HEAD)" = "$$sha"
+        echo "RTEQ source ready $$sha"
     restart: "no"
     environment:
+      RTEQ_PREFLIGHT_ONLY: "0"
+      RTEQ_SOURCE_TRANSPORT: ${RTEQ_SOURCE_TRANSPORT:-ssh}
       RTEQ_SOURCE_REF: ${RTEQ_SOURCE_REF:-main}
       GIT_TERMINAL_PROMPT: "0"
     volumes:
@@ -157,7 +185,8 @@ services:
         if [ ! -f /tmp/rteq-python-libs/.requirements-applied ] || ! cmp -s /src/backend/requirements.txt /tmp/rteq-python-libs/.requirements-applied; then
           rm -rf /tmp/rteq-python-libs
           mkdir -p /tmp/rteq-python-libs
-          PIP_CACHE_DIR=/tmp/rteq-pip-cache python -m pip install --quiet --upgrade --disable-pip-version-check --no-cache-dir --target /tmp/rteq-python-libs -r /src/backend/requirements.txt
+          echo "Preparing API dependencies"
+          PIP_RETRIES=3 PIP_TIMEOUT=30 PIP_CACHE_DIR=/tmp/rteq-pip-cache python -m pip install --quiet --upgrade --disable-pip-version-check --no-cache-dir --target /tmp/rteq-python-libs -r /src/backend/requirements.txt
           PYTHONPATH=/tmp/rteq-python-libs python -m pip check
           cp /src/backend/requirements.txt /tmp/rteq-python-libs/.requirements-applied
         fi
@@ -272,8 +301,12 @@ services:
         cd /tmp/rteq-frontend
         export HOME=/tmp/rteq-home
         test -s yarn.lock
-        yarn install --frozen-lockfile --non-interactive --production=false
+        echo "Installing website dependencies"
+        yarn install --frozen-lockfile --non-interactive --production=false --network-timeout 60000
+        echo "Building website"
         yarn build
+        test -s build/index.html
+        echo "Starting website"
         exec node website-server.cjs
     restart: unless-stopped
     depends_on:
@@ -292,7 +325,7 @@ services:
     networks:
       - proxy
     healthcheck:
-      test: ["CMD", "node", "-e", "require('http').get('http://127.0.0.1:3000/', r => process.exit(r.statusCode < 500 ? 0 : 1)).on('error', () => process.exit(1))"]
+      test: ["CMD", "node", "-e", "require('http').get('http://127.0.0.1:3000/', r => process.exit(r.statusCode >= 200 && r.statusCode < 400 ? 0 : 1)).on('error', () => process.exit(1))"]
       interval: 15s
       timeout: 8s
       retries: 20

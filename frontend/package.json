@@ -69,7 +69,7 @@
   "scripts": {
     "start": "craco start",
     "start:production": "node website-server.cjs",
-    "build": "craco build",
+    "build": "craco build && node build-app-icons.cjs",
     "test": "craco test"
   },
   "browserslist": {

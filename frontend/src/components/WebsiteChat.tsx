@@ -24,23 +24,37 @@ async function fileToDataUrl(file:File):Promise<string>{
   resolve(url);
  };reader.onerror=()=>reject(new Error('FILE_READ_FAILED'));reader.readAsDataURL(file);});
 }
-export default function WebsiteChat({portalMode=false}:{portalMode?:boolean}){
+export default function WebsiteChat({portalMode=false,inline=false}:{portalMode?:boolean;inline?:boolean}){
+ const[guide,setGuide]=useState('');
+ const guideChoices:Record<string,string[]>={de:['Öffnungszeiten','Adresse','Lizenz verlängern'],fr:['Horaires','Adresse','Renouveler une licence'],es:['Horario','Dirección','Renovar licencia'],it:['Orari','Indirizzo','Rinnovo licenza'],bg:['Работно време','Адрес','Подновяване на лиценз']};
  const{language,user}=useApp();const lang=language==='el'?'el':'en';const l=labels[lang];
  const isAccount=Boolean(user?.id);
  const customerFirstName=String(user?.name||'').trim().split(/\s+/)[0]||'';
- const[open,setOpen]=useState(false),[config,setConfig]=useState<any>(null),[session,setSession]=useState<Session|null>(null),
+ const[open,setOpen]=useState(inline),[config,setConfig]=useState<any>(null),[session,setSession]=useState<Session|null>(null),
  [messages,setMessages]=useState<Turn[]>([]),[draft,setDraft]=useState(''),[pendingQuestion,setPendingQuestion]=useState(''),[needsContact,setNeedsContact]=useState(false);
+ const[archive,setArchive]=useState<any[]|null>(null),[archiveTurns,setArchiveTurns]=useState<any[]>([]);
+ const loadArchive=async(id?:string)=>{
+  setBusy(true);setHistoryError(false);setArchiveTurns([]);
+  try{
+   if(id){const detail=await api<any>('/ai/conversations/'+encodeURIComponent(id));setArchiveTurns(detail.messages||[]);}
+   else setArchive(await api<any[]>('/ai/conversations'));
+  }catch{setHistoryError(true);}finally{setBusy(false);}
+ };
  const[historyOpen,setHistoryOpen]=useState(false),[pastChats,setPastChats]=useState<any[]>([]),
  [pastMessages,setPastMessages]=useState<Turn[]>([]),[selectedPast,setSelectedPast]=useState<string|null>(null),
  [historyError,setHistoryError]=useState(false);
  const[contact,setContact]=useState(()=>({name:String(user?.name||''),email:String(user?.email||''),phone:String(user?.phone||''),privacy_accepted:false}));
  const[quoteMode,setQuoteMode]=useState(false),[quote,setQuote]=useState({make:'',model:'',year:'',notes:''}),[photo,setPhoto]=useState<File|null>(null);
  const[busy,setBusy]=useState(false),[failure,setFailure]=useState('');const bottom=useRef<HTMLDivElement>(null),input=useRef<HTMLTextAreaElement>(null),launcher=useRef<HTMLButtonElement>(null);
+ const[status,setStatus]=useState('bot'),[pendingAgent,setPendingAgent]=useState(false);
+ const[resuming,setResuming]=useState(inline&&isAccount);
+ const waiting=status==='waiting_agent',human=status==='human',closed=status==='closed';
+ const requestLabel=lang==='el'?'Μιλήστε με εκπρόσωπο':'Talk to a live agent';
  const[footerBottom,setFooterBottom]=useState<number|null>(null);
  // The floating launcher is always visible, but moves above footer controls
  // (privacy, language, back-to-top) when visitors reach the end of a page.
  useEffect(()=>{
-  if(portalMode)return;
+  if(portalMode||inline)return;
   let frame=0;
   const update=()=>{
    if(frame)return;
@@ -60,49 +74,62 @@ export default function WebsiteChat({portalMode=false}:{portalMode?:boolean}){
   const observer=typeof ResizeObserver!=='undefined'&&actions?new ResizeObserver(update):null;
   if(observer&&actions)observer.observe(actions);
   return()=>{window.removeEventListener('scroll',update);window.removeEventListener('resize',update);observer?.disconnect();if(frame)window.cancelAnimationFrame(frame);};
- },[portalMode,language]);
+ },[portalMode,language,inline]);
 
  // Guest chat state is memory-only. A hard refresh/return creates a fresh guest
  // conversation, and historic browser tokens are deliberately discarded.
  useEffect(()=>{
   try{sessionStorage.removeItem('rteq-website-chat-session');sessionStorage.removeItem('rteq-portal-website-chat-session');}catch{}
-  setSession(null);setMessages([]);setHistoryOpen(false);setSelectedPast(null);
-  setPastMessages([]);setPastChats([]);setNeedsContact(false);setDraft('');
+  setSession(null);setMessages([]);setStatus('bot');setPendingAgent(false);setPendingQuestion('');setHistoryOpen(false);setSelectedPast(null);
+  setArchive(null);setArchiveTurns([]);setPastMessages([]);setPastChats([]);setNeedsContact(false);setDraft('');
   setContact({name:String(user?.name||''),email:String(user?.email||''),phone:String(user?.phone||''),privacy_accepted:false});
  },[user?.id,user?.name,user?.email,user?.phone]);
  useEffect(()=>{
   if(!isAccount||!open)return;
   let active=true;setHistoryError(false);
-  api<{conversations:any[]}>('/account/website-chats').then(r=>{if(active)setPastChats(r.conversations||[]);}).catch(()=>{if(active)setHistoryError(true);});
+  api<{conversations:any[]}>('/account/website-chats').then(async r=>{
+   if(!active)return;
+   const chats=r.conversations||[];setPastChats(chats);
+   const latest=chats.find(c=>['bot','waiting_agent','human'].includes(c.status));
+   if(inline&&latest){
+    const detail=await api<any>('/account/website-chats/'+encodeURIComponent(latest.id));
+    if(active&&detail.chat?.status!=='closed'){
+     setMessages(detail.messages||[]);setStatus(detail.chat?.status||'bot');setSession({id:latest.id});
+    }
+   }
+  }).catch(()=>{if(active)setHistoryError(true);}).finally(()=>{if(active)setResuming(false);});
   return()=>{active=false;};
- },[isAccount,open,user?.id]);
+ },[isAccount,open,user?.id,inline]);
  const newConversation=()=>{
-  setHistoryOpen(false);setSelectedPast(null);setPastMessages([]);
+  setHistoryOpen(false);setSelectedPast(null);setPastMessages([]);setStatus('bot');setPendingAgent(false);setQuote({make:'',model:'',year:'',notes:''});setPhoto(null);
   setSession(null);setMessages([]);setNeedsContact(false);setPendingQuestion('');
   setQuoteMode(false);setFailure('');setDraft('');setContact(old=>({...old,privacy_accepted:false}));
  };
  const viewConversation=async(id:string)=>{
-  setSelectedPast(id);setPastMessages([]);setHistoryError(false);
-  try{const r=await api<{messages:Turn[]}>(`/account/website-chats/${encodeURIComponent(id)}`);
+  if(busy)return;setBusy(true);setSelectedPast(id);setPastMessages([]);setHistoryError(false);
+  try{const r=await api<{messages:Turn[];chat?:{status:string}}>(`/account/website-chats/${encodeURIComponent(id)}`);
    setPastMessages(r.messages||[]);
-  }catch{setHistoryError(true);}
+   if(r.chat&&r.chat.status!=='closed'){
+    setSession({id});setStatus(r.chat.status);setMessages(r.messages||[]);setHistoryOpen(false);setQuoteMode(false);setNeedsContact(false);setDraft('');setPendingQuestion('');setPendingAgent(false);
+   }
+  }catch{setHistoryError(true);}finally{setBusy(false);}
  };
  useEffect(()=>{let active=true;Promise.resolve().then(()=>publicApi('/public/chat/config?language='+lang)).then(c=>{if(active)setConfig(c);}).catch(()=>{if(active)setConfig({enabled:true});});return()=>{active=false;};},[lang]);
  useEffect(()=>{
-  if(!session||!open||historyOpen)return;
+  if(!session||!open||historyOpen||busy||closed)return;
   let alive=true;
   const refresh=()=>(
    isAccount?api<any>(`/account/website-chats/${encodeURIComponent(session.id)}`)
     :publicApi<any>('/public/chat/'+session.id+'/history','POST',{token:session.token})
-  ).then(r=>{if(alive)setMessages(r.messages||[]);}).catch((err:any)=>{
+  ).then(r=>{if(alive){setMessages(r.messages||[]);setStatus(r.chat?.status||'bot');}}).catch((err:any)=>{
    if(alive&&err.status===404){setSession(null);setMessages([]);}
   });
   void refresh();
   const interval=window.setInterval(refresh,9000);
   return()=>{alive=false;window.clearInterval(interval);};
- },[session,open,historyOpen,isAccount]);
+ },[session,open,historyOpen,isAccount,busy,closed]);
  useEffect(()=>{if(open&&!historyOpen)bottom.current?.scrollIntoView?.({behavior:'smooth',block:'nearest'});},[messages,open,needsContact,quoteMode,historyOpen]);
- useEffect(()=>{if(!open)return;const onKey=(event:KeyboardEvent)=>{if(event.key==='Escape'){setOpen(false);launcher.current?.focus();}};window.addEventListener('keydown',onKey);return()=>window.removeEventListener('keydown',onKey);},[open]);
+ useEffect(()=>{if(!open||inline)return;const onKey=(event:KeyboardEvent)=>{if(event.key==='Escape'){setOpen(false);launcher.current?.focus();}};window.addEventListener('keydown',onKey);return()=>window.removeEventListener('keydown',onKey);},[open,inline]);
  const startChat=async(e:React.FormEvent)=>{e.preventDefault();if(busy)return;setFailure('');
   if(!contact.name.trim()||!(contact.email.trim()||contact.phone.replace(/\D/g,'').length>=7)){setFailure(l.required);return;}
   if(!contact.privacy_accepted){setFailure(l.consent);return;}
@@ -115,20 +142,20 @@ export default function WebsiteChat({portalMode=false}:{portalMode?:boolean}){
    if(isAccount)setPastChats(old=>[r.chat,...old]);
    if(pendingQuestion){
     const q=pendingQuestion;setPendingQuestion('');
-    const response=isAccount?await api<any>(`/account/website-chats/${encodeURIComponent(next.id)}/messages`,'POST',{text:q,language:lang})
-     :await publicApi<any>('/public/chat/'+next.id+'/messages','POST',{token:next.token,text:q,language:lang});
-    setMessages(old=>[...old,...(response.messages||[])]);
+    const response=isAccount?await api<any>(`/account/website-chats/${encodeURIComponent(next.id)}/messages`,'POST',{text:q,language:lang,...(guide?{guide_language:guide}:{}),request_agent:pendingAgent})
+     :await publicApi<any>('/public/chat/'+next.id+'/messages','POST',{token:next.token,text:q,language:lang,...(guide?{guide_language:guide}:{}),request_agent:pendingAgent});
+    setMessages(old=>[...old,...(response.messages||[])]);setStatus(response.chat.status);setDraft('');setPendingAgent(false);
     if(response.key_quote_requested)setQuoteMode(true);
    }
   }
-  catch(e:any){setFailure(e.message||l.error);}finally{setBusy(false);}
+  catch(e:any){setPendingAgent(false);setFailure(e.message||l.error);}finally{setBusy(false);}
  };
- const sendQuestion=async(text:string,current:Session|null=session)=>{const q=text.trim();if(!q||busy)return;setFailure('');
-  if(!current){setPendingQuestion(q);setNeedsContact(true);return;}
-  setBusy(true);try{const response=isAccount?await api<any>(`/account/website-chats/${encodeURIComponent(current.id)}/messages`,'POST',{text:q,language:lang})
-   :await publicApi<any>('/public/chat/'+current.id+'/messages','POST',{token:current.token,text:q,language:lang});
+ const sendQuestion=async(text:string,agent=false,current:Session|null=session)=>{const q=text.trim();if(!q||busy)return;setFailure('');
+  if(!current){setPendingAgent(agent);setPendingQuestion(q);setNeedsContact(true);return;}
+  setBusy(true);try{const response=isAccount?await api<any>(`/account/website-chats/${encodeURIComponent(current.id)}/messages`,'POST',{text:q,language:lang,...(guide?{guide_language:guide}:{}),request_agent:agent})
+   :await publicApi<any>('/public/chat/'+current.id+'/messages','POST',{token:current.token,text:q,language:lang,...(guide?{guide_language:guide}:{}),request_agent:agent});
     setMessages(old=>{const ids=new Set(old.map(m=>m.id));return [...old,...(response.messages||[]).filter((m:Turn)=>!ids.has(m.id))];});
-    setDraft('');if(response.key_quote_requested)setQuoteMode(true);
+    setDraft('');setStatus(response.chat.status);setQuoteMode(false);setPendingAgent(false);if(response.key_quote_requested)setQuoteMode(true);
   }catch(e:any){setFailure(e.message||l.error);}finally{setBusy(false);}
  };
  const send=(e:React.FormEvent)=>{e.preventDefault();void sendQuestion(draft);};
@@ -141,15 +168,22 @@ export default function WebsiteChat({portalMode=false}:{portalMode?:boolean}){
    if(result.message)setMessages(old=>[...old,result.message]);setQuoteMode(false);setQuote({make:'',model:'',year:'',notes:''});setPhoto(null);
   }catch(e:any){setFailure(e.message||l.error);}finally{setBusy(false);}
  };
- if(config?.enabled===false)return null;
+ if(config?.enabled===false&&!session)return inline?<p role="status">{lang==='el'?'Η συνομιλία δεν είναι διαθέσιμη.':'Chat is currently unavailable. Please contact the team through your existing messages.'}</p>:null;
+ if(resuming)return <p role="status">{lang==='el'?'Φόρτωση…':'Loading conversations…'}</p>;
  const suggestedCount=Number(config?.suggestions?.length||0);const choices=suggestedCount>=3&&suggestedCount<=4?config.suggestions:[l.hours,l.location,l.product,l.key];
- return <div className={'rteq-website-chat'+(portalMode?' rteq-portal-chat':'')} style={!portalMode&&!open&&footerBottom!==null?{bottom:footerBottom}:undefined} data-testid={portalMode?'rteq-portal-chat':'rteq-website-chat'}>
+ return <div className={'rteq-website-chat'+(inline?' rteq-chat-inline':portalMode?' rteq-portal-chat':'')} style={!portalMode&&!open&&footerBottom!==null?{bottom:footerBottom}:undefined} data-testid={portalMode?'rteq-portal-chat':'rteq-website-chat'}>
   {!open&&<button ref={launcher} type="button" className="rteq-chat-launcher" data-testid={portalMode?'portal-chat-open':'chat-open'} onClick={()=>setOpen(true)} aria-label={l.open}><MessageCircle size={portalMode?19:23}/><span>{portalMode?(lang==='el'?'Μπορείτε να με ρωτήσετε ό,τι θέλετε, οποιαδήποτε στιγμή'+(customerFirstName?', '+customerFirstName:'')+'!':'You can ask me anything, anytime'+(customerFirstName?', '+customerFirstName:'')+'!'):(lang==='el'?'Βοήθεια':'Chat with us')}</span></button>}
-  {open&&<section role="dialog" aria-modal="false" aria-label={l.header} className="rteq-chat-panel" data-testid="chat-panel">
-   <header className="rteq-chat-header"><div className="rteq-chat-avatar"><img src="/brand/rteq-chat-icon.svg" alt="RTEQ"/></div><div><strong>{l.header}</strong><small><span className="rteq-chat-status"/>{l.subtitle}</small></div><button type="button" onClick={()=>{setOpen(false);launcher.current?.focus();}} aria-label={l.close}><X size={20}/></button></header>
+  {open&&<section role={inline?'region':'dialog'} aria-modal={inline?undefined:false} aria-label={l.header} className="rteq-chat-panel" data-testid="chat-panel">
+   <header className="rteq-chat-header"><div className="rteq-chat-avatar"><img src="/brand/rteq-chat-icon.svg" alt="RTEQ"/></div><div><strong>{l.header}</strong><small><span className="rteq-chat-status"/>{l.subtitle}</small></div>{!inline&&<button type="button" onClick={()=>{setOpen(false);launcher.current?.focus();}} aria-label={l.close}><X size={20}/></button>}</header>
    {isAccount&&<div className="rteq-chat-toolbar">
-     <button type="button" data-testid="chat-show-history" aria-pressed={historyOpen} onClick={()=>{setHistoryOpen(true);setSelectedPast(null);setPastMessages([]);}}>{l.history}{pastChats.length>0&&<span>{pastChats.length}</span>}</button>
-     <button type="button" data-testid="chat-new-conversation" onClick={newConversation}>{l.newChat}</button>
+     <button type="button" disabled={busy} data-testid="chat-show-history" aria-pressed={historyOpen} onClick={()=>{setHistoryOpen(true);setSelectedPast(null);setPastMessages([]);}}>{l.history}{pastChats.length>0&&<span>{pastChats.length}</span>}</button>
+     <button type="button" disabled={busy} data-testid="chat-new-conversation" onClick={newConversation}>{l.newChat}</button>
+   </div>}
+   {!historyOpen&&<div className="rteq-agent-action" role="status">
+    {waiting?(lang==='el'?'Σε αναμονή εκπροσώπου. Θα απαντήσουμε εδώ.':'Waiting for an agent. The team will reply here.'):
+     human?(lang==='el'?'Η ομάδα RTEQ είναι στη συνομιλία.':'You’re chatting with the RTEQ team.'):
+     closed?(lang==='el'?'Η συνομιλία έκλεισε.':'This conversation is closed.'):
+     <button type="button" data-testid="request-live-agent" disabled={busy||pendingAgent} onClick={()=>{setQuoteMode(false);void sendQuestion(draft.trim().length>1?draft:requestLabel,true);}}><Headphones size={16}/>{requestLabel}</button>}
    </div>}
    {isAccount&&historyOpen?<div className="rteq-chat-history" data-testid="chat-history-panel">
     <button type="button" className="rteq-chat-history-back" onClick={()=>{setHistoryOpen(false);setSelectedPast(null);}}>{l.back}</button>
@@ -163,17 +197,32 @@ export default function WebsiteChat({portalMode=false}:{portalMode?:boolean}){
        <small>{item.created_at?new Date(item.created_at).toLocaleDateString(language==='el'?'el-GR':'en-GB'):''}</small>
       </button>)}
     </div>
+    {portalMode&&user?.permissions?.includes('ai.use')&&<details onToggle={event=>{if(event.currentTarget.open&&!archive&&!busy)void loadArchive();}}>
+     <summary>{lang==='el'?'Παλαιότερες συνομιλίες AI (μόνο ανάγνωση)':'Earlier AI conversations (read only)'}</summary>
+     <div className="rteq-chat-history-list">
+      {archive?.length===0&&<p>{l.emptyHistory}</p>}
+      {archive?.map(item=><button type="button" disabled={busy} key={item.id} onClick={()=>void loadArchive(item.id)}>{item.title||new Date(item.created_at).toLocaleDateString()}</button>)}
+     </div>
+     {archiveTurns.map(turn=><div key={turn.id} className={'rteq-chat-message '+(turn.role==='user'?'visitor':'assistant')}>{turn.status==='stale'?(lang==='el'?'Η απάντηση δεν είναι πλέον διαθέσιμη.':'This answer is no longer current.'):turn.answer?.answer||turn.body}</div>)}
+    </details>}
     {selectedPast&&<div className="rteq-chat-history-messages" data-testid="chat-history-messages">
      {pastMessages.map(msg=><div className={'rteq-chat-message '+(msg.role==='user'?'visitor':'assistant')} key={msg.id}><div>{msg.body}</div></div>)}
     </div>}
    </div>:<><div className="rteq-chat-body" aria-live="polite"><div className="rteq-chat-day">RTEQ SOLUTIONS</div>
    {messages.length===0&&<div className="rteq-chat-message assistant">{config?.greeting||l.greeting}</div>}
-   {messages.map(msg=><div className={'rteq-chat-message '+(msg.role==='user'?'visitor':'assistant')} key={msg.id} data-testid={'chat-turn-'+msg.role}><div>{msg.body}</div>{(msg.links||[]).map(link=><PublicLink key={link.path} className="rteq-chat-link" to={link.path} onClick={()=>setOpen(false)}>{link.title}<ArrowRight size={14}/></PublicLink>)}{msg.role==='agent'&&<small>{msg.agent_name||'RTEQ team'}</small>}</div>)}
-   {!session&&!needsContact&&<div className="rteq-chat-suggestions">{choices.map((choice:string,i:number)=><button type="button" key={choice} onClick={()=>void sendQuestion(choice)} data-testid={'chat-suggestion-'+i}>{choice}<ArrowRight size={13}/></button>)}</div>}
-   {needsContact&&!session&&<form className="rteq-chat-form" onSubmit={startChat}><h3>{l.contact}</h3><p>{l.contactNote}</p><input required maxLength={120} placeholder={l.name} aria-label={l.name} value={contact.name} onChange={e=>setContact({...contact,name:e.target.value})}/><input type="email" placeholder={l.email} aria-label={l.email} value={contact.email} onChange={e=>setContact({...contact,email:e.target.value})}/><input type="tel" maxLength={35} placeholder={l.phone} aria-label={l.phone} value={contact.phone} onChange={e=>setContact({...contact,phone:e.target.value})}/><label className="rteq-chat-consent"><input type="checkbox" checked={contact.privacy_accepted} onChange={e=>setContact({...contact,privacy_accepted:e.target.checked})}/><span>{l.privacy}</span></label><button className="rteq-chat-submit" disabled={busy} type="submit">{busy?l.waiting:l.start}<ArrowRight size={15}/></button></form>}
-   {quoteMode&&session&&<form className="rteq-chat-form" onSubmit={sendQuote}><h3>{l.keyTitle}</h3><input required maxLength={80} placeholder={l.make} aria-label={l.make} value={quote.make} onChange={e=>setQuote({...quote,make:e.target.value})}/><input required maxLength={100} placeholder={l.model} aria-label={l.model} value={quote.model} onChange={e=>setQuote({...quote,model:e.target.value})}/><input required type="number" min="1950" max="2100" placeholder={l.year} aria-label={l.year} value={quote.year} onChange={e=>setQuote({...quote,year:e.target.value})}/><label className="rteq-chat-upload"><ImagePlus size={16}/>{l.photo}<input required type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>setPhoto(e.target.files?.[0]||null)}/></label><textarea maxLength={1000} rows={2} placeholder={l.notes} aria-label={l.notes} value={quote.notes} onChange={e=>setQuote({...quote,notes:e.target.value})}/><button className="rteq-chat-submit" disabled={busy} type="submit">{busy?l.waiting:l.quote}<ArrowRight size={15}/></button></form>}
+   {messages.map(msg=><div className={'rteq-chat-message '+(msg.role==='user'?'visitor':'assistant')} key={msg.id} data-testid={'chat-turn-'+msg.role}><div>{msg.body}</div>{(msg.links||[]).map(link=><PublicLink key={link.path} className="rteq-chat-link" to={link.path} onClick={()=>{if(!inline)setOpen(false);}}>{link.title}<ArrowRight size={14}/></PublicLink>)}{msg.role==='agent'&&<small>{msg.agent_name||'RTEQ team'}</small>}</div>)}
+   {config?.guides_enabled&&!needsContact&&!waiting&&!human&&!closed&&<label className="rteq-chat-guide">
+    {language==='el'?'Γλώσσα οδηγού':'Help language'}
+    <select value={guide} disabled={busy} onChange={event=>setGuide(event.target.value)} aria-label="Help language">
+     <option value="">{language==='el'?'Ελληνικά':'English'}</option>
+     <option value="bg">Български</option><option value="de">Deutsch</option><option value="es">Español</option><option value="fr">Français</option><option value="it">Italiano</option>
+    </select>
+   </label>}
+   {(!session||guide)&&!needsContact&&!waiting&&!human&&!closed&&<div className="rteq-chat-suggestions">{(guideChoices[guide]||choices).map((choice:string,i:number)=><button type="button" key={choice} onClick={()=>void sendQuestion(choice)} data-testid={'chat-suggestion-'+i}>{choice}<ArrowRight size={13}/></button>)}</div>}
+   {needsContact&&!session&&<form className="rteq-chat-form" onSubmit={startChat}><h3>{pendingAgent?requestLabel:l.contact}</h3><button type="button" className="rteq-chat-history-back" disabled={busy} onClick={()=>{setNeedsContact(false);setPendingAgent(false);setPendingQuestion('');}}>{l.back}</button><p>{l.contactNote}</p><input required maxLength={120} placeholder={l.name} aria-label={l.name} value={contact.name} onChange={e=>setContact({...contact,name:e.target.value})}/><input type="email" placeholder={l.email} aria-label={l.email} value={contact.email} onChange={e=>setContact({...contact,email:e.target.value})}/><input type="tel" maxLength={35} placeholder={l.phone} aria-label={l.phone} value={contact.phone} onChange={e=>setContact({...contact,phone:e.target.value})}/><label className="rteq-chat-consent"><input type="checkbox" checked={contact.privacy_accepted} onChange={e=>setContact({...contact,privacy_accepted:e.target.checked})}/><span>{l.privacy}</span></label><button className="rteq-chat-submit" disabled={busy} type="submit">{busy?l.waiting:l.start}<ArrowRight size={15}/></button></form>}
+   {quoteMode&&session&&!human&&!waiting&&!closed&&<form className="rteq-chat-form" onSubmit={sendQuote}><h3>{l.keyTitle}</h3><input required maxLength={80} placeholder={l.make} aria-label={l.make} value={quote.make} onChange={e=>setQuote({...quote,make:e.target.value})}/><input required maxLength={100} placeholder={l.model} aria-label={l.model} value={quote.model} onChange={e=>setQuote({...quote,model:e.target.value})}/><input required type="number" min="1950" max="2100" placeholder={l.year} aria-label={l.year} value={quote.year} onChange={e=>setQuote({...quote,year:e.target.value})}/><label className="rteq-chat-upload"><ImagePlus size={16}/>{l.photo}<input required type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>setPhoto(e.target.files?.[0]||null)}/></label><textarea maxLength={1000} rows={2} placeholder={l.notes} aria-label={l.notes} value={quote.notes} onChange={e=>setQuote({...quote,notes:e.target.value})}/><button className="rteq-chat-submit" disabled={busy} type="submit">{busy?l.waiting:l.quote}<ArrowRight size={15}/></button></form>}
    {failure&&<p className="rteq-chat-error" role="alert">{failure}</p>}<div ref={bottom}/></div>
-   {!needsContact&&<form className="rteq-chat-composer" onSubmit={send}><textarea ref={input} aria-label={l.type} maxLength={2000} rows={2} placeholder={l.type} value={draft} onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();void sendQuestion(draft);}}}/><button type="submit" disabled={busy||!draft.trim()} aria-label={l.send}><Send size={19}/></button></form>}
+   {!closed&&!needsContact&&<form className="rteq-chat-composer" onSubmit={send}><textarea ref={input} aria-label={l.type} maxLength={2000} rows={2} placeholder={l.type} value={draft} onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();void sendQuestion(draft);}}}/><button type="submit" disabled={busy||draft.trim().length<2} aria-label={l.send}><Send size={19}/></button></form>}
    </>}
    <footer className="rteq-chat-footer"><ShieldCheck size={13}/><span>{l.secured}</span></footer>
   </section>}

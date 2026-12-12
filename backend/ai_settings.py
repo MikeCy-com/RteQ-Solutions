@@ -42,7 +42,12 @@ async def settings(user=Depends(current_user)):
     await admin(user)
     config=await db.ai_settings.find_one({'id':'gateway'},{'_id':0})
     providers=await db.ai_provider_configs.find({},{'_id':0}).to_list(20)
-    return {**config,'providers':[safe_config(p) for p in providers],'protocols':['openai','anthropic','gemini','compatible']}
+    public_articles=await db.knowledge_articles.count_documents({
+        'ai_approval.state':'approved','website_visible':True,
+        'approved_snapshot.visibility':'customer','approved_snapshot.customer_id':None})
+    signals=config.pop('public_signals',[])
+    stats={key:sum(1 for item in signals if item.get('channel')==key) for key in ('chat','message','support')}
+    return {**config,'can_manage_learning':'super_admin' in user.get('roles',[]),'learning_counts':stats,'approved_public_articles':public_articles,'providers':[safe_config(p) for p in providers],'protocols':['openai','anthropic','gemini','compatible']}
 
 class ProviderEdit(StepUp):
     model:str=Field(min_length=1,max_length=160)
@@ -60,6 +65,8 @@ async def save_provider(id:str,body:ProviderEdit,user=Depends(current_user)):
     if not old:fail(404,'PROVIDER_NOT_FOUND','Provider not found.')
     if not re.fullmatch(r'[A-Za-z0-9_./:-]{1,160}',body.model) or '://' in body.model:fail(422,'INVALID_MODEL','Enter a model identifier, not a URL.')
     if body.api_key and any(c.isspace() for c in body.api_key):fail(422,'INVALID_API_KEY','API keys cannot contain whitespace or header delimiters.')
+    if body.clear_key and body.api_key:
+        fail(422,'CONFLICTING_KEY_ACTION','Choose either replace or remove key.')
     base=os.environ[PROFILES[id]['env']] if id in PROFILES and PROFILES[id]['env'] else body.base_url.rstrip('/')
     if body.api_key and body.api_key in base:fail(422,'UNSAFE_PROVIDER_URL','Provider credentials must not be embedded in an API URL.')
     try:await validate_destination(base)
@@ -82,11 +89,14 @@ async def validate_provider(id:str,user=Depends(current_user)):
     if not p or not p.get('encrypted_key'):fail(409,'PROVIDER_KEY_REQUIRED','Save this provider’s own API key first.')
     try:await validate_credentials(p,crypto.decrypt(p['encrypted_key'].encode()).decode())
     except (ProviderFailure,ValueError,InvalidToken) as e:
-        await db.ai_provider_configs.update_one({'id':id,'revision':p['revision']},{'$set':{'validated':False,'validated_at':None}})
-        await db.ai_settings.update_one({'id':'gateway','active_provider':id},{'$set':{'enabled':False}})
+        failed=await db.ai_provider_configs.update_one({'id':id,'revision':p['revision']},
+            {'$set':{'validated':False,'validated_at':None},'$inc':{'revision':1}})
+        if not failed.matched_count:
+            fail(409,'VERSION_CONFLICT','Provider changed during validation. Reload settings.')
+        await db.ai_settings.update_one({'id':'gateway','active_provider':id},{'$set':{'enabled':False},'$inc':{'revision':1}})
         await audit(user,'ai.provider_validation_failed','ai_provider',id,after={'code':getattr(e,'code','VALIDATION_FAILED')})
         fail(502,getattr(e,'code','VALIDATION_FAILED'),'Provider validation failed. Check the key, model and endpoint. Generation remains disabled.')
-    r=await db.ai_provider_configs.update_one({'id':id,'revision':p['revision']},{'$set':{'validated':True,'validated_at':now()}})
+    r=await db.ai_provider_configs.update_one({'id':id,'revision':p['revision']},{'$set':{'validated':True,'validated_at':now()},'$inc':{'revision':1}})
     if not r.matched_count:fail(409,'VERSION_CONFLICT','Provider changed during validation. Test the current configuration again.')
     await audit(user,'ai.provider_validated','ai_provider',id)
     return await settings(user)
@@ -95,6 +105,14 @@ class GatewayEdit(StepUp):
     active_provider:str
     enabled:bool
     knowledge_only_enabled:bool=True
+    website_faq_enabled:bool=False
+    learn_from_staff:bool=False
+    fresh_chat_sources_only:bool=False
+    use_approved_resolutions:bool=False
+    ticket_classification:bool=True
+    multilingual_guides:bool=True
+    device_recommendations:bool=True
+    reset_learning:bool=False
     revision:int
     daily_limit:int=Field(ge=1,le=500)
     max_output_tokens:int=Field(ge=300,le=4000)
@@ -103,15 +121,20 @@ class GatewayEdit(StepUp):
 @router.put('',response_model=Result)
 async def set_gateway(body:GatewayEdit,user=Depends(current_user)):
     await admin(user)
+    if {'learn_from_staff','reset_learning','website_faq_enabled','fresh_chat_sources_only','use_approved_resolutions','ticket_classification','multilingual_guides','device_recommendations'} & body.model_fields_set and 'super_admin' not in user.get('roles',[]):
+        fail(403,'SUPER_ADMIN_REQUIRED','Only a Super Admin can change learning controls.')
     p=await db.ai_provider_configs.find_one({'id':body.active_provider},{'_id':0})
     if not p:fail(422,'PROVIDER_NOT_FOUND','Choose a configured provider profile.')
     if body.enabled and (not p.get('encrypted_key') or not p.get('validated')):fail(409,'PROVIDER_NOT_VALIDATED','Configure and validate the selected provider before enabling generation.')
     await step_up(user,body)
     await still_authorized(user)
-    values=body.model_dump(exclude={'current_password','current_code','revision'})
-    r=await db.ai_settings.update_one({'id':'gateway','revision':body.revision},{'$set':{**values,'updated_at':now()},'$inc':{'revision':1}})
+    values=body.model_dump(exclude={'current_password','current_code','revision'},exclude_unset=True)
+    reset=values.pop('reset_learning',False)
+    change={'$set':{**values,'updated_at':now()},'$inc':{'revision':1}}
+    if reset:change['$unset']={'public_signals':''}
+    r=await db.ai_settings.update_one({'id':'gateway','revision':body.revision},change)
     if not r.modified_count:fail(409,'VERSION_CONFLICT','Gateway settings changed. Reload before saving.')
-    await audit(user,'ai.gateway_settings_changed','ai_settings','gateway',after={'active_provider':body.active_provider,'enabled':body.enabled})
+    await audit(user,'ai.gateway_settings_changed','ai_settings','gateway',after={**values,'reset_learning':reset})
     return await settings(user)
 
 async def active_provider():
@@ -122,3 +145,48 @@ async def active_provider():
     try:key=crypto.decrypt(p['encrypted_key'].encode()).decode()
     except InvalidToken:fail(503,'AI_PROVIDER_NOT_READY','The stored provider key cannot be read. Replace it and validate again.')
     return g,p,key
+
+@router.get('/insights',response_model=Result)
+async def insights(user=Depends(current_user)):
+    """Only coarse operational totals. Never return visitor text, identifiers or prompts."""
+    from datetime import datetime, timedelta, timezone
+    import asyncio
+    await admin(user)
+    if 'super_admin' not in user.get('roles', []):
+        fail(403,'SUPER_ADMIN_REQUIRED','Super Admin access required.')
+    stamp=datetime.now(timezone.utc)
+    since=(stamp-timedelta(days=30)).isoformat()
+    cutoff=(stamp-timedelta(days=180)).isoformat()
+    runs, replies, stale, waiting = await asyncio.gather(
+        db.ai_runs.aggregate([
+            {'$match':{'created_at':{'$gte':since}}},
+            {'$group':{'_id':None,'runs':{'$sum':1},
+                'failed':{'$sum':{'$cond':[{'$eq':['$status','failed']},1,0]}},
+                'metered':{'$sum':{'$cond':[{'$isNumber':'$usage.total_tokens'},1,0]}},
+                'tokens':{'$sum':'$usage.total_tokens'}}}
+        ]).to_list(1),
+        db.website_chat_messages.aggregate([
+            {'$match':{'created_at':{'$gte':since},'role':'assistant','mode':{'$in':['knowledge','guided','handoff']}}},
+            {'$group':{'_id':{'mode':'$mode','reason':'$escalation','topic':'$topic'},'n':{'$sum':1}}}
+        ]).to_list(200),
+        db.knowledge_articles.count_documents({'ai_approval.state':'approved','website_visible':True,
+            'approved_snapshot.visibility':'customer','approved_snapshot.customer_id':None,
+            '$or':[{'ai_approval.approved_at':{'$lt':cutoff}},{'ai_approval.approved_at':None}]}),
+        db.website_chats.count_documents({'status':'waiting_agent'}))
+    report={k:(runs[0].get(k,0) if runs else 0) for k in ('runs','failed','tokens','metered')}
+    report.update(knowledge=0,guided=0,handoff=0,requested=0,specialist=0,unanswered=0,
+                  awaiting_agent=waiting,review_due=stale,topics={},since=since)
+    for row in replies:
+        bucket=row['_id']
+        mode=bucket['mode']
+        report[mode]+=row['n']
+        reason=bucket.get('reason')
+        if mode!='handoff' or reason not in ('requested','specialist','unanswered'):
+            continue
+        report[reason]+=row['n']
+        if reason=='unanswered':
+            topic=bucket.get('topic')
+            if topic not in ('product','hours','location','key_quote','general'):
+                topic='general'
+            report['topics'][topic]=report['topics'].get(topic,0)+row['n']
+    return report

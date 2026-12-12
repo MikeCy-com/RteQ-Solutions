@@ -1,0 +1,8 @@
+.support-request-page{max-width:780px;margin:0 auto;display:grid;gap:18px}
+.support-request-page fieldset,.support-request-page form{display:grid;gap:16px;min-width:0;margin:0;border:0;padding:0}
+.support-request-page fieldset{padding:20px;border:1px solid #8794a54d;border-radius:14px}
+.support-request-page h2{font-size:1.1rem;margin:10px 0 0}
+.support-request-page [role=status]{display:grid;gap:12px}
+.support-request-page select{max-width:100%;min-height:44px}
+.support-request-page .text-link{width:fit-content}
+@media(max-width:540px){.support-request-page fieldset{padding:12px}.support-request-page .form-grid{grid-template-columns:1fr}}

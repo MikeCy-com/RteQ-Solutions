@@ -13,7 +13,7 @@ const fixture=db.getSiblingDB(name);
 if (fixture.getCollectionNames().length || fixture.getUser('runtime_fixture') || fixture.getRole(ROLE_NAME)) {
   throw new Error('Fixture must be empty; never reuse an existing database.');
 }
-const collections=['audit_events','customers'];
+const collections=['audit_events','customers','editor_recovery','workshop_jobs','shop_saved_carts'];
 commandWorked(fixture.runCommand({create:'audit_events'}));
 commandWorked(fixture.runCommand({create:'customers'}));
 commandWorked(fixture.runCommand({createIndexes:'audit_events',indexes:[{key:{id:1},name:'id_unique',unique:true}]}));
@@ -30,6 +30,31 @@ check.equal(String(assignedRoles[0].db),name);
 commandWorked(runtime.runCommand({insert:'customers',documents:[{id:'customer-fixture'}]}));
 commandWorked(runtime.runCommand({update:'customers',updates:[{q:{id:'customer-fixture'},u:{$set:{verified:true}}}]}));
 commandWorked(runtime.runCommand({createIndexes:'customers',indexes:[{key:{id:1},name:'fixture_id'}]}));
+// Prove the optional collections work with collection-level grants only.
+for(const collection of ['editor_recovery','workshop_jobs','shop_saved_carts']){
+  commandWorked(runtime.runCommand({create:collection}));
+}
+commandWorked(runtime.runCommand({createIndexes:'editor_recovery',indexes:[
+  {key:{expires_at:1},name:'editor_recovery_expiry',expireAfterSeconds:0}
+]}));
+commandWorked(runtime.runCommand({createIndexes:'workshop_jobs',indexes:[
+  {key:{id:1},name:'id_1',unique:true},
+  {key:{customer_id:1,vehicle_id:1,updated_at:-1},name:'vehicle_history'},
+  {key:{customer_id:1,status:1,due:1},name:'jobs_by_due'}
+]}));
+commandWorked(runtime.runCommand({createIndexes:'shop_saved_carts',indexes:[
+  {key:{expires_at:1},name:'saved_cart_expiry',expireAfterSeconds:0}
+]}));
+const draft={_id:'fixture',tag:'copy',expires_at:new Date(Date.now()+3600000)};
+commandWorked(runtime.runCommand({insert:'editor_recovery',documents:[draft]}));
+check.equal(runtime.editor_recovery.findOne({_id:'fixture'}).tag,'copy');
+commandWorked(runtime.runCommand({delete:'editor_recovery',deletes:[{q:{_id:'fixture',tag:'copy'},limit:1}]}));
+check.equal(runtime.editor_recovery.findOne({_id:'fixture'}),null);
+commandWorked(runtime.runCommand({insert:'workshop_jobs',documents:[{id:'one',customer_id:'c1',record_version:1}]}));
+commandWorked(runtime.runCommand({update:'workshop_jobs',updates:[
+  {q:{id:'one',customer_id:'c1',record_version:1},u:{$set:{status:'working'},$inc:{record_version:1}}}
+]}));
+check.equal(runtime.workshop_jobs.findOne({id:'one'}).record_version,2);
 commandWorked(runtime.runCommand({insert:'audit_events',documents:[{id:'immutable-fixture',action:'fixture.created'}]}));
 commandWorked(runtime.runCommand({find:'audit_events',filter:{id:'immutable-fixture'}}));
 commandWorked(runtime.runCommand({listIndexes:'audit_events'}));
@@ -41,6 +66,8 @@ for(const command of [
   {collMod:'audit_events',validationLevel:'off'},
   {drop:'audit_events'},
   {drop:'customers'},
+  {drop:'editor_recovery'},
+  {drop:'workshop_jobs'},
   {insert:'unreviewed_collection',documents:[{id:'forbidden'}]},
   {dropDatabase:1}
 ]){

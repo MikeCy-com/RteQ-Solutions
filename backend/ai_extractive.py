@@ -1,6 +1,7 @@
 """Small, dependency-free answer extraction from current approved evidence."""
 
 import re
+import unicodedata
 from html import unescape
 
 
@@ -14,10 +15,31 @@ _QUESTION_STOPWORDS = {
 }
 
 
+def _fold(value):
+    return ''.join(ch for ch in unicodedata.normalize('NFD',str(value).casefold())
+                   if not unicodedata.combining(ch))
+
+
+_STOP={_fold(word) for word in _QUESTION_STOPWORDS}
+_EQUIVALENT={'licence':'license','licences':'license','licenses':'license',
+             'updates':'update','renewal':'renew','activation':'activate'}
+
+
+# A model narrows down the sources. It cannot answer a warranty or price question by itself.
+_MODEL=re.compile(
+    r'\b(artidiag|artilink|jumpsurge|tornado|bt|tb|js|tnj|t[\s-]?ninja|phoenix\s+lite)'
+    r'[\s-]*(\d+)(?:[\s-]*(bt|pro|plus))?\b')
+
+
+def _models(text):
+    matches=_MODEL.findall(_fold(text))
+    return {(re.sub(r'[\s-]','',family),number,suffix) for family,number,suffix in matches}
+
+
 def _terms(value):
     return {
-        word for word in re.findall(r'[^\W_]{2,}', str(value).casefold(), flags=re.UNICODE)
-        if word not in _QUESTION_STOPWORDS
+        _EQUIVALENT.get(word,word) for word in re.findall(r'[^\W_]{2,}', _fold(value), flags=re.UNICODE)
+        if word not in _STOP
     }
 
 
@@ -51,8 +73,9 @@ def grounded_extractive_answer(question, sources, language='en'):
             return _answer('The relevant approved information is available in Greek, but no verified English version was found. Contact RTEQ for help.',
                 source_ids, True, ['An approved source in English is needed.'])
 
-    query_terms = _terms(question)
+    query_terms = _terms(_MODEL.sub(' ',_fold(question)))
     candidates = []
+    requested_models=_models(question)
     minimum_overlap = max(1, (len(query_terms) + 4) // 5)
     for source_index, source in enumerate(sources):
         source_text = unescape(re.sub(r'<[^>]*>', ' ', str(source.get('text') or '')))
@@ -62,7 +85,13 @@ def grounded_extractive_answer(question, sources, language='en'):
             sentence = ' '.join(sentence.split()).strip(' •-*')
             if not sentence:
                 continue
+            if requested_models:
+                specific=_models(sentence) or _models(source.get('title',''))
+                if specific!=requested_models:
+                    continue
             overlap = len(query_terms & _terms(sentence))
+            if requested_models and not query_terms and _models(sentence)==requested_models:
+                overlap=1
             if overlap < minimum_overlap:
                 continue
             score = overlap + 0.15 * len(query_terms & title_terms)

@@ -1,0 +1,232 @@
+{
+  "logos": [
+    {
+      "make": "Mercedes-Benz",
+      "image": "https://www.mercedes-benz-trucks.com/etc.clientlibs/brandhub/clientlibs/clientlib-site/resources/images/svgs/MB-trucks-logo-print.svg",
+      "source": "https://www.mercedes-benz-trucks.com/int/en/trucks/actrosl.html"
+    },
+    {
+      "make": "FUSO",
+      "image": "https://www.fuso-trucks.com/wp-content/uploads/sites/2/2022/07/FUSO-ReadytoWORK-withoutBG-white.png",
+      "source": "https://www.fuso-trucks.com/"
+    }
+  ],
+  "models": [
+    {
+      "make": "Volvo",
+      "model": "FH16",
+      "photo": "https://assets.volvo.com/is/image/VolvoInformationTechnologyAB/volvo-fh16-cgi-exterior-1?dpr=off&qlt=82&ts=1705310176284",
+      "source": "https://www.volvotrucks.com/en-en/trucks/models/volvo-fh16.html",
+      "codes": [
+        "D17"
+      ],
+      "spec": "https://www.volvotrucks.com/en-en/trucks/models/volvo-fh16.html",
+      "note": "Volvo Trucks · engine families"
+    },
+    {
+      "make": "Volvo",
+      "model": "FH Aero",
+      "photo": "https://assets.volvo.com/is/image/VolvoInformationTechnologyAB/volvo-fh-aero-diesel-cgi-exterior-2?dpr=off&qlt=82&ts=1706022305150",
+      "source": "https://www.volvotrucks.com/en-en/trucks/models/volvo-fh-aero.html",
+      "codes": [
+        "D13"
+      ],
+      "spec": "https://www.volvotrucks.com/content/dam/volvo-trucks/markets/master/p2764/trucks/models/volvo-fh-aero/landing/Volvo-FH-aero-infosheet-EN-Global.pdf#page=2",
+      "note": "Volvo Trucks · engine families"
+    },
+    {
+      "make": "Volvo",
+      "model": "FH",
+      "photo": "https://assets.volvo.com/is/image/VolvoInformationTechnologyAB/volvo-fh-diesel-cgi-exterior-1?dpr=off&qlt=82&ts=1705312479954",
+      "source": "https://www.volvotrucks.com/en-en/trucks/models/volvo-fh.html",
+      "codes": [
+        "D13"
+      ],
+      "spec": "https://www.volvotrucks.com/en-en/trucks/volvo-truck-engines.html",
+      "note": "Volvo Trucks · engine families"
+    },
+    {
+      "make": "Volvo",
+      "model": "FMX",
+      "photo": "https://assets.volvo.com/is/image/VolvoInformationTechnologyAB/volvo-fmx-diesel-cgi-exterior-1?dpr=off&qlt=82&ts=1705314355949",
+      "source": "https://www.volvotrucks.com/en-en/trucks/models/volvo-fmx.html",
+      "codes": [
+        "D11",
+        "D13"
+      ],
+      "spec": "https://www.volvotrucks.com/content/dam/volvo-trucks/markets/master/p2764/trucks/models/volvo-fmx/landing/Volvo-FMX-infosheet-EN-Global.pdf#page=2",
+      "note": "Volvo Trucks · engine families"
+    },
+    {
+      "make": "Volvo",
+      "model": "FM",
+      "photo": "https://assets.volvo.com/is/image/VolvoInformationTechnologyAB/volvo-fm-deisel-cgi-exterior-1?dpr=off&qlt=82&ts=1705323435777",
+      "source": "https://www.volvotrucks.com/en-en/trucks/models/volvo-fm.html",
+      "codes": [
+        "D11",
+        "D13",
+        "G13"
+      ],
+      "spec": "https://www.volvotrucks.com/content/dam/volvo-trucks/markets/master/p2764/trucks/models/volvo-fm/landing/Volvo-FM-infosheet-EN-Global.pdf#page=2",
+      "note": "Volvo Trucks · engine families"
+    },
+    {
+      "make": "Volvo",
+      "model": "FE",
+      "photo": "https://assets.volvo.com/is/image/VolvoInformationTechnologyAB/fe-hero?dpr=off&qlt=82&ts=1709633843750",
+      "source": "https://www.volvotrucks.com/en-en/trucks/models/volvo-fe.html",
+      "codes": [
+        "D8"
+      ],
+      "spec": "https://www.volvotrucks.com/en-en/trucks/volvo-truck-engines.html",
+      "note": "Volvo Trucks · engine families"
+    },
+    {
+      "make": "Volvo",
+      "model": "FL",
+      "photo": "https://assets.volvo.com/is/image/VolvoInformationTechnologyAB/fl-hero?dpr=off&qlt=82&ts=1709633936297",
+      "source": "https://www.volvotrucks.com/en-en/trucks/models/volvo-fl.html",
+      "codes": [
+        "D8"
+      ],
+      "spec": "https://www.volvotrucks.com/en-en/trucks/volvo-truck-engines.html",
+      "note": "Volvo Trucks · engine families"
+    },
+    {
+      "make": "Toyota",
+      "model": "Yaris",
+      "photo": "https://img-optimize.toyota-europe.com/ccis/zip/gb/product-token/9a8b0809-97a7-4e2a-bc06-8387a3f06971/vehicle/98725/width/680/height/383/padding/0%2C0%2C0%2C0/image-quality/70/day-exterior-03_M20.png",
+      "source": "https://www.toyota.co.uk/",
+      "codes": [
+        "1KR-FE"
+      ],
+      "spec": "https://media.toyota.co.uk/wp-content/uploads/sites/5/1485445765170110MTechSpec.pdf#page=1",
+      "note": "Toyota UK"
+    },
+    {
+      "make": "Toyota",
+      "model": "Corolla",
+      "photo": "https://img-optimize.toyota-europe.com/ccis/zip/gb/product-token/4d3718b9-3e8d-47a4-bbc1-c96508507c8d/vehicle/102133/width/680/height/383/padding/0%2C0%2C0%2C0/image-quality/70/day-exterior-03_040.png",
+      "source": "https://www.toyota.co.uk/",
+      "codes": [
+        "2ZR-FXE",
+        "M20A-FXS"
+      ],
+      "spec": "https://media.toyota.co.uk/wp-content/uploads/sites/5/2021/03/1614591100210127MCorollaTechSpec.pdf#page=1",
+      "note": "Toyota UK"
+    },
+    {
+      "make": "Toyota",
+      "model": "C-HR",
+      "photo": "https://scene7.toyota.eu/is/image/toyotaeurope/c-hr-mega-menu-2024?fit=fit%2C1&fmt=png-alpha&op_usm=1.75%2C0.3%2C2%2C0&qlt=80&resMode=sharp2&ts=0&wid=525",
+      "source": "https://www.toyota.co.uk/",
+      "codes": [],
+      "spec": "",
+      "note": "Toyota UK"
+    },
+    {
+      "make": "Toyota",
+      "model": "RAV4",
+      "photo": "https://img-optimize.toyota-europe.com/ccis/zip/gb/product-token/65bb7ade-b8d5-4388-8084-76d7ce04d894/vehicle/103002/width/680/height/383/padding/0%2C0%2C0%2C0/image-quality/70/day-exterior-03_8X8.png",
+      "source": "https://www.toyota.co.uk/",
+      "codes": [
+        "A25A-FXS"
+      ],
+      "spec": "https://media.toyota.co.uk/wp-content/uploads/sites/5/pdf/221026M-RAV4-Tech-Spec.pdf#page=1",
+      "note": "Toyota UK"
+    },
+    {
+      "make": "Toyota",
+      "model": "Land Cruiser",
+      "photo": "https://img-optimize.toyota-europe.com/ccis/zip/gb/product-token/dc91833f-c496-4b93-8260-a1ea41d2b355/vehicle/100093/width/680/height/383/padding/0%2C0%2C0%2C0/image-quality/70/day-exterior-03_5C8.png",
+      "source": "https://www.toyota.co.uk/",
+      "codes": [],
+      "spec": "",
+      "note": "Toyota UK"
+    },
+    {
+      "make": "Toyota",
+      "model": "Prius",
+      "photo": "https://scene7.toyota.eu/is/image/toyotaeurope/prius-mega-menu-2024?fit=fit%2C1&fmt=png-alpha&op_usm=1.75%2C0.3%2C2%2C0&qlt=80&resMode=sharp2&ts=0&wid=525",
+      "source": "https://www.toyota.co.uk/",
+      "codes": [],
+      "spec": "",
+      "note": "Toyota UK"
+    },
+    {
+      "make": "Toyota",
+      "model": "Hilux",
+      "photo": "https://img-optimize.toyota-europe.com/ccis/zip/gb/product-token/7c2dff16-ed80-4be3-bbcf-34d11befa4bc/vehicle/102033/width/680/height/383/padding/0%2C0%2C0%2C0/image-quality/70/day-exterior-03_1M2.png",
+      "source": "https://www.toyota.co.uk/",
+      "codes": [
+        "2GD-FTV",
+        "1GD-FTV"
+      ],
+      "spec": "https://media.toyota.co.uk/wp-content/uploads/sites/5/pdf/250321-Hilux-Press-Pack.pdf#page=15",
+      "note": "Toyota UK"
+    },
+    {
+      "make": "Toyota",
+      "model": "Proace",
+      "photo": "https://scene7.toyota.eu/is/image/toyotaeurope/proace-mega-menu-v2?fit=fit%2C1&fmt=png-alpha&op_usm=1.75%2C0.3%2C2%2C0&qlt=80&resMode=sharp2&ts=1790857027233&wid=525",
+      "source": "https://www.toyota.co.uk/",
+      "codes": [],
+      "spec": "",
+      "note": "Toyota UK"
+    },
+    {
+      "make": "MAN",
+      "model": "TGX",
+      "photo": "https://media.man.eu/is/image/MAN/man-lkw-fernverkehr-teaser-16-9?crop=0%2C428%2C8192%2C4608&fit=stretch&fmt=webp&hei=1125&qlt=60&wid=2000",
+      "source": "https://www.man.eu/global/en/truck/all-models/the-man-tgx/equipment/tgx-equipment.html",
+      "codes": [
+        "D3066",
+        "D3876",
+        "D2676",
+        "D1556"
+      ],
+      "spec": "https://www.man.eu/global/en/truck/all-models/the-man-tgx/equipment/tgx-equipment.html",
+      "note": "MAN TGX · global"
+    },
+    {
+      "make": "FUSO",
+      "model": "Canter",
+      "photo": "",
+      "source": "https://www.fuso-trucks.com/",
+      "codes": [
+        "4P10"
+      ],
+      "spec": "https://www.fuso-trucks.com/wp-content/uploads/sites/2/2024/10/EN_CANTER_35T_TECHNICAL-DATA-SHEETS.pdf#page=6",
+      "note": "Canter 3S13 · RHD"
+    },
+    {
+      "make": "Mercedes-Benz",
+      "model": "Actros",
+      "photo": "",
+      "source": "https://www.mercedes-benz-trucks.com/int/en/trucks/actrosl.html",
+      "codes": [
+        "OM 471"
+      ],
+      "spec": "https://www.mercedes-benz-trucks.com/int/en/trucks/actrosl.html",
+      "note": "Actros L"
+    },
+    {
+      "make": "Isuzu",
+      "model": "N-Series",
+      "photo": "https://www.isuzutruck.co.uk/media/pf2j4mla/n-series-p700front-right.webp",
+      "source": "https://www.isuzutruck.co.uk/",
+      "codes": [],
+      "spec": "",
+      "note": ""
+    },
+    {
+      "make": "Isuzu",
+      "model": "F-Series",
+      "photo": "https://www.isuzutruck.co.uk/media/mz2chnza/f-series-p700-front-right.webp",
+      "source": "https://www.isuzutruck.co.uk/",
+      "codes": [],
+      "spec": "",
+      "note": ""
+    }
+  ]
+}

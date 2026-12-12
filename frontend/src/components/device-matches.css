@@ -1,0 +1,6 @@
+.device-matches{margin-block:20px}
+.device-matches>div{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:10px}
+.device-matches a{display:flex;align-items:center;gap:12px;padding:12px;text-decoration:none;color:inherit;border:1px solid #8794a54d;border-radius:12px;overflow-wrap:anywhere}
+.device-matches a:is(:hover,:focus-visible){border-color:var(--accent)}
+.device-matches small{display:block;margin-top:4px}
+.device-matches img{width:60px;height:60px;object-fit:contain}

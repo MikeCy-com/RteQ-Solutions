@@ -3,3 +3,8 @@
 .role-checks input,.permission-toggle input{margin:1px 0 0;flex:0 0 auto}
 .permission-toggle{margin-top:8px;font-weight:600}
 @media(max-width:1100px){.role-checks{grid-template-columns:1fr;min-width:190px}}
+
+.access-tools{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:14px 0}
+.access-tools label{display:grid;gap:5px;font-weight:600;min-width:min(100%,260px)}
+.access-tools input{padding:10px;border-radius:8px;border:1px solid var(--border,#bfcbd8);background:var(--surface,#fff);color:inherit}
+.access-tools small{flex:1 1 270px;line-height:1.55}

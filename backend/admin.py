@@ -304,10 +304,10 @@ async def role_capabilities(user=Depends(current_user)):
         profile=row.get('scope_profile')
         if (profile not in CUSTOM_ROLE_SCOPE_PROFILES or not isinstance(selected,list) or any(not isinstance(value,str) for value in selected)
                 or not set(selected).issubset(catalog) or not isinstance(baseline,list)
-                or any(not isinstance(value,str) for value in baseline) or not set(baseline).issubset(effective_permissions[profile])
+                or any(not isinstance(value,str) for value in baseline) or not set(baseline).issubset(catalog)
                 or not set(selected).issubset(effective_permissions[profile])):
             fail(503,'ROLE_POLICY_UNAVAILABLE','A custom role capability policy could not be verified.')
-        roles.append({'role':row['key'],'default_permissions':baseline,'permissions':sorted(set(selected)),
+        roles.append({'role':row['key'],'default_permissions':sorted(set(baseline)&effective_permissions[profile]),'permissions':sorted(set(selected)),
             'allowed_permissions':sorted(effective_permissions[profile]),'record_version':row.get('record_version',0),
             'editable':True,'custom':True,'name_en':row.get('name_en',''),'name_el':row.get('name_el',''),
             'description_en':row.get('description_en',''),'description_el':row.get('description_el',''),
@@ -321,7 +321,7 @@ def _permission_catalog():
 
 async def _effective_role_permissions(role):
     policy=await db.role_capability_policies.find_one({'role':role},{'_id':0,'permissions':1})
-    selected=policy.get('permissions') if policy else PERMISSIONS[role]
+    selected=policy.get('permissions') if policy is not None else sorted(PERMISSIONS[role])
     if (not isinstance(selected,list) or any(not isinstance(value,str) for value in selected)
             or not set(selected).issubset(PERMISSIONS[role])):
         fail(503,'ROLE_POLICY_UNAVAILABLE','The selected data-scope role could not be verified.')
@@ -477,6 +477,7 @@ async def update_custom_role(role:str,body:CustomRoleUpdate,user=Depends(current
     result=await db.roles.update_one({'key':role,'role_type':'custom','status':'active','record_version':current_version},
         {'$set':{'name_en':body.name_en,'name_el':body.name_el,'scope_profile':body.scope_profile,'description_en':body.description_en,
             'description_el':body.description_el,'permissions':selected,'updated_at':timestamp,
+            **({'baseline_permissions':selected.copy()} if existing['scope_profile']!=body.scope_profile else {}),
             'updated_by':user['id'],'reason':body.reason},'$inc':{'record_version':1}})
     if not result.matched_count:fail(409,'VERSION_CONFLICT','Custom role changed. Reload before saving.')
     user_ids=await db.users.distinct('id',{'roles':role})

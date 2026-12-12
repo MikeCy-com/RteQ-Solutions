@@ -4,7 +4,7 @@ const user=(roles=[],permissions=[])=>({roles,permissions});
 
 test('keeps people, audit, security and dealer access in Administration while grouping settings under Integrations',()=>{
  const elevated=user(['super_admin'],['users.write','settings.write','ai.manage','operations.alerts.read','dealer.relationships.manage','pos.read','tuning.promotions.manage']);
- expect(administrationPageTabs(elevated)).toEqual(['security','users','audit','integrations','operations_alerts','dealer_access']);
+ expect(administrationPageTabs(elevated)).toEqual(['security','users','roles','audit','integrations','operations_alerts','dealer_access']);
  expect(integrationSettingsTabs(elevated)).toEqual(['overview','ai','email_outbox','delivery_providers','ai_outbox','file_scans','file_retention','pos','role_capabilities','loyalty']);
 });
 

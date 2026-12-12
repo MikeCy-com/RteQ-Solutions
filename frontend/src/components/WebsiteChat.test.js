@@ -48,3 +48,22 @@ test('anonymous visitors have no stored session or account history',async()=>{
  expect(api).not.toHaveBeenCalledWith('/account/website-chats');
  await act(async()=>root.unmount());element.remove();
 });
+
+test('signed-in customers resume their thread and can request an agent without a new conversation',async()=>{
+ mockUseApp.mockReturnValue({language:'en',user:{id:'customer'}});
+ publicApi.mockResolvedValue({enabled:true});
+ let status='bot';
+ api.mockImplementation(async(path,method,payload)=>{
+  if(path==='/account/website-chats')return {conversations:[{id:'one',status}]};
+  if(method==='POST'&&payload?.request_agent)status='waiting_agent';
+  return {chat:{id:'one',status},messages:[{role:'user',body:'My chat',id:'m'}]};
+ });
+ const element=document.createElement('div'),root=createRoot(element);
+ await act(async()=>root.render(<WebsiteChat inline portalMode/>));
+ expect(element.textContent).toContain('My chat');
+ await act(async()=>element.querySelector('[data-testid="request-live-agent"]').click());
+ expect(api).toHaveBeenCalledWith('/account/website-chats/one/messages','POST',expect.objectContaining({request_agent:true}));
+ expect(element.textContent).toContain('Waiting for an agent');
+ expect(element.querySelector('[data-testid="request-live-agent"]')).toBeNull();
+ await act(async()=>root.unmount());
+});

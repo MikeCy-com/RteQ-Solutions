@@ -17,6 +17,10 @@ The Hostinger profile pins four private packages by digest for Python, Node, Mon
 
 Use a manual run on `main` to build replacements. Select publication when new packages are needed. The publication job copies the verified OCI archives to private GHCR packages and checks their registry digests. It records the source commit, platform, scanner, report checksum and image digest in the run artifacts. Update `docker-compose.hostinger.yml` in a pull request using the published digests. The release checks pull those exact references. The Git and volume helpers use pinned public images and have their own compatibility checks.
 
+The read-only registry check compares the Compose pin with the newest published build. A newer digest still requires its own publication evidence and release checks. If the builder on main predates a runtime fix, review the isolated recipe change separately from the app. A successful candidate build has no effect on a published package.
+
+For MongoDB, the container security check rejects different server and initializer references and requires the private RteQ package by digest. After Grype passes, the workflow uses the same local image ID to verify the MongoDB 7.0 series, both Ubuntu runtime package floors, authenticated startup, and encrypted backup and recovery in disposable databases. A failure at any of these steps blocks the release. The rehearsal is independent of the app tests. It cannot certify production data or media backups.
+
 The Hostinger profile fetches application source through the read-only SSH deploy key and installs the committed application dependencies at startup. The published language images contain the runtime. The standard Compose builds package the application in the image. See [Hostinger deployment](HOSTINGER_DEPLOYMENT.md) for registry access and deployment steps.
 
 ## Investigating a failed gate

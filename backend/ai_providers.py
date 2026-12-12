@@ -45,10 +45,13 @@ async def validate_credentials(config,key):
                     raw.extend(chunk)
                     if len(raw)>500000:raise ProviderFailure('PROVIDER_RESPONSE_TOO_LARGE')
         data=json.loads(raw)
+        if not isinstance(data,dict):raise ProviderFailure('INVALID_PROVIDER_RESPONSE')
         if protocol=='compatible':
-            if not any(x.get('id')==model for x in data.get('data',[])):raise ProviderFailure('MODEL_NOT_AVAILABLE')
+            models=data.get('data')
+            if not isinstance(models,list):raise ProviderFailure('INVALID_PROVIDER_RESPONSE')
+            if not any(isinstance(x,dict) and x.get('id')==model for x in models):raise ProviderFailure('MODEL_NOT_AVAILABLE')
         elif not data.get('id',data.get('name')):raise ProviderFailure('INVALID_PROVIDER_RESPONSE')
-        if protocol=='gemini' and 'generateContent' not in data.get('supportedGenerationMethods',[]):raise ProviderFailure('MODEL_NOT_GENERATIVE')
+        if protocol=='gemini' and (not isinstance(data.get('supportedGenerationMethods'),list) or 'generateContent' not in data['supportedGenerationMethods']):raise ProviderFailure('MODEL_NOT_GENERATIVE')
         return True
     except (httpx.HTTPError,ValueError):raise ProviderFailure('PROVIDER_UNAVAILABLE')
 

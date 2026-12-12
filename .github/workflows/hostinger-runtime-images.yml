@@ -28,6 +28,54 @@ permissions:
   contents: read
 
 jobs:
+  registry-check:
+    name: Check published MongoDB versions (read only)
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.repository == 'MikeCy-com/RteQ-Solutions'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      packages: read
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: docker-compose.hostinger.yml
+          sparse-checkout-cone-mode: false
+      - name: Identify published versions for comparison with the release pin
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          package=rteq-runtime-mongo-server
+          path="/users/MikeCy-com/packages/container/$package/versions?per_page=100"
+          pin=$(sed -n 's|^    image: ghcr.io/mikecy-com/rteq-runtime-mongo-server@||p' docker-compose.hostinger.yml | sort -u)
+          [[ "$pin" =~ ^sha256:[a-f0-9]{64}$ ]]
+          # Only compare published builds, excluding the package visibility marker.
+          if gh api --paginate "$path" --jq '.[] | select(any(.metadata.container.tags[]?; test("^sha-[a-f0-9]{40}-run-[0-9]+-[0-9]+$"))) | [.created_at,.name] | @tsv' > "$RUNNER_TEMP/versions"; then
+            sort -r "$RUNNER_TEMP/versions" | cut -f2 > "$RUNNER_TEMP/digests"
+          else
+            # Read-only registry access can exist without account-level API access.
+            export DOCKER_CONFIG="$RUNNER_TEMP/registry-auth"
+            mkdir -m 700 "$DOCKER_CONFIG"
+            trap 'rm -f "$DOCKER_CONFIG/config.json"' EXIT
+            printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+            command -v skopeo >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y skopeo; }
+            repo="docker://ghcr.io/mikecy-com/$package"
+            skopeo list-tags --authfile "$DOCKER_CONFIG/config.json" "$repo" |
+              jq -r '.Tags[] | select(test("^sha-[a-f0-9]{40}-run-[0-9]+-[0-9]+$"))' > "$RUNNER_TEMP/tags"
+            sort -t- -k4,4nr "$RUNNER_TEMP/tags" | sed -n '1,10p' | while read -r tag; do
+              skopeo inspect --authfile "$DOCKER_CONFIG/config.json" --no-tags --format '{{.Digest}}' "$repo:$tag"
+            done > "$RUNNER_TEMP/digests"
+          fi
+          latest=$(head -1 "$RUNNER_TEMP/digests")
+          [[ "$latest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          if [[ "$latest" == "$pin" ]]; then
+            echo "Release pin matches the newest published MongoDB build."
+          else
+            echo "A different MongoDB build is available for verification: $latest"
+          fi
+
   verify:
     if: >-
       github.repository == 'MikeCy-com/RteQ-Solutions' &&
@@ -259,3 +307,30 @@ jobs:
           path: ${{ runner.temp }}/verified/publication.json
           if-no-files-found: error
           retention-days: 30
+
+  prepare-mongo-review:
+    needs: promote
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: published-${{ github.run_id }}-${{ github.run_attempt }}-mongo-server
+          path: ${{ runner.temp }}/published
+      - name: Prepare a two-service patch for separate review
+        run: |
+          python deployment/mongo_release_patch.py "$RUNNER_TEMP/published/publication.json" "$GITHUB_SHA" > "$RUNNER_TEMP/mongodb.patch"
+          if test -s "$RUNNER_TEMP/mongodb.patch"; then
+            git apply --check "$RUNNER_TEMP/mongodb.patch"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: mongodb-review-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/mongodb.patch
+          retention-days: 14
