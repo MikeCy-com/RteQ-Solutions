@@ -49,12 +49,20 @@ def test_database_startup_preserves_id_constraints(previous_indexes):
                 )
                 database.shop_purchase_orders.create_index("id", unique=True, name="custom_unique")
                 database.pos_returns.insert_one({"id": "existing-return"})
+            database.products.insert_many([
+                {'id':'blank-a','sku':'blank-a','slug':'blank-a','barcode_keys':[]},
+                {'id':'blank-b','sku':'blank-b','slug':'blank-b','barcode_keys':[]},
+                {'id':'coded','sku':'coded','slug':'coded','barcode':'XYZ-1'},
+            ])
             for _ in range(2):
                 subprocess.run(
                     [sys.executable, "-c",
                      "import asyncio; from initialize import initialize; asyncio.run(initialize())"],
                     cwd=Path(__file__).resolve().parents[1], env=env, check=True, timeout=120,
                 )
+            assert database.products.count_documents({'id':{'$in':['blank-a','blank-b']},
+                                                       'barcode_keys':{'$exists':False}})==2
+            assert database.products.find_one({'id':'coded'})['barcode_keys']==['xyz-1']
             for name in STRICT_ID_COLLECTIONS:
                 indexes = database[name].index_information()
                 strict = [idx for idx in indexes.values() if idx["key"] == [("id", 1)]

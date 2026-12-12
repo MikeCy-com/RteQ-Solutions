@@ -283,3 +283,44 @@ def test_review_approval_invite_and_activation_are_atomic(run_invite_case):
         assert await db.users.count_documents({})==1
         assert (await db.wallets.find_one({'id':'original-wallet'}))['available']==42
     run_invite_case(scenario)
+
+
+def test_manual_invitation_no_smtp_one_use_no_mailbox_proof(run_invite_case,monkeypatch):
+    from fastapi import Response
+    monkeypatch.setenv('PUBLIC_APP_URL','https://shop.example.com')
+    async def offline():return False
+    async def verify(user,proof):
+        assert proof.current_code=='123456'
+    monkeypatch.setattr(auth,'_managed_mail_ready',offline)
+    monkeypatch.setattr(ci,'step_up',verify)
+    async def scenario(db):
+        await prepare(db)()
+        actor={'id':'issuer','roles':['super_admin'],'mfa_enabled':True,'status':'active','_session':{'mfa_verified':True}}
+        await db.users.insert_one(dict(actor,email='issuer@example.com'))
+        body=ci.ManualInvitation(contact_id='original-contact',current_password='test',current_code='123456')
+        response=Response()
+        with pytest.raises(HTTPException) as denied:
+            await ci.manual_customer_invitation('original-customer',body,response,{**actor,'roles':['admin']})
+        assert denied.value.status_code==403
+        result=await ci.manual_customer_invitation('original-customer',body,response,actor)
+        assert response.headers['cache-control']=='no-store'
+        link=result['invitation_url']
+        assert link.startswith('https://shop.example.com/customer-invitation#token=')
+        token=link.split('#token=')[1]
+        assert not result['delivery_queued']
+        assert not await db.account_email_outbox.count_documents({})
+        assert token not in str(await db.customer_portal_invites.find_one({}))
+        assert token not in str(await ci.list_customer_invitations('original-customer',actor))
+        passphrase='a unique passphrase of 32 chars'
+        claim=ci.AcceptCustomerInvite(token=token,email='member@example.com',name='Workshop Member',
+            password=passphrase,confirm_password=passphrase)
+        with pytest.raises(HTTPException):
+            await ci.accept_customer_invitation(claim.model_copy(update={'email':'wrong@example.com'}),request())
+        await ci.accept_customer_invitation(claim,request())
+        with pytest.raises(HTTPException):
+            await ci.accept_customer_invitation(claim,request())
+        login=await db.users.find_one({'email':'member@example.com'})
+        assert login['roles']==['customer'] and login['customer_ids']==['original-customer']
+        assert login['email_verified'] is False
+        assert await db.customers.count_documents({})==1
+    run_invite_case(scenario)

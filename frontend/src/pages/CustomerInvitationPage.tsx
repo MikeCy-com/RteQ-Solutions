@@ -58,7 +58,7 @@ export default function CustomerInvitationPage(){
     {!token&&<p role="alert">{el?'Ο σύνδεσμος ενεργοποίησης λείπει ή είναι άκυρος. Ζητήστε νέα πρόσκληση.':'Your activation token is missing. Please request another invitation.'}</p>}
     {done?<section className="auth-action-result" role="status"><ShieldCheck size={26}/>
      <h2>{el?'Η πρόσβαση ενεργοποιήθηκε':'Account access activated'}</h2>
-     <p>{el?'Συνδεθείτε με τα στοιχεία σας για να δείτε το υπάρχον προφίλ πελάτη.':'Sign in to see your existing customer profile.'}</p>
+     <p>{el?'Συνδεθείτε για να δείτε το προφίλ σας. Αν το email δεν έχει επαληθευτεί, ζητήστε επαλήθευση στο προφίλ σας πριν την έγκριση επιχείρησης.':'Sign in to see your existing customer profile. If your email is unverified, request verification in your profile before business approval.'}</p>
      <Link className="btn" to="/login">{el?'Σύνδεση':'Sign in'} <ArrowRight size={16}/></Link>
     </section>:
     <form onSubmit={submit} data-testid="customer-invitation-form" className="customer-invitation-form">

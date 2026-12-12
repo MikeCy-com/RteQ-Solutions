@@ -159,6 +159,8 @@ Save key/model/endpoint → validation reset and active generation disabled → 
 
 Provider adapters use `httpx` directly: OpenAI Responses, Anthropic Messages, Gemini `x-goog-api-key` headers (never key query strings), compatible Chat Completions. Protocol errors and missing usage are reported safely; missing usage is not reported as zero spend. Responses/usage are bounded and no partial invalid answer is streamed to customers. Per-user quotas, per-conversation leases, request idempotency, token/time limits and cancellation bounds apply. These are request/token limits, not a guaranteed monetary spend cap; provider billing controls remain the owner's responsibility.
 
+See [staff and AI controls](STAFF_WORKSHOPS_AI.md) for answer modes and validation.
+
 Current OpenAI default identifier was checked against the official [model catalogue](https://developers.openai.com/api/docs/models): **`gpt-6-astra`**. It remains editable; actual availability must be validated with the owner's key. Claude/Gemini identifiers are also editable. No native provider is declared connected simply because its adapter exists.
 
 ## 11. Mandatory acceptance gates

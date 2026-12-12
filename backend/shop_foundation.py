@@ -81,8 +81,10 @@ async def initialize_shop():
         for code in codes:barcode_owners.setdefault(code,set()).add(product['id'])
     for product in products:
         keys=sorted(code for code in product_codes[product['id']] if len(barcode_owners[code])==1)
-        if product.get('barcode_keys',[])!=keys:
+        if keys and product.get('barcode_keys')!=keys:
             await db.products.update_one({'id':product['id']},{'$set':{'barcode_keys':keys}})
+        elif not keys and 'barcode_keys' in product:
+            await db.products.update_one({'id':product['id'],'barcode_keys':product['barcode_keys']},{'$unset':{'barcode_keys':''}})
     await db.products.create_index('barcode_keys',unique=True,sparse=True)
     # The existing editorial migration owns the partial publication.slug index; retain its exact definition.
     await db.shop_settings.update_one({'id':'shop'},{'$setOnInsert':document(id='shop',revision=1,guest_checkout=False,currency='EUR',storefront_enabled=True,price_precedence=['customer','dealer','tier','quantity','promotion','retail'],shipping_methods=[],checkout_enabled=False) },upsert=True)

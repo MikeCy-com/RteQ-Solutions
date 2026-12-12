@@ -19,9 +19,9 @@ import {CommunicationsPanel} from '../components/customer360/CommunicationsPanel
 import {cLabel} from '../customer360-labels';
 import '../customer360.css';
 
-const sections=['overview','business','tools','licenses','files','accounting','loyalty','support','remote','communications','vehicles','documents','consent','notes','activity','settings'];
+const sections=['overview','business','workshop','tools','licenses','files','accounting','loyalty','support','remote','communications','vehicles','documents','consent','notes','activity','settings'];
 const groups=[
- {id:'customer',label:{en:'CUSTOMER & ASSETS',el:'ΠΕΛΑΤΗΣ & ΕΡΓΑΛΕΙΑ'},sections:['overview','business','tools','licenses','vehicles','documents']},
+ {id:'customer',label:{en:'CUSTOMER & ASSETS',el:'ΠΕΛΑΤΗΣ & ΕΡΓΑΛΕΙΑ'},sections:['overview','business','workshop','tools','licenses','vehicles','documents']},
  {id:'operations',label:{en:'SERVICE OPERATIONS',el:'ΕΡΓΑΣΙΕΣ & ΥΠΗΡΕΣΙΕΣ'},sections:['files','support','remote','communications']},
  {id:'finance',label:{en:'FINANCE',el:'ΟΙΚΟΝΟΜΙΚΑ'},sections:['accounting','loyalty']},
  {id:'management',label:{en:'ADMINISTRATION',el:'ΔΙΑΧΕΙΡΙΣΗ'},sections:['consent','notes','activity','settings']},
@@ -36,9 +36,9 @@ const licenseDescription:Record<string,{en:string;el:string}>={
  subscriptions:{en:'Other recurring services. Keep these separate from update and support entitlements.',
           el:'Άλλες επαναλαμβανόμενες υπηρεσίες, ξεχωριστά από τις άδειες ενημερώσεων και υποστήριξης.'}
 };
-const iconFor:Record<string,string>={overview:'layout',business:'building',tools:'wrench',licenses:'book',files:'files',accounting:'receipt',loyalty:'wallet',support:'headset',remote:'monitor',communications:'message',vehicles:'car',documents:'files',consent:'megaphone',notes:'book',activity:'chart',settings:'settings'};
+const iconFor:Record<string,string>={overview:'layout',workshop:'building',business:'building',tools:'wrench',licenses:'book',files:'files',accounting:'receipt',loyalty:'wallet',support:'headset',remote:'monitor',communications:'message',vehicles:'car',documents:'files',consent:'megaphone',notes:'book',activity:'chart',settings:'settings'};
 export default function Customer360(){
- const{id:cid}=useParams();const[params,setParams]=useSearchParams();const{language,user}=useApp();const L=(k:string)=>cLabel(k,language);
+ const{id:cid}=useParams();const[params,setParams]=useSearchParams();const{language,user}=useApp();const L=(k:string)=>k==='workshop'?(language==='el'?'Πρόσβαση συνεργείου':'Workshop access'):cLabel(k,language);
  const[d,setD]=useState<any>(null),[error,setError]=useState<any>(null),[version,setVersion]=useState(0),[options,setOptions]=useState<any>({}),[edit,setEdit]=useState(false),[editor,setEditor]=useState<any>(null),[openGroup,setOpenGroup]=useState(()=>groupFor(params.get('section')||'overview')),[activity,setActivity]=useState<any[]>([]);
  const can=(p:string)=>user.permissions.includes(p);const refresh=()=>setVersion(v=>v+1);
  const tab=params.get('section')||'overview';
@@ -78,7 +78,7 @@ export default function Customer360(){
   return()=>{current=false;};
  },[cid,version]);
  if(!d||d.customer?.id!==cid)return <div className="c360-loading" data-testid="c360-loading"><InlineError error={error} id="c360-load-error"/>{!error&&<span className="loader"/>}</div>;
- const c=d.customer;const tabs=sections.filter(k=>k==='overview'||d.domains.includes(k));const active=tabs.includes(tab)?tab:'overview';
+ const c=d.customer;const tabs=sections.filter(k=>k==='workshop'?can('customer.settings.write')&&d.domains.includes('business'):k==='overview'||d.domains.includes(k));const active=tabs.includes(tab)?tab:'overview';
  const onEdit=(kind:string,initial?:any)=>setEditor({kind,initial});
  return <div className="customer360" data-testid="customer360-workspace"><Link className="back-link" data-testid="c360-back" to="/workspace/customers"><ArrowLeft size={15}/>{language==='el'?'Πελάτες':'Customers'}</Link><InlineError error={error} id="c360-workspace-error"/>
  <header className="c360-header"><div className="c360-identity"><span className="c360-avatar"><Building2 size={27}/></span><div><span className="c360-eyebrow" data-testid="c360-profile-label">CUSTOMER 360°</span><h1 data-testid="c360-customer-name">{c.business_name}</h1><div className="c360-meta"><Badge value={c.status}/><span data-testid="c360-customer-type">{c.customer_type==='business'?(language==='el'?'Επιχείρηση':'Business'):c.customer_type==='individual'?(language==='el'?'Ιδιώτης':'Individual'):L('unclassified')}</span><span data-testid="c360-relationship">{L(c.owner_org_id==='rteq'?'direct':'dealer')}</span><span data-testid="c360-location"><MapPin size={13}/>{c.city} {c.country_code}</span></div></div></div>
@@ -103,6 +103,7 @@ export default function Customer360(){
  <main className="c360-content" data-testid={`c360-section-${active}`}>
  {active==='overview'&&<><div className="c360-section-top"><h2>{L('overview')}</h2><span className="c360-muted">{c.email}</span></div><div className="c360-overview-shortcuts" aria-label={language==='el'?'Γρήγορη πλοήγηση':'Quick navigation'} data-testid="c360-overview-shortcuts">
   {[
+   {section:'workshop',label:L('workshop'),detail:language==='el'?'Επαφές και προσκλήσεις':'Contact permissions, invitation link or email'},
    {section:'tools',label:language==='el'?'Αγορασμένα εργαλεία':'Purchased tools',detail:language==='el'?'Σειριακοί αριθμοί και εγγυήσεις':'Serial numbers and warranties'},
    {section:'licenses',label:language==='el'?'Άδειες και ανανεώσεις':'Licences and renewals',detail:language==='el'?'Ενημερώσεις · Υποστήριξη · Συνδρομές':'Updates · Support · Subscriptions'},
    {section:'files',label:language==='el'?'Εργασίες αρχείων':'File orders',detail:language==='el'?'Επεξεργασία και ιστορικό':'Processing and history'},
@@ -113,6 +114,18 @@ export default function Customer360(){
    </button>)}
  </div>
  <div className="c360-summary">{Object.entries(d.summary).map(([k,v]:any)=><article key={k}><Icon name={iconFor[k]||'chart'} size={18}/><span>{L(k)}</span><strong data-testid={`c360-summary-${k}`}>{v??'—'}</strong></article>)}</div>{d.domains.includes('activity')&&<><div className="c360-section-top"><h2>{L('activity')}</h2><Button variant="secondary small" data-testid="c360-all-activity" onClick={()=>go('activity')}>{L('history')}</Button></div><ActivityList rows={activity.slice(0,8)}/></>}</>}
+ {active==='workshop'&&<>
+  <div className="c360-section-top"><h2>{L('workshop')}</h2>
+   {tabs.includes('settings')&&<Button variant="secondary small" onClick={()=>go('settings')}>{language==='el'?'Ρυθμίσεις πύλης':'Portal settings'}</Button>}
+   <Button variant="secondary small" onClick={()=>go('business')}>{L('business')}</Button>
+  </div>
+  <p>{language==='el'?'Ενεργοποιήστε την πύλη στις Ρυθμίσεις. Ελέγξτε τα δικαιώματα της επαφής παρακάτω.':'Enable the portal in Settings. Edit the contact below to choose what they can see, including Customer read. This grants access to this customer only. Staff and dealer access are separate.'}</p>
+  <details><summary>{language==='el'?'Επαγγελματικός λογαριασμός και έγκριση':'Business account and workshop approval'}</summary>
+   <BusinessApprovalPanel key={c.id+':'+version} customer={c} onSaved={refresh}/>
+  </details>
+  <CustomerInvitePanel key={cid+':'+version} cid={cid!} customer={c} onAddContact={can('customer.write')?()=>onEdit('contacts'):undefined}/>
+  <RecordsPanel cid={cid!} kind="contacts" version={version} canWrite={can('customer.write')} onEdit={onEdit} refresh={refresh}/>
+ </>}
  {active==='business'&&<><div className="c360-section-top"><h2>{L('business')}</h2>{can('customer.write')&&<Button variant="secondary small" data-testid="c360-edit-business" onClick={()=>setEdit(true)}><Pencil size={15}/>{L('edit')}</Button>}</div><dl className="c360-business-grid">{['legal_name','name','email','phone','secondary_phone','vat_number','tax_identification','country_code','region','city','postal_code','address','billing_address','shipping_address','website','internal_reference','internal_description'].map(k=><div key={k}><dt>{L(k)}</dt><dd data-testid={`c360-business-${k}`}>{c[k]||'—'}</dd></div>)}</dl>{can('customer.settings.write')&&<BusinessApprovalPanel key={c.id+':'+version} customer={c} onSaved={refresh}/>}<RecordsPanel cid={cid!} kind="contacts" version={version} canWrite={can('customer.write')} onEdit={onEdit} refresh={refresh}/>{can('customer.settings.write')&&<CustomerInvitePanel key={cid+':'+version} cid={cid!} customer={c} onAddContact={can('customer.write')?()=>onEdit('contacts'):undefined}/>}</>}
  {['tools','vehicles','notes'].includes(active)&&<RecordsPanel cid={cid!} kind={active} version={version} canWrite={can(active==='notes'?'customer.notes.write':'tools.write')} onEdit={onEdit} refresh={refresh} options={options} onAssign={active==='tools'&&can('licenses.write')?tool=>goLicenses('updates',tool.id):undefined}/>}
  {active==='licenses'&&<section className="c360-licence-hub" data-testid="c360-licence-hub">

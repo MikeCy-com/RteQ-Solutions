@@ -11,7 +11,7 @@ const LEGACY_INTEGRATION_TABS={
 };
 
 export function administrationPageTabs(user){
- return ['security','users','audit','integrations',...(user.permissions.includes('operations.alerts.read')?['operations_alerts']:[]),...(user.permissions.includes('dealer.relationships.manage')?['dealer_access']:[])];
+ return ['security','users',...(user.roles.includes('super_admin')?['roles']:[]),'audit','integrations',...(user.permissions.includes('operations.alerts.read')?['operations_alerts']:[]),...(user.permissions.includes('dealer.relationships.manage')?['dealer_access']:[])];
 }
 
 export function integrationSettingsTabs(user){

@@ -42,7 +42,10 @@ async def settings(user=Depends(current_user)):
     await admin(user)
     config=await db.ai_settings.find_one({'id':'gateway'},{'_id':0})
     providers=await db.ai_provider_configs.find({},{'_id':0}).to_list(20)
-    return {**config,'providers':[safe_config(p) for p in providers],'protocols':['openai','anthropic','gemini','compatible']}
+    public_articles=await db.knowledge_articles.count_documents({
+        'ai_approval.state':'approved','website_visible':True,
+        'approved_snapshot.visibility':'customer','approved_snapshot.customer_id':None})
+    return {**config,'approved_public_articles':public_articles,'providers':[safe_config(p) for p in providers],'protocols':['openai','anthropic','gemini','compatible']}
 
 class ProviderEdit(StepUp):
     model:str=Field(min_length=1,max_length=160)
@@ -60,6 +63,8 @@ async def save_provider(id:str,body:ProviderEdit,user=Depends(current_user)):
     if not old:fail(404,'PROVIDER_NOT_FOUND','Provider not found.')
     if not re.fullmatch(r'[A-Za-z0-9_./:-]{1,160}',body.model) or '://' in body.model:fail(422,'INVALID_MODEL','Enter a model identifier, not a URL.')
     if body.api_key and any(c.isspace() for c in body.api_key):fail(422,'INVALID_API_KEY','API keys cannot contain whitespace or header delimiters.')
+    if body.clear_key and body.api_key:
+        fail(422,'CONFLICTING_KEY_ACTION','Choose either replace or remove key.')
     base=os.environ[PROFILES[id]['env']] if id in PROFILES and PROFILES[id]['env'] else body.base_url.rstrip('/')
     if body.api_key and body.api_key in base:fail(422,'UNSAFE_PROVIDER_URL','Provider credentials must not be embedded in an API URL.')
     try:await validate_destination(base)
@@ -82,11 +87,14 @@ async def validate_provider(id:str,user=Depends(current_user)):
     if not p or not p.get('encrypted_key'):fail(409,'PROVIDER_KEY_REQUIRED','Save this provider’s own API key first.')
     try:await validate_credentials(p,crypto.decrypt(p['encrypted_key'].encode()).decode())
     except (ProviderFailure,ValueError,InvalidToken) as e:
-        await db.ai_provider_configs.update_one({'id':id,'revision':p['revision']},{'$set':{'validated':False,'validated_at':None}})
-        await db.ai_settings.update_one({'id':'gateway','active_provider':id},{'$set':{'enabled':False}})
+        failed=await db.ai_provider_configs.update_one({'id':id,'revision':p['revision']},
+            {'$set':{'validated':False,'validated_at':None},'$inc':{'revision':1}})
+        if not failed.matched_count:
+            fail(409,'VERSION_CONFLICT','Provider changed during validation. Reload settings.')
+        await db.ai_settings.update_one({'id':'gateway','active_provider':id},{'$set':{'enabled':False},'$inc':{'revision':1}})
         await audit(user,'ai.provider_validation_failed','ai_provider',id,after={'code':getattr(e,'code','VALIDATION_FAILED')})
         fail(502,getattr(e,'code','VALIDATION_FAILED'),'Provider validation failed. Check the key, model and endpoint. Generation remains disabled.')
-    r=await db.ai_provider_configs.update_one({'id':id,'revision':p['revision']},{'$set':{'validated':True,'validated_at':now()}})
+    r=await db.ai_provider_configs.update_one({'id':id,'revision':p['revision']},{'$set':{'validated':True,'validated_at':now()},'$inc':{'revision':1}})
     if not r.matched_count:fail(409,'VERSION_CONFLICT','Provider changed during validation. Test the current configuration again.')
     await audit(user,'ai.provider_validated','ai_provider',id)
     return await settings(user)
@@ -108,10 +116,10 @@ async def set_gateway(body:GatewayEdit,user=Depends(current_user)):
     if body.enabled and (not p.get('encrypted_key') or not p.get('validated')):fail(409,'PROVIDER_NOT_VALIDATED','Configure and validate the selected provider before enabling generation.')
     await step_up(user,body)
     await still_authorized(user)
-    values=body.model_dump(exclude={'current_password','current_code','revision'})
+    values=body.model_dump(exclude={'current_password','current_code','revision'},exclude_unset=True)
     r=await db.ai_settings.update_one({'id':'gateway','revision':body.revision},{'$set':{**values,'updated_at':now()},'$inc':{'revision':1}})
     if not r.modified_count:fail(409,'VERSION_CONFLICT','Gateway settings changed. Reload before saving.')
-    await audit(user,'ai.gateway_settings_changed','ai_settings','gateway',after={'active_provider':body.active_provider,'enabled':body.enabled})
+    await audit(user,'ai.gateway_settings_changed','ai_settings','gateway',after=values)
     return await settings(user)
 
 async def active_provider():

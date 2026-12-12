@@ -10,25 +10,35 @@ import {InlineError} from '../components/InlineError';
 import '../ai.css';
 
 export default function AiSettings({embedded=false}:{embedded?:boolean}){
- const{t}=useApp();
- const[data,setData]=useState<any>(null),[selected,setSelected]=useState('openai');
+ const{t,language}=useApp();const el=language==='el';
+ const[data,setData]=useState<any>(null),[selected,setSelected]=useState('');
  const[provider,setProvider]=useState<any>(null),[policy,setPolicy]=useState<any>(null);
  const[apiKey,setApiKey]=useState(''),[clear,setClear]=useState(false),[busy,setBusy]=useState(false);
  const[failure,setFailure]=useState<any>(null),[action,setAction]=useState<'provider'|'gateway'|null>(null);
  const[proof,setProof]=useState({current_password:'',current_code:''});
+ const savedPolicy=(d:any)=>({active_provider:d.active_provider,enabled:d.enabled,knowledge_only_enabled:d.knowledge_only_enabled??true,daily_limit:d.daily_limit,max_output_tokens:d.max_output_tokens,timeout_seconds:d.timeout_seconds,revision:d.revision});
  const accept=(d:any)=>{
   setData(d);
-  setPolicy({active_provider:d.active_provider,enabled:d.enabled,daily_limit:d.daily_limit,max_output_tokens:d.max_output_tokens,timeout_seconds:d.timeout_seconds,revision:d.revision});
-  setProvider(d.providers.find((x:any)=>x.id===selected)||d.providers[0]);setApiKey('');setClear(false);
+  setPolicy(savedPolicy(d));
+  const next=d.providers.find((x:any)=>x.id===(selected||d.active_provider))||d.providers[0];setSelected(next.id);setProvider(next);setApiKey('');setClear(false);
  };
  useResourceEffect(()=>{api('/ai/settings').then(accept).catch(setFailure);},[]);
  const choose=(id:string)=>{setSelected(id);setProvider(data.providers.find((p:any)=>p.id===id));setApiKey('');setClear(false);setFailure(null);};
+ const active=data?.providers.find((p:any)=>p.id===data.active_provider);
+ const policyProvider=data?.providers.find((p:any)=>p.id===policy?.active_provider);
+ const ready=!!(active?.key_configured&&active?.validated);
+ const mode=data?.enabled&&ready?(el?'Παραγωγή με μοντέλο':'Model generation'):(data?.knowledge_only_enabled??true)?(el?'Μόνο εγκεκριμένες γνώσεις':'Approved knowledge only'):(el?'Ανενεργό':'Off');
+ const policyDirty=policy&&Object.keys(policy).some(k=>policy[k]!== (k==='knowledge_only_enabled'?data[k]??true:data[k]));
+ const limitsValid=policy&&[[policy.daily_limit,1,500],[policy.max_output_tokens,300,4000],[policy.timeout_seconds,15,120]].every(([v,min,max])=>Number.isInteger(v)&&v>=min&&v<=max);
  const begin=(a:'provider'|'gateway')=>{setProof({current_password:'',current_code:''});setAction(a);setFailure(null);};
  const close=()=>{if(!busy){setAction(null);setProof({current_password:'',current_code:''});}};
  const validateSaved=async()=>{
   setBusy(true);setFailure(null);
   try{accept(await api('/ai/settings/providers/'+provider.id+'/validate','POST'));toast.success(t('verified'));}
-  catch(e){setFailure(e);}finally{setBusy(false);}
+  catch(e){
+   setFailure(e);
+   try{accept(await api('/ai/settings'));}catch{setData(null);}
+  }finally{setBusy(false);}
  };
  const confirm=async(e:React.FormEvent)=>{
   e.preventDefault();setBusy(true);setFailure(null);
@@ -44,21 +54,30 @@ export default function AiSettings({embedded=false}:{embedded?:boolean}){
  return <>
   {!embedded&&<><PageHeading title={t('ai_provider_settings')} subtitle={t('ai_no_universal_fallback')}/><AiNav/></>}
   <InlineError error={!action?failure:null} id="ai-settings-error"/>
+  {data&&provider&&<section className="ai-panel-heading" data-testid="ai-live-mode">
+   <div><h2>{el?'Τρέχουσα λειτουργία':'Current answer mode'} · {mode}</h2>
+    {typeof data.approved_public_articles==='number'&&<p>{el?'Εγκεκριμένα δημόσια άρθρα':'Approved public articles'} · {data.approved_public_articles}</p>}
+    {data.approved_public_articles===0&&<Notice>{el?'Εγκρίνετε δημόσιο περιεχόμενο στη βάση γνώσεων πριν από τη δοκιμή.':'Approve a website-visible customer article in the knowledge base before testing public answers.'}</Notice>}
+    <p>{active?.name} · {active?.model} · {active?.key_configured?t('ai_key_stored'):(el?'Χρειάζεται κλειδί':'Key required')} · {active?.validated?t('verified'):(el?'Απαιτείται έλεγχος':'Validation required')}</p>
+    <p>{el?'Αποθηκεύστε και ελέγξτε τον πάροχο. Επιλέξτε τον ως ενεργό, ενεργοποιήστε την παραγωγή και αποθηκεύστε.':'Save and validate a provider, choose it as active, enable generation and save. Editing the active provider turns generation off until you validate and enable it again.'}</p>
+   </div>
+  </section>}
   {data&&provider&&<div className="ai-settings-layout">
    <section className="ai-provider-section">
     <div className="ai-panel-heading"><KeyRound size={19}/><h2>{t('ai_provider')}</h2></div>
-    <div className="ai-provider-picker">{data.providers.map((p:any)=><button key={p.id} disabled={busy} data-testid={`ai-provider-${p.id}`} className={selected===p.id?'selected':''} onClick={()=>choose(p.id)}><span>{p.name}</span><Badge value={p.validated?'verified':p.key_configured?'unverified':'inactive'}/></button>)}</div>
+    <div className="ai-provider-picker">{data.providers.map((p:any)=><button key={p.id} disabled={busy||!!dirty} data-testid={`ai-provider-${p.id}`} className={selected===p.id?'selected':''} onClick={()=>choose(p.id)}><span>{p.name}</span><Badge value={p.validated?'verified':p.key_configured?'unverified':'inactive'}/></button>)}</div>
     <div className="ai-provider-form">
      <div className="ai-provider-status"><strong>{provider.name}</strong><span data-testid="ai-key-state"><LockKeyhole size={14}/>{t(provider.key_configured?'ai_key_stored':'ai_key_missing')}</span></div>
-     <Field label={t('ai_model')}><input data-testid="ai-provider-model" value={provider.model} maxLength={160} onChange={e=>setProvider({...provider,model:e.target.value})}/></Field>
-     <Field label={t('ai_base_url')}><input data-testid="ai-provider-url" value={provider.base_url} readOnly={provider.protocol!=='compatible'} onChange={e=>setProvider({...provider,base_url:e.target.value})} placeholder="https://"/></Field>
-     <Field label={t(provider.key_configured?'ai_replace_key':'ai_api_key')}><input data-testid="ai-provider-key" type="password" autoComplete="new-password" value={apiKey} onChange={e=>setApiKey(e.target.value)} maxLength={1000} placeholder={provider.key_configured?'••••••••':''}/></Field>
-     {provider.key_configured&&<label className="checkbox-label"><input data-testid="ai-provider-clear-key" type="checkbox" checked={clear} onChange={e=>setClear(e.target.checked)}/>{t('ai_clear_key')}</label>}
-     <label className="checkbox-label"><input data-testid="ai-provider-schema" type="checkbox" checked={provider.structured_output} onChange={e=>setProvider({...provider,structured_output:e.target.checked})}/>{t('ai_structured_output')}</label>
-     {provider.protocol==='compatible'&&<label className="checkbox-label"><input data-testid="ai-provider-stream-usage" type="checkbox" checked={provider.usage_stream} onChange={e=>setProvider({...provider,usage_stream:e.target.checked})}/>{t('ai_stream_usage')}</label>}
+     <Field label={t('ai_model')}><input data-testid="ai-provider-model" disabled={busy||policyDirty} value={provider.model} maxLength={160} onChange={e=>setProvider({...provider,model:e.target.value})}/></Field>
+     <Field label={t('ai_base_url')}><input data-testid="ai-provider-url" disabled={busy||policyDirty} value={provider.base_url} readOnly={provider.protocol!=='compatible'} onChange={e=>setProvider({...provider,base_url:e.target.value})} placeholder="https://"/></Field>
+     <Field label={t(provider.key_configured?'ai_replace_key':'ai_api_key')}><input data-testid="ai-provider-key" disabled={busy||policyDirty||clear} type="password" autoComplete="new-password" value={apiKey} onChange={e=>setApiKey(e.target.value)} maxLength={1000} placeholder={provider.key_configured?'••••••••':''}/></Field>
+     {provider.key_configured&&<label className="checkbox-label"><input data-testid="ai-provider-clear-key" disabled={busy||policyDirty||!!apiKey} type="checkbox" checked={clear} onChange={e=>setClear(e.target.checked)}/>{t('ai_clear_key')}</label>}
+     <label className="checkbox-label"><input data-testid="ai-provider-schema" disabled={busy||policyDirty} type="checkbox" checked={provider.structured_output} onChange={e=>setProvider({...provider,structured_output:e.target.checked})}/>{t('ai_structured_output')}</label>
+     {provider.protocol==='compatible'&&<label className="checkbox-label"><input data-testid="ai-provider-stream-usage" disabled={busy||policyDirty} type="checkbox" checked={provider.usage_stream} onChange={e=>setProvider({...provider,usage_stream:e.target.checked})}/>{t('ai_stream_usage')}</label>}
+     {!!dirty&&<Button variant="secondary" disabled={busy} onClick={()=>choose(selected)}>{el?'Απόρριψη αλλαγών':'Discard provider changes'}</Button>}
      <div className="ai-settings-actions">
-      <Button data-testid="ai-save-provider" disabled={busy||!provider.model||!provider.base_url} onClick={()=>begin('provider')}>{t('ai_save_provider')}<ArrowRight size={15}/></Button>
-      <Button variant="secondary" data-testid="ai-validate-provider" disabled={busy||!provider.key_configured||!!dirty} onClick={validateSaved}><ShieldCheck size={15}/>{t('ai_test_provider')}</Button>
+      <Button data-testid="ai-save-provider" disabled={busy||policyDirty||!dirty||!provider.model||!provider.base_url||!!(clear&&apiKey)} onClick={()=>begin('provider')}>{t('ai_save_provider')}<ArrowRight size={15}/></Button>
+      <Button variant="secondary" data-testid="ai-validate-provider" disabled={busy||policyDirty||!provider.key_configured||!!dirty} onClick={validateSaved}><ShieldCheck size={15}/>{t('ai_test_provider')}</Button>
      </div>
      {provider.validated_at&&<small data-testid="ai-provider-validated-at">{t('verified')}: <DateText value={provider.validated_at}/></small>}
     </div>
@@ -66,11 +85,15 @@ export default function AiSettings({embedded=false}:{embedded?:boolean}){
    <section className="ai-gateway-policy">
     <div className="ai-panel-heading"><Settings2 size={18}/><h2>{t('ai_gateway')}</h2><Badge value={data.enabled?'active':'inactive'}/></div>
     <div className="ai-policy-body">
-     <Field label={t('ai_active_provider')}><select data-testid="ai-active-provider" value={policy.active_provider} onChange={e=>setPolicy({...policy,active_provider:e.target.value,enabled:false})}>{data.providers.map((p:any)=><option key={p.id} value={p.id} label={p.name}/>)}</select></Field>
-     <label className="checkbox-label ai-enable-switch"><input data-testid="ai-enable-generation" type="checkbox" checked={policy.enabled} disabled={!data.providers.find((p:any)=>p.id===policy.active_provider)?.validated} onChange={e=>setPolicy({...policy,enabled:e.target.checked})}/>{t('ai_enable')}</label>
+     <Field label={t('ai_active_provider')}><select data-testid="ai-active-provider" disabled={busy||!!dirty} value={policy.active_provider} onChange={e=>setPolicy({...policy,active_provider:e.target.value,enabled:false})}>{data.providers.map((p:any)=><option key={p.id} value={p.id} label={p.name}/>)}</select></Field>
+     <label className="checkbox-label ai-enable-switch"><input data-testid="ai-enable-generation" type="checkbox" checked={policy.enabled} disabled={!policyProvider?.validated||!policyProvider?.key_configured||busy||!!dirty} onChange={e=>setPolicy({...policy,enabled:e.target.checked})}/>{t('ai_enable')}</label>
      <p>{t('ai_enable_note')}</p>
-     {[['daily_limit','ai_daily_limit',1,500],['max_output_tokens','ai_max_tokens',300,4000],['timeout_seconds','ai_timeout',15,120]].map(([key,label,min,max])=><Field key={String(key)} label={t(String(label))}><input data-testid={`ai-policy-${key}`} type="number" min={Number(min)} max={Number(max)} value={policy[String(key)]} onChange={e=>setPolicy({...policy,[String(key)]:Number(e.target.value)})}/></Field>)}
-     <Button data-testid="ai-save-gateway" disabled={busy} onClick={()=>begin('gateway')}>{t('save')}<Check size={15}/></Button>
+     <label className="checkbox-label"><input type="checkbox" data-testid="ai-knowledge-only" disabled={busy||!!dirty} checked={policy.knowledge_only_enabled} onChange={e=>setPolicy({...policy,knowledge_only_enabled:e.target.checked})}/>{el?'Χρήση εγκεκριμένων γνώσεων όταν η παραγωγή είναι ανενεργή':'Allow approved knowledge answers when generation is off or unavailable at startup'}</label>
+     {!policy.enabled&&!policy.knowledge_only_enabled&&<Notice>{el?'Οι απαντήσεις θα απενεργοποιηθούν.':'Both answer modes will be off.'}</Notice>}
+     {!limitsValid&&<Notice>{el?'Ελέγξτε τα όρια.':'Use 1–500 requests, 300–4,000 output tokens and 15–120 seconds.'}</Notice>}
+     {[['daily_limit','ai_daily_limit',1,500],['max_output_tokens','ai_max_tokens',300,4000],['timeout_seconds','ai_timeout',15,120]].map(([key,label,min,max])=><Field key={String(key)} label={t(String(label))}><input data-testid={`ai-policy-${key}`} type="number" disabled={busy||!!dirty} min={Number(min)} max={Number(max)} value={policy[String(key)]} onChange={e=>setPolicy({...policy,[String(key)]:Number(e.target.value)})}/></Field>)}
+     {policyDirty&&<Button variant="secondary" disabled={busy} onClick={()=>setPolicy(savedPolicy(data))}>{el?'Απόρριψη αλλαγών πολιτικής':'Discard policy changes'}</Button>}
+     <Button data-testid="ai-save-gateway" disabled={busy||!!dirty||!limitsValid||!policyDirty} onClick={()=>begin('gateway')}>{t('save')}<Check size={15}/></Button>
     </div>
     <Notice>{t('ai_compatibility_note')}</Notice>
    </section>

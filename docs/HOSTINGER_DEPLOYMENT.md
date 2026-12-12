@@ -1,5 +1,20 @@
 # Hostinger VPS deployment
 
+## Before updating an existing project
+
+Run these checks on the VPS from a separate reviewed checkout that contains the release profile. Use the same Docker account, environment settings and registry login used by Docker Manager. Leave the running project in place during the checks.
+
+1. Record the current source SHA, Compose configuration and image digests privately. Verify a recent restorable database and media backup. Check free disk, RAM, the reverse proxy and current health.
+2. For a public repository set `RTEQ_SOURCE_TRANSPORT=https`. For private source use the default `ssh` and the read-only deploy key. Git checkout and private GHCR image pulls are separate checks. Public Git access does not make the four runtime images public.
+3. Run `bash deployment/preflight-hostinger.sh FULL_40_CHARACTER_COMMIT_SHA`. It validates required settings, pulls the pinned images and fetches the exact commit into a disposable container directory. It checks release files before exit. A failure stops this check without restarting any service. It does not test the production database, run installation scripts or start a release.
+4. Require the GitHub checks for that SHA, including the frontend build and database startup tests. Verify the same release in staging. Reimport the reviewed Compose file with the same project and volume names. Set `RTEQ_SOURCE_REF` to the verified SHA. Do not rely on a moving main branch between checks and rollout.
+5. During the approved update, watch the source, mongo-init, API and frontend logs separately. The source log prints the candidate and previous revision. The website waits for a healthy API, then installs dependencies and builds. Verify both health URLs below, sign-in, media delivery and the published catalogue before announcing completion.
+
+If Docker Manager still shows a deployment after cancellation, check the project status and active containers. Avoid starting another rollout while the management operation is pending. Ask Hostinger support to clear a stale management lock if it persists. Do not remove the project or data volumes. A repository change cannot clear a provider-side lock.
+
+If startup fails, keep the first failing service log. Check image authorization on pull errors, the selected transport on source errors, and index or schema messages on API failures. Restore the previous reviewed profile and SHA only after checking database compatibility. Do not blindly roll back database changes. Follow the backup recovery procedure if a migration requires restoration.
+
+
 The RTEQ repository is a monorepo. Its root contains the `frontend/` and `backend/` directories. Always deploy the repository root so the Node website and FastAPI backend are both included. This resolves the previous “no backend folder” deployment error.
 
 The repository root now has a Docker deployment: `docker-compose.yml` and service Dockerfiles. It runs the React/SEO website, FastAPI API, and MongoDB as a single-node replica set. MongoDB is isolated on a private Docker network and persistent volume; the website/API use the VPS's existing Traefik reverse proxy. Financial posting remains fail-closed until signed launch approvals are configured.

@@ -31,6 +31,8 @@ jobs:
         run: |
           docker compose -f docker-compose.yml config --quiet
           docker compose -f docker-compose.hostinger.yml config --quiet
+          bash -n deployment/preflight-hostinger.sh
+          python -m unittest discover -s deployment -p 'test_hostinger_preflight.py'
 
   mobile-auth:
     runs-on: ubuntu-latest
@@ -137,6 +139,7 @@ jobs:
           tests/test_customer360_settings_projection.py
           tests/test_dealer_access_admin.py
           tests/test_role_capability_matrix.py
+          tests/test_role_admin_policy.py tests/test_custom_roles.py tests/test_ai_extractive.py tests/test_ai_policy_controls.py
           tests/test_role_capability_bundles.py
           tests/test_admin_permission_overrides.py
           tests/test_emergency_session_revocation.py

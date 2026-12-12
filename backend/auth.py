@@ -69,7 +69,7 @@ def safe_user(user):
     return public
 
 async def attach_role_capability_overrides(user, database=None):
-    role_db=database or db
+    role_db=database if database is not None else db
     assigned=list(user.get('roles',[]))
     roles=[role for role in assigned if role in PERMISSIONS and role not in ROLE_CAPABILITY_LOCKED]
     custom_roles=[role for role in assigned if role not in PERMISSIONS]

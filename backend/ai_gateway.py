@@ -282,7 +282,7 @@ async def public_ask(body:PublicQuestion,request:Request):
         try:
             yield sse('stage',{'stage':'approved_public_evidence_checked','source_count':len(sources)})
             if mode=='knowledge_only':
-                answer=Answer.model_validate(grounded_extractive_answer(question+' '+' '.join(previous_questions),sources,body.language))
+                answer=Answer.model_validate(grounded_extractive_answer(question,sources,body.language))
                 answer.answer=redact(answer.answer)
                 if await request.is_disconnected():raise asyncio.CancelledError()
                 current_settings=await db.ai_settings.find_one({'id':'gateway'},{'_id':0,'revision':1,'knowledge_only_enabled':1})
@@ -372,7 +372,7 @@ async def ask(id:str,body:Question,request:Request,user=Depends(current_user)):
             yield sse('context',{'run_id':run['id'],'question':question,'checks':current['checks'],'source_count':len(sources)})
             yield sse('stage',{'stage':'approved_evidence_checked'})
             if mode=='knowledge_only':
-                answer=Answer.model_validate(grounded_extractive_answer(question+' '+' '.join(prior_questions),sources,response_language))
+                answer=Answer.model_validate(grounded_extractive_answer(question,sources,response_language))
                 answer.answer=redact(answer.answer)
                 if await request.is_disconnected():raise asyncio.CancelledError()
                 fresh_user=await current_user(request)

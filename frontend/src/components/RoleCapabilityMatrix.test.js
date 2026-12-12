@@ -68,3 +68,17 @@ test('edits an unlocked role bundle with a reason while leaving protected roles 
  });
  await act(async()=>root.unmount());
 });
+
+test('a template starts with the currently allowed permissions and stays editable',async()=>{
+ api.mockResolvedValue({roles:[{role:'marketing',editable:true,permissions:['marketing.write']},{role:'admin',editable:false,permissions:['users.write']}]});
+ const container=document.createElement('div'),root=createRoot(container);
+ await act(async()=>root.render(<RoleCapabilityMatrix/>));
+ expect(container.querySelector('[data-testid="role-template-admin"]')).toBeNull();
+ await act(async()=>container.querySelector('[data-testid="role-template-marketing"]').click());
+ expect(container.querySelector('[data-testid="custom-role-key"]').value).toBe('custom_marketing');
+ const check=container.querySelector('[data-testid="role-permission-marketing.write"]');
+ expect(check.checked).toBe(true);
+ await act(async()=>check.click());
+ expect(check.checked).toBe(false);
+ await act(async()=>root.unmount());
+});

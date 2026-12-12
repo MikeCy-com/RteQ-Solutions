@@ -393,6 +393,8 @@ async def product(id:str,user=Depends(current_user)):
 async def create_product(body:Product,user=Depends(current_user)):
     await action(user,'shop.products.create');data=await prepare(body.model_dump(exclude={'revision'}),user)
     row=document(**data,status='draft',workflow='draft',publication=None,revision=1,created_by=user['id'],commerce_schema_version=1)
+    # Empty arrays collide in the unique sparse multikey index. Omit absent lookup keys.
+    if not row.get('barcode_keys'):row.pop('barcode_keys',None)
     try:await db.products.insert_one(row.copy())
     except DuplicateKeyError as exc:duplicate_key_failure(exc)
     await audit(user,'shop.product_created','product',row['id'])
@@ -414,7 +416,11 @@ async def update_product(id:str,body:Product,user=Depends(current_user)):
     product_filter={'id':id,'revision':body.revision}
     if old.get('inventory_revision') is None:product_filter['$or']=[{'inventory_revision':{'$exists':False}},{'inventory_revision':0}]
     else:product_filter['inventory_revision']=old['inventory_revision']
-    try:result=await db.products.update_one(product_filter,{'$set':{**data,'status':'draft','workflow':'draft','updated_at':now(),'updated_by':user['id']},'$inc':{'revision':1}})
+    change={'$set':{**data,'status':'draft','workflow':'draft','updated_at':now(),'updated_by':user['id']},'$inc':{'revision':1}}
+    if not data.get('barcode_keys'):
+        change['$set'].pop('barcode_keys',None)
+        change['$unset']={'barcode_keys':''}
+    try:result=await db.products.update_one(product_filter,change)
     except DuplicateKeyError as exc:duplicate_key_failure(exc)
     if not result.modified_count:fail(409,'VERSION_CONFLICT','Product changed. Reload before saving.')
     await db.product_revisions.insert_one(document(product_id=id,snapshot=old,actor_id=user['id']))

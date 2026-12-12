@@ -20,6 +20,7 @@ jest.mock('../components/Elements',()=>{
   Button:({children,...props})=>ReactLib.createElement('button',props,children),
   Badge:({value})=>ReactLib.createElement('span',null,value),
   DateText:({value})=>ReactLib.createElement('span',null,value||'—'),
+  Field:({children})=>ReactLib.createElement('label',null,children),
   Icon:()=>null,
  };
 });
@@ -151,5 +152,15 @@ test('overview offers quick links to the canonical tool and licence areas',async
  expect(view.container.querySelector('[data-testid="c360-overview-shortcuts"]')).not.toBeNull();
  await act(async()=>view.container.querySelector('[data-testid="c360-shortcut-licenses"]').click());
  expect(globalThis.__c360SetParams).toHaveBeenCalledWith({section:'licenses'});
+ await closeCustomer360(view);
+});
+
+test('workshop access is scoped to staff with settings access',async()=>{
+ let view=await renderCustomer360('section=workshop',['customer.read']);
+ expect(view.container.querySelector('[data-testid="c360-nav-workshop"]')).toBeNull();
+ await closeCustomer360(view);
+ view=await renderCustomer360('section=workshop',['customer.read','customer.settings.write']);
+ expect(view.container.querySelector('[data-testid="customer-invitations"]')).not.toBeNull();
+ expect(view.container.querySelector('[data-testid="crm-business-approval"]')).not.toBeNull();
  await closeCustomer360(view);
 });
