@@ -51,6 +51,10 @@ services:
         for file in backend/requirements.txt backend/server.py frontend/package.json frontend/yarn.lock frontend/website-server.cjs frontend/seo-middleware.cjs frontend/build-app-icons.cjs frontend/public/manifest.json frontend/public/rteq-sw.js frontend/public/brand/rteq-icon.svg deployment/mongo-init.sh; do
           git cat-file -e "$$sha:$$file" || { echo "Missing release file $$file" >&2; exit 1; }
         done
+        if [ "$${#RTEQ_SOURCE_REF}" = 40 ] && [ "$$sha" != "$$RTEQ_SOURCE_REF" ]; then
+          echo "Fetched revision differs from release pin" >&2
+          exit 1
+        fi
         echo "RTEQ candidate $$sha"
         if [ "$$RTEQ_PREFLIGHT_ONLY" = 1 ]; then exit 0; fi
         if git rev-parse --verify HEAD >/dev/null 2>&1; then
@@ -257,6 +261,7 @@ services:
       start_period: 600s
     labels:
       - "traefik.enable=true"
+      - "com.rteq.release=${RTEQ_SOURCE_REF:-main}"
       - "traefik.docker.network=rteq_proxy"
       - "traefik.http.routers.rteq-api-ip.rule=Host(`${IP_HOST:-187.126.13.247}`) && PathPrefix(`/api`)"
       - "traefik.http.routers.rteq-api-ip.priority=110"
@@ -309,6 +314,7 @@ services:
         echo "Building website"
         yarn build
         test -s build/index.html
+        printf '%s\n' "$$RTEQ_SOURCE_REF" > .revision
         echo "Starting website"
         exec node website-server.cjs
     restart: unless-stopped
@@ -319,6 +325,7 @@ services:
         condition: service_healthy
     environment:
       NODE_ENV: production
+      RTEQ_SOURCE_REF: ${RTEQ_SOURCE_REF:-main}
       PORT: "3000"
       PUBLIC_APP_URL: ${PUBLIC_APP_URL:?Set PUBLIC_APP_URL}
       REACT_APP_BACKEND_URL: ${PUBLIC_APP_URL:?Set PUBLIC_APP_URL}
@@ -336,6 +343,7 @@ services:
       start_period: 600s
     labels:
       - "traefik.enable=true"
+      - "com.rteq.release=${RTEQ_SOURCE_REF:-main}"
       - "traefik.docker.network=rteq_proxy"
       - "traefik.http.routers.rteq-web-ip.rule=Host(`${IP_HOST:-187.126.13.247}`)"
       - "traefik.http.routers.rteq-web-ip.priority=20"
