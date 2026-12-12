@@ -55,6 +55,52 @@ function respond(url,staff) {
     default: return [];
   }
 }
+// Validate a real worker registration and generated PNGs on the isolated
+// GitHub runner. Only explicitly named application assets can be read.
+async function workerSmoke(browser,manifest){
+ const assets=new Map([['/manifest.json','application/manifest+json'],['/rteq-sw.js','text/javascript'],
+  ...manifest.icons.map(icon=>[icon.src,'image/png']),['/brand/rteq-180.png','image/png']]);
+ const server=require('node:http').createServer((req,res)=>{
+  if(req.url==='/')return res.writeHead(200,{'Content-Type':'text/html'}).end('<!doctype html><link rel="manifest" href="/manifest.json"><title>Worker test</title>');
+  // A worker can have a separate network context from the offline tab.
+  if(req.url==='/app')return req.socket.destroy();
+  if(!assets.has(req.url))return res.writeHead(404).end();
+  res.writeHead(200,{'Content-Type':assets.get(req.url)}).end(fs.readFileSync(path.join(build,req.url)));
+ });
+ await new Promise((resolve,reject)=>server.once('error',reject).listen(0,'127.0.0.1',resolve));
+ const base='http://127.0.0.1:'+server.address().port;
+ const context=await browser.newContext();
+ try{
+  const page=await context.newPage();
+  page.setDefaultTimeout(9000);
+  await page.goto(base);
+  const sizes=await page.evaluate(async()=>{
+   const metadata=await (await fetch(document.querySelector('link[rel=manifest]').href)).json();
+   const dimensions=[];
+   for(const src of [...metadata.icons.map(i=>i.src),'/brand/rteq-180.png']){
+    const img=new Image();img.src=src;await img.decode();
+    dimensions.push([img.naturalWidth,img.naturalHeight]);
+   }
+   await navigator.serviceWorker.register('/rteq-sw.js',{scope:'/'});
+   await navigator.serviceWorker.ready;
+   return dimensions;
+  });
+  assert.deepEqual(sizes,[[192,192],[512,512],[512,512],[180,180]]);
+  await page.reload();
+  assert.ok(await page.evaluate(()=>Boolean(navigator.serviceWorker.controller)));
+  await context.setOffline(true);
+  const res=await page.goto(base+'/app');
+  assert.equal(res.status(),503);
+  assert.equal(res.fromServiceWorker(),true);
+  assert.equal(await page.locator('a').getAttribute('href'),'/app');
+  assert.deepEqual(await page.evaluate(()=>caches.keys()),[]);
+  console.log('Chrome decoded all four RteQ launcher icons and returned a private-data-free offline retry');
+ }finally{
+  await context.close();
+  server.close();
+ }
+}
+
 async function smoke(browser,width,staff,launch='') {
   const context=await browser.newContext({viewport:{width,height:880},serviceWorkers:'block',locale:'en-GB'});
   if(launch==='ios')await context.addInitScript(()=>Object.defineProperty(navigator,'standalone',{value:true}));
@@ -102,6 +148,7 @@ async function smoke(browser,width,staff,launch='') {
         await test('dashboard-greeting').waitFor();
         assert.equal(new URL(page.url()).pathname,home);
         assert.equal(await test('workspace-view-website').count(),0);
+        assert.equal(await test('install-rteq').count(),0);
         await test('workspace-mobile-menu').click();
         await test('brand-home-link').click();
         assert.equal(await test('workspace-mobile-menu').getAttribute('aria-expanded'),'false');
@@ -131,6 +178,17 @@ async function smoke(browser,width,staff,launch='') {
     } else {
       await visit('/portal/support');
       assert.equal(await test('brand-home-link').getAttribute('href'),'/portal');
+      if(width===390){
+        await test('workspace-mobile-menu').click();
+        await page.evaluate(()=>{
+          const event=new Event('beforeinstallprompt',{cancelable:true});
+          event.prompt=async()=>{document.body.dataset.installPrompt='shown';};
+          window.dispatchEvent(event);
+        });
+        await test('install-rteq').click();
+        assert.equal(await page.locator('body').getAttribute('data-install-prompt'),'shown');
+        await test('workspace-mobile-menu').click();
+      }
       const reminder=test('cart-recovery');
       assert.equal(await reminder.getByRole('link').getAttribute('href'),'/cart');
       await reminder.getByRole('button',{name:'Later'}).click();
@@ -189,6 +247,7 @@ async function smoke(browser,width,staff,launch='') {
   }
   const browser=await chromium.launch({channel:'chrome',headless:true});
   try {
+    await workerSmoke(browser,manifest);
     await smoke(browser,390,true,'app');
     await smoke(browser,390,false,'ios');
     await smoke(browser,390,false,'guest');

@@ -25,10 +25,40 @@ export function startApp(){
   document.documentElement.dataset.rteqApp='true';
   document.title='RteQ';
   document.querySelector('meta[name=viewport]')?.setAttribute('content','width=device-width, initial-scale=1, viewport-fit=cover');
- }else document.getElementById('rteq-launch')?.remove();
+ }else{
+  document.getElementById('rteq-launch')?.remove();
+  captureInstall();
+ }
  if(process.env.NODE_ENV==='production'&&window.isSecureContext&&'serviceWorker' in navigator){
   navigator.serviceWorker.register('/rteq-sw.js',{scope:'/',updateViaCache:'none'}).catch(()=>{
    // Browser policy can disable workers. Online sign-in must still work.
   });
  }
+}
+
+type InstallEvent=Event & {prompt:()=>Promise<unknown>};
+let installPrompt:InstallEvent|null=null;
+const subscribers=new Set<()=>void>();
+function setPrompt(value:InstallEvent|null){
+ installPrompt=value;
+ subscribers.forEach(notify=>notify());
+}
+export function subscribeToInstall(notify:()=>void){
+ subscribers.add(notify);
+ return ()=>{subscribers.delete(notify);};
+}
+export function availableInstall(){return installPrompt;}
+function captureInstall(){
+ window.addEventListener('beforeinstallprompt',event=>{
+  if(!('prompt' in event)||typeof event.prompt!=='function')return;
+  if(/^\/(workspace|portal)(\/|$)/.test(window.location.pathname))event.preventDefault();
+  setPrompt(event as InstallEvent);
+ });
+ window.addEventListener('appinstalled',()=>setPrompt(null));
+}
+export async function showInstall(){
+ const prompt=installPrompt;
+ if(!prompt)return;
+ setPrompt(null);
+ await prompt.prompt();
 }

@@ -50,3 +50,5 @@ html[data-rteq-app] {
  [data-rteq-app] .workspace-sidebar {overflow-y:auto}
  [data-rteq-app] .workspace-sidebar nav {overflow:visible;flex:none}
 }
+
+.workspace-sidebar-bottom .rq-install-help {margin:0 0 10px;color:#fafafa;font-size:13px;line-height:1.55}
