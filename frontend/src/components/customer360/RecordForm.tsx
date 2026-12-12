@@ -1,3 +1,4 @@
+import {useEditConfirmation} from '../EditConfirmation';
 import React,{useState} from 'react';
 import {Plus,Trash2,Eye,EyeOff} from 'lucide-react';
 import {toast} from 'sonner';
@@ -44,6 +45,7 @@ export const Fields=({specs,f,setF,options={},prefix='c360',readonly=[]}:{specs:
 };
 
 export const RecordForm=({cid,kind,initial,options,onClose,onSaved}:{cid:string;kind:string;initial:any;options:any;onClose:()=>void;onSaved:()=>void})=>{
+ const confirmation=useEditConfirmation();
  const{language,user}=useApp();const L=(k:string)=>cLabel(k,language);const specs=recordSpecs(kind);
  const[f,setF]=useState<any>(()=>Object.fromEntries(specs.map(s=>[s.key,initial?.[s.key]??(s.key==='tool_id'&&options.selectedTool?options.selectedTool:s.value)])));
  const[points,setPoints]=useState<any[]>((initial?.remote_endpoints||[]).map((e:any)=>Object.fromEntries(['id','name','platform','teamviewer_id','device_identifier','preparation','enabled'].map(k=>[k,e[k]??(k==='enabled'?true:'')]))));
@@ -57,7 +59,9 @@ export const RecordForm=({cid,kind,initial,options,onClose,onSaved}:{cid:string;
  const toggleSensitiveIdentifiers=async()=>{if(!initial||sensitiveBusy)return;if(sensitiveOpen){setSensitiveOpen(false);return;}setSensitiveBusy(true);setError(null);try{const values=await api(`/customers/${cid}/360/records/vehicles/${initial.id}/identifiers`);setF((current:any)=>({...current,...values}));setSensitiveOpen(true);}catch(e){setError(e);}finally{setSensitiveBusy(false);}};
  const displayF=kind==='vehicles'&&initial&&!sensitiveOpen?{...f,vin:maskIdentifier(f.vin),license_plate:maskIdentifier(f.license_plate)}:f;
  const editFields=(next:any)=>{if(kind==='vehicles'&&initial&&!sensitiveOpen){setF((current:any)=>({...next,vin:current.vin,license_plate:current.license_plate}));return;}setF(next);};
- return <Modal open onClose={onClose} title={`${L(initial?'edit':'add')} · ${L(kind)}`}><form onSubmit={async e=>{e.preventDefault();setBusy(true);setError(null);try{let data={...f,...(kind==='tools'?{remote_endpoints:points}:{}),...(kind==='vehicles'?{technical_control_units:technicalUnits.filter(vehicleUnitHasData).map(vehicleUnitPayload)}:{}),...(initial?{record_version:initial.record_version}:{})};if(!data.product_id&&kind==='tools')data.product_id=null;if(kind==='notes')data.reminder_at=data.reminder_at?new Date(data.reminder_at).toISOString():null;await api(`/customers/${cid}/360/records/${kind}${initial?'/'+initial.id:''}`,initial?'PUT':'POST',data);toast.success(L('save'));onSaved();onClose();}catch(e){setError(e);}finally{setBusy(false);}}}>
+ return <Modal open onClose={onClose} title={`${L(initial?'edit':'add')} · ${L(kind)}`}><form onSubmit={async e=>{e.preventDefault();
+  if(busy||!await confirmation.ask('save',L(initial?'edit':'add')+' · '+L(kind),initial?.record_version))return;
+  setBusy(true);setError(null);try{let data={...f,...(kind==='tools'?{remote_endpoints:points}:{}),...(kind==='vehicles'?{technical_control_units:technicalUnits.filter(vehicleUnitHasData).map(vehicleUnitPayload)}:{}),...(initial?{record_version:initial.record_version}:{})};if(!data.product_id&&kind==='tools')data.product_id=null;if(kind==='notes')data.reminder_at=data.reminder_at?new Date(data.reminder_at).toISOString():null;await api(`/customers/${cid}/360/records/${kind}${initial?'/'+initial.id:''}`,initial?'PUT':'POST',data);toast.success(L('save'));onSaved();onClose();}catch(e){setError(e);}finally{setBusy(false);}}}>
  <InlineError id="c360-record-error" error={error}/>{license&&<p className="c360-licence-form-help" data-testid="c360-licence-form-guidance">{language==='el'?
  (initial?'Αυτή η οθόνη αλλάζει μόνο τα στοιχεία. Για ημερομηνίες λήξης ή κατάσταση χρησιμοποιήστε τις ενέργειες Ανανέωση / Αναστολή / Επανενεργοποίηση στην άδεια.':'Καταχωρίστε άδεια που ανήκει στον πελάτη. Δεν πραγματοποιείται αυτόματα αγορά, πληρωμή ή ανανέωση μέσω αυτής της φόρμας.'):
  (initial?'Edit details here. Use the licence record’s Renew / Suspend / Reactivate actions to change coverage dates or status.':'Register a customer entitlement here. This form does not make a purchase, charge the wallet, or renew an existing licence.')}</p>}
@@ -87,5 +91,5 @@ export const RecordForm=({cid,kind,initial,options,onClose,onSaved}:{cid:string;
   </fieldset>}
  {canRevealSensitiveIdentifiers&&<Button type="button" variant="secondary small" data-testid="c360-vehicle-identifiers-toggle" disabled={sensitiveBusy} onClick={toggleSensitiveIdentifiers}>{sensitiveOpen?<EyeOff size={15}/>:<Eye size={15}/>} {language==='el'?(sensitiveOpen?'Απόκρυψη VIN και πινακίδας':'Προβολή VIN και πινακίδας'):(sensitiveOpen?'Hide VIN and plate':'Reveal VIN and plate')}</Button>}
  {kind==='tools'&&user.permissions.includes('remote.manage')&&<fieldset className="c360-endpoints"><legend>{L('remote_endpoints')}</legend>{points.map((p,i)=><div className="c360-endpoint-editor" key={p.id||i}><Fields prefix={`c360-endpoint-${i}`} specs={[text('name',true),select('platform',['windows','android']),text('teamviewer_id',true),text('device_identifier'),text('preparation',false,'textarea'),check('enabled',true)]} f={p} setF={v=>setPoints(points.map((x,n)=>n===i?v:x))}/><Button type="button" variant="secondary small" data-testid={`c360-remove-endpoint-${i}`} onClick={()=>setPoints(points.filter((_,n)=>n!==i))}><Trash2 size={14}/>{L('remove')}</Button></div>)}<Button type="button" variant="secondary small" data-testid="c360-add-endpoint" onClick={()=>setPoints([...points,{id:null,name:'',platform:'windows',teamviewer_id:'',device_identifier:'',preparation:'',enabled:true}])}><Plus size={15}/>{L('new_endpoint')}</Button></fieldset>}
- <FormActions busy={busy} onClose={onClose}/></form></Modal>;
+ <FormActions busy={busy} onClose={onClose}/></form>{confirmation.dialog}</Modal>;
 };

@@ -3,7 +3,7 @@
 ## Staff access
 
 1. Sign in as a Super Admin with MFA. Open [Administration → Roles & permissions](/workspace/settings?tab=roles). The previous Integrations link still works.
-2. Use a template such as Sales Manager, Marketing, Technician or Finance Manager, or choose **Create custom role**. Give the role a unique key beginning with `custom_`, English and Greek names, and a reason. Check the permissions before saving. A template starts with the permissions currently allowed for its scope.
+2. Use a template such as Sales Manager, Marketing, Technician or Finance Manager, or choose **Create custom role**. Give the role a unique key beginning with `custom_`, and names in English and Greek. Check the permissions and confirm the changes before saving. A template starts with the permissions currently allowed for its scope.
 3. Choose **Assign roles to people**, search by name or email and select the role. Assignments take effect immediately. Ask the staff member to sign in again. Other assigned roles and individual exceptions may also affect access.
 4. To change one person's access, use their permissions action under **People & access**. Editing a shared role affects everyone who has it. To retire a custom role, remove its assignments first.
 
@@ -50,3 +50,9 @@ In **Administration → Integrations → AI & Knowledge**, review the saved mode
 - **Prioritise public articles** improves the order of already relevant articles when technicians or administrators share an RTEQ knowledge link or quote a substantial approved passage in live chat, portal messages or customer-facing ticket replies. New facts still need a reviewed public article. Internal notes, private replies and customer records are never added to public training text. The model weights do not change.
 - The most recent 200 matches retain only a content fingerprint and channel. Changed or withdrawn articles lose their previous influence. Disable ranking to pause collection and use, or select **Clear ranking history on save** to forget the matches.
 - Test both languages, an unclear question, a request for technical work and an explicit live handoff before rollout. Keep technician procedures and administration material out of public content.
+
+## Confirming edits as Super Admin
+
+Choose Save, Submit for review or Publish, then check the action in the popup. Cancel leaves the editor open without sending the change. On the website, save outstanding edits before submitting or publishing. A draft still needs its own publication step.
+
+Routine product, website, shop, knowledge, customer record, role and support routing edits use confirmation. Where an audit reason is required, the interface records the action and available revision automatically. Other roles keep their existing requirements. Permanent product deletion still requires the exact SKU and a reason. Role archiving, financial adjustments and security exceptions retain their separate checks.
