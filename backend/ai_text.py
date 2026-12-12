@@ -2,7 +2,9 @@ import re,unicodedata
 
 def redact(text):
     text=str(text or '')[:24000]
-    patterns=[r'\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]+',r'\bsk-[A-Za-z0-9_-]{12,}',r'\bwhsec_[A-Za-z0-9]+',
+    patterns=[r'(?i)[#?&](?:token|access_token|invite_token)=[^&\s#]+',
+        r'\b(?:gh[pousr]_|github_pat_)[a-zA-Z0-9_]{12,}\b',
+        r'\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]+',r'\bsk-[A-Za-z0-9_-]{12,}',r'\bwhsec_[A-Za-z0-9]+',
         r'\bAIza[A-Za-z0-9_-]{20,}\b',r'\b(?:pi|seti)_[A-Za-z0-9]+_secret_[A-Za-z0-9]+\b',r'\b(?:tok|pm|src)_[A-Za-z0-9]{16,}\b',
         r'(?is)-----BEGIN [^-]*PRIVATE KEY-----.*?-----END [^-]*PRIVATE KEY-----',
         r'(?i)\b(?:password|passwd|otp|one.time.code|api.key|access.token|secret)\s*[:=]\s*[^\s,;]{3,}',

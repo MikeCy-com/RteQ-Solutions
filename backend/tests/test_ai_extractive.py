@@ -82,3 +82,18 @@ def test_similar_model_or_version_is_not_interchangeable():
     assert grounded_extractive_answer('Phoenix Lite 3 update',[source])['needs_human']
     source={'id':'bt','title':'ArtiDiag800 BT','text':'The update is annual.'}
     assert grounded_extractive_answer('ArtiDiag800 update',[source])['needs_human']
+
+def test_model_name_alone_does_not_establish_a_warranty():
+    source={'id':'tool','text':'The ArtiDiag 800 update is annual.'}
+    for model in ('ArtiDiag 800','ArtiDiag800'):
+        assert grounded_extractive_answer(model+' warranty',[source])['needs_human']
+        assert not grounded_extractive_answer(model+' updates',[source])['needs_human']
+        assert not grounded_extractive_answer(model,[source])['needs_human']
+
+
+def test_redact_manual_invitation_and_access_tokens_before_ai_use():
+    from ai_text import redact
+    marker='example' * 4
+    for prefix in ('https://example.test/customer-invitation#token=', '?access_token=', 'ghp_', 'github_pat_'):
+        cleaned=redact('Help with '+prefix+marker+' please')
+        assert marker not in cleaned and '[redacted]' in cleaned and 'please' in cleaned

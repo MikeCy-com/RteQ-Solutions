@@ -25,12 +25,14 @@ _EQUIVALENT={'licence':'license','licences':'license','licenses':'license',
              'updates':'update','renewal':'renew','activation':'activate'}
 
 
+# A model narrows down the sources. It cannot answer a warranty or price question by itself.
+_MODEL=re.compile(
+    r'\b(artidiag|artilink|jumpsurge|tornado|bt|tb|js|tnj|t[\s-]?ninja|phoenix\s+lite)'
+    r'[\s-]*(\d+)(?:[\s-]*(bt|pro|plus))?\b')
+
+
 def _models(text):
-    # Keep model families with their numbers. Prices, dates and durations
-    # should never compete with a product identifier.
-    matches=re.findall(
-        r'\b(artidiag|artilink|jumpsurge|tornado|bt|tb|js|tnj|t[\s-]?ninja|phoenix\s+lite)'
-        r'[\s-]*(\d+)(?:[\s-]*(bt|pro|plus))?\b',_fold(text))
+    matches=_MODEL.findall(_fold(text))
     return {(re.sub(r'[\s-]','',family),number,suffix) for family,number,suffix in matches}
 
 
@@ -71,7 +73,7 @@ def grounded_extractive_answer(question, sources, language='en'):
             return _answer('The relevant approved information is available in Greek, but no verified English version was found. Contact RTEQ for help.',
                 source_ids, True, ['An approved source in English is needed.'])
 
-    query_terms = _terms(question)
+    query_terms = _terms(_MODEL.sub(' ',_fold(question)))
     candidates = []
     requested_models=_models(question)
     minimum_overlap = max(1, (len(query_terms) + 4) // 5)
@@ -88,10 +90,8 @@ def grounded_extractive_answer(question, sources, language='en'):
                 if specific!=requested_models:
                     continue
             overlap = len(query_terms & _terms(sentence))
-            if requested_models and overlap==0 and _models(sentence)==requested_models:
-                # Handle 'ArtiDiag 800' vs 'ArtiDiag800' without letting
-                # model-only overlap answer unrelated questions.
-                if len(query_terms)<=2:overlap=1
+            if requested_models and not query_terms and _models(sentence)==requested_models:
+                overlap=1
             if overlap < minimum_overlap:
                 continue
             score = overlap + 0.15 * len(query_terms & title_terms)
