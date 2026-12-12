@@ -54,7 +54,27 @@ export function publishingChecks(p:any,definitions?:any[],el=false,tools?:any[])
 }
 
 export default function PublishingChecklist({product,definitions,tools,onTab}:{product:any;definitions?:any[];tools?:any[];onTab?:(tab:string)=>void}){
- const el=useApp().language==='el';
+ const {user,language}=useApp();
+ const el=language==='el';
+ const canViewLicences=user.permissions.includes('shop.licenses.view');
+ const locate=(item:Item,form:HTMLFormElement|null)=>{
+  onTab?.(item.tab);
+  const p=product;
+  const lang=locales.find(l=>item.problem.includes(l.toUpperCase()))||'en';
+  const fields:Record<string,string>={
+   content:!text(p.title?.[lang])?'shop-product-title-'+lang:'shop-product-description-'+lang,
+   category:p.product_type==='unclassified'?'shop-product-type':!p.brand_id?'shop-product-brand':'shop-product-category-ids',
+   price:'shop-product-price',bundle:'shop-bundle-components',
+   licence:'shop-product-license-definition-ids',tools:'shop-product-eligible-tool-ids',
+   image:p.image?'shop-product-alt-'+lang:'shop-media-library-toggle',
+   seo:p.noindex&&!item.problem.includes(' · ')?'shop-product-noindex':(!text(p.seo_title?.[lang])?'shop-seo-title-':'shop-seo-description-')+lang,
+  };
+  window.requestAnimationFrame(()=>{
+   const field=form?.querySelector<HTMLElement>('[data-testid="'+fields[item.key]+'"]');
+   field?.scrollIntoView?.({block:'center'});
+   field?.focus({preventScroll:true});
+  });
+ };
  const checks=publishingChecks(product,definitions,el,tools);
  const issues=checks.filter(c=>c.problem);
  const required=issues.filter(c=>c.required).length;
@@ -64,10 +84,10 @@ export default function PublishingChecklist({product,definitions,tools,onTab}:{p
    const Icon=!c.problem?CheckCircle2:c.required?AlertCircle:Info;
    return <li key={c.key} data-state={!c.problem?'pass':c.required?'required':'suggestion'}>
     <Icon size={16}/><div><strong>{c.title}</strong> · {c.problem||'OK'}</div>
-    {onTab&&c.problem&&<button type="button" className="text-link" onClick={()=>onTab(c.tab)}>{c.tab==='seo'?'SEO':el?'Περιεχόμενο':'Content'}</button>}
+    {onTab&&c.problem&&(c.key!=='licence'||canViewLicences)&&<button type="button" className="text-link" onClick={event=>locate(c,event.currentTarget.form)}>{c.tab==='seo'?'SEO':el?'Περιεχόμενο':'Content'}</button>}
    </li>;
   })}</ul>
-  {licensed(product)&&<a href="/workspace/shop/licenses?tab=definitions" target="_blank" rel="noreferrer">{el?'Ορισμοί αδειών':'Manage licence definitions'} ↗</a>}
+  {licensed(product)&&canViewLicences&&<a href="/workspace/shop/licenses?tab=definitions" target="_blank" rel="noreferrer">{el?'Ορισμοί αδειών':'Manage licence definitions'} ↗</a>}
   <small>{el?'Ο τελικός έλεγχος γίνεται κατά τη δημοσίευση.':'The server performs final checks when you publish.'}</small>
  </details>;
 }

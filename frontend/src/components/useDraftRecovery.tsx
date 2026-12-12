@@ -33,11 +33,11 @@ export function useDraftRecovery(area:string,target:string,base:number,data:any,
  useEffect(()=>{
   const session=ref.current;
   if(!writable||!path||!encoded||!session||session.closed||session.paused)return;
-  if(session.last===encoded){setMode('saved');return;}
   setMode('pending');
   timer.current=window.setTimeout(()=>{
    session.queue=session.queue.then(async()=>{
     if(session.closed||session.paused||!session.active)return;
+    if(session.last===encoded){setMode('saved');return;}
     setMode('writing');
     try{
      const saved=await api(session.path,'PUT',{base,previous:session.tag||null,data:JSON.parse(encoded)});
@@ -93,7 +93,7 @@ export function useDraftRecovery(area:string,target:string,base:number,data:any,
    <button type="button" className="btn secondary small" onClick={()=>retry(n=>n+1)}>{el?'Επανέλεγχος':'Check again'}</button>
   </aside>;
   if(!dirty)return null;
-  const saved=ref.current?.last===encoded&&stamp;
+  const saved=mode==='saved'&&ref.current?.last===encoded&&stamp;
   return <small className="editor-autosave" role="status">{saved?
    (el?'Ιδιωτικό αντίγραφο για 7 ημέρες':'Private recovery copy saved for 7 days')+' · '+new Date(stamp).toLocaleTimeString(el?'el-GR':'en-GB'):
    (el?'Εκκρεμεί αυτόματη αποθήκευση…':'Saving recovery copy…')}</small>;

@@ -6,6 +6,7 @@ jest.mock('react-router-dom',()=>{
  const ReactLib=jest.requireActual('react');
  return {Link:({to,children,...props})=>ReactLib.createElement('a',{...props,href:to},children)};
 });
+jest.mock('./SuperAdminOverview',()=>()=> <section data-testid="super-admin-overview"/>);
 jest.mock('./StaffNoteNotifications',()=>()=>null);
 jest.mock('./StaffSupportNotifications',()=>()=>null);
 globalThis.IS_REACT_ACT_ENVIRONMENT=true;
@@ -184,4 +185,14 @@ test('unprivileged technician sees neither registration identity nor paid shop o
  expect(v.container.textContent).not.toContain('New Garage');
  expect(v.container.textContent).not.toContain('SHOP-114');
  await close(v);
+});
+
+test('the overview requires Super Admin and operations read permission together',async()=>{
+ const elevated={user:{...user,roles:['super_admin']}};
+ const granted=new Set([...permissions,'operations.alerts.read']);
+ for(const [changes,rights,visible] of [[{},granted,false],[elevated,permissions,false],[elevated,granted,true]]){
+  const v=await view(changes,rights);
+  expect(!!v.container.querySelector('[data-testid="super-admin-overview"]')).toBe(visible);
+  await close(v);
+ }
 });

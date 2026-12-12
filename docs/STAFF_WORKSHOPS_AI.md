@@ -56,3 +56,27 @@ In **Administration → Integrations → AI & Knowledge**, review the saved mode
 Choose Save, Submit for review or Publish, then check the action in the popup. Cancel leaves the editor open without sending the change. On the website, save outstanding edits before submitting or publishing. A draft still needs its own publication step.
 
 Routine product, website, shop, knowledge, customer record, role and support routing edits use confirmation. Where an audit reason is required, the interface records the action and available revision automatically. Other roles keep their existing requirements. Permanent product deletion still requires the exact SKU and a reason. Role archiving, financial adjustments and security exceptions retain their separate checks.
+
+## Recovering interrupted edits
+
+Product forms, the website editor, content entries (including event schedules) and shop presentation save a private recovery copy on the server after a 1.2 second pause in typing. Wait for the saved time before closing the form. A disconnected browser, a change still in progress or an oversized form may prevent recovery. Save manually if the warning appears. This does not store drafts in browser storage.
+
+Reopen the same item with the same account and permissions. For a new unsaved item, choose Add in the same section. Each editor has one new-item slot per account. Choose **Compare** to inspect the copy, then **Recover** to put it back in the form or **Discard copy** to remove it. Only an explicit save writes an editorial draft. If another revision has been saved, use the comparison to transfer the changes you want. A stale copy cannot replace the newer revision with one click.
+
+Copies expire seven days after the last automatic write. A successful manual save clears the recovery copy for that editing session. Unread copies are preserved until discarded or expired. No publication, approval, invitation or other business operation runs as part of recovery.
+
+## Checking products and comparing versions
+
+Open **Shop → Products**, edit a product and expand **Publishing checklist**. Check both English and Greek content, image descriptions, SEO, pricing and catalogue classification. The same list appears before individual and bulk publication. A missing photo or incomplete SEO is advisory. The server still makes the publication decision.
+
+For licence products select the definition in the product form. Under **Eligible customer tools**, select compatible products. In **Shop → Licences → Licence definitions**, check that each active definition allows the selected catalogue products. Match the support coverage on both sides. Customer-only support does not need a device selection.
+
+Open **History** on a product, website, content entry or shop presentation. Select two versions using **Before** and **After**. Website history shows prior live versions captured when publishing. Product and content history uses recorded revisions. Comparing versions never restores them.
+
+## Super Admin dashboard
+
+Sign in with MFA and open the staff dashboard. **Approvals and drafts** links to pending registrations, the website, content awaiting review and product drafts. A product draft may still need work. **System health** reports service checks, error counters and processing queues. Open **Review operational alerts** for investigation. Missing or stale results are marked explicitly.
+
+## Staging checks before rollout
+
+For installations with a restricted database role, include the dedicated `editor_recovery` collection in the reviewed database inventory with ordinary document and index privileges. The expiry index is created on first write. Verify read, write, expiry, revision conflict and deletion in staging. No broader database role is needed. A recovery copy has a 768 KiB application limit and is never a substitute for backups. Verify both language views with a Super Admin and an editor with restricted permissions.
