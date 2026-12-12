@@ -25,7 +25,7 @@ function checkEntrySizes(){
 const car = {id:'truck', make:'DAF', model:'XF', year:2020};
 const make = {id:'daf', name:'DAF', slug:'daf', status:'active', vehicle_types:['truck']};
 const config = {
-  brand:{name:'RTEQ',accent:'#108070'}, labels:{en:{}},admin_nav:[],
+  brand:{name:'RTEQ',accent:'#108070'}, content:{en:{}},labels:{en:{}},admin_nav:[],
   portal_nav:['vehicles','tools','support'].map(id=>({id,label_key:id,icon:'car',path:'/portal/'+id,visible:true})),
 };
 const customer = {id:'sample',name:'Test Workshop',roles:['customer'],account_type:'business',
@@ -55,8 +55,9 @@ function respond(url,staff) {
     default: return [];
   }
 }
-async function smoke(browser,width,staff) {
+async function smoke(browser,width,staff,launch='') {
   const context=await browser.newContext({viewport:{width,height:880},serviceWorkers:'block',locale:'en-GB'});
+  if(launch==='ios')await context.addInitScript(()=>Object.defineProperty(navigator,'standalone',{value:true}));
   const page=await context.newPage();
   const faults=[],writes=[];
   page.setDefaultTimeout(9000);
@@ -64,6 +65,11 @@ async function smoke(browser,width,staff) {
   await context.route('**/*',async route=>{
     const req=route.request(), url=new URL(req.url());
     if(url.origin!==origin)return route.abort();
+    if(launch&&url.pathname==='/api/v1/auth/session'&&launch==='guest')
+      return route.fulfill({status:401,json:{detail:'Sign in'}});
+    if(launch&&url.pathname==='/api/v1/operations/dashboard-visit'&&req.method()==='POST')
+      return route.fulfill({json:null});
+    if(launch&&url.pathname==='/api/v1/operations')return route.fulfill({json:{wallet:{available:0}}});
     if(req.method()!=='GET'){
       writes.push(req.method()+' '+url.pathname);
       return route.fulfill({status:405,json:{}});
@@ -80,8 +86,33 @@ async function smoke(browser,width,staff) {
     assert.equal(new URL(page.url()).origin,origin);
   };
   try {
-    if(staff) {
+    if(launch){
+      const start=Date.now();
+      await visit(launch==='ios'?'/':'/app');
+      await test('rteq-launch').waitFor();
+      assert.equal(await page.title(),'RteQ');
+      assert.equal(await page.locator('link[rel="manifest"]').getAttribute('href'),'/manifest.json');
+      assert.equal(await test('auth-title').count(),0);
+      if(launch==='guest'){
+        await test('auth-title').waitFor();
+        assert.equal(new URL(page.url()).pathname,'/login');
+        assert.equal(await test('auth-back-site').count(),0);
+      }else{
+        const home=staff?'/workspace':'/portal';
+        await test('dashboard-greeting').waitFor();
+        assert.equal(new URL(page.url()).pathname,home);
+        assert.equal(await test('workspace-view-website').count(),0);
+        await test('workspace-mobile-menu').click();
+        await test('brand-home-link').click();
+        assert.equal(await test('workspace-mobile-menu').getAttribute('aria-expanded'),'false');
+        assert.equal(new URL(page.url()).pathname,home);
+      }
+      assert.equal(await test('rteq-launch').count(),0);
+      assert.ok(Date.now()-start>=2000);
+      console.log(width,launch,staff?'staff':'customer/guest','installed launch passed');
+    }else if(staff) {
       await visit('/workspace/files/vehicles');
+      assert.equal(await test('brand-home-link').getAttribute('href'),'/workspace');
       const database=test('tuning-vehicle-database');
       await database.getByText('Engine codes and sources',{exact:true}).click();
       await database.getByLabel('Engine code search').fill('D2676');
@@ -99,6 +130,7 @@ async function smoke(browser,width,staff) {
       console.log(width,'staff catalogue, parent, category and import dialog passed');
     } else {
       await visit('/portal/support');
+      assert.equal(await test('brand-home-link').getAttribute('href'),'/portal');
       const reminder=test('cart-recovery');
       assert.equal(await reminder.getByRole('link').getAttribute('href'),'/cart');
       await reminder.getByRole('button',{name:'Later'}).click();
@@ -147,8 +179,19 @@ async function smoke(browser,width,staff) {
 }
 (async()=>{
   checkEntrySizes();
+  const manifest=JSON.parse(fs.readFileSync(path.join(build,'manifest.json')));
+  assert.deepEqual([manifest.name,manifest.short_name,manifest.start_url,manifest.display],['RteQ','RteQ','/app','standalone']);
+  for(const item of [...manifest.icons,{src:'/brand/rteq-180.png',sizes:'180x180'}]){
+    const png=fs.readFileSync(path.join(build,item.src));
+    assert.equal(png.toString('hex',0,8),'89504e470d0a1a0a');
+    assert.equal(png.readUInt32BE(16)+'x'+png.readUInt32BE(20),item.sizes);
+    assert.ok(png.length>900);
+  }
   const browser=await chromium.launch({channel:'chrome',headless:true});
   try {
+    await smoke(browser,390,true,'app');
+    await smoke(browser,390,false,'ios');
+    await smoke(browser,390,false,'guest');
     for(const width of [1440,390])for(const staff of [false,true])await smoke(browser,width,staff);
   } finally {await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

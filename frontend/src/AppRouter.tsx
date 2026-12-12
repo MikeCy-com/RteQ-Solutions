@@ -1,7 +1,8 @@
 import React from 'react';
-import {BrowserRouter,Routes,Route,Navigate,useParams,useLocation} from 'react-router-dom';
+import {BrowserRouter,Link,Routes,Route,Navigate,Outlet,useParams,useLocation} from 'react-router-dom';
 import {Toaster} from './components/ui/sonner';
-import {AppProvider} from './context';
+import {AppProvider,useApp} from './context';
+import {accountHome,appMode} from './app-mode';
 import {CartProvider} from './shop-context';
 import {WorkspaceLayout} from './components/Layouts';
 import PublicLayoutV2 from './components/PublicLayoutV2';
@@ -22,6 +23,7 @@ import AiLegacyRedirect from './components/AiLegacyRedirect';
 import {AI_ADMIN_ROOT,AI_PROVIDER_SETTINGS} from './ai-paths';
 import {AboutPage,RebrandPage} from './pages/CompanyStory';
 import './App.css';
+import './installed.css';
 const NotificationDetail=React.lazy(()=>import('./pages/NotificationDetail'));
 const CrmLeads=React.lazy(()=>import('./pages/CrmLeads'));
 const Dashboard=React.lazy(()=>import('./pages/Dashboard'));
@@ -68,8 +70,40 @@ const publicRoutes=()=> <>
  <Route path="knowledge" element={<LibraryV2/>}/><Route path="knowledge/:slug" element={<PublicDetailV2 kind="articles"/>}/><Route path="knowledge/category/:slug" element={<LibraryV2/>}/><Route path="training" element={<TrainingPage/>}/><Route path="training/:slug" element={<PublicDetailV2 kind="training"/>}/><Route path="events" element={<EventsPage/>}/><Route path="events/:slug" element={<EventDetailPage/>}/><Route path="events/:slug/register" element={<EventRegistration/>}/><Route path="events/schedule-response" element={<EventScheduleResponse/>}/><Route path="marketing/consent" element={<MarketingConsentPage mode="confirm"/>}/><Route path="marketing/unsubscribe" element={<MarketingConsentPage mode="unsubscribe"/>}/><Route path="appointments/request" element={<AppointmentRequestPage/>}/><Route path="blog" element={<BlogLibrary/>}/><Route path="blog/category/:slug" element={<BlogCategoryPage/>}/><Route path="blog/:slug" element={<PublicDetailV2 kind="blog_posts"/>}/>
  <Route path="partners" element={<Navigate to="/partner-centres" replace/>}/><Route path="partner-centres" element={<PartnerCentresPage/>}/><Route path="services" element={<ServicesLandingPage/>}/><Route path="services/:serviceSlug" element={<ServiceDetailPage/>}/><Route path="support" element={<SupportPublic/>}/><Route path="company" element={<AboutPage/>}/><Route path="our-evolution" element={<RebrandPage/>}/><Route path="rebrand" element={<LegacyRebrandRedirect/>}/><Route path="contact" element={<ContactLandingPage/>}/><Route path="privacy-policy" element={<LegalPage/>}/><Route path="terms-and-conditions" element={<LegalPage/>}/><Route path="refund-returns" element={<LegalPage/>}/><Route path="rights-reserved" element={<LegalPage/>}/><Route path="pages/:slug" element={<PublicDetailV2 kind="pages"/>}/><Route path="search" element={<SearchV2/>}/><Route path="cart" element={<CartPage/>}/><Route path="*" element={<NotFound/>}/>
  </>;
+function AccountStart(){
+ const {user,loading}=useApp();
+ return loading?null:<Navigate replace to={accountHome(user)}/>;
+}
+
+function WebsiteEntry(){
+ const {pathname,search,hash}=useLocation();
+ const {user,language}=useApp();
+ if(!appMode)return <PublicLayoutV2/>;
+ // Keep standalone sign-in and account pages separate from the public site.
+ const path=pathname.replace(/^\/(?:el|en)(?=\/|$)/i,'').replace(/\/+$/,'');
+ if(!path)return <AccountStart/>;
+ if(/^\/(?:events\/[^/]+\/register|events\/schedule-response|marketing\/(?:consent|unsubscribe)|appointments\/request)$/.test(path))return <Outlet/>;
+ if(path==='/assistant'||path==='/support'){
+  if(!user)return <AccountStart/>;
+  const staff=accountHome(user)==='/workspace';
+  const base=staff?'/workspace':'/portal';
+  return <Navigate replace to={base+(path==='/assistant'?(staff?'/messages':'/assistant'):'/support')}/>;
+ }
+ if(/^\/(?:workspace|portal|app)(\/|$)/i.test(path))return <AccountStart/>;
+ const el=language==='el';
+ const website=new URL(window.location.origin);
+ website.pathname=pathname;website.search=search;website.hash=hash;
+ return <main className="rq-external">
+  <img src="/brand/rteq-icon.svg" alt="RteQ" width="64" height="64"/>
+  <h1>{el?'Σύνδεσμος ιστοσελίδας':'Website link'}</h1>
+  <a className="btn primary" target="_blank" rel="noopener noreferrer" href={website.href}>{el?'Άνοιγμα σε πρόγραμμα περιήγησης':'Open in browser'}</a>
+  <Link to={accountHome(user)} replace>{el?'Επιστροφή στο RteQ':'Back to RteQ'}</Link>
+ </main>;
+}
+
 export default function AppRouter(){return <BrowserRouter><AppProvider><CartProvider><React.Suspense fallback={<div role="status" className="page-loading">RTEQ · Loading…</div>}><Routes>
- <Route path="/" element={<PublicLayoutV2/>}>{publicRoutes()}</Route><Route path="/el" element={<PublicLayoutV2/>}>{publicRoutes()}</Route>
+ <Route path="/app" element={<AccountStart/>}/>
+ <Route path="/" element={<WebsiteEntry/>}>{publicRoutes()}</Route><Route path="/el" element={<WebsiteEntry/>}>{publicRoutes()}</Route>
  <Route path="/customer-invitation" element={<CustomerInvitationPage/>}/><Route path="/login" element={<AuthPage key="login"/>}/><Route path="/register" element={<AuthPage mode="register" key="register"/>}/><Route path="/setup" element={<AuthPage mode="setup" key="setup"/>}/><Route path="/verify-email" element={<EmailAccountPage mode="verify"/>}/><Route path="/password-reset" element={<EmailAccountPage mode="reset"/>}/><Route path="/quote-response" element={<QuoteResponsePage/>}/><Route path="/payment/success" element={<PaymentResult/>}/>
  <Route path="/workspace/ai/*" element={<AiLegacyRedirect/>}/>
  <Route path="/workspace/shop/:section?" element={<WorkspaceLayout/>}><Route index element={<ShopWorkspace/>}/></Route>

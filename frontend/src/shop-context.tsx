@@ -1,6 +1,7 @@
 import React,{createContext,useContext,useState,useRef,useEffect} from 'react';
 import {Link,useLocation} from 'react-router-dom';
 import {useApp} from './context';
+import {appMode} from './app-mode';
 import {api} from './api';
 import {addCartItem,normalizeCartItems,setCartItemQuantity} from './shop-cart';
 
@@ -101,7 +102,7 @@ export const CartProvider=({children}:{children:React.ReactNode})=>{
  };
  const inCart=/[/]cart[/]?$/.test(pathname);
  return <Context.Provider value={{items,count:items.reduce((sum,item)=>sum+item.quantity,0),add,quantity,clear:()=>{if(current.current.length)save([]);},paymentConfirmed}}>
-  {owner&&cart.owner===owner&&reminder&&items.length>0&&!inCart&&!pathname.startsWith('/workspace')&&!pathname.includes('/payment')&&
+  {!appMode&&owner&&cart.owner===owner&&reminder&&items.length>0&&!inCart&&!pathname.startsWith('/workspace')&&!pathname.includes('/payment')&&
    <aside className="cart-recovery" data-testid="cart-recovery">
     <Link to={cartPath} onClick={()=>setReminder(false)}>{el?'Συνέχεια αγορών':'Resume your cart'} ({items.length}) →</Link>
     <button type="button" onClick={()=>setReminder(false)}>{el?'Αργότερα':'Later'}</button>
