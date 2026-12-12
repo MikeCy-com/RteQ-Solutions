@@ -774,7 +774,7 @@ class ResolutionDraft(Input):
 async def resolution_draft(ticket_id:str,body:ResolutionDraft,user=Depends(current_user)):
     """Only newly written general guidance is retained. Never copy ticket or message text."""
     from ai_knowledge import Article, normalized_article, redact
-    from assistant_policy import needs_specialist
+    from assistant_policy import restricted_guidance
     if not staff(user):fail(403,'STAFF_ONLY','Staff access required.')
     await require(user,'support.write')
     ticket=await get_ticket(user,ticket_id)
@@ -785,8 +785,7 @@ async def resolution_draft(ticket_id:str,body:ResolutionDraft,user=Depends(curre
         'customer_id':ticket['customer_id'],'internal':False,'staff_resolution_candidate':True},{'_id':0,'id':1})
     if not reply:fail(422,'STAFF_REPLY_REQUIRED','Choose a non-private staff response.')
     text=body.title+' '+body.guidance
-    if (redact(text)!=text or needs_specialist(text) or
-            re.search(r'@|https?://|\bRT-[A-Z0-9]+|\d{6,}|\b[A-HJ-NPR-Z0-9]{17}\b',text,re.I)):
+    if redact(text)!=text or restricted_guidance(text):
         fail(422,'REVIEW_REQUIRED','Remove personal details, identifiers and technical procedures.')
     await rate_limit('resolution:'+user['id'],20,60)
     article=Article(title=body.title,content=body.guidance,language=body.language,

@@ -157,11 +157,14 @@ async def approve_article(id:str,body:Approval,user=Depends(current_user)):
         texts=[row.get('title',''),row.get('content','')]+[v for tr in (row.get('translations') or {}).values() for k,v in tr.items() if k in ('title','content','description')]
         if any(redact(text)!=text for text in texts):fail(422,'SENSITIVE_CONTENT_DETECTED','Remove credential-like or sensitive identifiers before approving this article.')
         if row.get('resolution_origin'):
-            from assistant_policy import needs_specialist
+            from assistant_policy import restricted_guidance
             if user['id'] in (row.get('created_by'),row.get('resolution_editor')):
                 fail(403,'SECOND_REVIEWER','A different reviewer must approve this resolution.')
-            if any(needs_specialist(text) for text in texts):
-                fail(422,'SPECIALIST_REQUIRED','Keep technical procedures with the specialist team.')
+            texts.extend(row.get(k,'') for k in ('category','description','alt','seo_title','seo_description','slug','source_url','image'))
+            texts.extend(row.get('tags') or [])
+            texts.extend(v for tr in (row.get('translations') or {}).values() for v in tr.values() if isinstance(v,str))
+            if any(restricted_guidance(text) or redact(text)!=text for text in texts if text):
+                fail(422,'SPECIALIST_REQUIRED','Remove private identifiers, external links and technical procedures before approval.')
         approved=snapshot(row)
         if row.get('website_visible'):validate_website(approved)
         update.update(approved_snapshot=approved,ai_approval={'state':'approved','content_hash':content_hash(approved),'approved_by':user['id'],'approved_at':now(),'reason':body.reason},approved_by=user['id'],status='published')
@@ -200,6 +203,10 @@ async def website_visibility(id:str,body:WebsiteVisibility,user=Depends(current_
     await emit('knowledge.website_visibility_changed',row.get('customer_id'),id)
     return manager_view(await db.knowledge_articles.find_one({'id':id},{'_id':0}))
 
+async def resolutions_enabled():
+    return bool(await db.ai_settings.find_one({'id':'gateway','use_approved_resolutions':True},{'_id':1}))
+
+
 async def retrieve(user,question,cid=None,limit=4):
     await require(user,'ai.use')
     if cid:await customer_record(user,cid,'customer.read')
@@ -217,7 +224,7 @@ async def retrieve(user,question,cid=None,limit=4):
         if not article or content_hash(article)!=chunk['content_hash']:continue
         if row.get('resolution_origin'):
             if allow_resolutions is None:
-                allow_resolutions=bool(await db.ai_settings.find_one({'id':'gateway','use_approved_resolutions':True},{'_id':1}))
+                allow_resolutions=await resolutions_enabled()
             if not allow_resolutions:continue
         result.append({'id':'kb:'+article['id'],'kind':'knowledge','title':chunk['title'],'text':chunk['text'],'content_hash':chunk['content_hash'],
             'article_id':article['id'],'language':chunk['language'],'category':article['category'],'score':round(float(score),3)})

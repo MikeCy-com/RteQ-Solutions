@@ -28,6 +28,11 @@ def needs_specialist(value):
     return bool(_SPECIALIST.search(normalized(value)))
 
 
+def restricted_guidance(text):
+    return needs_specialist(text) or bool(re.search(
+        r'@|https?://|\bRT-[A-Z0-9]+|\d{6,}|\b[A-HJ-NPR-Z0-9]{17}\b',text,re.I))
+
+
 def wants_agent(value):
     return bool(_AGENT.search(normalized(value)))
 

@@ -262,12 +262,24 @@ def test_resolution_requires_public_staff_reply_and_independent_review(monkeypat
             assert same.value.status_code==403
             approved=await ai_knowledge.approve_article(row['id'],review,dict(writer,id='reviewer'))
             assert approved['ai_ready'] and not approved['website_visible']
+            import ai_gateway
+            monkeypatch.setattr(ai_gateway,'db',db)
             await ai_knowledge.index_article(await db.knowledge_articles.find_one({},{'_id':0}))
+            async def citation():
+                return await ai_gateway.connector_read('knowledge','read_citation',source_id='kb:'+row['id'],user=writer)
+            with pytest.raises(HTTPException) as off:
+                await citation()
+            assert off.value.status_code==404
             assert not await ai_knowledge.retrieve(writer,'renewal')
             await db.ai_settings.insert_one({'id':'gateway','use_approved_resolutions':True})
             matches=await ai_knowledge.retrieve(writer,'renewal')
             assert len(matches)==1 and matches[0]['text']==body.guidance
+            assert (await citation())['data'][0]['text']==body.guidance
+            assert await ai_gateway.sources_current(writer,{},matches)
             assert not await ai_knowledge.retrieve_public('renewal')
+            await db.ai_settings.update_one({}, {'$set':{'use_approved_resolutions':False}})
+            assert not await ai_gateway.sources_current(writer,{},matches)
+            await db.ai_settings.update_one({}, {'$set':{'use_approved_resolutions':True}})
             await ai_knowledge.approve_article(row['id'],review.model_copy(update={'action':'withdraw','revision':2}),dict(writer,id='reviewer'))
             assert not await ai_knowledge.retrieve(writer,'renewal')
             assert await db.knowledge_articles.count_documents({})==1

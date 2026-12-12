@@ -13,7 +13,7 @@ from auth import current_user
 from ai_data import value_hash
 from ai_readiness import readiness
 from ai_connectors import read_context,catalogue_sources
-from ai_knowledge import retrieve,retrieve_public,approval_hash,scope_filter,Article,authorize_scope
+from ai_knowledge import retrieve,retrieve_public,approval_hash,scope_filter,Article,authorize_scope,resolutions_enabled
 from ai_extractive import grounded_extractive_answer
 from knowledge_store import approved_view,normalized_article
 from ai_registry import describe,authorize_operation
@@ -114,7 +114,8 @@ async def connector_read(connector:str,operation:str,customer_id:str|None=None,t
         else:
             row=await db.knowledge_articles.find_one({'$and':[{'id':source_id.removeprefix('kb:'),'ai_approval.state':'approved'},scope_filter(user,customer_id,approved=True)]},{'_id':0})
             live=approved_view(row)
-            if not live:fail(404,'NOT_FOUND','Approved source not found.')
+            if not live or (row.get('resolution_origin') and not await resolutions_enabled()):
+                fail(404,'NOT_FOUND','Approved source not found.')
             data=[{'id':'kb:'+live['id'],'title':redact(live['title']),'text':redact(live['content'])[:6000]}]
         return {'connector':connector,'operation':operation,'version':'1.0','customer_id':customer_id,'availability':'ready' if data else 'data_incomplete','data':data,'missing_fields':[],'checked_at':now()}
     if not customer_id:fail(422,'CUSTOMER_REQUIRED','An authorized customer context is required.')
@@ -161,6 +162,7 @@ async def sources_current(user,conversation,sources):
             row=await db.knowledge_articles.find_one({'$and':[{'id':s['article_id'],'ai_approval.state':'approved'},scope_filter(user,cid,approved=True)]},{'_id':0})
             live=approved_view(row)
             if not live or approval_hash(live)!=s['content_hash']:return False
+            if row.get('resolution_origin') and not await resolutions_enabled():return False
         elif s['kind']=='catalogue':
             row=await db.products.find_one({'id':s['product_id'],'publication':{'$type':'object'}},{'_id':0,'publication':1})
             if not row or value_hash(row['publication'])!=s['content_hash']:return False
@@ -251,6 +253,7 @@ async def public_sources_current(sources):
         row=await db.knowledge_articles.find_one({'$and':[{'id':source['article_id'],'ai_approval.state':'approved','website_visible':True},
             {'approved_snapshot.visibility':'customer','approved_snapshot.customer_id':None}]},{'_id':0})
         article=approved_view(row)
+        if article and row.get('resolution_origin') and not await resolutions_enabled():return False
         if not article or article.get('visibility')!='customer' or article.get('customer_id') or approval_hash(article)!=source['content_hash']:
             return False
     return True
