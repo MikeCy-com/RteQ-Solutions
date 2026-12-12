@@ -30,6 +30,14 @@ export default function WebsiteChat({portalMode=false,inline=false}:{portalMode?
  const customerFirstName=String(user?.name||'').trim().split(/\s+/)[0]||'';
  const[open,setOpen]=useState(inline),[config,setConfig]=useState<any>(null),[session,setSession]=useState<Session|null>(null),
  [messages,setMessages]=useState<Turn[]>([]),[draft,setDraft]=useState(''),[pendingQuestion,setPendingQuestion]=useState(''),[needsContact,setNeedsContact]=useState(false);
+ const[archive,setArchive]=useState<any[]|null>(null),[archiveTurns,setArchiveTurns]=useState<any[]>([]);
+ const loadArchive=async(id?:string)=>{
+  setBusy(true);setHistoryError(false);setArchiveTurns([]);
+  try{
+   if(id){const detail=await api<any>('/ai/conversations/'+encodeURIComponent(id));setArchiveTurns(detail.messages||[]);}
+   else setArchive(await api<any[]>('/ai/conversations'));
+  }catch{setHistoryError(true);}finally{setBusy(false);}
+ };
  const[historyOpen,setHistoryOpen]=useState(false),[pastChats,setPastChats]=useState<any[]>([]),
  [pastMessages,setPastMessages]=useState<Turn[]>([]),[selectedPast,setSelectedPast]=useState<string|null>(null),
  [historyError,setHistoryError]=useState(false);
@@ -71,7 +79,7 @@ export default function WebsiteChat({portalMode=false,inline=false}:{portalMode?
  useEffect(()=>{
   try{sessionStorage.removeItem('rteq-website-chat-session');sessionStorage.removeItem('rteq-portal-website-chat-session');}catch{}
   setSession(null);setMessages([]);setStatus('bot');setPendingAgent(false);setPendingQuestion('');setHistoryOpen(false);setSelectedPast(null);
-  setPastMessages([]);setPastChats([]);setNeedsContact(false);setDraft('');
+  setArchive(null);setArchiveTurns([]);setPastMessages([]);setPastChats([]);setNeedsContact(false);setDraft('');
   setContact({name:String(user?.name||''),email:String(user?.email||''),phone:String(user?.phone||''),privacy_accepted:false});
  },[user?.id,user?.name,user?.email,user?.phone]);
  useEffect(()=>{
@@ -91,7 +99,7 @@ export default function WebsiteChat({portalMode=false,inline=false}:{portalMode?
   return()=>{active=false;};
  },[isAccount,open,user?.id,inline]);
  const newConversation=()=>{
-  setHistoryOpen(false);setSelectedPast(null);setPastMessages([]);setStatus('bot');setPendingAgent(false);
+  setHistoryOpen(false);setSelectedPast(null);setPastMessages([]);setStatus('bot');setPendingAgent(false);setQuote({make:'',model:'',year:'',notes:''});setPhoto(null);
   setSession(null);setMessages([]);setNeedsContact(false);setPendingQuestion('');
   setQuoteMode(false);setFailure('');setDraft('');setContact(old=>({...old,privacy_accepted:false}));
  };
@@ -138,14 +146,14 @@ export default function WebsiteChat({portalMode=false,inline=false}:{portalMode?
     if(response.key_quote_requested)setQuoteMode(true);
    }
   }
-  catch(e:any){setFailure(e.message||l.error);}finally{setBusy(false);}
+  catch(e:any){setPendingAgent(false);setFailure(e.message||l.error);}finally{setBusy(false);}
  };
  const sendQuestion=async(text:string,agent=false,current:Session|null=session)=>{const q=text.trim();if(!q||busy)return;setFailure('');
   if(!current){setPendingAgent(agent);setPendingQuestion(q);setNeedsContact(true);return;}
   setBusy(true);try{const response=isAccount?await api<any>(`/account/website-chats/${encodeURIComponent(current.id)}/messages`,'POST',{text:q,language:lang,request_agent:agent})
    :await publicApi<any>('/public/chat/'+current.id+'/messages','POST',{token:current.token,text:q,language:lang,request_agent:agent});
     setMessages(old=>{const ids=new Set(old.map(m=>m.id));return [...old,...(response.messages||[]).filter((m:Turn)=>!ids.has(m.id))];});
-    setDraft('');setStatus(response.chat.status);setQuoteMode(false);if(response.key_quote_requested)setQuoteMode(true);
+    setDraft('');setStatus(response.chat.status);setQuoteMode(false);setPendingAgent(false);if(response.key_quote_requested)setQuoteMode(true);
   }catch(e:any){setFailure(e.message||l.error);}finally{setBusy(false);}
  };
  const send=(e:React.FormEvent)=>{e.preventDefault();void sendQuestion(draft);};
@@ -187,6 +195,14 @@ export default function WebsiteChat({portalMode=false,inline=false}:{portalMode?
        <small>{item.created_at?new Date(item.created_at).toLocaleDateString(language==='el'?'el-GR':'en-GB'):''}</small>
       </button>)}
     </div>
+    {portalMode&&user?.permissions?.includes('ai.use')&&<details onToggle={event=>{if(event.currentTarget.open&&!archive&&!busy)void loadArchive();}}>
+     <summary>{lang==='el'?'Παλαιότερες συνομιλίες AI (μόνο ανάγνωση)':'Earlier AI conversations (read only)'}</summary>
+     <div className="rteq-chat-history-list">
+      {archive?.length===0&&<p>{l.emptyHistory}</p>}
+      {archive?.map(item=><button type="button" disabled={busy} key={item.id} onClick={()=>void loadArchive(item.id)}>{item.title||new Date(item.created_at).toLocaleDateString()}</button>)}
+     </div>
+     {archiveTurns.map(turn=><div key={turn.id} className={'rteq-chat-message '+(turn.role==='user'?'visitor':'assistant')}>{turn.status==='stale'?(lang==='el'?'Η απάντηση δεν είναι πλέον διαθέσιμη.':'This answer is no longer current.'):turn.answer?.answer||turn.body}</div>)}
+    </details>}
     {selectedPast&&<div className="rteq-chat-history-messages" data-testid="chat-history-messages">
      {pastMessages.map(msg=><div className={'rteq-chat-message '+(msg.role==='user'?'visitor':'assistant')} key={msg.id}><div>{msg.body}</div></div>)}
     </div>}

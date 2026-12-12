@@ -30,3 +30,22 @@ test('settings select the active provider and preserve an explicit knowledge opt
  expect(get('ai-provider-model').disabled).toBe(true);
  await act(async()=>root.unmount());
 });
+
+test('Super Admin can independently enable FAQ matching, staff signals and a reset',async()=>{
+ api.mockResolvedValue({active_provider:'openai',revision:4,daily_limit:40,max_output_tokens:1000,timeout_seconds:30,
+  knowledge_only_enabled:true,enabled:false,can_manage_learning:true,learning_counts:{support:5},
+  providers:[{id:'openai',name:'OpenAI',model:'test',protocol:'openai',base_url:'https://example.test',validated:false,key_configured:false}]});
+ const host=document.createElement('div'),root=createRoot(host);
+ const get=id=>host.querySelector('[data-testid="'+id+'"]');
+ await act(async()=>root.render(<AiSettings embedded/>));
+ expect(get('learn-from-staff').checked).toBe(false);
+ expect(get('website-faq-enabled').checked).toBe(false);
+ expect(get('ai-save-gateway').disabled).toBe(true);
+ await act(async()=>get('learn-from-staff').click());
+ expect(get('ai-save-gateway').disabled).toBe(false);
+ expect(get('website-faq-enabled').checked).toBe(false);
+ await act(async()=>get('website-faq-enabled').click());
+ expect(get('website-faq-enabled').checked).toBe(true);
+ expect(host.textContent).toContain('Support 5');
+ await act(async()=>root.unmount());
+});

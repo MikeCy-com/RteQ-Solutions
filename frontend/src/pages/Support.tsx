@@ -20,7 +20,7 @@ const acceptedAttachments='.pdf,.png,.jpg,.jpeg,.webp,.txt,.log,.csv';
 export default function Support(){
  const{t,user,error,language}=useApp();
  const location=useLocation(),navigate=useNavigate();
- const portal=location.pathname.startsWith('/portal'),creating=location.pathname==='/portal/support/new';
+ const portal=location.pathname.startsWith('/portal'),creating=location.pathname.replace(/\/$/,'')==='/portal/support/new';
  const canRequest=portal&&(user.permissions?.includes('self.write')||user.permissions?.includes('dealer.read'))&&!user.roles?.some((role:string)=>!['customer','dealer'].includes(role));
  const el=language==='el',tr=(en:string,gr:string)=>el?gr:en;
  const[accounts,setAccounts]=useState<any[]|null>(null),[cid,setCid]=useState('');
@@ -110,7 +110,7 @@ export default function Support(){
    :failed?<Notice>{tr('Could not load your account or tools.','Δεν φορτώθηκαν τα στοιχεία σας.')} <Button onClick={()=>setRefresh(r=>r+1)}>{tr('Retry','Επανάληψη')}</Button></Notice>
    :!accounts?<p role="status">{t('loading')}</p>:<>
    <fieldset disabled={busy||!!createdTicketId}>
-    {accounts.length>1&&<Field label={t('customer')}><select value={cid} onChange={event=>{changeTool('');setCid(event.target.value);}}>{accounts.map(a=><option key={a.id} value={a.id}>{a.business_name}</option>)}</select></Field>}
+    {accounts.length>1&&<Field label={t('customer')}><select value={cid} onChange={event=>{changeTool('');setTools([]);setVehicles([]);setCid(event.target.value);}}>{accounts.map(a=><option key={a.id} value={a.id}>{a.business_name}</option>)}</select></Field>}
     <Field label={t('category')}><select data-testid="ticket-category" value={f.category} onChange={event=>{changeTool('');setF({...newForm(),category:event.target.value});}}>{['technical','sales'].map(value=><option value={value} key={value}>{t(value)}</option>)}</select></Field>
     {f.category==='technical'&&<Field label={tr('1. Select your tool','1. Επιλέξτε εργαλείο')}><select data-testid="ticket-tool" disabled={optionsBusy||!tools.length} value={f.tool_id} onChange={event=>changeTool(event.target.value)}>
      <option value="">{optionsBusy?t('loading'):tr('Choose a device','Επιλέξτε συσκευή')}</option>

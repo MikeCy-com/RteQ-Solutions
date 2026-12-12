@@ -61,6 +61,16 @@ export const RecordForm=({cid,kind,initial,options,onClose,onSaved}:{cid:string;
  <InlineError id="c360-record-error" error={error}/>{license&&<p className="c360-licence-form-help" data-testid="c360-licence-form-guidance">{language==='el'?
  (initial?'Αυτή η οθόνη αλλάζει μόνο τα στοιχεία. Για ημερομηνίες λήξης ή κατάσταση χρησιμοποιήστε τις ενέργειες Ανανέωση / Αναστολή / Επανενεργοποίηση στην άδεια.':'Καταχωρίστε άδεια που ανήκει στον πελάτη. Δεν πραγματοποιείται αυτόματα αγορά, πληρωμή ή ανανέωση μέσω αυτής της φόρμας.'):
  (initial?'Edit details here. Use the licence record’s Renew / Suspend / Reactivate actions to change coverage dates or status.':'Register a customer entitlement here. This form does not make a purchase, charge the wallet, or renew an existing licence.')}</p>}
+ {kind==='contacts'&&staffUser&&user.permissions?.includes('customer.settings.write')&&<fieldset className="c360-endpoints">
+  <legend>{language==='el'?'Αιτήματα υποστήριξης':'Support requests'}</legend>
+  <p>{language==='el'?'Απαιτούνται ενεργή πύλη, ανάγνωση και υποβολή αιτημάτων και ενεργή άδεια στο εργαλείο.':'The portal must be enabled for this customer. Technical requests also require a support licence on the selected tool.'}</p>
+  <Button type="button" variant="secondary small" disabled={busy||(!f.portal_user_id||f.portal_enabled)&&['support.read','support.write'].every(key=>f.portal_permissions?.includes(key))}
+   data-testid="contact-allow-support" onClick={()=>setF({...f,portal_enabled:f.portal_user_id?true:f.portal_enabled,
+    portal_permissions:Array.from(new Set([...(f.portal_permissions||[]),'customer.read','support.read','support.write']))})}>
+   {language==='el'?'Προσθήκη πρόσβασης υποστήριξης':'Allow reading and submitting support requests'}
+  </Button>
+ </fieldset>}
+ {kind==='support-licenses'&&<p className="c360-licence-form-help">{language==='el'?'Για τεχνική υποστήριξη, συνδέστε το συγκεκριμένο εργαλείο και επιλέξτε Τεχνική.':'For portal support, select the purchased tool and the Technical category. An unlinked licence will not unlock device requests.'}</p>}
  <Fields specs={specs} f={displayF} setF={editFields} options={options} readonly={[...(license&&initial?['status',...(initial.starts_at?['starts_at']:[]),...(initial.ends_at?['ends_at']:[])]:[]),...(kind==='vehicles'&&initial&&!sensitiveOpen?['vin','license_plate']:[])]}/>{kind==='vehicles'&&<fieldset className="c360-endpoints c360-vehicle-control-units" data-testid="c360-vehicle-control-units">
    <legend>{vehicleUnitLabel(language,'Reported control units','Μονάδες ελέγχου')}</legend>
    <p>{vehicleUnitLabel(language,'Add the ECU, TCU or other control units installed in this vehicle. Enter one identifier per line.','Προσθέστε τις ECU, TCU ή άλλες μονάδες ελέγχου του οχήματος. Καταχωρίστε ένα αναγνωριστικό ανά γραμμή.')}</p>

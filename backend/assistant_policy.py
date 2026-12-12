@@ -91,3 +91,35 @@ async def _observe(reply,channel):
     signal={'hash':source['content_hash'],'channel':channel}
     await db.ai_settings.update_one({'id':'gateway','revision':settings['revision'],'learn_from_staff':True},
         {'$push':{'public_signals':{'$each':[signal],'$slice':-200}}})
+
+def match_faq(question,language,pages):
+    """Match the current public projection only. Never combine contradictory answers."""
+    from ai_text import redact,terms
+    wanted=set(terms(question))
+    if len(wanted)<2 or needs_specialist(question) or wants_agent(question):return None
+    matches={}
+    for page in pages:
+        slug=page.get('slug','')
+        if not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,149}',slug):continue
+        for section in page.get('sections',[]):
+            if section.get('kind')!='faq':continue
+            for item in section.get('items',[]):
+                title=(item.get('question') or {}).get(language,'').strip()
+                answer=(item.get('answer') or {}).get(language,'').strip()
+                if not answer or len(answer)>1400 or not title:continue
+                if needs_specialist(title+' '+answer) or redact(answer)!=answer:continue
+                if re.search(r'[<>@]|https?://|(?:\d[\s()+-]*){8}',answer):continue
+                if set(terms(title))!=wanted:continue
+                # Preserve negations and model numbers ignored by short-word tokenisers.
+                if re.findall(r'\d+',title)!=re.findall(r'\d+',question):continue
+                qualifiers=r'\b(?:not|no|never|without|cannot|δεν|χωρις|οχι)\b'
+                if re.findall(qualifiers,normalized(question))!=re.findall(qualifiers,normalized(title)):continue
+                matches[answer]={'answer':answer,'title':title,'path':'/pages/'+slug}
+    return next(iter(matches.values())) if len(matches)==1 else None
+
+
+async def website_faq(question,language):
+    # The published snapshot is replaced on republish and disappears on withdrawal.
+    rows=await db.cms_pages.find({'publication.kind':'pages','publication.sections.kind':'faq'},
+        {'_id':0,'publication.slug':1,'publication.sections':1}).limit(100).to_list(100)
+    return match_faq(question,language,[row['publication'] for row in rows])

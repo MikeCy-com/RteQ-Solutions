@@ -105,6 +105,7 @@ class GatewayEdit(StepUp):
     active_provider:str
     enabled:bool
     knowledge_only_enabled:bool=True
+    website_faq_enabled:bool=False
     learn_from_staff:bool=False
     reset_learning:bool=False
     revision:int
@@ -115,7 +116,7 @@ class GatewayEdit(StepUp):
 @router.put('',response_model=Result)
 async def set_gateway(body:GatewayEdit,user=Depends(current_user)):
     await admin(user)
-    if {'learn_from_staff','reset_learning'} & body.model_fields_set and 'super_admin' not in user.get('roles',[]):
+    if {'learn_from_staff','reset_learning','website_faq_enabled'} & body.model_fields_set and 'super_admin' not in user.get('roles',[]):
         fail(403,'SUPER_ADMIN_REQUIRED','Only a Super Admin can change learning controls.')
     p=await db.ai_provider_configs.find_one({'id':body.active_provider},{'_id':0})
     if not p:fail(422,'PROVIDER_NOT_FOUND','Choose a configured provider profile.')

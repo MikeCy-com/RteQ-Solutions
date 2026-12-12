@@ -16,7 +16,7 @@ export default function AiSettings({embedded=false}:{embedded?:boolean}){
  const[apiKey,setApiKey]=useState(''),[clear,setClear]=useState(false),[busy,setBusy]=useState(false);
  const[failure,setFailure]=useState<any>(null),[action,setAction]=useState<'provider'|'gateway'|null>(null);
  const[proof,setProof]=useState({current_password:'',current_code:''});
- const savedPolicy=(d:any)=>({...(d.can_manage_learning?{learn_from_staff:d.learn_from_staff??false,reset_learning:false}:{}),active_provider:d.active_provider,enabled:d.enabled,knowledge_only_enabled:d.knowledge_only_enabled??true,daily_limit:d.daily_limit,max_output_tokens:d.max_output_tokens,timeout_seconds:d.timeout_seconds,revision:d.revision});
+ const savedPolicy=(d:any)=>({...(d.can_manage_learning?{website_faq_enabled:d.website_faq_enabled??false,learn_from_staff:d.learn_from_staff??false,reset_learning:false}:{}),active_provider:d.active_provider,enabled:d.enabled,knowledge_only_enabled:d.knowledge_only_enabled??true,daily_limit:d.daily_limit,max_output_tokens:d.max_output_tokens,timeout_seconds:d.timeout_seconds,revision:d.revision});
  const accept=(d:any)=>{
   setData(d);
   setPolicy(savedPolicy(d));
@@ -92,6 +92,7 @@ export default function AiSettings({embedded=false}:{embedded?:boolean}){
      <label className="checkbox-label"><input type="checkbox" data-testid="ai-knowledge-only" disabled={busy||!!dirty} checked={policy.knowledge_only_enabled} onChange={e=>setPolicy({...policy,knowledge_only_enabled:e.target.checked})}/>{el?'Χρήση εγκεκριμένων γνώσεων όταν η παραγωγή είναι ανενεργή':'Allow approved knowledge answers when generation is off or unavailable at startup'}</label>
      {data.can_manage_learning&&<fieldset className="assistant-controls">
       <legend>{el?'Εκμάθηση βοηθού':'Assistant learning'}</legend>
+      <label className="checkbox-label"><input type="checkbox" data-testid="website-faq-enabled" disabled={busy||!!dirty} checked={policy.website_faq_enabled} onChange={event=>setPolicy({...policy,website_faq_enabled:event.target.checked})}/>{el?'Απαντήσεις από δημοσιευμένες συχνές ερωτήσεις του ιστοτόπου':'Answer matching questions from current published website FAQs'}</label>
       <label className="checkbox-label"><input type="checkbox" data-testid="learn-from-staff" disabled={busy||!!dirty} checked={policy.learn_from_staff} onChange={event=>setPolicy({...policy,learn_from_staff:event.target.checked})}/>{el?'Προτεραιότητα σε δημόσια άρθρα που αναφέρουν τεχνικοί και διαχειριστές':'Prioritise public articles cited by technicians and administrators'}</label>
       <p>{el?'Μόνο εγκεκριμένα άρθρα, χωρίς αντιγραφή μηνυμάτων. Τα τεχνικά θέματα παραπέμπονται στην ομάδα.':'The assistant uses current approved articles and published shop listings. Staff links and matching public passages improve ranking. Private replies stay private. Specialist work goes to the team.'}</p>
       <p>{el?'Πρόσφατες αναφορές (έως 200)':'Recent matches (up to 200)'} · {el?'Συνομιλίες':'Chat'} {data.learning_counts?.chat||0} · {el?'Μηνύματα':'Messages'} {data.learning_counts?.message||0} · {el?'Υποστήριξη':'Support'} {data.learning_counts?.support||0}</p>

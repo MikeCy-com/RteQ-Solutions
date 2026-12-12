@@ -16,7 +16,7 @@ from core import db,Input,document,now,fail,rate_limit,require,permissions,staff
 from ai_knowledge import retrieve_public
 from ai_extractive import grounded_extractive_answer
 from ai_text import redact
-from assistant_policy import learn_from_reply,rank_public,needs_specialist,wants_agent
+from assistant_policy import learn_from_reply,rank_public,needs_specialist,wants_agent,website_faq
 from notification_center import notify
 
 router=APIRouter()
@@ -130,6 +130,8 @@ def product_tokens(value):
     return {t for t in TOKEN_RE.findall(value.casefold()) if t not in common}
 
 async def shop_match(question,lang):
+    shop=await db.shop_settings.find_one({'id':'shop'},{'storefront_enabled':1})
+    if shop and not shop.get('storefront_enabled',False):return None
     qterms=product_tokens(question)
     if not qterms:return None
     escaped=[re.escape(word) for word in sorted(qterms,key=len,reverse=True)[:7]]
@@ -307,13 +309,16 @@ async def auto_answer(question,lang,category=None):
     policy=await db.ai_settings.find_one({'id':'gateway'},{'_id':0}) or {}
     if not policy or not (policy.get('enabled') or policy.get('knowledge_only_enabled',True)):
         return templates['handoff'],True,[],[]
+    if policy.get('website_faq_enabled'):
+        faq=await website_faq(question,lang)
+        if faq:return faq['answer'],False,[{'title':faq['title'],'path':faq['path']}],[]
     if cat=='hours':
         value=config['hours'];return (templates['hours'].format(value=value),False,[],[]) if value else (templates['hours_missing'],True,[],[])
     if cat=='location':
         value=config['location'];return (templates['location'].format(value=value),False,[],[]) if value else (templates['location_missing'],True,[],[])
     if cat=='key_quote':
         return templates['quote_prompt'],False,[],[]
-    if cat=='product':
+    if cat=='product' and not re.search(r'\b(?:renew\w*|licen[cs]e|support|warranty|return\w*)\b|ανανεω|αδεια|υποστηριξ|εγγυησ',question,re.I):
         match=await shop_match(question,lang)
         if match:return templates['product'].format(value=match['title']),False,[match],[]
         if re.search(r'looking for a product|find a product|looking for a tool|ψάχνω ένα προϊόν|ψάχνω προϊόν|Ψάχνω ένα προϊόν',question,re.I) or len(product_tokens(question) - {'looking','searching','interested','some','product','price','shop','buy','purchase','tool','diagnostic','scanner','find','want','need','help','ψάχνω','προϊόν','προϊόντα','εργαλείο','εργαλεία'})==0:
@@ -464,7 +469,7 @@ async def account_owned_chat(id:str,user:dict):
 @router.get('/account/website-chats')
 async def account_chats(user=Depends(current_user)):
     rows=await db.website_chats.find({'user_id':user['id']},
-        {'_id':0,'token_hash':0}).sort('created_at',-1).limit(50).to_list(50)
+        {'_id':0,'token_hash':0}).sort('updated_at',-1).limit(50).to_list(50)
     return {'conversations':[session_view(row) for row in rows]}
 
 @router.get('/account/website-chats/{id}')

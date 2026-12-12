@@ -368,6 +368,13 @@ def test_workshop_support_is_scoped_to_contact_and_device(run_invite_case,monkey
                 await support.open_ticket(support.Ticket(tool_id=key,subject='Help',description='Device issue'),user)
             assert exc.value.status_code==(409 if key else 422)
         assert not await database.tickets.count_documents({})
+        monkeypatch.setattr(support,'audit',AsyncMock())
+        monkeypatch.setattr(support,'event',AsyncMock())
+        body=support.Ticket(tool_id='a',subject='Help',description='Device issue')
+        first=await support.open_ticket(body,user,idempotency_key='same-attempt')
+        second=await support.open_ticket(body,user,idempotency_key='same-attempt')
+        assert first['id']==second['id'] and first['tool_id']=='a'
+        assert await database.tickets.count_documents({})==1
         await database.customer_contacts.insert_one({'customer_id':'workshop','portal_user_id':'member',
             'portal_enabled':True,'portal_permissions':['customer.read','support.read']})
         assert await support.request_accounts(user)==[]

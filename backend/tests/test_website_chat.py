@@ -138,3 +138,19 @@ def test_learning_keeps_no_message_text_and_excludes_other_roles(monkeypatch):
     where,update=store.ai_settings.update_one.await_args.args
     assert where=={'id':'gateway','revision':3,'learn_from_staff':True}
     assert update['$push']['public_signals']['$each']==[{'hash':'approved','channel':'support'}]
+
+def test_only_current_unambiguous_public_faq_matches():
+    from assistant_policy import match_faq
+    def page(text):
+        return {'slug':'shipping','sections':[{'kind':'faq','items':[{
+            'question':{'en':'Where do you deliver orders?'},
+            'answer':{'en':text}}]}]}
+    question='Where do you deliver orders?'
+    safe=page('We deliver orders within Cyprus.')
+    assert match_faq(question,'en',[safe])['path']=='/pages/shipping'
+    assert not match_faq(question,'el',[safe])
+    assert not match_faq(question,'en',[])
+    assert not match_faq('Where do you not deliver orders?','en',[safe])
+    assert not match_faq(question,'en',[safe,page('Another answer')])
+    assert not match_faq(question,'en',[page('Internal procedures for ECU programming')])
+    assert not match_faq(question,'en',[page('Email a customer at person@example.test')])
