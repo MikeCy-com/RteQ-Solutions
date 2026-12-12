@@ -218,6 +218,56 @@ def test_large_catalogue_and_compatibility_matrix(monkeypatch):
             client.close()
     asyncio.run(verify())
 
+def test_resolution_requires_public_staff_reply_and_independent_review(monkeypatch):
+    import asyncio
+    from fastapi import HTTPException
+    from motor.motor_asyncio import AsyncIOMotorClient
+    from unittest.mock import AsyncMock
+    import support, ai_knowledge
+    uri=os.environ.get('RTEQ_TEST_MONGO_URI')
+    if not uri:
+        pytest.skip('Requires the disposable CI replica set')
+    assert uri.startswith(('mongodb://127.0.0.1:', 'mongodb://localhost:')) and '@' not in uri
+
+    async def verify():
+        client=AsyncIOMotorClient(uri)
+        db=client['rteq_resolution_test_'+uuid4().hex]
+        for module in (support,ai_knowledge):
+            monkeypatch.setattr(module,'db',db)
+            monkeypatch.setattr(module,'audit',AsyncMock())
+        monkeypatch.setattr(ai_knowledge,'emit',AsyncMock())
+        monkeypatch.setattr(support,'rate_limit',AsyncMock())
+        monkeypatch.setattr(support,'customer_record',AsyncMock(return_value={'id':'c'}))
+        monkeypatch.setattr(support,'get_ticket',AsyncMock(return_value={'customer_id':'c','status':'resolved'}))
+        writer={'roles':['super_admin'],'id':'writer','_session':{'mfa_verified':True}}
+        try:
+            await db.ticket_messages.insert_one({'id':'reply','ticket_id':'t','customer_id':'c',
+                'body':'Private conversation should remain here','internal':True,'staff_resolution_candidate':True})
+            body=support.ResolutionDraft(message_id='reply',language='en',title='Renewal request',
+                guidance='Open Tools and select Request renewal to ask for a new quote.',redacted=True)
+            with pytest.raises(HTTPException):
+                await support.resolution_draft('t',body,writer)
+            await db.ticket_messages.update_one({}, {'$set':{'internal':False}})
+            with pytest.raises(HTTPException):
+                await support.resolution_draft('t',body.model_copy(update={'guidance':'Contact a private address at customer@example.test'}),writer)
+            assert (await support.resolution_draft('t',body,writer))['status']=='draft'
+            row=await db.knowledge_articles.find_one({})
+            assert not row['website_visible'] and not row['ai_approval']
+            assert 'Private conversation' not in str(row) and 'customer_id' in row and not row['customer_id']
+            with pytest.raises(HTTPException):
+                await support.resolution_draft('t',body,writer)
+            review=ai_knowledge.Approval(revision=1,reason='Checked general guidance',reviewed_and_redacted=True)
+            with pytest.raises(HTTPException) as same:
+                await ai_knowledge.approve_article(row['id'],review,writer)
+            assert same.value.status_code==403
+            approved=await ai_knowledge.approve_article(row['id'],review,dict(writer,id='reviewer'))
+            assert approved['ai_ready'] and not approved['website_visible']
+            assert await db.knowledge_articles.count_documents({})==1
+        finally:
+            await client.drop_database(db.name)
+            client.close()
+    asyncio.run(verify())
+
 def test_cart_recovery_recommendations_and_wholesale(monkeypatch):
     import asyncio
     from datetime import datetime, timedelta, timezone

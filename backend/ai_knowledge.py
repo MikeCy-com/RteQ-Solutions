@@ -112,6 +112,7 @@ async def edit_article(id:str,body:Article,user=Depends(current_user)):
     await authorize_scope(user,body.customer_id,body.visibility)
     values=normalized_article(body.model_dump(exclude={'revision'}),id)
     update={**values,'body':body.content,'status':'draft','updated_at':now()}
+    if old.get('resolution_origin'):update['resolution_editor']=user['id']
     live=approved_view(old)
     # Narrowing/changing scope takes effect immediately, never after a later review.
     if live and (live['visibility']!=values['visibility'] or live.get('customer_id')!=values.get('customer_id')):
@@ -155,6 +156,12 @@ async def approve_article(id:str,body:Approval,user=Depends(current_user)):
         if not body.reviewed_and_redacted:fail(422,'REVIEW_REQUIRED','Confirm accuracy, access scope and removal of sensitive data before approval.')
         texts=[row.get('title',''),row.get('content','')]+[v for tr in (row.get('translations') or {}).values() for k,v in tr.items() if k in ('title','content','description')]
         if any(redact(text)!=text for text in texts):fail(422,'SENSITIVE_CONTENT_DETECTED','Remove credential-like or sensitive identifiers before approving this article.')
+        if row.get('resolution_origin'):
+            from assistant_policy import needs_specialist
+            if user['id'] in (row.get('created_by'),row.get('resolution_editor')):
+                fail(403,'SECOND_REVIEWER','A different reviewer must approve this resolution.')
+            if any(needs_specialist(text) for text in texts):
+                fail(422,'SPECIALIST_REQUIRED','Keep technical procedures with the specialist team.')
         approved=snapshot(row)
         if row.get('website_visible'):validate_website(approved)
         update.update(approved_snapshot=approved,ai_approval={'state':'approved','content_hash':content_hash(approved),'approved_by':user['id'],'approved_at':now(),'reason':body.reason},approved_by=user['id'],status='published')
@@ -202,12 +209,16 @@ async def retrieve(user,question,cid=None,limit=4):
     if not rows:return []
     scores=BM25Okapi([terms(r['title']+' '+r['text']) for r in rows]).get_scores(query_terms)
     ranked=sorted(zip(rows,scores),key=lambda pair:float(pair[1])+len(set(query_terms)&set(pair[0]['terms'])),reverse=True)
-    result=[];seen=set()
+    result=[];seen=set();allow_resolutions=None
     for chunk,score in ranked:
         if chunk['article_id'] in seen:continue
         row=await db.knowledge_articles.find_one({'$and':[{'id':chunk['article_id'],'ai_approval.state':'approved'},scope_filter(user,cid,approved=True)]},{'_id':0})
         article=approved_view(row)
         if not article or content_hash(article)!=chunk['content_hash']:continue
+        if row.get('resolution_origin'):
+            if allow_resolutions is None:
+                allow_resolutions=bool(await db.ai_settings.find_one({'id':'gateway','use_approved_resolutions':True},{'_id':1}))
+            if not allow_resolutions:continue
         result.append({'id':'kb:'+article['id'],'kind':'knowledge','title':chunk['title'],'text':chunk['text'],'content_hash':chunk['content_hash'],
             'article_id':article['id'],'language':chunk['language'],'category':article['category'],'score':round(float(score),3)})
         seen.add(article['id'])
@@ -229,14 +240,14 @@ async def retrieve_public(question,limit=4):
     ranked=sorted(zip(rows,scores),key=lambda pair:float(pair[1])+len(set(query_terms)&set(pair[0]['terms'])),reverse=True)
     result=[];seen=set()
     for chunk,score in ranked:
-        if chunk['article_id'] in seen:continue
+        if (chunk['article_id'],chunk['language']) in seen:continue
         row=await db.knowledge_articles.find_one({'$and':[{'id':chunk['article_id'],'ai_approval.state':'approved','website_visible':True},
             {'approved_snapshot.visibility':'customer','approved_snapshot.customer_id':None}]},{'_id':0})
         article=approved_view(row)
         if not article or article.get('visibility')!='customer' or article.get('customer_id') or content_hash(article)!=chunk['content_hash']:continue
         result.append({'id':'kb:'+article['id'],'kind':'knowledge','title':chunk['title'],'text':chunk['text'],'content_hash':chunk['content_hash'],
-            'article_id':article['id'],'approved_at':article.get('approved_at'),'path':'/knowledge/'+article['slug'] if article.get('slug') else '/knowledge','language':chunk['language'],'category':article['category'],'score':round(float(score),3)})
-        seen.add(article['id'])
+            'article_id':article['id'],'resolution_origin':bool(row.get('resolution_origin')),'approved_at':article.get('approved_at'),'path':'/knowledge/'+article['slug'] if article.get('slug') else '/knowledge','language':chunk['language'],'category':article['category'],'score':round(float(score),3)})
+        seen.add((article['id'],chunk['language']))
         if len(result)>=limit:break
     return result
 

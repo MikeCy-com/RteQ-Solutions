@@ -7,6 +7,7 @@ from pydantic import Field,field_validator,model_validator
 from core import db,Input,Result,document,now,fail,audit,event,require,customer_record,customer_scope,scoped_rows,staff,rate_limit
 from auth import current_user
 from assistant_policy import learn_from_reply
+from customer_assistance import classify
 from crm import entitlement
 from pymongo.errors import DuplicateKeyError
 from core import digest
@@ -18,7 +19,7 @@ from customer360_notifications import create_support_ticket_reply_notice,create_
 router=APIRouter()
 
 _STAFF_TICKET_FIELDS={'required_technician_skills','technician_skills_configured','assignment_reason',
-    'routing_policy_id','routing_context','routing_state'}
+    'routing_policy_id','routing_context','routing_state','suggested_topic'}
 
 def ticket_view(row,user):
     row.pop('_skill_claimable',None)
@@ -177,6 +178,9 @@ async def tickets(user=Depends(current_user)):
             candidate['customer_name']='Unassigned support request'
             candidate['_skill_claimable']=True
             rows.append(ticket_view(candidate,user))
+    if staff(user) and not await db.ai_settings.find_one({'id':'gateway','ticket_classification':False},{'_id':1}):
+        for ticket in rows:
+            ticket['suggested_topic']=classify(ticket.get('subject',''),ticket.get('description',''))
     return rows
 
 async def _support_technician_rows():
@@ -521,6 +525,8 @@ async def ticket_detail(ticket_id:str,user=Depends(current_user)):
             {'_id':0,'id':1,'ticket_id':1,'original_filename':1,'content_type':1,'size':1,'status':1,'created_at':1},
 
         ).sort([('created_at',1),('id',1)]).limit(100).to_list(100)
+    if staff(user) and not await db.ai_settings.find_one({'id':'gateway','ticket_classification':False},{'_id':1}):
+        ticket['suggested_topic']=classify(ticket.get('subject',''),ticket.get('description',''))
     return {**ticket_view(ticket,user),'customer_name':customer_name,'messages':messages,'eligible':eligible,'attachments':attachments}
 
 @router.post('/support/tickets/{ticket_id}/messages',response_model=Result)
@@ -551,6 +557,7 @@ async def ticket_message(ticket_id:str,body:Message,user=Depends(current_user),
                 fail(409,'REQUEST_CONFLICT','This request identifier was used for a different message.')
             return {key:value for key,value in existing.items() if key not in {'request_key','request_hash'}}
     row=document(**body.model_dump(),ticket_id=ticket_id,customer_id=ticket['customer_id'],author_id=user['id'],author_name=user['name'])
+    if staff(user) and not body.internal:row['staff_resolution_candidate']=True
     if request_filter:
         row.update(request_key=request_filter['request_key'],request_hash=request_hash)
     try:await db.ticket_messages.insert_one(row.copy())
@@ -754,3 +761,44 @@ async def conversation_message(conversation_id:str,body:Message,user=Depends(cur
     if staff(user):await learn_from_reply(user,body.body,'message')
     await audit(user,'message.sent','conversation',conversation_id)
     return row
+
+class ResolutionDraft(Input):
+    message_id:str=Field(min_length=1,max_length=100)
+    language:Literal['en','el']
+    title:str=Field(min_length=3,max_length=180)
+    guidance:str=Field(min_length=20,max_length=3000)
+    redacted:Literal[True]
+
+
+@router.post('/support/tickets/{ticket_id}/resolution-draft',response_model=Result)
+async def resolution_draft(ticket_id:str,body:ResolutionDraft,user=Depends(current_user)):
+    """Only newly written general guidance is retained. Never copy ticket or message text."""
+    from ai_knowledge import Article, normalized_article, redact
+    from assistant_policy import needs_specialist
+    if not staff(user):fail(403,'STAFF_ONLY','Staff access required.')
+    await require(user,'support.write')
+    ticket=await get_ticket(user,ticket_id)
+    if ticket.get('_skill_claimable') or ticket['status'] not in ('resolved','closed'):
+        fail(409,'RESOLUTION_REQUIRED','Resolve the request before proposing guidance.')
+    await customer_record(user,ticket['customer_id'],'support.write')
+    reply=await db.ticket_messages.find_one({'id':body.message_id,'ticket_id':ticket_id,
+        'customer_id':ticket['customer_id'],'internal':False,'staff_resolution_candidate':True},{'_id':0,'id':1})
+    if not reply:fail(422,'STAFF_REPLY_REQUIRED','Choose a non-private staff response.')
+    text=body.title+' '+body.guidance
+    if (redact(text)!=text or needs_specialist(text) or
+            re.search(r'@|https?://|\bRT-[A-Z0-9]+|\d{6,}|\b[A-HJ-NPR-Z0-9]{17}\b',text,re.I)):
+        fail(422,'REVIEW_REQUIRED','Remove personal details, identifiers and technical procedures.')
+    await rate_limit('resolution:'+user['id'],20,60)
+    article=Article(title=body.title,content=body.guidance,language=body.language,
+                    visibility='customer',category='Support',tags=['resolution'])
+    row=document()
+    data=normalized_article(article.model_dump(exclude={'revision'}),row['id'])
+    row.update(**data,body=body.guidance,status='draft',revision=1,created_by=user['id'],
+               ai_approval=None,approved_snapshot=None,website_visible=False,
+               knowledge_schema_version=2,resolution_origin=True)
+    row['_id']=digest('resolution:'+ticket_id+':'+body.message_id)
+    try:await db.knowledge_articles.insert_one(row)
+    except DuplicateKeyError:
+        fail(409,'ALREADY_PROPOSED','This reply has already been proposed for review.')
+    await audit(user,'knowledge.resolution_proposed','knowledge_article',row['id'])
+    return {'ok':True,'status':'draft'}

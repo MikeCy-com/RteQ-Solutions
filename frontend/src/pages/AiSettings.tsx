@@ -16,7 +16,7 @@ export default function AiSettings({embedded=false}:{embedded?:boolean}){
  const[apiKey,setApiKey]=useState(''),[clear,setClear]=useState(false),[busy,setBusy]=useState(false);
  const[failure,setFailure]=useState<any>(null),[action,setAction]=useState<'provider'|'gateway'|null>(null);
  const[proof,setProof]=useState({current_password:'',current_code:''});
- const savedPolicy=(d:any)=>({...(d.can_manage_learning?{website_faq_enabled:d.website_faq_enabled??false,learn_from_staff:d.learn_from_staff??false,fresh_chat_sources_only:d.fresh_chat_sources_only??false,reset_learning:false}:{}),active_provider:d.active_provider,enabled:d.enabled,knowledge_only_enabled:d.knowledge_only_enabled??true,daily_limit:d.daily_limit,max_output_tokens:d.max_output_tokens,timeout_seconds:d.timeout_seconds,revision:d.revision});
+ const savedPolicy=(d:any)=>({...(d.can_manage_learning?{website_faq_enabled:d.website_faq_enabled??false,learn_from_staff:d.learn_from_staff??false,fresh_chat_sources_only:d.fresh_chat_sources_only??false,use_approved_resolutions:d.use_approved_resolutions??false,ticket_classification:d.ticket_classification??true,multilingual_guides:d.multilingual_guides??true,device_recommendations:d.device_recommendations??true,reset_learning:false}:{}),active_provider:d.active_provider,enabled:d.enabled,knowledge_only_enabled:d.knowledge_only_enabled??true,daily_limit:d.daily_limit,max_output_tokens:d.max_output_tokens,timeout_seconds:d.timeout_seconds,revision:d.revision});
  const accept=(d:any)=>{
   setData(d);
   setPolicy(savedPolicy(d));
@@ -95,6 +95,12 @@ export default function AiSettings({embedded=false}:{embedded?:boolean}){
       <legend>{el?'Εκμάθηση βοηθού':'Assistant learning'}</legend>
       <label className="checkbox-label"><input type="checkbox" data-testid="website-faq-enabled" disabled={busy||!!dirty} checked={policy.website_faq_enabled} onChange={event=>setPolicy({...policy,website_faq_enabled:event.target.checked})}/>{el?'Απαντήσεις από δημοσιευμένες συχνές ερωτήσεις του ιστοτόπου':'Answer matching questions from current published website FAQs'}</label>
       <label className="checkbox-label"><input type="checkbox" data-testid="fresh-chat-sources" disabled={busy||!!dirty} checked={policy.fresh_chat_sources_only} onChange={event=>setPolicy({...policy,fresh_chat_sources_only:event.target.checked})}/>{el?'Χρήση άρθρων που εγκρίθηκαν τις τελευταίες 180 ημέρες στη συνομιλία':'Use only articles approved within 180 days for website chat answers'}</label>
+      {[
+       ['use_approved_resolutions','Use separately reviewed support resolutions in assistant answers','Χρήση εγκεκριμένων λύσεων υποστήριξης'],
+       ['ticket_classification','Suggest ticket topics to staff without changing cover or priority','Αυτόματη ταξινόμηση αιτημάτων χωρίς αλλαγή κάλυψης ή προτεραιότητας'],
+       ['multilingual_guides','Offer guided help in Bulgarian, German, French, Italian and Spanish','Καθοδήγηση στα βουλγαρικά, γερμανικά, γαλλικά, ιταλικά και ισπανικά'],
+       ['device_recommendations','Show compatible products for registered tools','Προτάσεις για καταχωρημένα εργαλεία']
+      ].map(([key,en,gr])=><label key={key} className="checkbox-label"><input type="checkbox" data-testid={'policy-'+key} disabled={busy||!!dirty} checked={policy[key]} onChange={event=>setPolicy({...policy,[key]:event.target.checked})}/>{el?gr:en}</label>)}
       <label className="checkbox-label"><input type="checkbox" data-testid="learn-from-staff" disabled={busy||!!dirty} checked={policy.learn_from_staff} onChange={event=>setPolicy({...policy,learn_from_staff:event.target.checked})}/>{el?'Προτεραιότητα σε δημόσια άρθρα που αναφέρουν τεχνικοί και διαχειριστές':'Prioritise public articles cited by technicians and administrators'}</label>
       <p>{el?'Μόνο εγκεκριμένα άρθρα, χωρίς αντιγραφή μηνυμάτων. Τα τεχνικά θέματα παραπέμπονται στην ομάδα.':'The assistant uses current approved articles and published shop listings. Staff links and matching public passages improve ranking. Private replies stay private. Specialist work goes to the team.'}</p>
       <p>{el?'Πρόσφατες αναφορές (έως 200)':'Recent matches (up to 200)'} · {el?'Συνομιλίες':'Chat'} {data.learning_counts?.chat||0} · {el?'Μηνύματα':'Messages'} {data.learning_counts?.message||0} · {el?'Υποστήριξη':'Support'} {data.learning_counts?.support||0}</p>

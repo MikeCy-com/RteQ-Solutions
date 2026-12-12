@@ -40,7 +40,8 @@ def safe_source(row):
 def rank_public(sources,settings,language):
     # Never expand retrieval with a staff reply. A vote only reorders an already
     # matching, currently approved source and expires when that source is edited.
-    eligible=[s for s in sources if safe_source(s) and s.get('language') in (language,None)]
+    eligible=[s for s in sources if safe_source(s) and s.get('language') in (language,None)
+              and (not s.get('resolution_origin') or settings.get('use_approved_resolutions'))]
     if not settings.get('learn_from_staff'):return eligible
     counts=Counter(x.get('hash') for x in settings.get('public_signals',[]))
     return sorted(eligible,key=lambda x: -min(counts[x['content_hash']],5))

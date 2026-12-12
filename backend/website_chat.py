@@ -16,6 +16,7 @@ from core import db,Input,document,now,fail,rate_limit,require,permissions,staff
 from ai_knowledge import retrieve_public
 from ai_extractive import grounded_extractive_answer
 from ai_text import redact
+from customer_assistance import guide
 from assistant_policy import learn_from_reply,rank_public,needs_specialist,wants_agent,website_faq
 from notification_center import notify
 
@@ -171,6 +172,7 @@ class StartChat(Input):
         return self
 
 class PublicSend(Input):
+    guide_language:Literal['','de','it','fr','es','bg']=''
     request_agent:bool=False
     token:str=Field(min_length=30,max_length=160)
     text:str=Field(min_length=2,max_length=2000)
@@ -188,6 +190,7 @@ class AccountChatStart(Input):
         return self
 
 class AccountSend(Input):
+    guide_language:Literal['','de','it','fr','es','bg']=''
     request_agent:bool=False
     text:str=Field(min_length=2,max_length=2000)
     language:Literal['en','el']='en'
@@ -235,7 +238,9 @@ class ChatSettings(Input):
 
 @router.get('/public/chat/config')
 async def public_config(language:Literal['en','el']='en'):
-    return await settings_view(language)
+    cfg=await settings_view(language)
+    cfg['guides_enabled']=not bool(await db.ai_settings.find_one({'id':'gateway','multilingual_guides':False},{'_id':1}))
+    return cfg
 
 @router.post('/public/chat/start')
 async def start_chat(body:StartChat,request:Request):
@@ -309,6 +314,9 @@ async def auto_answer(question,lang,category=None):
     policy=await db.ai_settings.find_one({'id':'gateway'},{'_id':0}) or {}
     if not policy or not (policy.get('enabled') or policy.get('knowledge_only_enabled',True)):
         return templates['handoff'],True,[],[]
+    guided=guide(question,config)
+    if guided:
+        return guided if policy.get('multilingual_guides',True) else (templates['handoff'],True,[],[])
     if policy.get('website_faq_enabled'):
         faq=await website_faq(question,lang)
         if faq:return faq['answer'],False,[{'title':faq['title'],'path':faq['path']}],[]
@@ -352,9 +360,9 @@ async def auto_answer(question,lang,category=None):
 async def send_guest(id:str,body:PublicSend,request:Request):
     allowed_origin(request)
     row=await own_session(id,body.token)
-    return await send_website_message(id,body.text,body.language,row,request,body.request_agent)
+    return await send_website_message(id,body.text,body.language,row,request,body.request_agent,body.guide_language)
 
-async def send_website_message(id:str,text:str,language:str,row:dict,request:Request,request_agent=False):
+async def send_website_message(id:str,text:str,language:str,row:dict,request:Request,request_agent=False,guide_language=''):
     await rate_limit('website-chat-message:'+id,10,60)
     host=request.client.host if request.client else 'unknown'
     await rate_limit('website-chat-ip:'+host,15,60)
@@ -374,7 +382,8 @@ async def send_website_message(id:str,text:str,language:str,row:dict,request:Req
                 else 'Your request is in the RTEQ team’s queue. An agent will reply here.')
         needs_agent,links,sources=True,[],[]
     else:
-        try:answer,needs_agent,links,sources=await auto_answer(question,language,category)
+        try:answer,needs_agent,links,sources=await auto_answer(
+            ('['+guide_language+'] ' if guide_language else '')+question,language,category)
         except Exception:
             answer,needs_agent,links,sources=PROMPTS[language]['handoff'],True,[],[]
     if needs_agent and not answer:answer=PROMPTS[language]['handoff']
@@ -510,7 +519,7 @@ async def start_account_chat(body:AccountChatStart,request:Request,user=Depends(
 async def send_account_chat(id:str,body:AccountSend,request:Request,user=Depends(current_user)):
     row=await account_owned_chat(id,user)
     if row.get('status')=='closed':fail(409,'CHAT_CLOSED','Start a new conversation.')
-    return await send_website_message(id,body.text,body.language,row,request,body.request_agent)
+    return await send_website_message(id,body.text,body.language,row,request,body.request_agent,body.guide_language)
 
 @router.post('/account/website-chats/{id}/key-quote')
 async def account_key_quote(id:str,body:AccountKeyQuote,user=Depends(current_user)):

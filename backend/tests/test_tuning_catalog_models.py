@@ -922,3 +922,25 @@ def test_optional_storage_diagnostics_and_denied_startup_are_isolated(monkeypatc
     denied.create_index.side_effect=OperationFailure('index conflict',code=85)
     with pytest.raises(OperationFailure):
         asyncio.run(storage.prepare_optional_storage(db,True))
+
+def test_guided_languages_and_ticket_topics_are_advisory():
+    from customer_assistance import guide, classify
+    from assistant_policy import rank_public
+    config={'hours':'09–17','location':'Limassol'}
+    for question in ('[de] Öffnungszeiten','[fr] Horaires','[es] Horario','[it] Orari','[bg] Работно време'):
+        text,escalate,links,sources=guide(question,config)
+        assert not escalate and '09–17' in text and not links and not sources
+    assert guide('[de] Adresse',config)[1] is False
+    assert guide('[es] Dirección',{})[1] is True
+    assert guide('[bg] Подновяване на лиценз',config)[1] is False
+    assert guide('[fr] ECU diagnostic',config)[1] is True
+    assert guide('[it] operatore',config)[1] is True
+    assert guide('ordinary message',config) is None
+    assert classify('Ανανέωση άδειας','')['topic']=='licence'
+    assert classify('Invoice','Payment')['topic']=='billing'
+    assert classify('ECU error','')['specialist'] is True
+    source={'kind':'knowledge','content_hash':'hash','article_id':'a','language':'en','resolution_origin':True,
+            'text':'Open your order list to check delivery progress.'}
+    assert not rank_public([source],{},'en')
+    assert rank_public([source],{'use_approved_resolutions':True},'en')==[source]
+    assert not rank_public([source],{'use_approved_resolutions':True},'el')

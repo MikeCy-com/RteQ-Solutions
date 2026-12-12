@@ -25,6 +25,8 @@ async function fileToDataUrl(file:File):Promise<string>{
  };reader.onerror=()=>reject(new Error('FILE_READ_FAILED'));reader.readAsDataURL(file);});
 }
 export default function WebsiteChat({portalMode=false,inline=false}:{portalMode?:boolean;inline?:boolean}){
+ const[guide,setGuide]=useState('');
+ const guideChoices:Record<string,string[]>={de:['Öffnungszeiten','Adresse','Lizenz verlängern'],fr:['Horaires','Adresse','Renouveler une licence'],es:['Horario','Dirección','Renovar licencia'],it:['Orari','Indirizzo','Rinnovo licenza'],bg:['Работно време','Адрес','Подновяване на лиценз']};
  const{language,user}=useApp();const lang=language==='el'?'el':'en';const l=labels[lang];
  const isAccount=Boolean(user?.id);
  const customerFirstName=String(user?.name||'').trim().split(/\s+/)[0]||'';
@@ -140,8 +142,8 @@ export default function WebsiteChat({portalMode=false,inline=false}:{portalMode?
    if(isAccount)setPastChats(old=>[r.chat,...old]);
    if(pendingQuestion){
     const q=pendingQuestion;setPendingQuestion('');
-    const response=isAccount?await api<any>(`/account/website-chats/${encodeURIComponent(next.id)}/messages`,'POST',{text:q,language:lang,request_agent:pendingAgent})
-     :await publicApi<any>('/public/chat/'+next.id+'/messages','POST',{token:next.token,text:q,language:lang,request_agent:pendingAgent});
+    const response=isAccount?await api<any>(`/account/website-chats/${encodeURIComponent(next.id)}/messages`,'POST',{text:q,language:lang,...(guide?{guide_language:guide}:{}),request_agent:pendingAgent})
+     :await publicApi<any>('/public/chat/'+next.id+'/messages','POST',{token:next.token,text:q,language:lang,...(guide?{guide_language:guide}:{}),request_agent:pendingAgent});
     setMessages(old=>[...old,...(response.messages||[])]);setStatus(response.chat.status);setDraft('');setPendingAgent(false);
     if(response.key_quote_requested)setQuoteMode(true);
    }
@@ -150,8 +152,8 @@ export default function WebsiteChat({portalMode=false,inline=false}:{portalMode?
  };
  const sendQuestion=async(text:string,agent=false,current:Session|null=session)=>{const q=text.trim();if(!q||busy)return;setFailure('');
   if(!current){setPendingAgent(agent);setPendingQuestion(q);setNeedsContact(true);return;}
-  setBusy(true);try{const response=isAccount?await api<any>(`/account/website-chats/${encodeURIComponent(current.id)}/messages`,'POST',{text:q,language:lang,request_agent:agent})
-   :await publicApi<any>('/public/chat/'+current.id+'/messages','POST',{token:current.token,text:q,language:lang,request_agent:agent});
+  setBusy(true);try{const response=isAccount?await api<any>(`/account/website-chats/${encodeURIComponent(current.id)}/messages`,'POST',{text:q,language:lang,...(guide?{guide_language:guide}:{}),request_agent:agent})
+   :await publicApi<any>('/public/chat/'+current.id+'/messages','POST',{token:current.token,text:q,language:lang,...(guide?{guide_language:guide}:{}),request_agent:agent});
     setMessages(old=>{const ids=new Set(old.map(m=>m.id));return [...old,...(response.messages||[]).filter((m:Turn)=>!ids.has(m.id))];});
     setDraft('');setStatus(response.chat.status);setQuoteMode(false);setPendingAgent(false);if(response.key_quote_requested)setQuoteMode(true);
   }catch(e:any){setFailure(e.message||l.error);}finally{setBusy(false);}
@@ -209,7 +211,14 @@ export default function WebsiteChat({portalMode=false,inline=false}:{portalMode?
    </div>:<><div className="rteq-chat-body" aria-live="polite"><div className="rteq-chat-day">RTEQ SOLUTIONS</div>
    {messages.length===0&&<div className="rteq-chat-message assistant">{config?.greeting||l.greeting}</div>}
    {messages.map(msg=><div className={'rteq-chat-message '+(msg.role==='user'?'visitor':'assistant')} key={msg.id} data-testid={'chat-turn-'+msg.role}><div>{msg.body}</div>{(msg.links||[]).map(link=><PublicLink key={link.path} className="rteq-chat-link" to={link.path} onClick={()=>{if(!inline)setOpen(false);}}>{link.title}<ArrowRight size={14}/></PublicLink>)}{msg.role==='agent'&&<small>{msg.agent_name||'RTEQ team'}</small>}</div>)}
-   {!session&&!needsContact&&<div className="rteq-chat-suggestions">{choices.map((choice:string,i:number)=><button type="button" key={choice} onClick={()=>void sendQuestion(choice)} data-testid={'chat-suggestion-'+i}>{choice}<ArrowRight size={13}/></button>)}</div>}
+   {config?.guides_enabled&&!needsContact&&!waiting&&!human&&!closed&&<label className="rteq-chat-guide">
+    {language==='el'?'Γλώσσα οδηγού':'Help language'}
+    <select value={guide} disabled={busy} onChange={event=>setGuide(event.target.value)} aria-label="Help language">
+     <option value="">{language==='el'?'Ελληνικά':'English'}</option>
+     <option value="bg">Български</option><option value="de">Deutsch</option><option value="es">Español</option><option value="fr">Français</option><option value="it">Italiano</option>
+    </select>
+   </label>}
+   {(!session||guide)&&!needsContact&&!waiting&&!human&&!closed&&<div className="rteq-chat-suggestions">{(guideChoices[guide]||choices).map((choice:string,i:number)=><button type="button" key={choice} onClick={()=>void sendQuestion(choice)} data-testid={'chat-suggestion-'+i}>{choice}<ArrowRight size={13}/></button>)}</div>}
    {needsContact&&!session&&<form className="rteq-chat-form" onSubmit={startChat}><h3>{pendingAgent?requestLabel:l.contact}</h3><button type="button" className="rteq-chat-history-back" disabled={busy} onClick={()=>{setNeedsContact(false);setPendingAgent(false);setPendingQuestion('');}}>{l.back}</button><p>{l.contactNote}</p><input required maxLength={120} placeholder={l.name} aria-label={l.name} value={contact.name} onChange={e=>setContact({...contact,name:e.target.value})}/><input type="email" placeholder={l.email} aria-label={l.email} value={contact.email} onChange={e=>setContact({...contact,email:e.target.value})}/><input type="tel" maxLength={35} placeholder={l.phone} aria-label={l.phone} value={contact.phone} onChange={e=>setContact({...contact,phone:e.target.value})}/><label className="rteq-chat-consent"><input type="checkbox" checked={contact.privacy_accepted} onChange={e=>setContact({...contact,privacy_accepted:e.target.checked})}/><span>{l.privacy}</span></label><button className="rteq-chat-submit" disabled={busy} type="submit">{busy?l.waiting:l.start}<ArrowRight size={15}/></button></form>}
    {quoteMode&&session&&!human&&!waiting&&!closed&&<form className="rteq-chat-form" onSubmit={sendQuote}><h3>{l.keyTitle}</h3><input required maxLength={80} placeholder={l.make} aria-label={l.make} value={quote.make} onChange={e=>setQuote({...quote,make:e.target.value})}/><input required maxLength={100} placeholder={l.model} aria-label={l.model} value={quote.model} onChange={e=>setQuote({...quote,model:e.target.value})}/><input required type="number" min="1950" max="2100" placeholder={l.year} aria-label={l.year} value={quote.year} onChange={e=>setQuote({...quote,year:e.target.value})}/><label className="rteq-chat-upload"><ImagePlus size={16}/>{l.photo}<input required type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>setPhoto(e.target.files?.[0]||null)}/></label><textarea maxLength={1000} rows={2} placeholder={l.notes} aria-label={l.notes} value={quote.notes} onChange={e=>setQuote({...quote,notes:e.target.value})}/><button className="rteq-chat-submit" disabled={busy} type="submit">{busy?l.waiting:l.quote}<ArrowRight size={15}/></button></form>}
    {failure&&<p className="rteq-chat-error" role="alert">{failure}</p>}<div ref={bottom}/></div>

@@ -1,5 +1,6 @@
 import {referenceFor} from './VehicleReference';
-import {models,logos} from '../manufacturer-references.json';
+import references from '../manufacturer-references.json';
+const {logos,models}=references;
 test('reference rows require the exact make and model and attach a source to engine examples',()=>{
  expect(referenceFor('Toyota','Corolla').codes).toContain('2ZR-FXE');
  expect(referenceFor('Volvo','FH16').codes).toEqual(['D17']);

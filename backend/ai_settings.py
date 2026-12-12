@@ -108,6 +108,10 @@ class GatewayEdit(StepUp):
     website_faq_enabled:bool=False
     learn_from_staff:bool=False
     fresh_chat_sources_only:bool=False
+    use_approved_resolutions:bool=False
+    ticket_classification:bool=True
+    multilingual_guides:bool=True
+    device_recommendations:bool=True
     reset_learning:bool=False
     revision:int
     daily_limit:int=Field(ge=1,le=500)
@@ -117,7 +121,7 @@ class GatewayEdit(StepUp):
 @router.put('',response_model=Result)
 async def set_gateway(body:GatewayEdit,user=Depends(current_user)):
     await admin(user)
-    if {'learn_from_staff','reset_learning','website_faq_enabled','fresh_chat_sources_only'} & body.model_fields_set and 'super_admin' not in user.get('roles',[]):
+    if {'learn_from_staff','reset_learning','website_faq_enabled','fresh_chat_sources_only','use_approved_resolutions','ticket_classification','multilingual_guides','device_recommendations'} & body.model_fields_set and 'super_admin' not in user.get('roles',[]):
         fail(403,'SUPER_ADMIN_REQUIRED','Only a Super Admin can change learning controls.')
     p=await db.ai_provider_configs.find_one({'id':body.active_provider},{'_id':0})
     if not p:fail(422,'PROVIDER_NOT_FOUND','Choose a configured provider profile.')

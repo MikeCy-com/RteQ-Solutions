@@ -116,3 +116,6 @@ code {
 
 .cart-recovery{margin:0;display:flex;gap:16px;justify-content:center;align-items:center;flex-wrap:wrap;padding:12px;background:#182836;color:white;position:relative;z-index:4}
 .cart-recovery a,.cart-recovery button{color:inherit;text-decoration:underline;font-weight:600;background:none;border:none;cursor:pointer}
+
+.rteq-chat-guide{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;padding:8px 0;gap:6px;font-size:13px}
+.rteq-chat-guide select{max-width:100%;padding:6px 10px;border:1px solid #8794a54d;border-radius:8px;background:inherit;color:inherit}

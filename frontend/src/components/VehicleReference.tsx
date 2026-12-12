@@ -1,7 +1,8 @@
 import React,{useState} from 'react';
-import {logos,models} from '../manufacturer-references.json';
+import references from '../manufacturer-references.json';
 import './vehicle-reference.css';
 
+const {logos,models}=references;
 const normalize=(value:string)=>String(value||'').trim().toLowerCase();
 export function referenceFor(make:string,model:string){
  return models.find(r=>normalize(r.make)===normalize(make)&&normalize(r.model)===normalize(model));
