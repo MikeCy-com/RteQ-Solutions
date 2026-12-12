@@ -48,7 +48,7 @@ services:
         echo 'Checking repository access and release files'
         git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=45 fetch --no-tags --depth=1 "$$remote" "$$RTEQ_SOURCE_REF"
         sha=$$(git rev-parse --verify 'FETCH_HEAD^{commit}')
-        for file in backend/requirements.txt backend/server.py frontend/package.json frontend/yarn.lock frontend/website-server.cjs deployment/mongo-init.sh; do
+        for file in backend/requirements.txt backend/server.py frontend/package.json frontend/yarn.lock frontend/website-server.cjs frontend/seo-middleware.cjs frontend/build-app-icons.cjs frontend/public/manifest.json frontend/public/rteq-sw.js frontend/public/brand/rteq-icon.svg deployment/mongo-init.sh; do
           git cat-file -e "$$sha:$$file" || { echo "Missing release file $$file" >&2; exit 1; }
         done
         echo "RTEQ candidate $$sha"
@@ -70,6 +70,8 @@ services:
       - source_keys:/run/rteq-git
 
   mongo:
+    init: true
+    tmpfs: ["/tmp"]
     labels:
       - "traefik.enable=false"
     image: ghcr.io/mikecy-com/rteq-runtime-mongo-server@sha256:8492c212fb562591d3254eb25da2276ff2c30cc6cea3cd9c9eb8b761a9499452
@@ -90,7 +92,7 @@ services:
         - CMD-SHELL
         - 'mongosh --quiet --username "$${MONGO_INITDB_ROOT_USERNAME}" --password "$${MONGO_INITDB_ROOT_PASSWORD}" --authenticationDatabase admin --eval "db.adminCommand({ ping: 1 }).ok"'
       interval: 10s
-      timeout: 5s
+      timeout: 45s
       retries: 12
       start_period: 30s
 
@@ -287,6 +289,7 @@ services:
       - "traefik.http.services.rteq-api.loadbalancer.server.port=8000"
 
   frontend:
+    init: true
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -325,7 +328,8 @@ services:
     networks:
       - proxy
     healthcheck:
-      test: ["CMD", "node", "-e", "require('http').get('http://127.0.0.1:3000/', r => process.exit(r.statusCode >= 200 && r.statusCode < 400 ? 0 : 1)).on('error', () => process.exit(1))"]
+      test: ["CMD", "node", "-e", "require('http').get('http://127.0.0.1:3000/readyz', r => process.exit(r.statusCode === 204 ? 0 : 1)).on('error', () => process.exit(1))"]
+      start_interval: 2s
       interval: 15s
       timeout: 8s
       retries: 20

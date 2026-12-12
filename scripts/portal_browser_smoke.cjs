@@ -32,11 +32,11 @@ const customer = {id:'sample',name:'Test Workshop',roles:['customer'],account_ty
   business_approval_state:'approved', customer_ids:['shop'],permissions:['self.read','self.write']};
 const admin = {id:'reviewer', name:'Test Reviewer',roles:['super_admin'],
   permissions:['tuning.catalog.read','tuning.catalog.manage']};
-function respond(url,staff) {
+function respond(url,staff,account) {
   const endpoint=url.pathname.slice('/api/v1'.length);
   switch(endpoint) {
     case '/public/config': return config;
-    case '/auth/session': return {user:staff?admin:customer};
+    case '/auth/session': return {user:account || (staff?admin:customer)};
     case '/shop/saved-cart': return {tag:'test',items:[{product_id:'adapter',quantity:1}],idle:true};
     case '/shop/device-matches/shop': return [{id:'adapter',title:{en:'Workshop adapter'},slug:'adapter',tools:['Tool active']}];
     case '/support/request-accounts': return [{id:'shop',name:'Test Workshop'}];
@@ -60,10 +60,18 @@ function respond(url,staff) {
 async function workerSmoke(browser,manifest){
  const assets=new Map([['/manifest.json','application/manifest+json'],['/rteq-sw.js','text/javascript'],
   ...manifest.icons.map(icon=>[icon.src,'image/png']),['/brand/rteq-180.png','image/png']]);
+ let attempts=0;
  const server=require('node:http').createServer((req,res)=>{
   if(req.url==='/')return res.writeHead(200,{'Content-Type':'text/html'}).end('<!doctype html><link rel="manifest" href="/manifest.json"><title>Worker test</title>');
   // A worker can have a separate network context from the offline tab.
   if(req.url==='/app')return req.socket.destroy();
+  if(req.url==='/workspace'){
+   if(++attempts===1)return res.writeHead(404,{'Content-Type':'text/plain'}).end('404 page not found');
+   return res.writeHead(200,{'Content-Type':'text/html'}).end('<main>Recovered</main>');
+  }
+  if(req.url==='/portal')return res.writeHead(502).end('Private upstream detail');
+  if(req.url==='/login')return res.writeHead(403,{'Content-Type':'text/html'}).end('Access denied');
+  if(req.url==='/shop')return res.writeHead(503,{'Content-Type':'text/html'}).end('Store unavailable');
   if(!assets.has(req.url))return res.writeHead(404).end();
   res.writeHead(200,{'Content-Type':assets.get(req.url)}).end(fs.readFileSync(path.join(build,req.url)));
  });
@@ -88,6 +96,18 @@ async function workerSmoke(browser,manifest){
   assert.deepEqual(sizes,[[192,192],[512,512],[512,512],[180,180]]);
   await page.reload();
   assert.ok(await page.evaluate(()=>Boolean(navigator.serviceWorker.controller)));
+  const recovered=await page.goto(base+'/workspace');
+  assert.equal(recovered.status(),200);
+  assert.equal(attempts,2);
+  assert.equal(await page.locator('main').innerText(),'Recovered');
+  const unavailable=await page.goto(base+'/portal');
+  assert.equal(unavailable.status(),503);
+  assert.equal(unavailable.headers()['cache-control'],'no-store');
+  assert.match(await page.locator('main').innerText(),/temporarily unavailable/);
+  assert.equal((await page.goto(base+'/login')).status(),403);
+  const store=await page.goto(base+'/shop');
+  assert.equal(store.fromServiceWorker(),false);
+  assert.equal(await page.locator('body').innerText(),'Store unavailable');
   await context.setOffline(true);
   const res=await page.goto(base+'/app');
   assert.equal(res.status(),503);
@@ -101,7 +121,7 @@ async function workerSmoke(browser,manifest){
  }
 }
 
-async function smoke(browser,width,staff,launch='') {
+async function smoke(browser,width,staff,launch='',account=null) {
   const context=await browser.newContext({viewport:{width,height:880},serviceWorkers:'block',locale:'en-GB'});
   if(launch==='ios')await context.addInitScript(()=>Object.defineProperty(navigator,'standalone',{value:true}));
   const page=await context.newPage();
@@ -120,7 +140,7 @@ async function smoke(browser,width,staff,launch='') {
       writes.push(req.method()+' '+url.pathname);
       return route.fulfill({status:405,json:{}});
     }
-    if(url.pathname.startsWith('/api/v1/'))return route.fulfill({json:respond(url,staff)});
+    if(url.pathname.startsWith('/api/v1/'))return route.fulfill({json:respond(url,staff,account)});
     const file=path.resolve(build,req.resourceType()==='document'?'index.html':'.'+url.pathname);
     if(!file.startsWith(build+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile())
       return route.fulfill({status:404,body:''});
@@ -156,7 +176,7 @@ async function smoke(browser,width,staff,launch='') {
       }
       assert.equal(await test('rteq-launch').count(),0);
       assert.ok(Date.now()-start>=2000);
-      console.log(width,launch,staff?'staff':'customer/guest','installed launch passed');
+      console.log(width,launch,account?.roles[0] || (staff?'staff':'customer/guest'),'installed launch passed');
     }else if(staff) {
       await visit('/workspace/files/vehicles');
       assert.equal(await test('brand-home-link').getAttribute('href'),'/workspace');
@@ -251,6 +271,18 @@ async function smoke(browser,width,staff,launch='') {
     await smoke(browser,390,true,'app');
     await smoke(browser,390,false,'ios');
     await smoke(browser,390,false,'guest');
+    // Synthetic sessions exercise launch routing and the logo, not server authorization.
+    const roles={
+      admin:'customer.read', finance:'finance.read', technician:'support.read',
+      finance_manager:'finance.write', tuning_manager:'tuning.catalog.read',
+      customer_support:'support.read', catalogue_manager:'catalog.write',
+      auditor:'audit.read', accountant_read_only:'finance.read', marketing:'marketing.write',
+      sales_manager:'sales.view', sales_rep:'sales.view', custom_workshop_lead:'support.read',
+    };
+    for(const [role,permission] of Object.entries(roles)){
+      await smoke(browser,390,true,'app',{...admin,roles:[role],permissions:[permission]});
+    }
+    await smoke(browser,390,false,'app',{...customer,roles:['dealer']});
     for(const width of [1440,390])for(const staff of [false,true])await smoke(browser,width,staff);
   } finally {await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

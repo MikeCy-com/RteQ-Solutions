@@ -190,6 +190,7 @@ services:
       - "traefik.http.services.rteq-api.loadbalancer.server.port=8000"
 
   frontend:
+    init: true
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -211,7 +212,8 @@ services:
     networks:
       - proxy
     healthcheck:
-      test: ["CMD", "node", "-e", "require('http').get('http://127.0.0.1:3000/', r => process.exit(r.statusCode < 500 ? 0 : 1)).on('error', () => process.exit(1))"]
+      test: ["CMD", "node", "-e", "require('http').get('http://127.0.0.1:3000/readyz', r => process.exit(r.statusCode === 204 ? 0 : 1)).on('error', () => process.exit(1))"]
+      start_interval: 2s
       interval: 15s
       timeout: 8s
       retries: 12
