@@ -9,6 +9,7 @@ from auth import current_user
 from assistant_policy import learn_from_reply
 from customer_assistance import classify
 from crm import entitlement
+from device_coverage import technical_query, UNAVAILABLE
 from pymongo.errors import DuplicateKeyError
 from core import digest
 from tuning_skills import normalize_technician_skills,technician_is_qualified
@@ -353,11 +354,9 @@ async def tool_coverage(cid,tool_id):
     """Check only the selected registered tool. Manufacturer updates are separate."""
     if not tool_id:fail(422,'SUPPORT_TOOL_REQUIRED','Choose a registered tool for technical support.')
     tool=await db.customer_tools.find_one({'id':tool_id,'customer_id':cid,
-        'status':{'$nin':['inactive','retired','transferred']}},{'_id':0,'id':1})
+        'status':{'$nin':list(UNAVAILABLE)}},{'_id':0,'id':1})
     if not tool:fail(404,'NOT_FOUND','Tool unavailable for this account.')
-    query={'customer_id':cid,'tool_id':tool_id,'type':{'$in':['support','Support']},
-        'issuer':{'$ne':'manufacturer'},'migrated_to':{'$exists':False},
-        '$or':[{'categories':{'$exists':False}},{'categories':'technical'}]}
+    query=technical_query(cid,tool_id)
     current=now()
     fields={'_id':0,'ends_at':1,'starts_at':1}
     active=await db.entitlements.find_one({**query,'status':'active','starts_at':{'$lte':current},
@@ -396,7 +395,7 @@ async def support_ticket_options(customer_id:str|None=None,user=Depends(current_
         if cid not in visible_ids:fail(404,'NOT_FOUND','Record not found.')
     # Portal users can choose only records already scoped to their own customer account.
     vehicles=await db.vehicles.find({'customer_id':cid},{'_id':0,'id':1,'make':1,'model':1,'year':1,'engine':1}).sort('created_at',-1).limit(200).to_list(200)
-    tools=await db.customer_tools.find({'customer_id':cid,'status':{'$nin':['inactive','retired','transferred']}},
+    tools=await db.customer_tools.find({'customer_id':cid,'status':{'$nin':list(UNAVAILABLE)}},
         {'_id':0,'id':1,'name':1,'brand':1,'product_id':1,'sku':1,'serial_number':1}).sort('created_at',-1).to_list(None)
     from sensitive_data import mask_identifier
     for tool in tools:

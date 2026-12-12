@@ -26,7 +26,7 @@ export default function Support(){
  const[accounts,setAccounts]=useState<any[]|null>(null),[cid,setCid]=useState('');
  const[coverage,setCoverage]=useState<any>(null),[refresh,setRefresh]=useState(0),[failed,setFailed]=useState(false);
  const requestKey=useRef('');
- const initialSelection=useRef(location.state as {cid?:string;vehicleId?:string;renewal?:{id:string;kind:string}}|null);
+ const initialSelection=useRef(location.state as {cid?:string;toolId?:string;vehicleId?:string;renewal?:{id:string;kind:string}}|null);
  const[rows,setRows]=useState<any[]>([]),[vehicles,setVehicles]=useState<any[]>([]),[tools,setTools]=useState<any[]>([]);
  const[busy,setBusy]=useState(false),[optionsBusy,setOptionsBusy]=useState(false),[search,setSearch]=useState(''),[f,setF]=useState<any>(newForm()),[files,setFiles]=useState<File[]>([]);
  const[createdTicketId,setCreatedTicketId]=useState(''),[attachmentProgress,setAttachmentProgress]=useState('');
@@ -51,6 +51,8 @@ export default function Support(){
    setTools(data.tools||[]);setVehicles(data.vehicles||[]);
    const requested=initialSelection.current;initialSelection.current=null;
    if(!requested||requested.cid!==cid)return;
+   if(requested.toolId&&!requested.renewal&&data.tools?.some((tool:any)=>tool.id===requested.toolId))
+    setF((previous:any)=>({...previous,tool_id:requested.toolId!}));
    if(requested.vehicleId&&data.vehicles?.some((v:any)=>v.id===requested.vehicleId))
     setF((previous:any)=>({...previous,vehicle_id:requested.vehicleId!}));
    if(requested.renewal){
@@ -68,14 +70,14 @@ export default function Support(){
   return()=>{live=false;};
  },[creating,cid,refresh]);
  useResourceEffect(()=>{
-  if(!creating||!cid||!f.tool_id||createdTicketId)return;
+  if(!creating||!cid||!f.tool_id||f.category!=='technical'||createdTicketId)return;
   let live=true;
   setCoverage(null);
   api('/support/tool-coverage?'+new URLSearchParams({customer_id:cid,tool_id:f.tool_id})).then(value=>{
    if(live)setCoverage(value);
   }).catch(()=>{if(live)setCoverage({state:'error'});});
   return()=>{live=false;};
- },[creating,cid,f.tool_id,refresh,createdTicketId]);
+ },[creating,cid,f.tool_id,f.category,refresh,createdTicketId]);
  const cancel=()=>navigate('/portal/support');
  const ready=!!cid&&!failed&&!optionsBusy&&(f.category==='sales'||(!!f.tool_id&&coverage?.state==='active'));
  const changeTool=(id:string)=>{setF((current:any)=>({...newForm(),tool_id:id,vehicle_id:current.vehicle_id}));setCoverage(null);setFiles([]);requestKey.current='';};
@@ -143,6 +145,14 @@ export default function Support(){
       coverage.state==='suspended'?tr('Support for this device is suspended. Contact our team.','Η υποστήριξη της συσκευής έχει ανασταλεί. Επικοινωνήστε μαζί μας.'):
       coverage.state==='missing'?tr('You do not have a support licence for this device.','Δεν έχετε άδεια υποστήριξης για αυτή τη συσκευή.'):
       tr('Could not check this licence.','Ο έλεγχος απέτυχε.')}
+     {['expired','missing'].includes(coverage.state)&&<Button data-testid="device-licence-enquiry" variant="secondary small" onClick={()=>{
+      const selected=tools.find(tool=>tool.id===f.tool_id);
+      if(!selected)return;
+      const title=coverage.state==='expired'?tr('Support licence renewal','Ανανέωση άδειας υποστήριξης'):tr('Support licence enquiry','Πληροφορίες άδειας υποστήριξης');
+      setF({...newForm(),category:'sales',tool_id:selected.id,subject:(title+' · '+selected.name).slice(0,200),
+        description:[title,selected.brand,selected.name,selected.serial_hint].filter(Boolean).join(' · ')});
+      setCoverage(null);requestKey.current='';
+     }}>{coverage.state==='expired'?tr('Request a renewal quote','Ζητήστε προσφορά ανανέωσης'):tr('Ask for a licence quote','Ζητήστε προσφορά άδειας')}</Button>}
      {!ready&&<Button variant="secondary small" onClick={()=>setRefresh(r=>r+1)}>{tr('Check again','Νέος έλεγχος')}</Button>}
     </Notice>)}
     {!ready&&<Link className="text-link" to="/portal/assistant">{coverage?.state==='expired'?tr('Ask about renewal','Ζητήστε ανανέωση'):tr('Talk to the RTEQ team','Μιλήστε με την ομάδα RTEQ')}</Link>}

@@ -1,0 +1,9 @@
+.rteq-global-search{display:grid;place-items:center;min-height:36px;min-width:36px;border:1px solid var(--line);border-radius:50%;background:white;color:#1b2734;cursor:pointer}
+.rteq-search-form{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin:12px 0}
+.rteq-search-form input{min-width:0;border:1px solid #9faab5;border-radius:8px;padding:12px}
+.rteq-search-results{max-height:55vh;overflow:auto}
+.rteq-search-results section{padding:10px 0}
+.rteq-search-results h3{font-size:15px;margin-bottom:6px}
+.rteq-search-results a{display:grid;gap:3px;border-top:1px solid var(--line);padding:10px 6px;overflow-wrap:anywhere}
+.rteq-search-results small,.rteq-search-results p{font-size:13px;color:#516173}
+.rteq-search-results a:hover,.rteq-search-results a:focus-visible{background:#fff5e3;color:#452900}

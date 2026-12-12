@@ -1,0 +1,6 @@
+.licence-target-picker{display:grid;gap:10px;min-width:0}
+.licence-target-picker .licence-target-list{max-height:240px;overflow:auto;border:1px solid var(--line);border-radius:8px}
+.licence-target-picker .licence-target-list label,.licence-target-warning{display:flex;align-items:center;gap:10px;padding:10px;min-height:44px;overflow-wrap:anywhere;cursor:pointer}
+.licence-target-picker .licence-target-list label:hover{background:#f1f5f9}
+.licence-target-picker .licence-target-list input[type=checkbox]{width:18px;height:18px;margin:0;flex:none}
+.licence-target-warning{background:#fff5da;color:#643700;justify-content:space-between;cursor:default}

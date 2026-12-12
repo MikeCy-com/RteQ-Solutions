@@ -1,5 +1,6 @@
 """Shop view of the authoritative Customer 360 license records."""
 import re
+from datetime import datetime, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query
@@ -37,7 +38,11 @@ def _record_query(customer_ids, kind, status, search, at):
     clauses = [{'customer_id': {'$in': customer_ids}}]
     if kind == 'support-licenses':
         clauses.extend(({'type': {'$in': ['support', 'Support']}}, {'migrated_to': {'$exists': False}}))
-    if status == 'active':
+    if status in ('expiring_7', 'expiring_30', 'expiring_60', 'expiring_90'):
+        until = datetime.fromisoformat(at) + timedelta(days=int(status.split('_')[1]))
+        clauses.extend(({'status': 'active'}, {'starts_at': {'$lte': at}},
+                        {'ends_at': {'$gt': at, '$lte': until.isoformat()}}))
+    elif status == 'active':
         clauses.extend(({'status': 'active'}, {'starts_at': {'$lte': at}}, {'ends_at': {'$gt': at}}))
     elif status == 'scheduled':
         clauses.extend(({'status': 'active'}, {'starts_at': {'$gt': at}}))
@@ -66,7 +71,7 @@ def _effective_status(row, at):
 @router.get('/licenses', response_model=Result)
 async def shop_license_records(
     kind: Literal['all', 'updates', 'support-licenses', 'subscriptions'] = 'all',
-    status: Literal['', 'active', 'scheduled', 'expired', 'suspended', 'cancelled'] = '',
+    status: Literal['', 'active', 'scheduled', 'expired', 'suspended', 'cancelled', 'expiring_7', 'expiring_30', 'expiring_60', 'expiring_90'] = '',
     q: str = Query(default='', max_length=100),
     skip: int = Query(default=0, ge=0, le=2000),
     limit: int = Query(default=50, ge=1, le=100),
@@ -93,6 +98,8 @@ async def shop_license_records(
     rows = []
     total = 0
     fetch_count = skip + limit
+    expiring = status.startswith('expiring_')
+    order = [('ends_at', 1), ('id', 1)] if expiring else [('created_at', -1), ('id', -1)]
     for record_kind in kinds:
         query = _record_query(customer_ids, record_kind, status, '', at)
         if search:
@@ -104,20 +111,27 @@ async def shop_license_records(
             ]})
         collection = db[LICENSE_COLLECTIONS[record_kind]]
         total += await collection.count_documents(query)
-        found = await collection.find(query, LICENSE_FIELDS).sort([('created_at', -1), ('id', -1)]).limit(fetch_count).to_list(fetch_count)
+        found = await collection.find(query, LICENSE_FIELDS).sort(order).limit(fetch_count).to_list(fetch_count)
         for row in found:
             row['kind'] = record_kind
             row['effective_status'] = _effective_status(row, at)
             rows.append(row)
 
-    rows.sort(key=lambda row: (row.get('created_at', ''), row['kind'], row['id']), reverse=True)
+    sort_field = 'ends_at' if expiring else 'created_at'
+    rows.sort(key=lambda row: (row.get(sort_field) or '', row['kind'], row['id']), reverse=not expiring)
     page = rows[skip:skip + limit]
     customer_names = await db.customers.find(
         {'id': {'$in': list({row['customer_id'] for row in page})}},
         {'_id': 0, 'id': 1, 'business_name': 1, 'full_name': 1, 'name': 1},
     ).to_list(len(page)) if page else []
     names = {row['id']: row.get('business_name') or row.get('full_name') or row.get('name') or row['id'] for row in customer_names}
+    # A licence reader can see the same minimal tool name as in Customer 360.
+    # Join on both identifiers, even when two customers share a legacy tool ID.
+    pairs = [{'customer_id': row['customer_id'], 'id': row['tool_id']} for row in page if row.get('tool_id')]
+    tools = await db.customer_tools.find({'$or': pairs}, {'_id': 0, 'id': 1, 'customer_id': 1, 'name': 1}).to_list(len(pairs)) if pairs else []
+    tool_names = {(tool['customer_id'], tool['id']): tool.get('name') for tool in tools}
     for row in page:
+        row['tool_name'] = tool_names.get((row['customer_id'], row.get('tool_id')))
         row['customer_name'] = names.get(row['customer_id'], row['customer_id'])
     return {'items': page, 'total': total, 'skip': skip, 'limit': limit, 'has_more': skip + len(page) < total}
 

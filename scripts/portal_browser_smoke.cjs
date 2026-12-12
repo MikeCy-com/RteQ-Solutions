@@ -42,6 +42,7 @@ function respond(url,staff) {
     case '/support/request-accounts': return [{id:'shop',name:'Test Workshop'}];
     case '/support/ticket-options': return {vehicles:[car],tools:['missing','expired','active'].map(id=>({id,name:'Tool '+id}))};
     case '/support/tool-coverage': return {state:url.searchParams.get('tool_id'),ends_at:'2032-05-01'};
+    case '/customers/shop/360/records/tools': return [{id:'expired',name:'Tool expired',status:'active',support_license_status:'expired'}];
     case '/customers/shop/360/records/vehicles': return [car];
     case '/garage/shop/overview': {
       const match=url.searchParams.get('branch')==='East' && url.searchParams.get('due')==='overdue';
@@ -226,6 +227,15 @@ async function smoke(browser,width,staff,launch='') {
       await subject.waitFor();
       assert.equal(await test('ticket-category').inputValue(),'sales');
       assert.match(await subject.inputValue(),/Workshop cover/);
+      await visit('/portal/devices');
+      await test('device-support-expired').click();
+      await test('device-licence-enquiry').waitFor();
+      assert.equal(await tool.inputValue(),'expired');
+      assert.equal(await subject.count(),0);
+      await test('device-licence-enquiry').click();
+      assert.equal(await test('ticket-category').inputValue(),'sales');
+      assert.match(await subject.inputValue(),/Tool expired/);
+      console.log(width,'Registered device to expired coverage and unsent quote passed');
       console.log(width,'support coverage changes, read-only garage, vehicle context and renewal passed');
     }
     assert.deepEqual(writes,[]);

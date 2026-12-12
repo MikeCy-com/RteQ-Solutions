@@ -192,6 +192,7 @@ jobs:
           tests/test_tuning_sla.py
           tests/test_id_index_migration.py
           tests/test_inventory_location_migration.py
+          tests/test_shop_licenses.py tests/test_device_licences.py
           tests/test_shop_inventory.py
           tests/test_shop_promotions.py
           tests/test_shop_account_types.py
