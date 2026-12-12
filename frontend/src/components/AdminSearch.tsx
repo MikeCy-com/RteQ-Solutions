@@ -45,11 +45,12 @@ export default function AdminSearch(){
  const location=useLocation();
  const [open,setOpen]=useState(false),[term,setTerm]=useState(''),[results,setResults]=useState<Group[]|null>(null);
  const [busy,setBusy]=useState(false);
- const generation=useRef(0);
+ const generation=useRef({version:0}).current;
+ const permissionKey=(user.permissions||[]).join('|');
  const el=language==='el';
  const groups=searchSources(user.permissions||[],el);
  const enabled=user.roles.includes('super_admin')&&groups.length>0;
- const close=()=>{generation.current++;setTerm('');setResults(null);setBusy(false);setOpen(false);};
+ const close=React.useCallback(()=>{generation.version++;setTerm('');setResults(null);setBusy(false);setOpen(false);},[generation]);
  useEffect(()=>{
   close();
   if(!enabled)return;
@@ -59,13 +60,13 @@ export default function AdminSearch(){
    event.preventDefault();setOpen(true);
   };
   window.addEventListener('keydown',shortcut);
-  return()=>{generation.current++;window.removeEventListener('keydown',shortcut);};
- },[location.key,user.id,enabled,language,user.permissions.join('|')]);
+  return()=>{generation.version++;window.removeEventListener('keydown',shortcut);};
+ },[location.key,user.id,enabled,language,permissionKey,close,generation]);
  if(!enabled)return null;
  const submit=async(e:React.FormEvent)=>{
   e.preventDefault();
   if(busy||term.trim().length<3)return;
-  const version=++generation.current;
+  const version=++generation.version;
   const q=encodeURIComponent(term.trim());
   setBusy(true);setResults(null);
   const next=await Promise.all(groups.map(async group=>{
@@ -74,7 +75,7 @@ export default function AdminSearch(){
     return {label:group.label,results:items.slice(0,6).map(group.map)};
    }catch{return {label:group.label,results:[],failed:true};}
   }));
-  if(version===generation.current){setResults(next);setBusy(false);}
+  if(version===generation.version){setResults(next);setBusy(false);}
  };
  const label=el?'Αναζήτηση':'Search';
  return <>
@@ -85,7 +86,7 @@ export default function AdminSearch(){
    <form onSubmit={submit} className="rteq-search-form">
     <input autoFocus type="search" autoComplete="off" maxLength={100} aria-label={label} data-testid="admin-search-term"
      placeholder={el?'Όνομα, SKU, αριθμός σειράς, άδεια, τιμολόγιο ή αίτημα':'Name, SKU, serial, licence, invoice or ticket'}
-     value={term} onChange={event=>{generation.current++;setBusy(false);setTerm(event.target.value);setResults(null);}}/>
+     value={term} onChange={event=>{generation.version++;setBusy(false);setTerm(event.target.value);setResults(null);}}/>
     <button className="btn" type="submit" disabled={busy||term.trim().length<3}>{label}</button>
    </form>
    {busy&&<p role="status">{el?'Αναζήτηση…':'Searching…'}</p>}
