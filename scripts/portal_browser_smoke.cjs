@@ -169,10 +169,26 @@ async function smoke(browser,width,staff,launch='',account=null) {
         assert.equal(new URL(page.url()).pathname,home);
         assert.equal(await test('workspace-view-website').count(),0);
         assert.equal(await test('install-rteq').count(),0);
+        const canRequest=!staff && (!account || account.permissions.some(p=>['self.write','dealer.read'].includes(p)));
+        assert.equal(await test('dashboard-request-support').count(),canRequest?1:0);
+        assert.equal(await test('dashboard-assistant').count(),staff?0:1);
+        if(!staff){
+          assert.equal(await test('dashboard-assistant').getAttribute('href'),'/portal/assistant');
+          if(canRequest)assert.equal(await test('dashboard-request-support').getAttribute('href'),'/portal/support/new');
+        }
         await test('workspace-mobile-menu').click();
         await test('brand-home-link').click();
         assert.equal(await test('workspace-mobile-menu').getAttribute('aria-expanded'),'false');
         assert.equal(new URL(page.url()).pathname,home);
+        if(canRequest){
+          await test('dashboard-request-support').click();
+          await test('ticket-tool').waitFor();
+          assert.equal(new URL(page.url()).pathname,'/portal/support/new');
+          assert.equal(await test('ticket-subject').count(),0);
+          await test('ticket-tool').selectOption('expired');
+          await page.getByText(/has expired/).first().waitFor();
+          assert.equal(await test('ticket-subject').count(),0);
+        }
       }
       assert.equal(await test('rteq-launch').count(),0);
       assert.ok(Date.now()-start>=2000);
@@ -282,7 +298,8 @@ async function smoke(browser,width,staff,launch='',account=null) {
     for(const [role,permission] of Object.entries(roles)){
       await smoke(browser,390,true,'app',{...admin,roles:[role],permissions:[permission]});
     }
-    await smoke(browser,390,false,'app',{...customer,roles:['dealer']});
+    await smoke(browser,390,false,'app',{...customer,roles:['dealer'],permissions:['dealer.read']});
+    await smoke(browser,390,false,'app',{...customer,permissions:['self.read']});
     for(const width of [1440,390])for(const staff of [false,true])await smoke(browser,width,staff);
   } finally {await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

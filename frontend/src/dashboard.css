@@ -48,3 +48,31 @@
 .appointment-actions .btn{padding:7px 9px;font-size:var(--fs-xs)}
 .appointment-duration{display:block;margin-top:4px;color:#687582;font-size:var(--fs-xs)}
 @media(max-width:680px){.operations-updated{text-align:left;margin-top:-8px}.expiring-license-list>a,.expiring-license-entry{padding:14px 16px}.operations-kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.operations-kpi-grid-three{grid-template-columns:repeat(3,minmax(0,1fr))}.license-expiry-kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.operations-kpi-grid>a{padding:14px 12px}.operations-row-list>a,.operations-row-list>.appointment-row{padding:12px 14px}.operations-row-list>.file-order-notice{padding:12px 14px;gap:8px;flex-wrap:wrap}.file-order-notice>span{flex-basis:calc(100% - 38px)}.file-order-notice>.btn{margin-left:auto}.operations-communication-counts>a{padding:13px 12px;align-items:flex-start;flex-direction:column;gap:6px}.technician-workload-list{padding:16px 14px}.technician-workload-list>div{grid-template-columns:minmax(80px,1fr) 26px;gap:8px}.technician-workload-bar{grid-column:1/2;grid-row:2}.technician-workload-list>div>strong{grid-column:2;grid-row:1}.technician-workload-list>div>small{grid-column:1/-1}.appointment-row{align-items:flex-start!important;flex-direction:column}.appointment-actions{width:100%}}
+
+.portal-support-links {
+  display:flex;
+  flex-wrap:wrap;
+  gap:10px;
+  margin:0 0 20px;
+}
+.portal-support-links a {
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:9px;
+  min-height:46px;
+  padding:10px 18px;
+  border:1px solid var(--line);
+  border-radius:10px;
+  color:#18222c;
+  background:#fff;
+  text-decoration:none;
+  font-weight:650;
+  font-size:var(--fs-sm);
+}
+.portal-support-links a.portal-support-request {background:#ffa51b;border-color:#ffa51b;color:#101114}
+.portal-support-links a:hover {border-color:#18222c}
+.portal-support-links a:focus-visible {outline:3px solid #1460b5;outline-offset:3px}
+@media (max-width:560px) {
+  .portal-support-links a {flex:1 1 100%;min-width:0}
+}

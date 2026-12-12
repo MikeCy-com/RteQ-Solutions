@@ -7,6 +7,7 @@ import {SUPPORT_EXTENSIONS,privateFileIssue,uploadPrivateBatch} from '../private
 import {useApp} from '../context';
 import {useResourceEffect} from '../hooks';
 import './SupportRequest.css';
+import {canRequestSupport} from '../support-access';
 import SupportRoutingRules from '../components/SupportRoutingRules';
 import SupportSLAPolicy from '../components/SupportSLAPolicy';
 import SupportSLAReport from '../components/SupportSLAReport';
@@ -21,7 +22,7 @@ export default function Support(){
  const{t,user,error,language}=useApp();
  const location=useLocation(),navigate=useNavigate();
  const portal=location.pathname.startsWith('/portal'),creating=location.pathname.replace(/\/$/,'')==='/portal/support/new';
- const canRequest=portal&&(user.permissions?.includes('self.write')||user.permissions?.includes('dealer.read'))&&!user.roles?.some((role:string)=>!['customer','dealer'].includes(role));
+ const canRequest=portal&&canRequestSupport(user);
  const el=language==='el',tr=(en:string,gr:string)=>el?gr:en;
  const[accounts,setAccounts]=useState<any[]|null>(null),[cid,setCid]=useState('');
  const[coverage,setCoverage]=useState<any>(null),[refresh,setRefresh]=useState(0),[failed,setFailed]=useState(false);
