@@ -239,8 +239,8 @@ export default function TuningVehicleDatabase(){
   </Field>)}</div><FormActions busy={busy} onClose={()=>setEditing(null)}/></form></Modal>}
   {importOpen&&<Modal open onClose={()=>{if(!busy){setImportOpen(false);setImportPreview(null);}}} title="Import vehicle catalogue" description="Preview validates duplicates and relationships first. New variants enter as Needs Review; this does not approve compatibility or service eligibility.">
    <form onSubmit={previewImport}>
-    <p>CSV columns for up to 500 variants. Use commas and UTF-8. Include the existing make and model slugs when they differ from the generated names.</p>
-    <p><code style={{overflowWrap:'anywhere'}}>vehicle_type,make,model,variant,make_slug,model_slug,generation,model_year_start,model_year_end,engine_code,fuel_type,power_kw,source_reference</code></p>
+    <p>CSV columns for up to 500 variants. Use commas and UTF-8. Include the existing make and model slugs when they differ from the generated names. Supply the source and its date (YYYY-MM-DD) together or leave both empty.</p>
+    <p><code style={{overflowWrap:'anywhere'}}>vehicle_type,make,model,variant,make_slug,model_slug,generation,model_year_start,model_year_end,engine_code,fuel_type,power_kw,source_reference,verified_on</code></p>
     <Field label="Catalogue JSON or CSV file"><input type="file" disabled={busy} accept=".json,.csv,application/json,text/csv" onChange={async e=>{
      const file=e.target.files?.[0];if(!file)return;
      setImportPreview(null);setImportText('');

@@ -192,6 +192,12 @@ def test_large_catalogue_and_compatibility_matrix(monkeypatch):
             assert (await catalog.public_compatibility_batch(request))[0]['one']['state']=='needs_review'
             await db.vehicle_makes.update_one({'id':make['id']},{'$set':{'status':'archived'}})
             assert await catalog.public_vehicle_variants(model_id=truck_models[1]['id'])==[]
+            await db.vehicle_makes.update_one({'id':make['id']},
+                {'$set':{'slug':'staff-label','slug_key':'staff-label','record_version':2}})
+            await catalog.init_catalog()
+            assert await db.vehicle_makes.count_documents({})==96
+            assert not await db.vehicle_makes.find_one({'slug':'mercedes-benz'})
+            assert await db.vehicle_makes.find_one({'slug':'staff-label','status':'archived'})
         finally:
             await client.drop_database(db.name)
             client.close()

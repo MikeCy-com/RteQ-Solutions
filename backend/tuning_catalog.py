@@ -169,7 +169,7 @@ def vehicle_csv_rows(source: str) -> list[dict]:
     required = {'vehicle_type', 'make', 'model', 'variant'}
     optional = {'make_slug', 'model_slug', 'generation', 'model_year_start', 'model_year_end',
                 'production_year_start', 'production_year_end', 'engine_code', 'fuel_type', 'power_kw',
-                'transmission', 'market', 'displacement_cc', 'cylinders', 'body_style', 'drivetrain', 'source_reference'}
+                'transmission', 'market', 'displacement_cc', 'cylinders', 'body_style', 'drivetrain', 'source_reference', 'verified_on'}
     result, categories = [], {}
     try:
         reader = csv.reader(io.StringIO(source.lstrip('\ufeff'), newline=''), strict=True)
@@ -351,34 +351,55 @@ async def canonical_vehicle_variant_id(variant_id: str, session=None) -> str | N
 async def init_catalog():
     """Add missing names only. Never reactivate archived or rewrite staff-managed records."""
     source = 'RTEQ starter directory'
+    slugs = [slug for slug, _, _ in STARTER_MAKES]
+    async def current_makes():
+        return await db.vehicle_makes.find({'$or': [
+            {'slug': {'$in': slugs}}, {'directory_key': {'$in': slugs}},
+            {'slug_key': {'$in': slugs}}]},
+            {'_id': 0, 'id': 1, 'slug': 1, 'slug_key':1, 'directory_key':1, 'source':1,
+             'catalogue_only':1, 'name':1, 'vehicle_types':1, 'status':1, 'record_version':1}).to_list(None)
+    existing_makes = await current_makes()
+    claimed = {row.get(key) for row in existing_makes for key in ('slug', 'slug_key', 'directory_key')}
     writes = []
     for slug, name, types in STARTER_MAKES:
-        row = document(name=name, slug=slug, slug_key=slug, aliases=[], vehicle_types=types.split(','),
-                       status='active', source=source, catalogue_only=True)
+        if slug in claimed:
+            continue
+        row = document(name=name, slug=slug, slug_key=slug, directory_key=slug, aliases=[],
+                       vehicle_types=types.split(','), status='active', source=source, catalogue_only=True)
         writes.append(UpdateOne({'slug': slug}, {'$setOnInsert': row}, upsert=True))
-    await db.vehicle_makes.bulk_write(writes)
-    makes = {m['slug']: m for m in await db.vehicle_makes.find(
-        {'slug': {'$in': [s for s, _, _ in STARTER_MAKES]}}, {'_id': 0}).to_list(None)}
+    if writes:
+        await db.vehicle_makes.bulk_write(writes)
+        existing_makes = await current_makes()
+    makes = {m['slug']: m for m in existing_makes if m.get('slug') in slugs
+             and m.get('directory_key', m['slug']) == m['slug']}
     repairs = []
     for slug, name, types in STARTER_MAKES:
         make = makes.get(slug)
         if not make:
             continue
+        if make.get('source') == source and make.get('catalogue_only') and not make.get('directory_key'):
+            repairs.append(UpdateOne({'id': make['id'], 'directory_key':{'$exists':False}},
+                                     {'$set': {'directory_key': slug}}))
         if not make.get('slug_key'):
             repairs.append(UpdateOne({'id': make['id']}, {'$set': {'slug_key': slug}}))
         if (make.get('source') == source and make.get('catalogue_only') and make.get('record_version') == 1
                 and make.get('status') == 'active' and make.get('name') == name
-                and make.get('vehicle_types') != types.split(',')):
+                and not set(types.split(',')).issubset(make.get('vehicle_types', []))):
             repairs.append(UpdateOne({'id': make['id'], 'record_version': 1, 'status': 'active'},
-                                     {'$set': {'vehicle_types': types.split(',')}}))
-            make['vehicle_types'] = types.split(',')
+                                     {'$addToSet': {'vehicle_types': {'$each': types.split(',')}}}))
+            make['vehicle_types'] = list(dict.fromkeys([*make.get('vehicle_types', []), *types.split(',')]))
+        if make.get('name', '').casefold() != name.casefold():
+            makes.pop(slug, None)
     if repairs:
         await db.vehicle_makes.bulk_write(repairs)
-    existing = await db.vehicle_models.find({'make_id': {'$in': [m['id'] for m in makes.values()]}},
-        {'_id': 0, 'make_id': 1, 'name': 1, 'slug': 1, 'aliases': 1, 'directory_key': 1}).to_list(None)
-    known = {(m['make_id'], str(n).casefold()) for m in existing
-             for n in (m.get('name'), m.get('slug'), *(m.get('aliases') or [])) if n}
-    seeded = {m.get('directory_key') for m in existing}
+    known, seeded = set(), set()
+    async for m in db.vehicle_models.find({'make_id': {'$in': [m['id'] for m in makes.values()]}},
+            {'_id': 0, 'make_id': 1, 'name': 1, 'slug': 1, 'aliases': 1, 'directory_key': 1}):
+        if m.get('directory_key'):
+            seeded.add(m['directory_key'])
+        for n in (m.get('name'), m.get('slug'), *(m.get('aliases') or [])):
+            if n:
+                known.add((m['make_id'], str(n).casefold()))
     models = []
     for make_slug, category, name, slug in directory_rows():
         make = makes.get(make_slug)

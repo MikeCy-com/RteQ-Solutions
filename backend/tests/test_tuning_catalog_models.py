@@ -859,9 +859,9 @@ def test_model_classification_and_bounded_fitment_requests():
 
 def test_csv_import_stages_variants_and_handles_multicategory_makes():
     upload=tuning_catalog.VehicleImportPreviewRequest.model_validate({'csv':(
-        '\ufeffmake,model,vehicle_type,variant,model_year_start,source_reference\r\n'
-        'Example,T-1,truck,"Heavy, 2",2021,test\r\n'
-        'Example,B-2,bus,City,,\r\n')})
+        '\ufeffmake,model,vehicle_type,variant,model_year_start,source_reference,verified_on\r\n'
+        'Example,T-1,truck,"Heavy, 2",2021,test,2026-01-01\r\n'
+        'Example,B-2,bus,City,,,\r\n')})
     truck,bus=map(normalize_vehicle_import_row,upload.rows)
     assert truck['make']['vehicle_types']==['truck','bus']
     assert truck['model']['vehicle_types']==['truck'] and bus['model']['slug']=='b-2'
