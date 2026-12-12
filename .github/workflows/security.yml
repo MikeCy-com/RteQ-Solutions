@@ -169,6 +169,7 @@ jobs:
             hostinger-mongo)
               image=$(image_for mongo)
               test "$image" = "$(image_for mongo-init)"
+              [[ "$image" =~ ^ghcr\.io/mikecy-com/rteq-runtime-mongo-server@sha256:[0-9a-f]{64}$ ]]
               ;;
             private-files-init)
               image=$(image_for private-files-init)
@@ -221,6 +222,28 @@ jobs:
             "$scanner" docker-archive:/candidate.tar --fail-on high -o json >"$report" || rc=$?
           python3 deployment/security_finding_metadata.py grype "$report"
           python3 deployment/security_scan_summary.py grype "$report" "$rc"
+
+      - name: Verify the scanned MongoDB runtime, authenticated startup and encrypted recovery
+        if: matrix.target == 'hostinger-mongo' || matrix.target == 'mongo'
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          image=$(docker image inspect --format '{{.Id}}' rteq-security:candidate)
+          [[ "$image" =~ ^sha256:[0-9a-f]{64}$ ]]
+          docker run --rm --network none --read-only --entrypoint /bin/bash "$image" -ec '
+            for package in libc6 libc-bin; do
+              installed=$(dpkg-query -W -f="\${Version}" "$package")
+              echo "$package $installed"
+              dpkg --compare-versions "$installed" ge 2.35-0ubuntu3.19
+            done
+            mongod --version | grep -E "^db version v7\\.0\\."
+          '
+          bash deployment/test-hostinger-service-image.sh mongo-server "$image"
+          if ! command -v age-keygen >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends age
+          fi
+          RTEQ_DRILL_IMAGE_ID="$image" bash deployment/ci-recovery-drill.sh
 
   security-release-gate:
     name: Security release gate

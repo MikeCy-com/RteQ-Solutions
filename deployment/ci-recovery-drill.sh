@@ -3,6 +3,15 @@
 set -euo pipefail
 [[ "${GITHUB_ACTIONS:-}" == true && "${CI:-}" == true && "$#" == 0 ]]
 umask 077
+# The release scanner supplies the ID of the exact image it just scanned.
+# The separate application CI job uses its existing disposable fixture image.
+drill_image=${RTEQ_DRILL_IMAGE_ID:-}
+if [[ -n "$drill_image" ]]; then
+  [[ "$drill_image" =~ ^sha256:[0-9a-f]{64}$ ]]
+else
+  drill_image=$(docker image inspect --format '{{.Id}}' mongo:7.0)
+fi
+echo "Checking isolated database recovery with $drill_image"
 source_db="rteq-drill-source-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 restored_db="rteq-drill-restore-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 work=$(mktemp -d "$RUNNER_TEMP/rteq-drill.XXXXXX")
@@ -13,14 +22,16 @@ cleanup() {
 }
 trap cleanup EXIT
 for container in "$source_db" "$restored_db"; do
-  docker run --detach --network none --name "$container" mongo:7.0 mongod --replSet rehearsal --bind_ip 127.0.0.1 >/dev/null
+  docker run --detach --network none --name "$container" --pull never "$drill_image" mongod --replSet rehearsal --bind_ip 127.0.0.1 >/dev/null
   for i in {1..30}; do
     if docker exec "$container" mongosh --quiet --eval 'db.adminCommand({ping:1})' >/dev/null 2>&1; then break; fi
+    if [[ "$i" == 30 ]]; then echo "Database did not answer the readiness check." >&2; exit 1; fi
     sleep 1
   done
   docker exec "$container" mongosh --quiet --eval 'rs.initiate({_id:"rehearsal",members:[{_id:0,host:"localhost:27017"}]})'
   for i in {1..30}; do
     if docker exec "$container" mongosh --quiet --eval 'if(!db.hello().isWritablePrimary) quit(1)'; then break; fi
+    if [[ "$i" == 30 ]]; then echo "Database did not become writable." >&2; exit 1; fi
     sleep 1
   done
 done
