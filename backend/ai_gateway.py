@@ -20,6 +20,7 @@ from ai_registry import describe,authorize_operation
 from ai_settings import active_provider
 from ai_providers import stream as provider_stream,ProviderFailure
 from ai_text import redact
+from assistant_policy import needs_specialist,wants_agent,rank_public
 
 router=APIRouter(prefix='/ai')
 SYSTEM='''You are RTEQ AI Assistant, a controlled service inside RTEQ OS, not a general chatbot.
@@ -262,11 +263,13 @@ async def public_ask(body:PublicQuestion,request:Request):
     await rate_limit('ai-public-day:'+address,30,86400)
     await rate_limit('ai-public-global-minute',120,60)
     question=redact(body.question)
+    if needs_specialist(question) or wants_agent(question):
+        fail(409,'HUMAN_REQUIRED','Please contact a live RTEQ agent for this request.')
     history=[{'role':turn.role,'content':redact(turn.content)[:1500]} for turn in body.history]
     previous_questions=[turn['content'] for turn in history if turn['role']=='user'][-2:]
-    sources=await retrieve_public(question+' '+' '.join(previous_questions),4)
-    if not sources:fail(409,'AI_EVIDENCE_MISSING','I could not find approved public information for this question. Try the Knowledge Base or contact RTEQ.')
     mode,g,p,key=await active_answer_mode()
+    sources=rank_public(await retrieve_public(question+' '+' '.join(previous_questions),6),g,body.language)[:4]
+    if not sources:fail(409,'AI_EVIDENCE_MISSING','I could not find approved public information for this question. Try the Knowledge Base or contact RTEQ.')
     run=document(audience='public',conversation_id=None,user_id=None,customer_id=None,request_id=secrets.token_urlsafe(24),status='running',
         provider_id=p['id'] if p else 'knowledge_extract',model=p['model'] if p else 'approved-source-extractive-v1',
         provider_revision=p.get('revision',1) if p else 1,gateway_revision=g.get('revision',1),usage=None)
@@ -288,6 +291,7 @@ async def public_ask(body:PublicQuestion,request:Request):
                 current_settings=await db.ai_settings.find_one({'id':'gateway'},{'_id':0,'revision':1,'knowledge_only_enabled':1})
                 if not current_settings or current_settings.get('revision')!=g.get('revision') or not current_settings.get('knowledge_only_enabled',True) or not await public_sources_current(sources):
                     raise ProviderFailure('AI_CONTEXT_CHANGED')
+                if needs_specialist(answer.answer+' '+' '.join(answer.steps)):raise ProviderFailure('HUMAN_REQUIRED')
                 allowed={source['id']:source for source in sources}
                 cited=[{k:allowed[source_id][k] for k in ('id','kind','title','text','path','language')}
                     for source_id in dict.fromkeys(answer.source_ids) if source_id in allowed]
@@ -306,6 +310,7 @@ async def public_ask(body:PublicQuestion,request:Request):
             cleaned=text.strip()
             if cleaned.startswith('```'):cleaned=cleaned.removeprefix('```json').removeprefix('```').removesuffix('```').strip()
             answer=Answer.model_validate_json(cleaned)
+            if needs_specialist(answer.answer+' '+' '.join(answer.steps)):raise ProviderFailure('HUMAN_REQUIRED')
             allowed={source['id']:source for source in sources}
             if any(source_id not in allowed for source_id in answer.source_ids) or not answer.source_ids:raise ProviderFailure('AI_UNSUPPORTED_CITATION')
             answer.answer=redact(answer.answer);answer.steps=[redact(step)[:1500] for step in answer.steps];answer.missing_information=[redact(item)[:300] for item in answer.missing_information]
@@ -342,11 +347,15 @@ async def ask(id:str,body:Question,request:Request,user=Depends(current_user)):
     current=await read_context(user,c.get('customer_id'),c.get('tool_id'))
     response_language=body.language or c['language']
     question=redact(body.question)
+    if not staff(user) and (needs_specialist(question) or wants_agent(question)):
+        fail(409,'HUMAN_REQUIRED','Please contact a live RTEQ agent for this request.')
     earlier=await db.ai_messages.find({'conversation_id':id,'user_id':user['id'],'role':'user'},{'_id':0,'body':1}).sort('created_at',-1).limit(2).to_list(2)
     prior_questions=[redact(x['body'])[:500] for x in earlier]
     kb=await retrieve(user,question+' '+' '.join(prior_questions),c.get('customer_id'))
     catalogue=await catalogue_sources(question,response_language)
     sources=(kb+current['sources']+catalogue)[:12]
+    if not staff(user):
+        sources=[s for s in sources if not needs_specialist(str(s.get('title',''))+' '+str(s.get('text','')))]
     if not sources:fail(409,'AI_EVIDENCE_MISSING','No approved knowledge or verified account evidence supports this request. Add approved knowledge or complete the highlighted verification fields.')
     await rate_limit('ai-minute:'+user['id'],6,60);await rate_limit('ai-day:'+user['id'],g['daily_limit'],86400)
     run=document(conversation_id=id,user_id=user['id'],customer_id=c.get('customer_id'),request_id=body.request_id,status='running',
@@ -408,6 +417,7 @@ async def ask(id:str,body:Question,request:Request,user=Depends(current_user)):
             cleaned=text.strip()
             if cleaned.startswith('```'):cleaned=cleaned.removeprefix('```json').removeprefix('```').removesuffix('```').strip()
             answer=Answer.model_validate_json(cleaned)
+            if not staff(user) and needs_specialist(answer.answer+' '+' '.join(answer.steps)):raise ProviderFailure('HUMAN_REQUIRED')
             allowed={s['id']:s for s in sources}
             if any(x not in allowed for x in answer.source_ids) or not answer.source_ids:raise ProviderFailure('AI_UNSUPPORTED_CITATION')
             answer.answer=redact(answer.answer);answer.steps=[redact(x)[:1500] for x in answer.steps];answer.missing_information=[redact(x)[:300] for x in answer.missing_information]

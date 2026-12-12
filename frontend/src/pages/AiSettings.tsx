@@ -16,7 +16,7 @@ export default function AiSettings({embedded=false}:{embedded?:boolean}){
  const[apiKey,setApiKey]=useState(''),[clear,setClear]=useState(false),[busy,setBusy]=useState(false);
  const[failure,setFailure]=useState<any>(null),[action,setAction]=useState<'provider'|'gateway'|null>(null);
  const[proof,setProof]=useState({current_password:'',current_code:''});
- const savedPolicy=(d:any)=>({active_provider:d.active_provider,enabled:d.enabled,knowledge_only_enabled:d.knowledge_only_enabled??true,daily_limit:d.daily_limit,max_output_tokens:d.max_output_tokens,timeout_seconds:d.timeout_seconds,revision:d.revision});
+ const savedPolicy=(d:any)=>({...(d.can_manage_learning?{learn_from_staff:d.learn_from_staff??false,reset_learning:false}:{}),active_provider:d.active_provider,enabled:d.enabled,knowledge_only_enabled:d.knowledge_only_enabled??true,daily_limit:d.daily_limit,max_output_tokens:d.max_output_tokens,timeout_seconds:d.timeout_seconds,revision:d.revision});
  const accept=(d:any)=>{
   setData(d);
   setPolicy(savedPolicy(d));
@@ -28,7 +28,7 @@ export default function AiSettings({embedded=false}:{embedded?:boolean}){
  const policyProvider=data?.providers.find((p:any)=>p.id===policy?.active_provider);
  const ready=!!(active?.key_configured&&active?.validated);
  const mode=data?.enabled&&ready?(el?'Παραγωγή με μοντέλο':'Model generation'):(data?.knowledge_only_enabled??true)?(el?'Μόνο εγκεκριμένες γνώσεις':'Approved knowledge only'):(el?'Ανενεργό':'Off');
- const policyDirty=policy&&Object.keys(policy).some(k=>policy[k]!== (k==='knowledge_only_enabled'?data[k]??true:data[k]));
+ const policyDirty=policy&&Object.keys(policy).some(k=>policy[k]!== (savedPolicy(data) as any)[k]);
  const limitsValid=policy&&[[policy.daily_limit,1,500],[policy.max_output_tokens,300,4000],[policy.timeout_seconds,15,120]].every(([v,min,max])=>Number.isInteger(v)&&v>=min&&v<=max);
  const begin=(a:'provider'|'gateway')=>{setProof({current_password:'',current_code:''});setAction(a);setFailure(null);};
  const close=()=>{if(!busy){setAction(null);setProof({current_password:'',current_code:''});}};
@@ -58,6 +58,7 @@ export default function AiSettings({embedded=false}:{embedded?:boolean}){
    <div><h2>{el?'Τρέχουσα λειτουργία':'Current answer mode'} · {mode}</h2>
     {typeof data.approved_public_articles==='number'&&<p>{el?'Εγκεκριμένα δημόσια άρθρα':'Approved public articles'} · {data.approved_public_articles}</p>}
     {data.approved_public_articles===0&&<Notice>{el?'Εγκρίνετε δημόσιο περιεχόμενο στη βάση γνώσεων πριν από τη δοκιμή.':'Approve a website-visible customer article in the knowledge base before testing public answers.'}</Notice>}
+    <p><a className="text-link" href="/workspace/messages?tab=live">{el?'Ζωντανές συνομιλίες και ρυθμίσεις':'Live inbox, greeting, hours & quick replies'}</a> · <a className="text-link" href="/workspace/settings/integrations/ai/knowledge">{el?'Βάση γνώσεων':'Review public knowledge'}</a></p>
     <p>{active?.name} · {active?.model} · {active?.key_configured?t('ai_key_stored'):(el?'Χρειάζεται κλειδί':'Key required')} · {active?.validated?t('verified'):(el?'Απαιτείται έλεγχος':'Validation required')}</p>
     <p>{el?'Αποθηκεύστε και ελέγξτε τον πάροχο. Επιλέξτε τον ως ενεργό, ενεργοποιήστε την παραγωγή και αποθηκεύστε.':'Save and validate a provider, choose it as active, enable generation and save. Editing the active provider turns generation off until you validate and enable it again.'}</p>
    </div>
@@ -89,6 +90,13 @@ export default function AiSettings({embedded=false}:{embedded?:boolean}){
      <label className="checkbox-label ai-enable-switch"><input data-testid="ai-enable-generation" type="checkbox" checked={policy.enabled} disabled={!policyProvider?.validated||!policyProvider?.key_configured||busy||!!dirty} onChange={e=>setPolicy({...policy,enabled:e.target.checked})}/>{t('ai_enable')}</label>
      <p>{t('ai_enable_note')}</p>
      <label className="checkbox-label"><input type="checkbox" data-testid="ai-knowledge-only" disabled={busy||!!dirty} checked={policy.knowledge_only_enabled} onChange={e=>setPolicy({...policy,knowledge_only_enabled:e.target.checked})}/>{el?'Χρήση εγκεκριμένων γνώσεων όταν η παραγωγή είναι ανενεργή':'Allow approved knowledge answers when generation is off or unavailable at startup'}</label>
+     {data.can_manage_learning&&<fieldset className="assistant-controls">
+      <legend>{el?'Εκμάθηση βοηθού':'Assistant learning'}</legend>
+      <label className="checkbox-label"><input type="checkbox" data-testid="learn-from-staff" disabled={busy||!!dirty} checked={policy.learn_from_staff} onChange={event=>setPolicy({...policy,learn_from_staff:event.target.checked})}/>{el?'Προτεραιότητα σε δημόσια άρθρα που αναφέρουν τεχνικοί και διαχειριστές':'Prioritise public articles cited by technicians and administrators'}</label>
+      <p>{el?'Μόνο εγκεκριμένα άρθρα, χωρίς αντιγραφή μηνυμάτων. Τα τεχνικά θέματα παραπέμπονται στην ομάδα.':'The assistant uses current approved articles and published shop listings. Staff links and matching public passages improve ranking. Private replies stay private. Specialist work goes to the team.'}</p>
+      <p>{el?'Πρόσφατες αναφορές (έως 200)':'Recent matches (up to 200)'} · {el?'Συνομιλίες':'Chat'} {data.learning_counts?.chat||0} · {el?'Μηνύματα':'Messages'} {data.learning_counts?.message||0} · {el?'Υποστήριξη':'Support'} {data.learning_counts?.support||0}</p>
+      <label className="checkbox-label"><input type="checkbox" disabled={busy||!!dirty} checked={policy.reset_learning} onChange={event=>setPolicy({...policy,reset_learning:event.target.checked})}/>{el?'Διαγραφή αναφορών κατά την αποθήκευση':'Clear ranking history on save'}</label>
+     </fieldset>}
      {!policy.enabled&&!policy.knowledge_only_enabled&&<Notice>{el?'Οι απαντήσεις θα απενεργοποιηθούν.':'Both answer modes will be off.'}</Notice>}
      {!limitsValid&&<Notice>{el?'Ελέγξτε τα όρια.':'Use 1–500 requests, 300–4,000 output tokens and 15–120 seconds.'}</Notice>}
      {[['daily_limit','ai_daily_limit',1,500],['max_output_tokens','ai_max_tokens',300,4000],['timeout_seconds','ai_timeout',15,120]].map(([key,label,min,max])=><Field key={String(key)} label={t(String(label))}><input data-testid={`ai-policy-${key}`} type="number" disabled={busy||!!dirty} min={Number(min)} max={Number(max)} value={policy[String(key)]} onChange={e=>setPolicy({...policy,[String(key)]:Number(e.target.value)})}/></Field>)}

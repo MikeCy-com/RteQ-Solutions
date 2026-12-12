@@ -6,6 +6,7 @@ from fastapi import APIRouter,Depends,Header
 from pydantic import Field,field_validator,model_validator
 from core import db,Input,Result,document,now,fail,audit,event,require,customer_record,customer_scope,scoped_rows,staff,rate_limit
 from auth import current_user
+from assistant_policy import learn_from_reply
 from crm import entitlement
 from pymongo.errors import DuplicateKeyError
 from core import digest
@@ -566,6 +567,7 @@ async def ticket_message(ticket_id:str,body:Message,user=Depends(current_user),
         await db.tickets.update_one({'id':ticket_id,'sla_snapshot':{'$exists':True},
             'sla_first_response_at':{'$exists':False}},
             {'$set':{'sla_first_response_at':row['created_at']},'$inc':{'record_version':1}})
+        await learn_from_reply(user,body.body,'support')
         try:await create_support_ticket_reply_notice(ticket,row)
         except Exception as exc:logging.warning('support_reply_notice_enqueue_failed error_type=%s',type(exc).__name__)
     elif not staff(user) and not body.internal:
@@ -724,6 +726,7 @@ async def create_conversation(body:Conversation,user=Depends(current_user)):
     row['ticket_id']=body.ticket_id
     await db.conversations.insert_one(row.copy())
     await db.communications.insert_one(document(conversation_id=row['id'],customer_id=cid,body=body.body,author_name=user['name'],author_id=user['id'],channel='portal',internal=False))
+    if staff(user):await learn_from_reply(user,body.body,'message')
     await audit(user,'message.conversation_created','conversation',row['id']);return row
 
 @router.get('/conversations/{conversation_id}',response_model=Result)
@@ -747,5 +750,7 @@ async def conversation_message(conversation_id:str,body:Message,user=Depends(cur
     await customer_record(user,conversation['customer_id'],'message.write')
     if body.internal:fail(422,'INVALID_CHANNEL','Use the ticket workspace for internal notes.')
     row=document(conversation_id=conversation_id,customer_id=conversation['customer_id'],body=body.body,author_name=user['name'],author_id=user['id'],channel='portal',internal=False)
-    await db.communications.insert_one(row.copy());await audit(user,'message.sent','conversation',conversation_id)
+    await db.communications.insert_one(row.copy())
+    if staff(user):await learn_from_reply(user,body.body,'message')
+    await audit(user,'message.sent','conversation',conversation_id)
     return row

@@ -4,6 +4,7 @@ import {api} from '../api';
 import Messages from './Messages';
 
 let mockLocation={pathname:'/portal/messages',search:''};
+jest.mock('../components/WebsiteChat',()=>({inline})=><div data-testid="unified-chat">{String(inline)}</div>);
 jest.mock('../api',()=>({api:jest.fn()}));
 jest.mock('react-router-dom',()=>({useLocation:()=>mockLocation}));
 jest.mock('../context',()=>({useApp:()=>({language:'en',t:key=>key,error:jest.fn()})}));
@@ -29,6 +30,15 @@ beforeEach(()=>{
  container=document.createElement('div');root=createRoot(container);
 });
 afterEach(async()=>{await act(async()=>root.unmount());});
+
+test('customer communications opens the same assistant with historical conversations available',async()=>{
+ await act(async()=>root.render(<Messages/>));
+ expect(container.querySelector('[data-testid="unified-chat"]').parentElement.hidden).toBe(false);
+ expect(container.querySelector('[data-testid="new-conversation"]')).toBeNull();
+ await act(async()=>container.querySelector('[data-tab="messages"]').click());
+ expect(api).toHaveBeenCalledWith('/conversations');
+ expect(container.querySelector('[data-testid="unified-chat"]').parentElement.hidden).toBe(true);
+});
 
 test('portal timeline uses scoped messaging accounts and supports changing customer',async()=>{
  await act(async()=>root.render(<Messages/>));

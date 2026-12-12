@@ -77,7 +77,7 @@ test('customer portal can start a support request and load only its own ticket o
 
 test('retrying failed attachments never creates a duplicate support ticket',async()=>{
  mockRoutePath='/portal/support/new';
- Object.defineProperty(globalThis.crypto,'randomUUID',{configurable:true,value:()=> 'example-request-id'});
+ Object.defineProperty(globalThis,'crypto',{configurable:true,value:{randomUUID:()=> 'example-request-id'}});
  api.mockClear();
  uploadFile.mockReset();
  api.mockImplementation((path,method)=>path==='/support/tickets'&&method==='POST'

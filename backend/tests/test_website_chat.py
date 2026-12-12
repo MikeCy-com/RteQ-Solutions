@@ -75,3 +75,66 @@ def test_customer_portal_knowledge_is_not_a_menu_destination():
     from content_data import initial_config
     config=initial_config()
     assert all(row.get('path')!='/portal/knowledge' for row in config['portal_nav'])
+
+def test_specialist_boundaries_and_public_ranking():
+    from assistant_policy import needs_specialist,wants_agent,rank_public,public_reference
+    assert wants_agent('Talk to a human') and wants_agent('Μιλήσω με εκπρόσωπο')
+    assert needs_specialist('ECU programming') and needs_specialist('Διάγνωση βλάβης')
+    first={'kind':'knowledge','language':'en','article_id':'one','content_hash':'aaa',
+        'path':'/knowledge/returns','text':'Orders and returns'}
+    second={**first,'article_id':'two','content_hash':'bbb','path':'/knowledge/delivery',
+        'text':'Our published delivery schedule is available in the shop.'}
+    staff_only={**first,'text':'Internal procedures for ECU programming.'}
+    policy={'learn_from_staff':True,'public_signals':[{'hash':'bbb'}]}
+    assert rank_public([first,second,staff_only],policy,'en')==[second,first]
+    assert rank_public([first,second],policy,'el')==[]
+    assert rank_public([first,{**second,'content_hash':'changed'}],policy,'en')[0]==first
+    assert public_reference('Private customer message',[first,second]) is None
+    assert public_reference('See https://rteqsolutions.com/knowledge/delivery',[first,second])==second
+    assert public_reference('See https://example.com/knowledge/delivery',[first,second]) is None
+    assert public_reference(second['text'],[second])==second
+
+
+def test_handoff_bypasses_bot_and_keeps_agent_ownership(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    import website_chat as chat
+    store=SimpleNamespace(website_chats=AsyncMock(),website_chat_messages=AsyncMock())
+    store.website_chats.update_one.return_value=SimpleNamespace(matched_count=1)
+    monkeypatch.setattr(chat,'db',store)
+    for name in ('notify','audit','rate_limit','auto_answer'):
+        monkeypatch.setattr(chat,name,AsyncMock())
+    request=SimpleNamespace(client=None)
+    row={'id':'chat','status':'bot','message_count':1,'category':'product'}
+    result=asyncio.run(chat.send_website_message('chat','Order issue','en',row,request,True))
+    assert result['chat']['status']=='waiting_agent' and result['chat']['category']=='product'
+    assert result['messages'][-1]['mode']=='handoff'
+    assert chat.notify.await_count==2
+    for status in ('waiting_agent','human'):
+        row['status']=status
+        result=asyncio.run(chat.send_website_message('chat','more details','en',row,request))
+        assert result['chat']['status']==status and len(result['messages'])==1
+    chat.auto_answer.assert_not_awaited()
+
+
+def test_learning_keeps_no_message_text_and_excludes_other_roles(monkeypatch):
+    import asyncio
+    import assistant_policy as policy
+    import ai_knowledge
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    store=SimpleNamespace(ai_settings=AsyncMock())
+    store.ai_settings.find_one.return_value={'revision':3}
+    monkeypatch.setattr(policy,'db',store)
+    passage='Visit your account to see a list of the products you have ordered.'
+    monkeypatch.setattr(ai_knowledge,'retrieve_public',AsyncMock(return_value=[
+        {'kind':'knowledge','article_id':'delivery','content_hash':'approved','text':passage}]))
+    reply='Private content. '+passage
+    for role in ('customer','marketing','customer_support'):
+        asyncio.run(policy.learn_from_reply({'roles':[role]},reply,'chat'))
+    store.ai_settings.find_one.assert_not_awaited()
+    asyncio.run(policy.learn_from_reply({'roles':['technician']},reply,'support'))
+    where,update=store.ai_settings.update_one.await_args.args
+    assert where=={'id':'gateway','revision':3,'learn_from_staff':True}
+    assert update['$push']['public_signals']['$each']==[{'hash':'approved','channel':'support'}]

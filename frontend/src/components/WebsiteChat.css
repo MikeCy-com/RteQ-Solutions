@@ -100,3 +100,15 @@
 .rteq-chat-history-messages{display:flex;flex-direction:column;gap:10px;padding:12px;border-top:1px solid #354750;margin-top:4px}
 .rteq-chat-history-messages .rteq-chat-message{max-width:96%}
 .rteq-chat-toolbar button:focus-visible,.rteq-chat-history button:focus-visible{outline:2px solid var(--accent,#ffa51b);outline-offset:2px}
+
+.rteq-website-chat.rteq-chat-inline{position:static;inset:auto;z-index:auto;width:100%;margin:12px auto;max-width:920px}
+.rteq-chat-inline .rteq-chat-panel{position:relative;inset:auto;width:100%;height:clamp(460px,68dvh,780px);box-shadow:none;border-radius:16px}
+.rteq-chat-inline .rteq-chat-body{padding:18px clamp(14px,3vw,32px)}
+.rteq-chat-inline .rteq-chat-message{max-width:min(86%,650px);overflow-wrap:anywhere}
+.rteq-agent-action{padding:8px 14px;flex:none;background:#17232b;color:#f8cc88;font-size:13px;border-bottom:1px solid #35444d}
+.rteq-agent-action button{display:flex;align-items:center;justify-content:center;gap:8px;min-height:38px;width:100%;border:1px solid #fea42f;color:#ffd9a1;background:#29241e;border-radius:8px;font-weight:700;cursor:pointer}
+.rteq-agent-action button:hover{background:#443522}
+.rteq-agent-action button:disabled{opacity:.6}
+.rteq-chat-toolbar{flex-wrap:wrap}
+.assistant-controls{display:grid;gap:10px;min-width:0;padding:14px;border:1px solid #8997aa66;border-radius:12px}
+@media(max-width:600px){.rteq-chat-inline .rteq-chat-panel{height:clamp(480px,76dvh,700px)}.rteq-chat-inline .rteq-chat-toolbar{padding:5px}}

@@ -45,7 +45,9 @@ async def settings(user=Depends(current_user)):
     public_articles=await db.knowledge_articles.count_documents({
         'ai_approval.state':'approved','website_visible':True,
         'approved_snapshot.visibility':'customer','approved_snapshot.customer_id':None})
-    return {**config,'approved_public_articles':public_articles,'providers':[safe_config(p) for p in providers],'protocols':['openai','anthropic','gemini','compatible']}
+    signals=config.pop('public_signals',[])
+    stats={key:sum(1 for item in signals if item.get('channel')==key) for key in ('chat','message','support')}
+    return {**config,'can_manage_learning':'super_admin' in user.get('roles',[]),'learning_counts':stats,'approved_public_articles':public_articles,'providers':[safe_config(p) for p in providers],'protocols':['openai','anthropic','gemini','compatible']}
 
 class ProviderEdit(StepUp):
     model:str=Field(min_length=1,max_length=160)
@@ -103,6 +105,8 @@ class GatewayEdit(StepUp):
     active_provider:str
     enabled:bool
     knowledge_only_enabled:bool=True
+    learn_from_staff:bool=False
+    reset_learning:bool=False
     revision:int
     daily_limit:int=Field(ge=1,le=500)
     max_output_tokens:int=Field(ge=300,le=4000)
@@ -111,15 +115,20 @@ class GatewayEdit(StepUp):
 @router.put('',response_model=Result)
 async def set_gateway(body:GatewayEdit,user=Depends(current_user)):
     await admin(user)
+    if {'learn_from_staff','reset_learning'} & body.model_fields_set and 'super_admin' not in user.get('roles',[]):
+        fail(403,'SUPER_ADMIN_REQUIRED','Only a Super Admin can change learning controls.')
     p=await db.ai_provider_configs.find_one({'id':body.active_provider},{'_id':0})
     if not p:fail(422,'PROVIDER_NOT_FOUND','Choose a configured provider profile.')
     if body.enabled and (not p.get('encrypted_key') or not p.get('validated')):fail(409,'PROVIDER_NOT_VALIDATED','Configure and validate the selected provider before enabling generation.')
     await step_up(user,body)
     await still_authorized(user)
     values=body.model_dump(exclude={'current_password','current_code','revision'},exclude_unset=True)
-    r=await db.ai_settings.update_one({'id':'gateway','revision':body.revision},{'$set':{**values,'updated_at':now()},'$inc':{'revision':1}})
+    reset=values.pop('reset_learning',False)
+    change={'$set':{**values,'updated_at':now()},'$inc':{'revision':1}}
+    if reset:change['$unset']={'public_signals':''}
+    r=await db.ai_settings.update_one({'id':'gateway','revision':body.revision},change)
     if not r.modified_count:fail(409,'VERSION_CONFLICT','Gateway settings changed. Reload before saving.')
-    await audit(user,'ai.gateway_settings_changed','ai_settings','gateway',after=values)
+    await audit(user,'ai.gateway_settings_changed','ai_settings','gateway',after={**values,'reset_learning':reset})
     return await settings(user)
 
 async def active_provider():
