@@ -72,6 +72,11 @@ jobs:
           CI: true
       - run: yarn build
         working-directory: frontend
+      - name: Check the built portal and catalogue in Chrome with isolated fixtures
+        timeout-minutes: 4
+        run: |
+          npm install --prefix "$RUNNER_TEMP/rteq-browser" --ignore-scripts --no-audit --no-fund --no-save playwright-core@1.58.2
+          NODE_PATH="$RUNNER_TEMP/rteq-browser/node_modules" node scripts/portal_browser_smoke.cjs
 
   desktop-pos-policy:
     runs-on: ubuntu-latest
