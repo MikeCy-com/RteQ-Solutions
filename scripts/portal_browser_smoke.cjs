@@ -37,6 +37,8 @@ function respond(url,staff) {
   switch(endpoint) {
     case '/public/config': return config;
     case '/auth/session': return {user:staff?admin:customer};
+    case '/shop/saved-cart': return {tag:'test',items:[],idle:false};
+    case '/shop/device-matches/shop': return [{id:'adapter',title:{en:'Workshop adapter'},slug:'adapter',tools:['Tool active']}];
     case '/support/request-accounts': return [{id:'shop',name:'Test Workshop'}];
     case '/support/ticket-options': return {vehicles:[car],tools:['missing','expired','active'].map(id=>({id,name:'Tool '+id}))};
     case '/support/tool-coverage': return {state:url.searchParams.get('tool_id'),ends_at:'2032-05-01'};
@@ -121,6 +123,7 @@ async function smoke(browser,width,staff) {
       await subject.waitFor();
       assert.equal(await test('ticket-vehicle').inputValue(),'truck');
       await visit('/portal/tools');
+      assert.equal(await test('device-matches').getByRole('link').getAttribute('href'),'/products/adapter');
       await test('renewals').getByRole('link',{name:/Request renewal/}).click();
       await subject.waitFor();
       assert.equal(await test('ticket-category').inputValue(),'sales');

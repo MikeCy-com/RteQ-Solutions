@@ -3,6 +3,9 @@ import asyncio
 from pymongo.errors import PyMongoError, OperationFailure
 
 INDEXES = {
+    'shop_saved_carts': (
+        ([('expires_at', 1)], {'expireAfterSeconds': 0, 'name': 'saved_cart_expiry'}),
+    ),
     'workshop_jobs': (
         ([('id', 1)], {'unique': True}),
         ([('customer_id', 1), ('vehicle_id', 1), ('updated_at', -1)], {}),

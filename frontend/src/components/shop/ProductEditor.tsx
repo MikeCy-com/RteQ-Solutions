@@ -26,7 +26,7 @@ export const ProductEditor=({initial,onClose,onSaved}:{initial:any;onClose:()=>v
  const recovery=useDraftRecovery('product',initial?.id||'new',initial?.revision||0,f,f!==original.current,
   copy=>setF({...copy,revision:original.current.revision}));
  const set=(k:string,v:any)=>setF((x:any)=>({...x,[k]:v}));const physical=['physical','accessory'].includes(f.product_type);const bundleProducts=(options.products||[]).filter((p:any)=>p.product_type!=='bundle');
- const toolProducts=(options.products||[]).filter((p:any)=>['physical','accessory','software'].includes(p.product_type)&&p.id!==initial?.id);const changeProductType=(type:string)=>setF((x:any)=>({...x,product_type:type,...(!['physical','accessory'].includes(type)?{stock_tracking:false,weight_g:null,dimensions_mm:{},variants:x.variants.map((v:any)=>({...v,stock_tracking:false}))}:{}),...(type==='bundle'?{purchase_mode:'enquiry',support_scope:'none'}:type==='support_license'?{support_scope:x.support_scope==='none'?'customer':x.support_scope}:{support_scope:'none',support_duration_days:365}),...(!['update_license','support_license','subscription'].includes(type)?{eligible_tool_ids:[]}:{}),...(type!=='bundle'?{bundle_components:[]}:{})}));
+ const toolProducts=(options.products||[]).filter((p:any)=>['physical','accessory','software'].includes(p.product_type)&&p.id!==initial?.id);const changeProductType=(type:string)=>setF((x:any)=>({...x,product_type:type,...(!['physical','accessory'].includes(type)?{stock_tracking:false,weight_g:null,dimensions_mm:{},variants:x.variants.map((v:any)=>({...v,stock_tracking:false}))}:{}),...(type==='bundle'?{purchase_mode:'enquiry',support_scope:'none'}:type==='support_license'?{support_scope:x.support_scope==='none'?'customer':x.support_scope}:{support_scope:'none',support_duration_days:365}),...(!['update_license','support_license','subscription','accessory','bundle'].includes(type)?{eligible_tool_ids:[]}:{}),...(type!=='bundle'?{bundle_components:[]}:{})}));
  useResourceEffect(()=>{Promise.all(['brands','categories',...(can('shop.licenses.view')?['license-definitions']:[]),'products','specifications'].map(k=>api(k==='products'?'/shop/products/select':k==='specifications'?'/shop/specifications':'/shop/taxonomy/'+k).then(v=>[k,v]))).then(v=>setOptions(Object.fromEntries(v))).catch(setError);},[]);
  const createBrand=async()=>{
   if(!can('shop.products.publish')||brandBusy||!brandDraft.en.trim()||!brandDraft.el.trim())return;
@@ -59,6 +59,10 @@ export const ProductEditor=({initial,onClose,onSaved}:{initial:any;onClose:()=>v
  </select></Field>}
  {f.product_type==='support_license'&&<Field label={language==='el'?'Διάρκεια υποστήριξης (ημέρες)':'Support term (days)'}><input data-testid="shop-product-support-days" type="number" min={1} max={3650}
  value={f.support_duration_days||365} onChange={e=>set('support_duration_days',Number(e.target.value))}/></Field>}
+ {['accessory','bundle'].includes(f.product_type)&&<section className="shop-license-targets">
+ <Field label={language==='el'?'Συμβατά εργαλεία':'Compatible tools'}>{selectIds('eligible_tool_ids',toolProducts)}</Field>
+ <p>{language==='el'?'Επιλέξτε μόνο επιβεβαιωμένα εργαλεία.':'Select only verified matches. Published products can appear on the linked tool page and in the matching customer’s Tools list.'}</p>
+ </section>}
  {['update_license','support_license','subscription'].includes(f.product_type)&&<section className="shop-license-targets" data-testid="shop-license-targets">
  <h3>{language==='el'?'Συμβατά εργαλεία':'Eligible customer tools'}</h3><p>{language==='el'?'Επιλέξτε τα εργαλεία για τα οποία ισχύει αυτή η άδεια. Η άδεια πρέπει επίσης να έχει αντίστοιχο ορισμό δικαιώματος.':'Select the physical tools eligible for this licence. The linked entitlement definition must permit the same tools.'}</p>
  <Field label={language==='el'?'Συμβατά προϊόντα':'Compatible products'}>{selectIds('eligible_tool_ids',toolProducts)}</Field>

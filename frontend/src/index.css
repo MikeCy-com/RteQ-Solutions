@@ -113,3 +113,6 @@ code {
         border-bottom-color: inherit;
     }
 }
+
+.cart-recovery{margin:0;display:flex;gap:16px;justify-content:center;align-items:center;flex-wrap:wrap;padding:12px;background:#182836;color:white;position:relative;z-index:4}
+.cart-recovery a,.cart-recovery button{color:inherit;text-decoration:underline;font-weight:600;background:none;border:none;cursor:pointer}

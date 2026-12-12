@@ -63,6 +63,9 @@ async def save_rule(body,user,id=None):
     if id and not old:fail(404,'NOT_FOUND','Price rule not found.')
     if data['status']=='active':await action(user,'shop.pricing.override')
     targets={'customer':'customers','dealer':'organizations','tier':'dealer_price_tiers'}
+    if data['scope']=='dealer' and not await db.organizations.find_one(
+            {'id':data['target_id'],**dealer_pricing_target_query()},{'_id':0,'id':1}):
+        fail(422,'INVALID_DEALER','Choose a dealer or reseller organization.')
     if data['scope'] in targets:
         if not data['target_id'] or not await db[targets[data['scope']]].find_one({'id':data['target_id']},{'_id':0,'id':1}):fail(422,'INVALID_PRICE_TARGET','Choose an existing pricing target.')
     elif data['target_id']:fail(422,'INVALID_PRICE_TARGET','Quantity and promotion rules cannot contain an account target.')
@@ -118,7 +121,7 @@ async def resolve_price(product,variant,quantity,customer_id,dealer_org_id, *, s
     pricing_dealer_org_id=dealer_org_id
     tiers=[]
     partner_profiles=getattr(db,'partner_profiles',None)
-    if dealer_org_id and partner_profiles:
+    if dealer_org_id and partner_profiles is not None:
         profile=await partner_profiles.find_one({'organization_id':dealer_org_id},{'_id':0,'status':1,'price_list_id':1,'contract_starts_at':1,'contract_ends_at':1},**kw)
         if profile and not partner_contract_is_current(profile):
             pricing_dealer_org_id=None
@@ -132,8 +135,8 @@ async def resolve_price(product,variant,quantity,customer_id,dealer_org_id, *, s
     async for rule in db.price_rules.find({'status':'active','approved_by':{'$type':'string'},'starts_at':{'$lte':now()},'ends_at':{'$gt':now()},'minimum_quantity':{'$lte':quantity},'currency':currency},{'_id':0},**kw):
         if rule.get('product_id') and rule['product_id']!=product['id']:continue
         if rule.get('category_id') and rule['category_id'] not in product.get('category_ids',[]):continue
-        if rule['scope']=='customer' and rule['target_id']!=customer_id:continue
-        if rule['scope']=='dealer' and rule['target_id']!=pricing_dealer_org_id:continue
+        if rule['scope']=='customer' and (not customer_id or rule['target_id']!=customer_id):continue
+        if rule['scope']=='dealer' and (not pricing_dealer_org_id or rule['target_id']!=pricing_dealer_org_id):continue
         if rule['scope']=='tier' and rule['target_id'] not in tiers:continue
         matches.append(rule)
     matches.sort(key=lambda r:(cfg['price_precedence'].index(r['scope']),-bool(r.get('product_id')),-bool(r.get('category_id')),-r['minimum_quantity'],r['id']))

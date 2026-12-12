@@ -39,11 +39,11 @@ sha256sum --check "$work/archive.sha256"
 age -d -i "$work/key" "$work/archive.age" | docker exec -i "$restored_db" mongorestore --archive --gzip --oplogReplay --stopOnError
 docker exec "$restored_db" mongosh rehearsal_db --quiet --eval '
   const job=db.jobs.findOne({id:"card"})
-  assert.eq(job.state,"before")
-  assert.eq(db.customers.countDocuments({id:job.customer_id}),1)
-  assert(db.jobs.getIndexes().some(i=>i.key.id===1 && i.unique))
-  assert(db.drafts.getIndexes().some(i=>i.key.expires_at===1 && Number(i.expireAfterSeconds)===0))
-  assert.eq(db.ledger.countDocuments({}),2)
-  assert.eq(db.ledger.aggregate([{$group:{_id:null,balance:{$sum:"$amount"}}}]).next().balance,0)'
-docker exec "$source_db" mongosh rehearsal_db --quiet --eval 'assert.eq(db.jobs.findOne({id:"card"}).state,"after")'
+  require("node:assert/strict").equal(job.state,"before")
+  require("node:assert/strict").equal(db.customers.countDocuments({id:job.customer_id}),1)
+  require("node:assert/strict").ok(db.jobs.getIndexes().some(i=>i.key.id===1 && i.unique))
+  require("node:assert/strict").ok(db.drafts.getIndexes().some(i=>i.key.expires_at===1 && Number(i.expireAfterSeconds)===0))
+  require("node:assert/strict").equal(db.ledger.countDocuments({}),2)
+  require("node:assert/strict").equal(db.ledger.aggregate([{$group:{_id:null,balance:{$sum:"$amount"}}}]).next().balance,0)'
+docker exec "$source_db" mongosh rehearsal_db --quiet --eval 'require("node:assert/strict").equal(db.jobs.findOne({id:"card"}).state,"after")'
 echo "Isolated encrypted backup and rollback drill passed"

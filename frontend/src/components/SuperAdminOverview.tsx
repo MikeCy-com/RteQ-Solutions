@@ -81,7 +81,7 @@ export function StorageReadiness({el}:{el:boolean}){
   {failed&&<p role="alert">{t('Storage could not be verified. Check your session and retry.','Αποτυχία ελέγχου. Ελέγξτε τη σύνδεσή σας και δοκιμάστε ξανά.')}</p>}
   {report&&<div role="status">
    <small>{report.restricted?t('Restricted database access and indexes','Περιορισμένη πρόσβαση και ευρετήρια'):t('Index checks only','Έλεγχος ευρετηρίων μόνο')} · {new Date(report.checked).toLocaleTimeString(el?'el-GR':'en-GB')}</small>
-   <dl>{[['workshop_jobs',t('Workshop jobs','Εργασίες συνεργείου')],['editor_recovery',t('Draft recovery','Ανάκτηση πρόχειρων')]].map(([key,title])=>
+   <dl>{[['shop_saved_carts',t('Saved carts','Αποθηκευμένα καλάθια')],['workshop_jobs',t('Workshop jobs','Εργασίες συνεργείου')],['editor_recovery',t('Draft recovery','Ανάκτηση πρόχειρων')]].map(([key,title])=>
     <div key={key}><dt>{title}</dt><dd data-ready={report.checks[key]==='ready'}>{status[report.checks[key]]||status.unknown}</dd></div>)}</dl>
   </div>}
  </section>;

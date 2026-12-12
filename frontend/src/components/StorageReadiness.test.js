@@ -32,5 +32,5 @@ test('missing results cannot appear ready',async()=>{
  await act(async()=>node.querySelector('button').click());
  expect(node.textContent).toContain('Index checks only');
  expect(node.textContent).toContain('Could not verify');
- expect(node.querySelectorAll('[data-ready=false]')).toHaveLength(2);
+ expect(node.querySelectorAll('[data-ready=false]')).toHaveLength(3);
 });

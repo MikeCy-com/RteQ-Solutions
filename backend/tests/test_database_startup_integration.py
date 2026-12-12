@@ -149,7 +149,7 @@ def test_editor_recovery_and_admin_queues(monkeypatch):
                 with pytest.raises(HTTPException):
                     await editor.storage_readiness(res, unauthorized)
             before = await editor.storage_readiness(res, owner)
-            assert before['checks']=={'workshop_jobs':'indexes','editor_recovery':'ready'}
+            assert before['checks']=={'workshop_jobs':'indexes','editor_recovery':'ready','shop_saved_carts':'indexes'}
             assert 'no-store' in res.headers['Cache-Control']
             await feature_storage.prepare_optional_storage(db, False)
             after = await editor.storage_readiness(res, owner)
@@ -213,6 +213,69 @@ def test_large_catalogue_and_compatibility_matrix(monkeypatch):
             assert await db.vehicle_makes.count_documents({})==96
             assert not await db.vehicle_makes.find_one({'slug':'mercedes-benz'})
             assert await db.vehicle_makes.find_one({'slug':'staff-label','status':'archived'})
+        finally:
+            await client.drop_database(db.name)
+            client.close()
+    asyncio.run(verify())
+
+def test_cart_recovery_recommendations_and_wholesale(monkeypatch):
+    import asyncio
+    from datetime import datetime, timedelta, timezone
+    from fastapi import HTTPException, Response
+    from motor.motor_asyncio import AsyncIOMotorClient
+    from unittest.mock import AsyncMock
+    import shop_pricing, shop_assistance as shop, payments, core
+    uri=os.environ.get('RTEQ_TEST_MONGO_URI')
+    if not uri:
+        pytest.skip('Requires the disposable CI replica set')
+    assert uri.startswith(('mongodb://127.0.0.1:', 'mongodb://localhost:')) and '@' not in uri
+
+    async def verify():
+        client=AsyncIOMotorClient(uri)
+        db=client['rteq_shop_test_'+uuid4().hex]
+        for module in (core,shop,shop_pricing,payments):
+            monkeypatch.setattr(module,'db',db)
+        monkeypatch.setattr(shop,'rate_limit',AsyncMock())
+        owner={'roles':['customer'],'id':'me','customer_ids':['a']}
+        res=Response()
+        try:
+            def published(id,kind='physical',**extras):
+                return {'id':id,'publication':{'product_type':kind,'channels':['website'],'title':{'en':id},
+                     'currency':'EUR','slug':id,'price_minor':1200,'purchase_mode':'purchase',**extras}}
+            await db.products.insert_many([published('tool'),published('adapter','accessory',eligible_tool_ids=['tool']),
+                published('kit','bundle',eligible_tool_ids=['tool'],purchase_mode='enquiry',bundle_components=[{'product_id':'adapter'}]),
+                published('other','accessory',eligible_tool_ids=['x']),{'id':'draft','eligible_tool_ids':['tool']}])
+            await db.customers.insert_one({'id':'a','status':'active'})
+            await db.customer_tools.insert_one({'customer_id':'a','name':'Bench','status':'active','product_id':'tool','serial_number':'secret'})
+            matches=await shop.device_matches('a',res,owner)
+            assert [r['id'] for r in matches]==['adapter','kit'] and 'secret' not in str(matches)
+            with pytest.raises(HTTPException):
+                await shop.device_matches('other',res,owner)
+            await db.ai_settings.insert_one({'id':'gateway','device_recommendations':False})
+            assert not await shop.device_matches('a',res,owner)
+            line={'product_id':'adapter','quantity':3}
+            body=shop.CartEdit(owner='me',items=[line])
+            tag=await shop.save_cart(body,owner)
+            with pytest.raises(HTTPException):
+                await shop.save_cart(body,owner)
+            assert not (await shop.read_cart(res,dict(owner,id='other')))['items']
+            await db.shop_saved_carts.update_one({}, {'$set':{'updated':(datetime.now(timezone.utc)-timedelta(hours=1)).isoformat()}})
+            recovered=await shop.read_cart(res,owner)
+            assert recovered['items']==[line] and recovered['idle']
+            await db.shop_settings.insert_one({'id':'shop','currency':'EUR','price_precedence':['customer','dealer','tier','quantity','promotion']})
+            await db.dealer_price_tiers.insert_one({'id':'trade','status':'active','member_org_ids':['dealer']})
+            await db.price_rules.insert_one({'id':'tier-price','scope':'tier','status':'active','approved_by':'manager','currency':'EUR',
+                'target_id':'trade','minimum_quantity':3,'unit_price_minor':850,'starts_at':'2020','ends_at':'2099','product_id':'adapter'})
+            for quantity,dealer,price in ((2,'dealer',1200),(3,None,1200),(3,'dealer',850)):
+                quote=await payments.quote_items([payments.CartItem(product_id='adapter',quantity=quantity)],'a',dealer)
+                assert quote[0]['price_minor']==price
+            await db.checkout_orders.insert_one({'created_by':'me','created_at':datetime.now(timezone.utc).isoformat(),
+                'payment_status':'paid','items':[line]})
+            assert not (await shop.read_cart(res,owner))['items']
+            await db.products.update_one({'id':'adapter'},{'$unset':{'publication':''}})
+            assert not await shop.compatible('tool')
+            with pytest.raises(HTTPException):
+                await shop.save_cart(body.model_copy(update=tag),owner)
         finally:
             await client.drop_database(db.name)
             client.close()
