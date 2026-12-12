@@ -910,7 +910,7 @@ def test_optional_storage_diagnostics_and_denied_startup_are_isolated(monkeypatc
     denied=AsyncMock()
     denied.create_index.side_effect=OperationFailure('not authorized',code=13)
     permitted=AsyncMock()
-    db.__getitem__.side_effect={'workshop_jobs':denied,'editor_recovery':permitted}.__getitem__
+    db.__getitem__.side_effect={'workshop_jobs':denied,'editor_recovery':permitted,'shop_saved_carts':AsyncMock()}.__getitem__
     asyncio.run(storage.prepare_optional_storage(db,True))
     assert storage._unavailable=={'workshop_jobs'}
     permitted.create_index.assert_awaited_once()

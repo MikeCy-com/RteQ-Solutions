@@ -1,3 +1,4 @@
+import VehicleReference from './VehicleReference';
 import React,{useEffect,useState} from 'react';
 import {Link} from 'react-router-dom';
 import {api} from '../api';
@@ -124,7 +125,8 @@ export default function Garage({cid,version,onEdit,refresh}:{cid:string;version:
       {detail.tickets&&<Link className="text-link" to="/portal/support/new" state={{cid,vehicleId:vehicle.id}}>{tr('Request support','Αίτημα υποστήριξης')}</Link>}
       {detail.orders&&<Link className="text-link" to="/portal/files" state={{cid,vehicleId:vehicle.id}}>{tr('Request file service','Υπηρεσίες αρχείων')}</Link>}
      </header>
-     <h3>{tr('Latest jobs','Πρόσφατες εργασίες')}</h3>{detail.jobs.map(showJob)}
+     {vehicle.make&&vehicle.model&&<VehicleReference make={vehicle.make} model={vehicle.model} el={el}/>}
+      <h3>{tr('Latest jobs','Πρόσφατες εργασίες')}</h3>{detail.jobs.map(showJob)}
      {detail.tools?.map((t:any)=><article key={t.id}><b>{t.name}</b><span>{detail.licences?.filter((l:any)=>l.tool_id===t.id).map((l:any)=>l.name+' · '+l.ends_at?.slice(0,10)).join(', ')}</span></article>)}
      {detail.tickets&&<h3>{tr('Recent support','Πρόσφατη υποστήριξη')}</h3>}
      {detail.tickets?.map((t:any)=><article key={t.id}><Link to={'/portal/support/'+t.id}>{t.ticket_no}</Link>{t.status} · {t.created_at?.slice(0,10)}</article>)}

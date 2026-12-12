@@ -1,3 +1,4 @@
+import VehicleReference,{EngineDirectory} from '../components/VehicleReference';
 import VehiclePicker,{types,categoryName,browsePath} from '../components/VehiclePicker';
 import {useEditConfirmation} from '../components/EditConfirmation';
 import React,{useState} from 'react';
@@ -191,6 +192,7 @@ export default function TuningVehicleDatabase(){
     {key:'compatibility_missing_evidence',label:'Fitment rules missing evidence',target:'compatibility_rules'}
    ].map(item=><button type="button" key={item.key} className="tuning-catalog-quality-item" onClick={()=>go(item.target as Group)} data-testid={`tuning-quality-${item.key}`}><strong>{quality.counts[item.key]??0}</strong><span>{item.label}</span></button>)}</div>
   </section>}
+  <EngineDirectory el={el}/>
   <Tabs items={(Object.keys(endpoints) as Group[]).map(id=>({id,label:label(id)}))} value={section} onChange={id=>go(id as Group)}/>
   <div className="tuning-catalog-toolbar">
    <input type="search" aria-label="Search catalogue" placeholder={el?'Αναζήτηση…':'Search this list…'} value={query} onChange={e=>{setQuery(e.target.value);setPage(1);}}/>
@@ -212,6 +214,8 @@ export default function TuningVehicleDatabase(){
    {rows[section].map(row=><article key={row.id} data-testid={`tuning-record-${row.id}`}>
     <div className="tuning-record-main">
      <strong>{getLabel(section,row)}</strong>
+     {section==='makes'&&<VehicleReference make={row.name} el={el}/>}
+     {section==='models'&&<VehicleReference make={rows.makes.find(m=>m.id===row.make_id)?.name||''} model={row.name} el={el}/>}
      {['makes','models'].includes(section)&&<small>{row.vehicle_types?.length?row.vehicle_types.map((t:string)=>categoryName(t,el)).join(' · '):el?'Απαιτείται ταξινόμηση':'Classification needed'}</small>}
      <small>{section==='makes'?row.slug:section==='models'?row.slug:section==='variants'?`${row.model_year_start||'Year unknown'}–${row.model_year_end||'current'} · ${row.fuel_type||'fuel not recorded'} · ${row.verification_state||'needs_review'}${row.verified_on?' · verified '+row.verified_on:''}`:section==='control_units'?(row.hardware_ids||[]).join(' · ')||'No hardware ID recorded':row.verified_on?`Verified ${row.verified_on}`:'No verified fitment evidence'}</small>
     </div>

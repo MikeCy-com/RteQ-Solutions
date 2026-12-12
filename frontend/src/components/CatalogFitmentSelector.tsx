@@ -1,3 +1,4 @@
+import VehicleReference from './VehicleReference';
 import React,{useState} from 'react';
 import {useResourceEffect} from '../hooks';
 import {api} from '../api';
@@ -80,6 +81,7 @@ export default function CatalogFitmentSelector({enabled,services,language,vehicl
     {variantId&&!units.length&&<small className="fitment-catalog-empty">{language==='el'?'Δεν υπάρχουν καταχωρημένες μονάδες ECU/TCU για αυτή την έκδοση.':'No ECU/TCU records are available for this variant.'}</small>}
    </div>
   </Field>
+  {make&&model&&<VehicleReference key={model.id} make={make.name} model={model.name} el={language==='el'}/>}
   {makeId&&!models.length&&<small className="fitment-catalog-empty">{language==='el'?'Δεν υπάρχουν καταχωρημένα μοντέλα για αυτή τη μάρκα.':'No catalogue models are available for this make.'}</small>}
   {modelId&&!variants.length&&<small className="fitment-catalog-empty">{language==='el'?'Δεν υπάρχουν καταχωρημένες εκδόσεις για αυτό το μοντέλο.':'No catalogue variants are available for this model.'}</small>}
   {!variantId&&<Notice>{language==='el'?'Μπορείτε να αποθηκεύσετε πρόχειρη παραγγελία με χειροκίνητα στοιχεία. Η υποβολή παραμένει κλειστή μέχρι να επιλεγεί και να επαληθευτεί εφαρμογή.':'You can save a draft with manual details. Submission stays gated until a catalogue fitment is selected and verified.'}</Notice>}

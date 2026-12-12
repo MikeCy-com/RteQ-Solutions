@@ -19,6 +19,7 @@ export const CartProvider=({children}:{children:React.ReactNode})=>{
  const pending=useRef<Promise<void>>(Promise.resolve());
  const account=useRef(''),revision=useRef<string|null>(null),generation=useRef(0);
  const current=useRef<Item[]>([]);
+ const invalidate=()=>{generation.current++;};
  const items=cart.owner===owner?cart.items:[];
  const update=(rows:Item[])=>{current.current=rows;setCart({owner,items:rows});};
  const store=(rows:Item[])=>{
@@ -73,7 +74,7 @@ export const CartProvider=({children}:{children:React.ReactNode})=>{
     if(token===generation.current)setWarning(el?'Ανάκτηση μη διαθέσιμη.':'Cross-device cart recovery is unavailable.');
    }
   })();
-  return ()=>{generation.current++;};
+  return invalidate;
  },[owner,loading,user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
  const save=(rows:Item[])=>{
   update(rows);setReminder(false);

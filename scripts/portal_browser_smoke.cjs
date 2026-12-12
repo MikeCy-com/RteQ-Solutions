@@ -83,6 +83,10 @@ async function smoke(browser,width,staff) {
     if(staff) {
       await visit('/workspace/files/vehicles');
       const database=test('tuning-vehicle-database');
+      await database.getByText('Engine codes and sources',{exact:true}).click();
+      await database.getByLabel('Engine code search').fill('D2676');
+      await database.getByText('MAN TGX',{exact:true}).waitFor();
+      await database.getByText('Engine codes and sources',{exact:true}).click();
       await database.getByLabel('Vehicle type',{exact:true}).selectOption('truck');
       await test('add-child-daf').click();
       await page.getByText('Add model',{exact:true}).first().waitFor();

@@ -1,0 +1,9 @@
+.vehicle-reference{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-block:10px;font-size:13px;overflow-wrap:anywhere}
+.vehicle-reference>div{display:grid;justify-items:start;gap:4px;flex:1 1 155px}
+.vehicle-reference .vr-photo{display:block;width:144px;max-width:100%;height:88px;object-fit:contain;background:white;border-radius:8px}
+.vehicle-reference .vr-logo{width:88px;height:42px;object-fit:contain;background:#405463;padding:6px;border-radius:5px}
+.engine-directory{border:1px solid #8794a54d;border-radius:10px;padding:12px;margin-block:14px}
+.engine-directory summary{font-weight:600;cursor:pointer}
+.engine-directory input{margin-top:14px;width:min(100%,420px)}
+.engine-directory>div{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:16px;max-height:460px;overflow:auto}
+.engine-directory section{border-top:1px solid #8794a54d;padding-top:10px}
