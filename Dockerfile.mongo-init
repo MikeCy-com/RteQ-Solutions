@@ -3,6 +3,18 @@ FROM scratch AS yaml-archive
 ADD https://registry.npmjs.org/js-yaml/-/js-yaml-3.15.2.tgz /js-yaml.tgz
 
 FROM mongo:7.0@sha256:41e8195b2791692695e1dc9bd21cd51d0a3af05fff8ace9304a5c1acf94f1ae1 AS mongo-server
+# Refresh only Ubuntu's C runtime, keeping the pinned MongoDB server and shell.
+# Use the signed Jammy security archive without contacting third-party repositories.
+RUN set -eu; \
+    printf '%s\n' 'deb https://security.ubuntu.com/ubuntu jammy-security main' > /tmp/ubuntu-security.list; \
+    set -- -o Dir::Etc::sourcelist=/tmp/ubuntu-security.list -o Dir::Etc::sourceparts=- -o Acquire::Retries=3; \
+    apt-get "$@" update --error-on=any; \
+    DEBIAN_FRONTEND=noninteractive apt-get "$@" install -y --no-install-recommends --only-upgrade libc6 libc-bin; \
+    for package in libc6 libc-bin; do \
+      dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge 2.35-0ubuntu3.19; \
+    done; \
+    rm -rf /var/lib/apt/lists/* /tmp/ubuntu-security.list
+
 ENV JSYAML_VERSION=3.15.2 \
     JSYAML_CHECKSUM=e84b8bf3bf5591103ed42cf9efc98a3222af8cf344ba4ebeaf525a173a1259e8d99ad7fbc566c8cb0d5edca931964cd322df536b0e89061129a46eeeb5cd4ffb
 # Keep the upstream entrypoint and its YAML parser in sync with the reviewed npm tarball.
