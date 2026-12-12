@@ -76,3 +76,70 @@ def test_database_startup_preserves_id_constraints(previous_indexes):
                 assert database.pos_returns.count_documents({"id": "existing-return"}) == 1
         finally:
             client.drop_database(database.name)
+
+def test_editor_recovery_and_admin_queues(monkeypatch):
+    """Use only the disposable integration replica set, never the application DB."""
+    import asyncio
+    from datetime import datetime, timezone, timedelta
+    from fastapi import HTTPException, Response
+    from motor.motor_asyncio import AsyncIOMotorClient
+    from unittest.mock import AsyncMock
+
+    uri = os.environ.get('RTEQ_TEST_MONGO_URI')
+    if not uri:
+        pytest.skip('Requires the disposable CI replica set')
+    assert uri.startswith(('mongodb://127.0.0.1:', 'mongodb://localhost:')) and '@' not in uri
+    import editor_workspace as editor
+
+    async def verify():
+        client = AsyncIOMotorClient(uri)
+        db = client['rteq_recovery_test_' + uuid4().hex]
+        monkeypatch.setattr(editor, 'db', db)
+        monkeypatch.setattr(editor, '_index_ready', False)
+        monkeypatch.setattr(editor, 'rate_limit', AsyncMock())
+        owner = {'id': 'writer', 'roles': ['super_admin'], 'grants': ['shop.products.view', 'shop.products.publish'], '_session': {'mfa_verified': True}}
+        try:
+            draft = editor.Recovery(base=4, data={'title': 'Private draft', 'unicode': 'Δοκιμή'})
+            first = await editor.write_copy('site', 'site', draft, owner)
+            res = Response()
+            saved = await editor.read_copy('site', 'site', res, owner)
+            assert saved['data'] == draft.data and saved['base'] == 4
+            assert 'no-store' in res.headers['Cache-Control']
+            assert await editor.read_copy('site', 'site', res, dict(owner, id='other')) == {}
+            assert await editor.read_copy('site', 'site', res, dict(owner, denials=['cms.publish'])) == {}
+            assert await db.site_drafts.count_documents({}) == 0
+            assert (await db.editor_recovery.index_information())['editor_recovery_expiry']['expireAfterSeconds'] == 0
+            with pytest.raises(HTTPException) as stale:
+                await editor.write_copy('site', 'site', draft, owner)
+            assert stale.value.status_code == 409
+            update = draft.model_copy(update={'previous': first['tag']})
+            second = await editor.write_copy('site', 'site', update, owner)
+            assert second['tag'] != first['tag']
+            with pytest.raises(HTTPException):
+                await editor.discard_copy('site', 'site', first['tag'], owner)
+            assert await editor.discard_copy('site', 'site', second['tag'], owner) == {'ok': True}
+            with pytest.raises(HTTPException) as denied:
+                await editor.write_copy('site', 'site', draft, {'roles': ['customer'], 'id': 'buyer'})
+            assert denied.value.status_code == 403
+            await editor.write_copy('site', 'site', draft, owner)
+            past = datetime.now(timezone.utc) - timedelta(hours=1)
+            await db.editor_recovery.update_many({}, {'$set': {'expires_at': past}})
+            assert await editor.read_copy('site', 'site', res, owner) == {}
+            await editor.write_copy('site', 'site', draft, owner)
+            with pytest.raises(HTTPException):
+                editor.encode_copy({'body': 'x' * 800000})
+            with pytest.raises(HTTPException):
+                await editor.overview(res, dict(owner, roles=['admin']))
+            with pytest.raises(HTTPException):
+                await editor.overview(res, dict(owner, _session={}))
+            await db.cms_pages.insert_many([{'workflow': 'in_review'}, {'workflow': 'draft'}])
+            await db.site_drafts.insert_one({'id': 'site', 'workflow': 'in_review'})
+            await db.products.insert_many([{'status': 'draft'}, {'status': 'published'}])
+            await db.customer_registration_requests.insert_one({'status': 'pending', 'purge_at': past})
+            counts = (await editor.overview(res, owner))['counts']
+            assert counts == {'site': 1, 'entries': 1, 'products': 1, 'registrations': 0}
+        finally:
+            await client.drop_database(db.name)
+            client.close()
+
+    asyncio.run(verify())
