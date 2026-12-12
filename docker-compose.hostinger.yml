@@ -44,7 +44,7 @@ services:
   mongo:
     labels:
       - "traefik.enable=false"
-    image: ghcr.io/mikecy-com/rteq-runtime-mongo-server@sha256:d6bd1c6a8611243704e4ee230558ae18702f7206a495ab7f1eb631f1ef9596c3
+    image: ghcr.io/mikecy-com/rteq-runtime-mongo-server@sha256:8492c212fb562591d3254eb25da2276ff2c30cc6cea3cd9c9eb8b761a9499452
     entrypoint: ["/bin/bash", "-ec"]
     command:
       - 'printf "%s" "$$MONGO_REPLICA_KEY" > /tmp/mongo-keyfile && chown mongodb:mongodb /tmp/mongo-keyfile && chmod 0400 /tmp/mongo-keyfile && exec /usr/local/bin/docker-entrypoint.sh mongod --replSet rs0 --bind_ip_all --keyFile /tmp/mongo-keyfile'
@@ -69,7 +69,7 @@ services:
   mongo-init:
     labels:
       - "traefik.enable=false"
-    image: ghcr.io/mikecy-com/rteq-runtime-mongo-server@sha256:d6bd1c6a8611243704e4ee230558ae18702f7206a495ab7f1eb631f1ef9596c3
+    image: ghcr.io/mikecy-com/rteq-runtime-mongo-server@sha256:8492c212fb562591d3254eb25da2276ff2c30cc6cea3cd9c9eb8b761a9499452
     entrypoint: ["/bin/bash", "/src/deployment/mongo-init.sh"]
     restart: "no"
     depends_on:
