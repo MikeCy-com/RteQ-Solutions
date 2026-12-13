@@ -16,7 +16,6 @@ if (fixture.getCollectionNames().length || fixture.getUser('runtime_fixture') ||
 const collections=['audit_events','customers','editor_recovery','workshop_jobs','shop_saved_carts','payment_events'];
 commandWorked(fixture.runCommand({create:'audit_events'}));
 commandWorked(fixture.runCommand({create:'customers'}));
-commandWorked(fixture.runCommand({create:'payment_events'}));
 commandWorked(fixture.runCommand({createIndexes:'audit_events',indexes:[{key:{id:1},name:'id_unique',unique:true}]}));
 fixture.createRole({role:ROLE_NAME,privileges:buildRuntimePrivileges(name,collections),roles:[]});
 const password=randomBytes(32).toString('hex');
@@ -28,6 +27,7 @@ const assignedRoles=status.authInfo.authenticatedUserRoles;
 check.equal(assignedRoles.length,1);
 check.equal(String(assignedRoles[0].role),ROLE_NAME);
 check.equal(String(assignedRoles[0].db),name);
+commandWorked(runtime.runCommand({create:'payment_events'}));
 commandWorked(runtime.runCommand({insert:'customers',documents:[{id:'customer-fixture'}]}));
 commandWorked(runtime.runCommand({update:'customers',updates:[{q:{id:'customer-fixture'},u:{$set:{verified:true}}}]}));
 commandWorked(runtime.runCommand({createIndexes:'customers',indexes:[{key:{id:1},name:'fixture_id'}]}));
