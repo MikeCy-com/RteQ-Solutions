@@ -12,7 +12,7 @@ import {
 } from '../../auth/api';
 import { useAuth } from '../../auth/AuthProvider';
 import { text, type Locale, type MessageKey } from '../../i18n/strings';
-import { AppScreen, BrandHeader, Card, colors, ErrorMessage } from '../../ui/brand';
+import { AppScreen, BrandHeader, Card, colors, typography, ErrorMessage } from '../../ui/brand';
 
 const statusLabels: Record<MobileCustomerInvoice['status'], MessageKey> = {
   issued: 'invoiceStatusIssued',
@@ -249,8 +249,8 @@ function SummaryValue({ label, value, accent = false }: { label: string; value: 
 const styles = StyleSheet.create({
   titleRow: { flexDirection: 'row', gap: 12, alignItems: 'flex-start' },
   titleCopy: { flex: 1 },
-  title: { color: colors.paper, fontSize: 27, lineHeight: 33, fontWeight: '800', letterSpacing: -0.4 },
-  subtitle: { color: colors.muted, fontSize: 13, lineHeight: 19, marginTop: 7 },
+  title: { color: colors.paper, ...typography.pageTitle },
+  subtitle: { color: colors.muted, ...typography.pageSubtitle, marginTop: 7 }
   refreshButton: { minHeight: 39, justifyContent: 'center', paddingHorizontal: 10, borderWidth: 1, borderColor: colors.line, borderRadius: 12 },
   refreshText: { color: colors.accent, fontSize: 12, fontWeight: '700' },
   muted: { color: colors.muted, fontSize: 12, lineHeight: 18 },
