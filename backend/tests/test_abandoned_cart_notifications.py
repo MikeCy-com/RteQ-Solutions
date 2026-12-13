@@ -106,3 +106,34 @@ def test_abandoned_cart_cron_acknowledges_duplicate_run_without_scheduling(monke
     result=asyncio.run(shop.abandoned_cart_cron(Request(),background))
     assert result=={'accepted':True,'duplicate':True}
     assert not background.tasks
+
+
+def test_saved_cart_read_returns_only_safe_catalogue_labels(monkeypatch):
+    class CartRows:
+        async def find_one(self, query):
+            assert query['_id']=='hashed-cart-key'
+            return {'tag':'cart-revision-1','updated':'2026-12-13T10:00:00+00:00',
+                    'expires_at':__import__('datetime').datetime.now(__import__('datetime').timezone.utc)+__import__('datetime').timedelta(days=1),
+                    'items':[{'product_id':'product-1','quantity':1}]}
+    class Cursor:
+        async def to_list(self, limit):
+            return [{'id':'product-1','publication':{
+                'title':{'en':'Diagnostic Tool','el':'Διαγνωστικό εργαλείο'},
+                'sku':'RQ-TOOL-1','variants':[]}}]
+    class Products:
+        def find(self, query, projection):
+            assert query=={'id':{'$in':['product-1']}}
+            assert 'publication.title' in projection and 'publication.sku' in projection
+            assert 'publication.price_minor' not in projection
+            return Cursor()
+    async def visible(items):
+        return items
+    monkeypatch.setattr(shop,'db',SimpleNamespace(shop_saved_carts=CartRows(),products=Products()))
+    monkeypatch.setattr(shop,'key_for',lambda user:'hashed-cart-key')
+    monkeypatch.setattr(shop,'published_lines',visible)
+    from fastapi import Response
+    result=asyncio.run(shop.read_cart(Response(),{'id':'portal-user-1','roles':['customer']}))
+    assert result['items']==[{'product_id':'product-1','quantity':1,
+        'title':{'en':'Diagnostic Tool','el':'Διαγνωστικό εργαλείο'},
+        'sku':'RQ-TOOL-1','variant_name':{}}]
+    assert 'price_minor' not in result['items'][0]
