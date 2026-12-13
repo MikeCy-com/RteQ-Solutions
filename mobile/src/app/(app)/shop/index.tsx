@@ -14,8 +14,8 @@ import { useAuth } from '../../../auth/AuthProvider';
 import { text, type Locale } from '../../../i18n/strings';
 import { AppScreen, BrandHeader, Card, colors, ErrorMessage, PrimaryButton } from '../../../ui/brand';
 
-const webOrigin = (process.env.EXPO_PUBLIC_WEB_ORIGIN || '').replace(/\\/+$/, '');
-const shopCartUrl = /^https:\\/\\/[a-z0-9.-]+(?::\\d+)?$/i.test(webOrigin) ? webOrigin + '/portal/shop/cart' : '';
+const webOrigin = (process.env.EXPO_PUBLIC_WEB_ORIGIN || '').replace(/\/+$/, '');
+const shopCartUrl = /^https:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(webOrigin) ? webOrigin + '/portal/shop/cart' : '';
 
 function money(value: number | undefined, currency: string | undefined, locale: Locale) {
   if (!Number.isInteger(value) || !currency || !/^[A-Z]{3}$/.test(currency)) return '—';
