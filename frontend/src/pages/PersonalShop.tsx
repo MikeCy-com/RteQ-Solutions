@@ -79,6 +79,7 @@ export default function PersonalShop({overview=false,limited=false}:{overview?:b
   <div className="rq-heading"><h2>{overview?L('For you','Για εσάς'):L('My shop','Το κατάστημά μου')}</h2>
    <div className="rq-actions">
     {overview&&<Link className="text-link" to="/portal/shop">{L('All products','Όλα τα προϊόντα')} <ArrowRight size={16}/></Link>}
+    {!overview&&<><Link className="btn secondary small" to="/portal/shop/favorites" data-testid="portal-shop-favorites"><Heart size={16}/>{L('Favourites','Αγαπημένα')}</Link><Link className="btn secondary small" to="/portal/shop/orders" data-testid="portal-shop-orders">{L('Shop orders','Παραγγελίες καταστήματος')}</Link></>}
     <Link className="btn secondary small" to="/portal/shop/cart" data-testid="portal-cart"><ShoppingCart size={16}/>{L('Cart','Καλάθι')} · {count}</Link>
    </div>
   </div>
