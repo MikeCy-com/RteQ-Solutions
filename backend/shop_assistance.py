@@ -194,7 +194,9 @@ async def generate_abandoned_cart_notices(run_id):
 
 @router.post('/cron/abandoned-carts',response_model=Result)
 async def abandoned_cart_cron(request:Request,background:BackgroundTasks):
-    expected=os.environ['WEBHOOK_CRON_SECRET']
+    expected=os.environ.get('WEBHOOK_CRON_SECRET','').strip()
+    if not expected:
+        fail(503,'SCHEDULER_NOT_CONFIGURED','The abandoned-cart scheduler is not configured.')
     auth=request.headers.get('authorization','')
     if not auth.startswith('Bearer ') or not hmac.compare_digest(auth[7:],expected):
         fail(401,'AUTH_REQUIRED','Invalid scheduled request.')
