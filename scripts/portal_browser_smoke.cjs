@@ -35,6 +35,16 @@ const admin = {id:'reviewer', name:'Test Reviewer',roles:['super_admin'],
 function respond(url,staff,account) {
   const endpoint=url.pathname.slice('/api/v1'.length);
   switch(endpoint) {
+    case '/system-status': return {
+      state:staff?'warning':'operational',at:new Date().toISOString(),stale:false,operations:false,
+      security:{email:true,mfa:false,recovery:false,session:false},
+      services:{shop:{state:'operational',reason:'ok',ms:22},...(staff?{seo:{state:'warning',reason:'noindex',ms:11}}:{})}
+    };
+    case '/system-status/history': {
+      const day=url.searchParams.get('day'),first=day+'T02:00:00Z',last=day+'T02:01:00Z';
+      return {day,first,last,samples:2,operational:1,gaps:[],incidents:[
+        {key:'shop',state:'warning',reason:'slow',from:first,last:first,until:last,resolved:true}]};
+    }
     case '/public/config': return config;
     case '/admin/operational-health': return {services:{},counters:{},queues:{},generated_at:'2026-03-01'};
     case '/admin/editor-overview': return {counts:{products:1},checked:'2026-03-01'};
@@ -237,6 +247,7 @@ async function smoke(browser,width,staff,launch='',account=null,shopCase='') {
         await test('portal-product-reader').locator('h3 a').click();
         await test('public-detail-back').waitFor();
         assert.equal(await test('public-detail-back').getAttribute('href'),'/portal/shop');
+        assert.equal(await test('public-detail-back').locator('svg.lucide-arrow-left').count(),1);
         await visit('/portal/shop/cart');
         await test('cart-account').waitFor();
         await visit('/portal/profile');
@@ -246,6 +257,16 @@ async function smoke(browser,width,staff,launch='',account=null,shopCase='') {
         await visit('/portal/tools');
         await test('portal-recommendations').waitFor();
         assert.equal(new URL(page.url()).pathname,'/portal');
+        await test('system-indicator').click();
+        await test('status-shop').waitFor();
+        assert.equal(await test('system-indicator').getAttribute('data-state'),'operational');
+        assert.equal(await test('status-seo').count(),0);
+        assert.ok(await test('account-security-checks').isVisible());
+        assert.ok(await test('system-status').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+        await test('open-history').click();
+        await test('status-history').getByText(/Recovered/).waitFor();
+        assert.ok(await test('status-history').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+        console.log('Customer status, security and incident history passed',width);
         console.log('Individual portal shop, cart, business application and restricted tool access passed',width);
       }else if(shopCase==='guest'){
         await visit('/shop');
@@ -303,7 +324,15 @@ async function smoke(browser,width,staff,launch='',account=null,shopCase='') {
         assert.equal(await test('shop-customer-order-test').count(),0);
         await page.getByLabel('Search orders').fill('RQ-1234');
         await test('shop-customer-order-test').waitFor();
-        console.log('Wallet access, ledger and order filters passed');
+        await visit('/portal');
+        await test('portal-product-reader').waitFor();
+        const picks=await test('portal-recommendations').boundingBox();
+        const stats=await page.locator('.rq-overview-pair>.stats-grid>*').evaluateAll(nodes=>
+          nodes.map(n=>{const r=n.getBoundingClientRect();return [r.x,r.y]}));
+        assert.equal(stats.length,4);
+        assert.ok(picks.x+picks.width<=stats[0][0]+1 && stats[0][0]<stats[1][0] &&
+          stats[0][0]===stats[2][0] && stats[2][1]>stats[0][1],JSON.stringify({picks,stats}));
+        console.log('Compact recommendations, account totals, wallet, ledger and order filters passed');
       }
       assert.deepEqual(faults,[]);assert.deepEqual(writes,[]);
       return;
@@ -381,6 +410,13 @@ async function smoke(browser,width,staff,launch='',account=null,shopCase='') {
       await visit('/workspace/files/vehicles');
       await test('tuning-catalog-import').click();
       await page.getByText(/CSV columns for up to 500/).waitFor();
+      await visit('/workspace/status');
+      await test('status-seo').waitFor();
+      assert.equal(await test('system-indicator').getAttribute('data-state'),'warning');
+      await page.evaluate(()=>window.dispatchEvent(new Event('offline')));
+      await page.locator('[data-testid=system-indicator][data-state=unavailable]').waitFor();
+      assert.equal(await test('status-seo').count(),0);
+      console.log(width,'staff status warning and offline states passed');
       console.log(width,'staff catalogue, parent, category and import dialog passed');
     } else {
       await visit('/portal/support');

@@ -71,8 +71,9 @@ export default function PersonalShop({overview=false,limited=false}:{overview?:b
    </div>
   </article>;
  })}</div>;
+ const [expanded,expand]=useState(false);
  const picks=feed?.products||[];
- return <section className="rq-shop" data-testid={overview?'portal-recommendations':'portal-shop'}>
+ return <section className={overview?'rq-shop rq-picks':'rq-shop'} data-testid={overview?'portal-recommendations':'portal-shop'}>
   {limited&&<><h1 data-testid="dashboard-greeting">{L('Welcome back, ','Καλώς ήρθατε, ')}{user.name.split(' ')[0]}</h1>
    {user.account_type==='business'&&<Link className="text-link" to="/portal/business/pending">{L('Review business status','Κατάσταση επιχείρησης')}</Link>}</>}
   <div className="rq-heading"><h2>{overview?L('For you','Για εσάς'):L('My shop','Το κατάστημά μου')}</h2>
@@ -88,7 +89,10 @@ export default function PersonalShop({overview=false,limited=false}:{overview?:b
   {failed?<button className="btn secondary small" onClick={()=>reload(v=>v+1)}>{L('Retry suggestions','Επανάληψη προτάσεων')}</button>:
    overview&&!feed?<p role="status">{L('Loading…','Φόρτωση…')}</p>:
    overview&&!picks.length?<Link className="text-link" to="/portal/shop">{L('Browse tools, accessories and services','Εργαλεία, αξεσουάρ και υπηρεσίες')}</Link>:
-   overview&&cards(picks)}
+   overview&&<>{cards(expanded?picks:picks.slice(0,3))}
+    {picks.length>3&&<button type="button" className="text-link rq-more" aria-expanded={expanded} onClick={()=>expand(!expanded)}>
+     {expanded?L('Show fewer','Λιγότερα'):L('Show all suggestions','Όλες οι προτάσεις')+' ('+picks.length+')'}
+    </button>}</>}
   {!overview&&<>
    <input aria-label={L('Search products','Αναζήτηση προϊόντων')} type="search" maxLength={80} placeholder={L('Find a tool, service, brand or SKU','Εργαλείο, υπηρεσία, μάρκα ή SKU')} value={c.query} onChange={e=>c.change(e.target.value)}/>
    {c.failed?<button className="btn secondary" onClick={c.refresh}>{L('Retry catalogue','Επανάληψη καταλόγου')}</button>:

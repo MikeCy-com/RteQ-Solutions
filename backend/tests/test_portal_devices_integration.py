@@ -427,3 +427,67 @@ def test_business_review_and_personal_shop(monkeypatch):
             await client.drop_database(db.name)
             client.close()
     asyncio.run(run())
+
+
+
+def test_service_status_capture_and_live_access(monkeypatch):
+    uri = os.environ.get('RTEQ_TEST_MONGO_URI', '')
+    if not uri:
+        pytest.skip('Requires disposable CI MongoDB')
+    assert uri.startswith(('mongodb://127.0.0.1:', 'mongodb://localhost:')) and '@' not in uri
+
+    async def run():
+        from unittest.mock import AsyncMock
+        from datetime import timedelta
+        import service_status as status
+        import operational_alerts
+        client = AsyncIOMotorClient(uri)
+        db = client['rteq_status_' + uuid4().hex]
+        monkeypatch.setattr(status,'db',db)
+        monkeypatch.delenv('VIES_API_URL',raising=False)
+        dependencies = AsyncMock(return_value={'scanner':{'status':'available'},'storage':{'status':'ready'},
+                                                'email':{'status':'configured'}})
+        monkeypatch.setattr(operational_alerts,'dependency_readiness',dependencies)
+        when = status.now()
+        monkeypatch.setattr(status,'now',lambda:when)
+        user = dict(id='u', roles=['customer'],customer_ids=['a'],account_type='business',business_approval_state='approved')
+        admin = dict(id='admin',roles=['super_admin'],_session={'mfa_verified':True})
+        try:
+            await db.customers.insert_one({'id':'a','status':'active','wallet_enabled':False})
+            await db.ai_settings.insert_one({'id':'gateway','knowledge_only_enabled':True})
+            buckets=db.operational_error_buckets
+            await buckets.create_index('bucket_start',unique=True)
+            await buckets.insert_one({'bucket_start':when.isoformat(),'count':4})
+            assert (await status.current(user))['stale']
+            await status.capture({'backup_health':'failed'})
+            await status.capture({})
+            assert dependencies.await_count==1 and await buckets.count_documents({})==2
+            public=await status.current(user)
+            assert public['state']=='operational' and not public['operations']
+            assert 'support' in public['services'] and 'wallet' not in public['services']
+            assert 'backups' not in public['services'] and 'seo' not in public['services']
+            assert (await status.current(admin))['state']=='unavailable'
+            assert (await status.history(when.date(),user))['incidents']==[]
+            assert 'backups' in {x['key'] for x in (await status.history(when.date(),admin))['incidents']}
+            await db.customer_contacts.insert_one({'portal_user_id':'u','customer_id':'a','portal_enabled':True,
+                                                   'portal_permissions':['tools.read']})
+            restricted=(await status.current(user))['services']
+            assert 'devices' in restricted and 'support' not in restricted and 'scanner' not in restricted
+            await db.website_chat_settings.insert_one({'id':'default','enabled':False})
+            assert (await status.probe('assistant'))['state']=='unavailable'
+            await db.dealer_contracts.insert_one({'id':'deal','dealer_org_id':'org','status':'active',
+                'starts_at':(when-timedelta(days=1)).isoformat(),'ends_at':(when+timedelta(days=1)).isoformat()})
+            await db.dealer_grants.insert_one({'customer_id':'a','dealer_org_id':'org','contract_id':'deal',
+                'permissions':['support.read'],'active':True,'ends_at':(when+timedelta(minutes=2)).isoformat()})
+            dealer=dict(id='d',roles=['dealer'],organization_id='org')
+            assert 'support' in await status.visible_services(dealer)
+            assert 'devices' not in await status.visible_services(dealer)
+            later=when+timedelta(minutes=5)
+            monkeypatch.setattr(status,'now',lambda:later)
+            assert 'support' not in await status.visible_services(dealer)
+            stale=await status.current(user)
+            assert stale['stale'] and stale['state']=='warning'
+        finally:
+            await client.drop_database(db.name)
+            client.close()
+    asyncio.run(run())

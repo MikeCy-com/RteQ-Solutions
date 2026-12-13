@@ -271,3 +271,62 @@ def test_list_operational_alerts_keeps_open_incidents_separate_from_history(monk
     rows=asyncio.run(operational_alerts.list_operational_alerts({'id':'admin'}))
     assert [row['id'] for row in rows]==['open-incident','resolved-history']
     assert len(calls)==2
+
+
+
+def test_status_scope_and_security_do_not_disclose_internal_checks():
+    import service_status as status
+
+    def scope(role, **kwargs):
+        return asyncio.run(status.visible_services(dict(id='u',roles=[role],**kwargs)))
+
+    client = scope('customer', grants=['cms.write','operations.alerts.read'])
+    assert client == {'platform','shop','assistant'}
+    assert 'seo' in scope('marketing') and 'wallet' not in scope('marketing')
+    assert 'support' in scope('technician') and 'seo' not in scope('technician')
+    assert 'wallet' in scope('accountant_read_only') and 'support' not in scope('accountant_read_only')
+    assert 'backups' not in scope('admin')
+    assert scope('super_admin', _session={'mfa_verified':True}) == status.ALL
+    assert 'database' not in scope('super_admin', _session={'mfa_verified':True},denials=['operations.alerts.read'])
+    assert status.security({'email_verified':True,'mfa_enabled':True,'recovery_code_hashes':['secret']}) == {
+        'email':True,'mfa':True,'recovery':True,'session':False}
+    assert status.worst(status.project({},client)) == 'warning'
+
+
+def test_status_timeline_scopes_incidents_and_never_assumes_recovery():
+    import service_status as status
+    from datetime import timedelta
+    start = datetime(2026,12,10,tzinfo=timezone.utc)
+
+    def sample(minute, healthy=False):
+        return {'at':(start+timedelta(minutes=minute)).isoformat(),'services':{
+            'platform':status.result(),'seo':status.result('unavailable','offline'),
+            'shop':status.result() if healthy else status.result('warning','slow',1400)}}
+
+    rows = [sample(0),sample(1),sample(2,True),sample(3),sample(9,True)]
+    end = start+timedelta(minutes=10)
+    report = status.timeline(rows,{'platform','shop'},end)
+    assert report['operational']==2 and report['samples']==5
+    assert len(report['gaps'])==1 and len(report['incidents'])==2
+    latest,first = report['incidents']
+    assert first['resolved'] and first['until']==rows[2]['at']
+    assert first['last']==rows[1]['at']
+    assert not latest['resolved'] and latest['until'] is None
+    assert 'seo' not in str(report)
+    assert status.timeline(rows,{'seo'},end)['operational']==0
+
+
+def test_status_uses_queue_thresholds_and_keeps_worst_outage(monkeypatch):
+    import service_status as status
+    items={'payments':status.result('unavailable','timeout')}
+    status.apply_metrics(items,{'backup_health':'failed','failed_payments':1,
+        'queues':{'ai':{'count':2000}}}, {'storage':{'status':'ready'}},status.now())
+    assert items['payments']==status.result('unavailable','timeout')
+    assert items['assistant']['reason']=='queue'
+    assert items['backups']['state']=='unavailable'
+    assert items['storage']['state']=='operational'
+    async def probe():
+        return status.result()
+    ticks=iter([10,11.1])
+    monkeypatch.setattr(status,'time',SimpleNamespace(perf_counter=lambda: next(ticks)))
+    assert asyncio.run(status.timed(probe))==status.result('warning','slow',1100)

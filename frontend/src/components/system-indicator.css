@@ -1,0 +1,9 @@
+.workspace-header .system-indicator{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-width:36px;min-height:40px;color:#36475b;font-weight:600;font-size:.81rem;white-space:nowrap;border-radius:8px}
+.system-indicator svg{box-sizing:content-box;padding:5px;border-radius:50%;stroke-width:2.4}
+.system-indicator.is-operational svg{color:#087242;background:#dcf7ea}
+.system-indicator.is-warning svg{color:#684700;background:#ffdb58}
+.system-indicator.is-unavailable svg{color:#b71931;background:#ffe2e6}
+.workspace-header .system-indicator:hover{background:#edf1f5}
+.workspace-header .system-indicator:focus-visible{outline:2px solid #336b96;outline-offset:2px}
+@media(max-width:1250px){.workspace-header .system-indicator span{display:none}}
+@media(max-width:680px){.workspace-shell .workspace-header .header-actions{gap:6px;min-width:0}.workspace-shell .workspace-header .system-indicator{min-width:36px;min-height:44px}}
