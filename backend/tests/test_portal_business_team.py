@@ -55,3 +55,98 @@ def test_business_team_role_presets_are_least_privilege():
     assert 'tools.write' not in presets['financial_advisor']
     assert 'finance.read' not in presets['operations']
     assert presets['viewer'] == ['customer.read']
+
+
+
+def test_business_team_role_change_replaces_old_permissions_and_checks_revision(monkeypatch):
+    contact = {
+        'id': 'contact-1', 'customer_id': 'company-1', 'record_version': 4,
+        'team_role': 'technician', 'portal_permissions': portal_business.TEAM_ROLE_PERMISSIONS['technician'],
+    }
+    updates = []
+
+    async def find_one(query, projection=None):
+        assert query == {'id': 'contact-1', 'customer_id': 'company-1'}
+        return contact
+
+    async def update_one(query, change):
+        updates.append((query, change))
+        return SimpleNamespace(modified_count=1)
+
+    monkeypatch.setattr(portal_business, 'business_owner_customer', AsyncMock(return_value={'id': 'company-1'}))
+    monkeypatch.setattr(portal_business, 'db', SimpleNamespace(customer_contacts=SimpleNamespace(
+        find_one=AsyncMock(side_effect=find_one), update_one=AsyncMock(side_effect=update_one),
+    )))
+    monkeypatch.setattr(portal_business, 'audit', AsyncMock())
+
+    async def run():
+        result = await portal_business.change_business_team_role(
+            'company-1', 'contact-1',
+            portal_business.TeamRoleChange(role='viewer', record_version=4),
+            {'id': 'owner-1', 'roles': ['customer'], 'customer_ids': ['company-1']},
+        )
+        assert result['team_role'] == 'viewer'
+        assert result['portal_permissions'] == ['self.read', 'customer.read']
+        query, change = updates[0]
+        assert query == {'id': 'contact-1', 'customer_id': 'company-1', 'record_version': 4}
+        assert change['$set']['portal_permissions'] == ['self.read', 'customer.read']
+        assert change['$inc'] == {'record_version': 1}
+        assert 'tools.write' not in result['portal_permissions']
+        assert 'finance.read' not in result['portal_permissions']
+
+    asyncio.run(run())
+
+
+def test_business_team_role_change_rejects_stale_contact_revision(monkeypatch):
+    contact = {'id': 'contact-1', 'customer_id': 'company-1', 'record_version': 5, 'team_role': 'viewer'}
+    update = AsyncMock()
+    monkeypatch.setattr(portal_business, 'business_owner_customer', AsyncMock(return_value={'id': 'company-1'}))
+    monkeypatch.setattr(portal_business, 'db', SimpleNamespace(customer_contacts=SimpleNamespace(
+        find_one=AsyncMock(return_value=contact), update_one=update,
+    )))
+
+    async def run():
+        with pytest.raises(HTTPException) as stale:
+            await portal_business.change_business_team_role(
+                'company-1', 'contact-1',
+                portal_business.TeamRoleChange(role='technician', record_version=4),
+                {'id': 'owner-1', 'roles': ['customer'], 'customer_ids': ['company-1']},
+            )
+        assert stale.value.status_code == 409
+        assert stale.value.detail['code'] == 'VERSION_CONFLICT'
+        update.assert_not_awaited()
+
+    asyncio.run(run())
+
+
+def test_business_team_disable_revokes_only_the_selected_customer_contact(monkeypatch):
+    contact = {
+        'id': 'contact-1', 'customer_id': 'company-1', 'record_version': 7,
+        'portal_user_id': 'member-1', 'portal_enabled': True, 'portal_access': 'active',
+    }
+    updates = []
+
+    async def update_one(query, change):
+        updates.append((query, change))
+        return SimpleNamespace(modified_count=1)
+
+    monkeypatch.setattr(portal_business, 'business_owner_customer', AsyncMock(return_value={'id': 'company-1'}))
+    monkeypatch.setattr(portal_business, 'db', SimpleNamespace(customer_contacts=SimpleNamespace(
+        find_one=AsyncMock(return_value=contact), update_one=AsyncMock(side_effect=update_one),
+    )))
+    monkeypatch.setattr(portal_business, 'audit', AsyncMock())
+
+    async def run():
+        result = await portal_business.disable_business_team_member(
+            'company-1', 'contact-1',
+            {'id': 'owner-1', 'roles': ['customer'], 'customer_ids': ['company-1']},
+        )
+        assert result == {'ok': True}
+        query, change = updates[0]
+        assert query == {'id': 'contact-1', 'customer_id': 'company-1', 'record_version': 7}
+        assert change['$set']['portal_enabled'] is False
+        assert change['$set']['portal_access'] == 'disabled'
+        assert change['$inc'] == {'record_version': 1}
+        # Revocation is contact/account scoped; the member's unrelated sessions are untouched.
+
+    asyncio.run(run())
