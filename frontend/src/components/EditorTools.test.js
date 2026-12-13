@@ -8,7 +8,6 @@ import SuperAdminOverview from './SuperAdminOverview';
 
 jest.mock('../api',()=>({api:jest.fn()}));
 jest.mock('../context',()=>({useApp:()=>({user:{id:'writer'},language:'en'})}));
-jest.mock('./OperationalHealth',()=>()=> <div>Health checks</div>);
 jest.mock('react-router-dom',()=>({Link:({to,children})=><a href={to}>{children}</a>}));
 globalThis.IS_REACT_ACT_ENVIRONMENT=true;
 let root,node;
@@ -83,5 +82,5 @@ test('overview distinguishes an unavailable count from zero and links to the rev
  expect(node.querySelector('a[href="/workspace/cms?tab=review_queue"] strong').textContent).toBe('3');
  expect(node.querySelector('a[href="/workspace/cms"] strong').textContent).toBe('0');
  expect(node.textContent).toContain('Unavailable');
- expect(node.textContent).toContain('Health checks');
+ expect(node.textContent).not.toContain('Health checks');
 });
