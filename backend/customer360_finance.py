@@ -64,18 +64,37 @@ async def wallet_totals(cid):
         'conversion_rate':1,'currency':'EUR','posting_enabled':False}
 
 async def accounting_totals(cid):
-    invoices=await db.invoices.find({'customer_id':cid,'status':{'$in':['issued','paid','partially_paid','overdue']}},{'_id':0}).to_list(None)
+    """Three account-scoped reads regardless of the number of invoices."""
+    projection={'_id':0,'id':1,'currency':1,'amount_total_minor':1,'total_minor':1,'paid_minor':1,'due_date':1}
+    invoices=await db.invoices.find({'customer_id':cid,'status':{'$in':['issued','paid','partially_paid','overdue']}},
+                                    projection).to_list(None)
+    if not invoices:return {}
+
+    async def grouped(collection,status,field):
+        rows=await collection.aggregate([
+            {'$match':{'customer_id':cid,'status':status}},
+            {'$group':{'_id':'$invoice_id','total':{'$sum':'$'+field}}}
+        ]).to_list(None)
+        return {row['_id']:row['total'] for row in rows}
+
+    allocated=await grouped(db.payment_allocations,{'$in':['posted','confirmed']},'amount_minor')
+    credits=await grouped(db.credit_notes,'issued','amount_total_minor')
     totals={}
+    today=now()[:10]
     for i in invoices:
-        currency=i.get('currency','EUR');v=totals.setdefault(currency,{'invoiced_minor':0,'paid_minor':0,'outstanding_minor':0,'overdue_minor':0,'credit_notes_minor':0})
-        amount=i.get('amount_total_minor',i.get('total_minor',0));v['invoiced_minor']+=amount
-        allocated=await db.payment_allocations.aggregate([{'$match':{'customer_id':cid,'invoice_id':i['id'],'status':{'$in':['posted','confirmed']}}},{'$group':{'_id':None,'total':{'$sum':'$amount_minor'}}},{'$project':{'_id':0,'total':1}}]).to_list(1)
-        paid=max(allocated[0]['total'] if allocated else 0,i.get('paid_minor',0) or 0)
-        credits=await db.credit_notes.aggregate([{'$match':{'customer_id':cid,'invoice_id':i['id'],'status':'issued'}},{'$group':{'_id':None,'total':{'$sum':'$amount_total_minor'}}},{'$project':{'_id':0,'total':1}}]).to_list(1)
-        credit=credits[0]['total'] if credits else 0;due=max(0,amount-paid-credit)
-        v['paid_minor']+=paid;v['credit_notes_minor']+=credit;v['outstanding_minor']+=due
-        if i.get('due_date') and i['due_date']<now()[:10]:v['overdue_minor']+=due
+        currency=i.get('currency','EUR')
+        v=totals.setdefault(currency,{'invoiced_minor':0,'paid_minor':0,'outstanding_minor':0,'overdue_minor':0,'credit_notes_minor':0})
+        amount=i.get('amount_total_minor',i.get('total_minor',0))
+        v['invoiced_minor']+=amount
+        paid=max(allocated.get(i['id'],0),i.get('paid_minor',0) or 0)
+        credit=credits.get(i['id'],0)
+        due=max(0,amount-paid-credit)
+        v['paid_minor']+=paid
+        v['credit_notes_minor']+=credit
+        v['outstanding_minor']+=due
+        if i.get('due_date') and i['due_date']<today:v['overdue_minor']+=due
     return totals
+
 
 async def prior_request(collection,cid,user,key,body):
     if not key or not 8<=len(key)<=120:fail(422,'IDEMPOTENCY_REQUIRED','A valid request identifier is required.')

@@ -1,11 +1,17 @@
 """Offline release checks against the actual menus, public routes and SEO generator."""
 import ast
 import asyncio
+import os
 from pathlib import Path
 import re
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from xml.etree import ElementTree
+
+os.environ.setdefault('MONGO_URL', 'mongodb://127.0.0.1:27017')
+os.environ.setdefault('DB_NAME', 'rteq_release_unit_tests')
+os.environ.setdefault('APP_ORIGIN', 'http://localhost')
+os.environ.setdefault('ENCRYPTION_KEY', 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')
 
 import content_data
 import seo

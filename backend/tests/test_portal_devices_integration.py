@@ -106,7 +106,7 @@ def test_portal_devices(monkeypatch):
             assert detail['customer_name']=='A' and 'assigned_user_id' not in detail
             assert support.ticket_view({'assigned_user_id':'staff'}, {'roles':['admin']})['assigned_user_id']=='staff'
             await check_account_operations(monkeypatch,db,user)
-            await db.customer_contacts.update_one({'customer_id':'b'},{'$set':{'portal_enabled':False}})
+            await db.customer_contacts.update_one({'customer_id':'b','portal_user_id':'me'},{'$set':{'portal_enabled':False}})
             assert [a['id'] for a in await portal.device_accounts(Response(),user)] == ['a','c']
             with pytest.raises(HTTPException):
                 await renew('b')
@@ -151,17 +151,33 @@ async def check_account_operations(monkeypatch,db,user):
     import core
     import account_activity as activity
     import customer360_finance as finance
+    import customer360_notifications as notices
     import operational_alerts as alerts
     import quality_report as quality
     import shop_inventory
     import shop_policy
     from unittest.mock import AsyncMock
 
-    for module in (activity,finance,quality,shop_policy,alerts,shop_inventory):
+    for module in (activity,finance,quality,shop_policy,alerts,shop_inventory,notices):
         monkeypatch.setattr(module,'db',db)
     admin={'id':'staff','name':'Reviewer','roles':['super_admin'],'_session':{'mfa_verified':True},
            'grants':['shop.orders.manage','shop.products.view']}
     buyer=dict(user,grants=['shop.orders.view'])
+    contact=dict(user,id='read-limited',customer_ids=['a','b'])
+    await db.customer_contacts.insert_one(dict(customer_id='b',portal_user_id=contact['id'],portal_enabled=True,
+                                              portal_permissions=['message.read']))
+    await db.notifications.insert_many([
+        core.document(id='expiry-'+cid,customer_id=cid,kind='license_expiry',channel='in_app',
+                      title='Renew',read_by=['other'],internal_note='private') for cid in ('a','b')])
+    web=await notices.portal_notifications(contact)
+    assert [row['id'] for row in web]==['expiry-a'] and web[0]['read_by']==[] and 'internal_note' not in web[0]
+    assert [row['id'] for row in await notices.mobile_portal_notifications(contact)]==['expiry-a']
+    assert await notices.notifications('b',contact)==[]
+    with pytest.raises(HTTPException) as unavailable:
+        await notices.mark_read('b','expiry-b',contact)
+    assert unavailable.value.status_code==404
+    assert (await notices.portal_mark_all_notifications_read(contact))['marked']==1
+    assert (await db.notifications.find_one({'id':'expiry-b'}))['read_by']==['other']
     credit=finance.CreditPolicy(currency='EUR',limit_minor=85000,revision=0)
     with pytest.raises(HTTPException):
         await finance.set_credit('a',credit,buyer)
@@ -169,6 +185,20 @@ async def check_account_operations(monkeypatch,db,user):
     with pytest.raises(HTTPException) as conflict:
         await finance.set_credit('a',credit,admin)
     assert conflict.value.status_code==409
+    await db.invoices.insert_many([
+        dict(id='eu',customer_id='a',status='issued',currency='EUR',amount_total_minor=10000,paid_minor=1000,due_date='2000-01-01'),
+        dict(id='en',customer_id='a',status='paid',currency='GBP',total_minor=5000,paid_minor=5000),
+        dict(id='draft',customer_id='a',status='draft',currency='EUR',total_minor=12000)])
+    await db.payment_allocations.insert_many([
+        dict(invoice_id='eu',customer_id=cid,status=status,amount_minor=1500)
+        for cid,status in [('a','posted'),('a','confirmed'),('a','draft'),('b','confirmed')]])
+    await db.credit_notes.insert_many([
+        dict(invoice_id='eu',customer_id=cid,status=status,amount_total_minor=500)
+        for cid,status in [('a','issued'),('a','draft'),('b','issued')]])
+    totals=await finance.accounting_totals('a')
+    assert totals['EUR']==dict(invoiced_minor=10000,paid_minor=3000,outstanding_minor=6500,overdue_minor=6500,credit_notes_minor=500)
+    assert totals['GBP']['outstanding_minor']==0
+    assert await finance.accounting_totals('b')=={}
     await db.customer_documents.insert_many([
         dict(id=key,customer_id='a',original_filename=key+'.pdf',category='manual',is_deleted=False,
              status=state,visibility=scope,storage_path='private')
