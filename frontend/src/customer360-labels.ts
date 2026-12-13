@@ -1,4 +1,10 @@
 const words:Record<string,[string,string]>={
+ missing:["No coverage","Χωρίς κάλυψη"],
+ unavailable:["Unavailable","Μη διαθέσιμο"],
+ registered:["Registered","Καταχώριση"],
+ details_updated:["Details updated","Ενημέρωση στοιχείων"],
+ support_until:["Support until","Υποστήριξη έως"],
+ tool_name:["Tool","Εργαλείο"],
  secondary_phone:['Secondary phone','Δεύτερο τηλέφωνο'],unclassified:['Classification required','Απαιτείται ταξινόμηση'],
  relationship_history:['Relationship ownership history','Ιστορικό ιδιοκτησίας σχέσης'],no_relationship_changes:['No ownership changes recorded.','Δεν έχουν καταγραφεί αλλαγές ιδιοκτησίας.'],relationship_history_limit:['Showing the 100 most recent changes.','Εμφανίζονται οι 100 πιο πρόσφατες αλλαγές.'],changed_by:['Changed by','Αλλαγή από'],
  first_name:['First name','Όνομα'],last_name:['Last name','Επώνυμο'],portal_user_id:['Existing portal member','Υπάρχον μέλος πύλης'],portal_permissions:['Contact permissions','Δικαιώματα επαφής'],update_license_status:['Update coverage','Κάλυψη ενημερώσεων'],support_license_status:['Support coverage','Κάλυψη υποστήριξης'],warranty_status:['Warranty','Εγγύηση'],last_remote_session:['Last verified session','Τελευταία επαληθευμένη συνεδρία'],none:['None','Καμία'],

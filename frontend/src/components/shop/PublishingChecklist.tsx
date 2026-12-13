@@ -41,7 +41,7 @@ export function publishingChecks(p:any,definitions?:any[],el=false,tools?:any[])
     incompatible?t('Use tools permitted by every linked definition','Επιλέξτε εργαλεία που επιτρέπονται από όλους τους ορισμούς'):
     !targets.length?t('Select eligible customer tools on this product','Επιλέξτε συμβατά εργαλεία στο προϊόν'):
     absent?t('Check unavailable tool selections','Ελέγξτε μη διαθέσιμα εργαλεία'):
-    !known?t('Verify against the linked definition','Ελέγξτε τον συνδεδεμένο ορισμό'):'',unlinked||incompatible);
+    !known?t('Verify against the linked definition','Ελέγξτε τον συνδεδεμένο ορισμό'):'',unlinked||incompatible||(needsTool&&!targets.length)||!!absent);
   }
  }
  const alt=missing(l=>text(p.alt?.[l]));

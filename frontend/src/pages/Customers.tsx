@@ -71,9 +71,25 @@ export default function Customers(){
 import DeviceMatches from '../components/DeviceMatches';
 export const PortalRecords=({kind}:{kind:string})=>{
  const{user,language}=useApp();const cid=user.customer_ids?.[0];const[tab,setTab]=useState(kind),[version,setVersion]=useState(0),[editor,setEditor]=useState<any>(null);
+ const [supportAccount,setSupportAccount]=useState('');
+ const portalUser=user.roles?.length&&user.roles.every((r:string)=>['customer','dealer'].includes(r));
+ useResourceEffect(()=>{
+  let current=true;
+  setSupportAccount('');
+  if(kind==='tools'&&cid&&portalUser&&user.permissions?.some((p:string)=>['self.write','dealer.read'].includes(p))){
+   api<any[]>('/support/request-accounts').then(accounts=>{
+    if(current&&accounts.some(row=>row.id===cid))setSupportAccount(cid);
+   }).catch(()=>{});
+  }
+  return()=>{current=false;};
+ },[kind,cid,user.id,portalUser]);
  if(kind==='devices')return <Navigate to="/portal/tools" replace/>;
  if(!cid)return <Empty/>;
- return <div className="customer360"><PageHeading title={kind==='vehicles'?(language==='el'?'Το γκαράζ μου':'My Garage'):cLabel(kind,language)}/>
+ return <div className="customer360"><PageHeading title={kind==='tools'?(language==='el'?'Οι συσκευές και οι άδειές μου':'My devices and licences'):kind==='vehicles'?(language==='el'?'Το γκαράζ μου':'My Garage'):cLabel(kind,language)}/>
  {kind==='tools'&&<><Renewals key={cid} cid={cid}/><DeviceMatches key={'matches-'+cid} cid={cid}/></>}
- {kind==='tools'&&<div className="c360-subnav">{['tools','updates','support-licenses','subscriptions'].map(k=><button data-testid={`portal-asset-tab-${k}`} className={tab===k?'active':''} key={k} onClick={()=>setTab(k)}>{cLabel(k,language)}</button>)}</div>}{kind==='vehicles'?<Garage key={cid} cid={cid} version={version} onEdit={(k,r)=>setEditor({kind:k,initial:r})} refresh={()=>setVersion(v=>v+1)}/>:<RecordsPanel cid={cid} kind={tab} version={version} canWrite={false} onEdit={(k,r)=>setEditor({kind:k,initial:r})} refresh={()=>setVersion(v=>v+1)}/>} {editor&&<RecordForm cid={cid} kind={editor.kind} initial={editor.initial} options={{}} onClose={()=>setEditor(null)} onSaved={()=>setVersion(v=>v+1)}/>}</div>;
+ {kind==='tools'&&<div className="c360-subnav">{['tools','updates','support-licenses','subscriptions'].map(k=><button data-testid={`portal-asset-tab-${k}`} className={tab===k?'active':''} key={k} onClick={()=>setTab(k)}>{cLabel(k,language)}</button>)}</div>}{kind==='vehicles'?<Garage key={cid} cid={cid} version={version} onEdit={(k,r)=>setEditor({kind:k,initial:r})} refresh={()=>setVersion(v=>v+1)}/>:<RecordsPanel key={cid+'-'+tab} cid={cid} kind={tab} recordActions={tab==='tools'&&supportAccount===cid?(tool:any)=>
+   ['inactive','retired','transferred'].includes(tool.status)?null:
+   <Link className="btn small secondary" data-testid={'device-support-'+tool.id} to="/portal/support/new" state={{cid,toolId:tool.id}}>
+    {language==='el'?'Υποστήριξη συσκευής':'Device support'} <ArrowUpRight size={14}/>
+   </Link>:undefined} version={version} canWrite={false} onEdit={(k,r)=>setEditor({kind:k,initial:r})} refresh={()=>setVersion(v=>v+1)}/>} {editor&&<RecordForm cid={cid} kind={editor.kind} initial={editor.initial} options={{}} onClose={()=>setEditor(null)} onSaved={()=>setVersion(v=>v+1)}/>}</div>;
 };

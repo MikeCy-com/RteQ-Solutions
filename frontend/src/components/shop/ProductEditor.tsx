@@ -1,3 +1,4 @@
+import LicenceTargets from './LicenceTargets';
 import PublishingChecklist from './PublishingChecklist';
 import {useDraftRecovery} from '../useDraftRecovery';
 import {useEditConfirmation} from '../EditConfirmation';
@@ -65,7 +66,8 @@ export const ProductEditor=({initial,onClose,onSaved}:{initial:any;onClose:()=>v
  </section>}
  {['update_license','support_license','subscription'].includes(f.product_type)&&<section className="shop-license-targets" data-testid="shop-license-targets">
  <h3>{language==='el'?'Συμβατά εργαλεία':'Eligible customer tools'}</h3><p>{language==='el'?'Επιλέξτε τα εργαλεία για τα οποία ισχύει αυτή η άδεια. Η άδεια πρέπει επίσης να έχει αντίστοιχο ορισμό δικαιώματος.':'Select the physical tools eligible for this licence. The linked entitlement definition must permit the same tools.'}</p>
- <Field label={language==='el'?'Συμβατά προϊόντα':'Compatible products'}>{selectIds('eligible_tool_ids',toolProducts)}</Field>
+ <LicenceTargets product={f} tools={toolProducts} excludeId={initial?.id}
+  nextAfter={options.products?.length===500?options.products[499].id:undefined} definitions={options['license-definitions']} canManage={can('shop.licenses.view')} onChange={ids=>set('eligible_tool_ids',ids)}/>
  </section>}
  <LocaleField label="Warranty / Εγγύηση" value={f.warranty_terms} onChange={v=>set('warranty_terms',v)} id="shop-product-warranty" multiline/><LocaleField label="Package contents / Περιεχόμενα" value={f.package_contents} onChange={v=>set('package_contents',v)} id="shop-product-package" multiline/>
  <div className="shop-spec-heading"><h3>{language==='el'?'Προδιαγραφές':'Specifications'}</h3><Link to="/workspace/shop/specifications" target="_blank" rel="noreferrer">{language==='el'?'Διαχείριση προδιαγραφών':'Manage saved specifications'}</Link></div>
