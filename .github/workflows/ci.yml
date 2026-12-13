@@ -94,6 +94,36 @@ jobs:
       - run: npm test
         working-directory: desktop/pos-shell
 
+  desktop-pos-windows:
+    name: Desktop POS Windows installer candidate
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.12'
+          cache: npm
+          cache-dependency-path: desktop/pos-shell/package-lock.json
+      - name: Install locked desktop dependencies
+        run: npm ci
+        working-directory: desktop/pos-shell
+      - name: Run desktop POS policy and shell tests
+        run: npm test
+        working-directory: desktop/pos-shell
+      - name: Build unsigned Windows installer candidate
+        run: npm run dist:win
+        working-directory: desktop/pos-shell
+      - name: Upload Windows installer candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: rteq-pos-windows-candidate
+          path: desktop/pos-shell/dist/*.exe
+          if-no-files-found: error
+          retention-days: 7
+
   backend-unit:
     runs-on: ubuntu-latest
     steps:
