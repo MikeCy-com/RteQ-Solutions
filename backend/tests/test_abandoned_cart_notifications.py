@@ -141,3 +141,92 @@ def test_saved_cart_read_returns_only_safe_catalogue_labels(monkeypatch):
         'title':{'en':'Diagnostic Tool','el':'Διαγνωστικό εργαλείο'},
         'sku':'RQ-TOOL-1','variant_name':{}}]
     assert 'price_minor' not in result['items'][0]
+
+
+def test_abandoned_cart_worker_targets_only_the_cart_owner_and_reuses_delivery_pipeline(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    import notification_policy, customer360_notifications, mobile_push
+
+    stamp=datetime.now(timezone.utc)
+    cart={'owner_user_id':'portal-user-1','tag':'cart-revision-1',
+          'updated':(stamp-timedelta(hours=2)).isoformat(),
+          'expires_at':stamp+timedelta(days=5),
+          'items':[{'product_id':'product-1','quantity':2}]}
+    owner={'id':'portal-user-1','roles':['customer'],'customer_ids':['customer-1'],
+           'notification_preferences':{'in_app':True,'email':True,'push':True}}
+    customer={'id':'customer-1','notification_in_app':True,'notification_email':True}
+
+    class Cursor:
+        def __init__(self, rows): self.rows=rows
+        def sort(self, *_args): return self
+        def limit(self, _limit): return self
+        async def to_list(self, limit): return self.rows[:limit]
+        def __aiter__(self):
+            async def iterate():
+                for row in self.rows: yield row
+            return iterate()
+
+    class SavedCarts:
+        def find(self, query, projection):
+            assert query['owner_user_id']=={'$type':'string'}
+            assert query['updated']['$lte'] < stamp.isoformat()
+            return Cursor([cart])
+        async def find_one(self, query, projection):
+            assert query['owner_user_id']=='portal-user-1'
+            assert query['tag']=='cart-revision-1'
+            return cart
+
+    class Users:
+        async def find_one(self, query, projection):
+            assert query=={'id':'portal-user-1','status':'active'}
+            return owner
+
+    class Orders:
+        def find(self, *_args, **_kwargs): return Cursor([])
+
+    class Customers:
+        def find(self, query, projection):
+            assert query['$and'][1]['id']['$in']==['customer-1']
+            return Cursor([customer])
+
+    class Notices:
+        def __init__(self): self.inserted=None
+        async def update_one(self, query, update, upsert=False):
+            self.inserted=update['$setOnInsert']
+        async def find_one(self, query, projection):
+            assert query['dedupe_key'].startswith('abandoned-cart:portal-user-1:customer-1:')
+            return self.inserted
+
+    class Cron:
+        async def update_one(self, query, update):
+            assert query=={'id':'scheduler-run-1'}
+            self.update=update
+
+    notices=Notices()
+    monkeypatch.setattr(shop,'db',SimpleNamespace(
+        shop_saved_carts=SavedCarts(),users=Users(),checkout_orders=Orders(),
+        customers=Customers(),notifications=notices,cron_runs=Cron()))
+    async def scope(_owner, permission):
+        assert permission=='message.read'
+        return {'status':'active'}
+    async def visible(items): return items
+    monkeypatch.setattr(shop,'customer_scope',scope)
+    monkeypatch.setattr(shop,'published_lines',visible)
+    monkeypatch.setattr(notification_policy,'notification_preferences',
+                        lambda _user:{'in_app':True,'email':True,'push':True})
+    email_calls=[];push_calls=[]
+    async def email(notice, target): email_calls.append((notice,target))
+    async def push(notice, customer_id): push_calls.append((notice,customer_id))
+    monkeypatch.setattr(customer360_notifications,'queue_customer_notice_email',email)
+    monkeypatch.setattr(mobile_push,'queue_notice_push',push)
+
+    asyncio.run(shop.generate_abandoned_cart_notices('scheduler-run-1'))
+
+    notice=notices.inserted
+    assert notice['kind']=='abandoned_cart'
+    assert notice['recipient_user_id']=='portal-user-1'
+    assert notice['customer_id']=='customer-1'
+    assert notice['cart_item_count']==1
+    assert notice['cart_url']=='/portal/shop/cart'
+    assert email_calls==[(notice,customer)]
+    assert push_calls==[(notice,'customer-1')]
