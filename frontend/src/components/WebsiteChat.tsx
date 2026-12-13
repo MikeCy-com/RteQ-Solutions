@@ -1,4 +1,4 @@
-import React,{useEffect,useRef,useState} from 'react';
+import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {ArrowRight,History,Plus,ChevronDown,Headphones,ImagePlus,MessageCircle,Send,ShieldCheck,X} from 'lucide-react';
 import {api,publicApi} from '../api';
 import {supportedImageFile} from '../image-upload';
@@ -134,13 +134,25 @@ export default function WebsiteChat({portalMode=false,inline=false}:{portalMode?
   const interval=window.setInterval(refresh,9000);
   return()=>{alive=false;window.clearInterval(interval);};
  },[session,open,historyOpen,isAccount,busy,closed]);
+ const formatTime=useMemo(()=>new Intl.DateTimeFormat(lang==='el'?'el-GR':'en-GB',{
+  day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'
+ }),[lang]);
+ const [readingEarlier,setReadingEarlier]=useState(false);
+ const followLatest=()=>{
+  const body=bottom.current?.parentElement;
+  if(body)body.scrollTop=body.scrollHeight;
+  setReadingEarlier(false);
+ };
  const lastTurn=messages[messages.length-1]?.id;
+ useEffect(()=>setReadingEarlier(false),[session?.id,historyOpen]);
  useEffect(()=>{
   if(!open||historyOpen||!bottom.current)return;
   const body=bottom.current.parentElement;
-  if(inline&&body)body.scrollTop=body.scrollHeight;
+  if(inline&&body){
+   if(!readingEarlier)body.scrollTop=body.scrollHeight;
+  }
   else bottom.current.scrollIntoView?.({behavior:'smooth',block:'nearest'});
- },[lastTurn,open,needsContact,quoteMode,historyOpen,inline]);
+ },[lastTurn,open,needsContact,quoteMode,historyOpen,inline,readingEarlier]);
  useEffect(()=>{if(!open||inline)return;const onKey=(event:KeyboardEvent)=>{if(event.key==='Escape'){setOpen(false);launcher.current?.focus();}};window.addEventListener('keydown',onKey);return()=>window.removeEventListener('keydown',onKey);},[open,inline]);
  const startChat=async(e:React.FormEvent)=>{e.preventDefault();if(busy)return;setFailure('');
   if(!contact.name.trim()||!(contact.email.trim()||contact.phone.replace(/\D/g,'').length>=7)){setFailure(l.required);return;}
@@ -166,6 +178,7 @@ export default function WebsiteChat({portalMode=false,inline=false}:{portalMode?
   if(!current){setPendingAgent(agent);setPendingQuestion(q);setNeedsContact(true);return;}
   setBusy(true);try{const response=isAccount?await api<any>(`/account/website-chats/${encodeURIComponent(current.id)}/messages`,'POST',{text:q,language:lang,...(guide?{guide_language:guide}:{}),request_agent:agent})
    :await publicApi<any>('/public/chat/'+current.id+'/messages','POST',{token:current.token,text:q,language:lang,...(guide?{guide_language:guide}:{}),request_agent:agent});
+    setReadingEarlier(false);
     setMessages(old=>{const ids=new Set(old.map(m=>m.id));return [...old,...(response.messages||[]).filter((m:Turn)=>!ids.has(m.id))];});
     if(!preserveDraft)setDraft('');
     setStatus(response.chat.status);setQuoteMode(false);setPendingAgent(false);if(response.key_quote_requested)setQuoteMode(true);
@@ -189,8 +202,7 @@ export default function WebsiteChat({portalMode=false,inline=false}:{portalMode?
    msg.role==='agent'?(msg.agent_name||'RTEQ team'):(lang==='el'?'Βοηθός AI':'AI Assistant');
   const date=msg.created_at?new Date(msg.created_at):null;
   return <div className="portal-chat-byline"><strong>{speaker}</strong>
-   {date&&Number.isFinite(date.getTime())&&<time dateTime={msg.created_at}>{date.toLocaleString(lang==='el'?'el-GR':'en-GB',{
-    day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})}</time>}
+   {date&&Number.isFinite(date.getTime())&&<time dateTime={msg.created_at}>{formatTime.format(date)}</time>}
   </div>;
  };
  const suggestedCount=Number(config?.suggestions?.length||0);const choices=suggestedCount>=3&&suggestedCount<=4?config.suggestions:[l.hours,l.location,l.product,l.key];
@@ -247,7 +259,10 @@ export default function WebsiteChat({portalMode=false,inline=false}:{portalMode?
     {selectedPast&&<div className="rteq-chat-history-messages" data-testid="chat-history-messages">
      <ChatTranscript key={selectedPast} chatId={selectedPast} language={lang} audience="account" messages={pastMessages} hasEarlier={pastEarlier} renderTurn={(msg:Turn)=><div className={'rteq-chat-message '+(msg.role==='user'?'visitor':'assistant')} key={msg.id}>{identity(msg)}<div>{msg.body}</div></div>}/>
     </div>}
-   </div>:<><div className="rteq-chat-body" aria-live="polite">{!inline&&<div className="rteq-chat-day">RTEQ SOLUTIONS</div>}
+   </div>:<><div className="rteq-chat-body" aria-live="polite" onScroll={inline?event=>{
+     const body=event.currentTarget;
+     setReadingEarlier(body.scrollHeight-body.scrollTop-body.clientHeight>72);
+    }:undefined}>{!inline&&<div className="rteq-chat-day">RTEQ SOLUTIONS</div>}
    {messages.length===0&&<div className="rteq-chat-message assistant">{config?.greeting||l.greeting}</div>}
    {session&&<ChatTranscript key={session.id} chatId={session.id} language={lang} audience={isAccount?'account':'guest'} token={session.token} messages={messages} hasEarlier={earlier} renderTurn={(msg:Turn)=><div className={'rteq-chat-message '+(msg.role==='user'?'visitor':'assistant')} key={msg.id} data-testid={'chat-turn-'+msg.role}>{identity(msg)}<div>{msg.body}</div>{(msg.links||[]).map(link=><PublicLink key={link.path} className="rteq-chat-link" to={link.path} onClick={()=>{if(!inline)setOpen(false);}}>{link.title}<ArrowRight size={14}/></PublicLink>)}{!inline&&msg.role==='agent'&&<small>{msg.agent_name||'RTEQ team'}</small>}{isAccount&&<AnswerRating chatId={session.id} turn={msg} el={lang==='el'} handoff={!waiting&&!human&&!closed&&!busy?()=>void sendQuestion(requestLabel,true,session,true):undefined}/>}</div>}/>}
    {config?.guides_enabled&&!needsContact&&!waiting&&!human&&!closed&&<label className="rteq-chat-guide">
@@ -262,6 +277,9 @@ export default function WebsiteChat({portalMode=false,inline=false}:{portalMode?
    {quoteMode&&session&&!human&&!waiting&&!closed&&<form className="rteq-chat-form" onSubmit={sendQuote}><h3>{l.keyTitle}</h3><input required maxLength={80} placeholder={l.make} aria-label={l.make} value={quote.make} onChange={e=>setQuote({...quote,make:e.target.value})}/><input required maxLength={100} placeholder={l.model} aria-label={l.model} value={quote.model} onChange={e=>setQuote({...quote,model:e.target.value})}/><input required type="number" min="1950" max="2100" placeholder={l.year} aria-label={l.year} value={quote.year} onChange={e=>setQuote({...quote,year:e.target.value})}/><label className="rteq-chat-upload"><ImagePlus size={16}/>{l.photo}<input required type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>setPhoto(e.target.files?.[0]||null)}/></label><textarea maxLength={1000} rows={2} placeholder={l.notes} aria-label={l.notes} value={quote.notes} onChange={e=>setQuote({...quote,notes:e.target.value})}/><button className="rteq-chat-submit" disabled={busy} type="submit">{busy?l.waiting:l.quote}<ArrowRight size={15}/></button></form>}
    {inline&&busy&&<div className="portal-chat-busy" role="status">{lang==='el'?'Παρακαλώ περιμένετε…':'Please wait…'}</div>}
    {failure&&<p className="rteq-chat-error" role="alert">{failure}</p>}<div ref={bottom}/></div>
+   {inline&&readingEarlier&&<button type="button" className="portal-chat-latest" onClick={followLatest}>
+    <ChevronDown size={16}/>{lang==='el'?'Τελευταία μηνύματα':'Jump to latest'}
+   </button>}
    {!closed&&!needsContact&&<form className="rteq-chat-composer" onSubmit={send}><textarea ref={input} aria-label={l.type} maxLength={2000} rows={inline?1:2} placeholder={l.type} value={draft} onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing&&draft.trim().length>=2){e.preventDefault();void sendQuestion(draft);}}}/><button type="submit" disabled={busy||draft.trim().length<2} aria-label={l.send}><Send size={19}/></button></form>}
    </>}
    <footer className="rteq-chat-footer"><ShieldCheck size={13}/><span>{l.secured}</span></footer>

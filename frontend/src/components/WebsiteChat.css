@@ -149,3 +149,5 @@
  .rteq-chat-inline .rteq-chat-message{max-width:94%;padding:10px 12px}
  .rteq-chat-inline .rteq-chat-composer{padding:8px}
 }
+.rteq-chat-inline .portal-chat-latest{display:flex;align-items:center;justify-content:center;gap:6px;flex:none;min-height:40px;padding:8px 14px;cursor:pointer;background:#233442;color:#ffe0a6;border:0;border-top:1px solid #485965;font-weight:650;font-size:.81rem}
+.rteq-chat-inline .portal-chat-latest:hover{background:#324758}

@@ -22,3 +22,9 @@ test('the new public design rules preserve existing responsive font size definit
  expect(design).not.toContain('!important');
  expect(design).toContain('@media(max-width:760px)');
 });
+
+test('the public sidebar distinguishes the store from both cart destinations',()=>{
+ expect(layout).toMatch(/data-testid="sidebar-shop-link"[^>]*><Store\b/);
+ expect(layout).toMatch(/data-testid="public-cart-link"[^>]*><ShoppingCart\b/);
+ expect(layout).toMatch(/data-testid="mobile-cart-link"[^>]*><ShoppingCart\b/);
+});

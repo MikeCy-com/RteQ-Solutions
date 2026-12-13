@@ -409,6 +409,10 @@ async function smoke(browser,width,staff,launch='',account=null) {
       await area.getByTestId('earlier-chat-turns').click();
       await area.getByText('Earlier question',{exact:true}).waitFor();
       assert.equal(await area.getByText('Latest reply',{exact:true}).count(),1);
+      if(!staff){
+        await area.getByRole('button',{name:'Jump to latest'}).click();
+        assert.ok(await area.locator('.rteq-chat-body').evaluate(body=>body.scrollHeight-body.scrollTop-body.clientHeight<2));
+      }
       console.log(width,staff?'staff':'customer','chat history and latest reply passed');
     }
     assert.deepEqual(writes,[]);
