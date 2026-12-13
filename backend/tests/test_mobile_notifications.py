@@ -150,7 +150,12 @@ def test_notification_filter_respects_each_team_role_permission(monkeypatch):
         return {'permission': permission}
 
     monkeypatch.setattr(notifications, 'db', SimpleNamespace(customers=ScopedCustomers()))
-    monkeypatch.setattr(notifications, 'customer_scope', scoped)
+    async def notice_scope(_user,kind):
+        permission={'file_order_status':'file.read','file_order_question':'file.read',
+            'license_expiry':'licenses.read','shop_shipment_update':'shop.orders.view',
+            'support_ticket_reply':'support.read'}.get(kind)
+        return {'permission':permission} if permission else None
+    monkeypatch.setattr(notifications, 'portal_notice_customer_scope', notice_scope)
     user = {'id': 'technician-1', 'roles': ['customer'], 'denials': []}
     clauses = asyncio.run(notifications.portal_notice_filter(user, ['company-1']))['$or']
     kinds = {clause['kind'] for clause in clauses}
@@ -159,5 +164,5 @@ def test_notification_filter_respects_each_team_role_permission(monkeypatch):
     assert cart_clause['recipient_user_id'] == 'technician-1'
 
 
-def test_shop_shipment_notice_uses_the_same_finance_scope_as_order_access():
-    assert notifications.portal_notice_permission('shop_shipment_update') == 'finance.read'
+def test_shop_shipment_notice_uses_the_shop_order_capability():
+    assert notifications.portal_notice_permission('shop_shipment_update') == 'shop.orders.view'
