@@ -24,6 +24,15 @@ export const colors = {
   good: '#A7E3C0',
 };
 
+// Shared mobile type scale. Keep page, section and card headings distinct.
+export const typography = {
+  pageTitle: { fontSize: 22, lineHeight: 28, fontWeight: '800' as const, letterSpacing: -0.35 },
+  pageSubtitle: { fontSize: 13, lineHeight: 19 },
+  heroTitle: { fontSize: 28, lineHeight: 35, fontWeight: '700' as const, letterSpacing: -0.55 },
+  sectionTitle: { fontSize: 16, lineHeight: 22, fontWeight: '700' as const },
+  cardTitle: { fontSize: 17, lineHeight: 23, fontWeight: '700' as const },
+};
+
 export function AppScreen({ children, scroll = true }: PropsWithChildren<{ scroll?: boolean }>) {
   return (
     <SafeAreaView style={styles.safe}>
