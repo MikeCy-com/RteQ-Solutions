@@ -154,6 +154,7 @@ jobs:
           tests/test_operations_dashboard_policy.py
           tests/test_notification_event_details.py
           tests/test_website_chat_agent_read_state.py
+          tests/test_website_chat_accounts.py
           tests/test_backup_health.py
           tests/test_mobile_auth.py
           tests/test_support_sla.py
@@ -252,7 +253,7 @@ jobs:
           done
           exit 1
       - name: Verify database startup, supplier transactions and customer workflows
-        run: python -m pytest -c tests/pytest_ai.ini tests/test_shop_suppliers.py tests/test_customer_import.py tests/test_event_registration_integration.py tests/test_customer_invites_integration.py tests/test_database_startup_integration.py
+        run: python -m pytest -c tests/pytest_ai.ini tests/test_shop_suppliers.py tests/test_customer_import.py tests/test_event_registration_integration.py tests/test_customer_invites_integration.py tests/test_database_startup_integration.py tests/test_live_chat_integration.py
         working-directory: backend
         env:
           RTEQ_TEST_MONGO_URI: mongodb://127.0.0.1:27018/?directConnection=true

@@ -75,7 +75,13 @@ def allowed_origin(request):
         fail(403,'ORIGIN_REJECTED','This chat is available only from the RTEQ website.')
 
 def session_view(row):
-    return {key:row.get(key) for key in ('id','name','email','phone','language','status','category','subject','updated_at','created_at','assigned_user_id','key_quote_id','product_interest','last_message_at')}
+    return {key:row.get(key) for key in ('id','name','email','phone','language','status','category','subject',
+        'updated_at','created_at','key_quote_id','product_interest','last_message_at')}
+
+
+def staff_view(row):
+    return {**session_view(row),'assigned_user_id':row.get('assigned_user_id'),
+            'assignment_revision':row.get('assignment_revision',0),'queued_at':row.get('queued_at')}
 
 def chat_view(row):
     return {**session_view(row),'messages':[]}
@@ -213,6 +219,13 @@ class AccountKeyQuote(Input):
 
 class AgentReply(Input):
     text:str=Field(min_length=1,max_length=3000)
+    request_id:str|None=Field(default=None,min_length=12,max_length=80,pattern=r'^[A-Za-z0-9_-]+$')
+    assignment_revision:int|None=Field(default=None,ge=0)
+
+
+class ChatAssignment(Input):
+    action:Literal['claim','release']
+    assignment_revision:int=Field(ge=0)
 
 class ChatSettings(Input):
     enabled:bool=True
@@ -264,12 +277,23 @@ async def start_chat(body:StartChat,request:Request):
 def safe_message(row):
     return {k:row.get(k) for k in ('id','role','body','created_at','mode','language','links','agent_name') if k in row}
 
+async def transcript(id,before=None):
+    query={'chat_id':id}
+    if before:
+        anchor=await db.website_chat_messages.find_one({'chat_id':id,'id':before},{'_id':0,'created_at':1})
+        if not anchor:fail(404,'MESSAGE_NOT_FOUND','Message unavailable in this chat.')
+        query['$or']=[{'created_at':{'$lt':anchor['created_at']}},
+                      {'created_at':anchor['created_at'],'id':{'$lt':before}}]
+    rows=await db.website_chat_messages.find(query,{'_id':0,'source_ids':0}).sort(
+        [('created_at',-1),('id',-1)]).limit(181).to_list(181)
+    return {'messages':[safe_message(m) for m in reversed(rows[:180])],'has_earlier':len(rows)>180}
+
+
 @router.post('/public/chat/{id}/history')
-async def history(id:str,body:GuestToken,request:Request):
+async def history(id:str,body:GuestToken,request:Request,before:str|None=None):
     allowed_origin(request)
     row=await own_session(id,body.token)
-    messages=await db.website_chat_messages.find({'chat_id':id},{'_id':0}).sort('created_at',1).limit(180).to_list(180)
-    return {'chat':session_view(row),'messages':[safe_message(msg) for msg in messages]}
+    return {'chat':session_view(row),**await transcript(id,before)}
 
 
 async def validated_public_ai_answer(question,language,sources):
@@ -396,6 +420,8 @@ async def send_website_message(id:str,text:str,language:str,row:dict,request:Req
     category=category if category!='general' else row.get('category','general')
     roles=recipient_roles(category)
     changes={'updated_at':now(),'last_message_at':now(),'status':new_status,'category':category,'recipient_roles':roles,'subject':question[:120]}
+    if new_status=='waiting_agent' and row['status']!='waiting_agent':
+        changes['queued_at']=changes['updated_at']
     if category=='product' and links and links[0].get('id'):changes['product_interest']=links[0]
     # A slow bot response must never move a claimed or queued chat back to the bot.
     saved=await db.website_chats.update_one({'id':id,'status':row['status']},
@@ -465,8 +491,13 @@ async def save_website_key_quote(id:str,body,chat:dict):
         make=body.make,model=body.model,year=body.year,notes=body.notes,status='awaiting_quote',
         storage_path=storage_path,image_sha256=hashlib.sha256(data).hexdigest(),image_size=len(data))
     await db.website_key_quotes.insert_one(quote.copy())
-    await db.website_chats.update_one({'id':id},{'$set':{'key_quote_id':quote['id'],'status':'waiting_agent',
-        'category':'key_quote','recipient_roles':recipient_roles('key_quote'),'updated_at':now()}})
+    stamp=now()
+    quote_changes={'key_quote_id':quote['id'],'category':'key_quote','recipient_roles':recipient_roles('key_quote'),
+                   'updated_at':stamp,'last_message_at':stamp}
+    # A photo submitted after handoff must not displace the current agent.
+    await db.website_chats.update_one({'id':id,'status':{'$ne':'closed'}},{'$set':quote_changes})
+    await db.website_chats.update_one({'id':id,'status':'bot','assigned_user_id':None},
+        {'$set':{'status':'waiting_agent','queued_at':stamp}})
     description=f'Key quotation: {body.make} {body.model} {body.year}. {body.notes}'.strip()
     msg=document(chat_id=id,role='user',body=description,mode='key_quote_submitted',language=chat['language'])
     await db.website_chat_messages.insert_one(msg.copy())
@@ -488,10 +519,9 @@ async def account_chats(user=Depends(current_user)):
     return {'conversations':[session_view(row) for row in rows]}
 
 @router.get('/account/website-chats/{id}')
-async def account_chat_detail(id:str,user=Depends(current_user)):
+async def account_chat_detail(id:str,user=Depends(current_user),before:str|None=None):
     row=await account_owned_chat(id,user)
-    messages=await db.website_chat_messages.find({'chat_id':id},{'_id':0,'source_ids':0}).sort('created_at',1).limit(180).to_list(180)
-    return {'chat':session_view(row),'messages':[safe_message(msg) for msg in messages]}
+    return {'chat':session_view(row),**await transcript(id,before)}
 
 @router.post('/account/website-chats')
 async def start_account_chat(body:AccountChatStart,request:Request,user=Depends(current_user)):
@@ -529,16 +559,26 @@ async def account_key_quote(id:str,body:AccountKeyQuote,user=Depends(current_use
 
 
 @router.get('/staff/website-chats')
-async def staff_chats(user=Depends(current_user)):
+async def staff_chats(user=Depends(current_user),
+        queue:Literal['all','waiting_agent','mine','key_quote','product']='all',skip:int=0):
     await website_chat_staff_access(user)
+    if skip<0:fail(422,'INVALID_PAGE','Choose a valid page.')
     query={}
     if not set(user.get('roles',[]))&{'super_admin','admin'}:
         query={'$or':[{'recipient_roles':{'$in':user.get('roles',[])}},{'assigned_user_id':user['id']}]}
         query={'$and':[query,{'$or':[{'assigned_user_id':None},{'assigned_user_id':user['id']}]}]}
-    items=await db.website_chats.find(query,{'_id':0,'token_hash':0}).sort('updated_at',-1).limit(120).to_list(120)
+    order=[('updated_at',-1),('id',-1)]
+    if queue=='waiting_agent':
+        query.update(status='waiting_agent',assigned_user_id=None)
+        order=[('queued_at',1),('created_at',1),('id',1)]
+    elif queue=='mine':
+        query.update(assigned_user_id=user['id'],status={'$ne':'closed'})
+    elif queue!='all':
+        query['category']=queue
+    items=await db.website_chats.find(query,{'_id':0,'token_hash':0}).sort(order).skip(skip).limit(120).to_list(120)
     reads=await db.website_chat_reads.find({'user_id':user['id'],'chat_id':{'$in':[item['id'] for item in items]}},{'_id':0,'chat_id':1,'read_at':1}).to_list(120) if items else []
     markers={item['chat_id']:item['read_at'] for item in reads}
-    return [{**session_view(row),'unread':bool(row.get('last_message_at') and row['last_message_at']>markers.get(row['id'],''))} for row in items]
+    return [{**staff_view(row),'unread':bool(row.get('last_message_at') and row['last_message_at']>markers.get(row['id'],''))} for row in items]
 
 @router.get('/staff/website-chats/settings')
 async def settings_for_staff(user=Depends(current_user)):
@@ -561,40 +601,101 @@ async def update_chat_settings(body:ChatSettings,user=Depends(current_user)):
     return {'saved':True}
 
 @router.get('/staff/website-chats/{id}')
-async def staff_chat_detail(id:str,user=Depends(current_user)):
+async def staff_chat_detail(id:str,user=Depends(current_user),before:str|None=None):
     chat=await staff_chat(id,user)
-    messages=await db.website_chat_messages.find({'chat_id':id},{'_id':0,'source_ids':0}).sort('created_at',1).limit(180).to_list(180)
+    page=await transcript(id,before)
+    if before:return page
     quote=await db.website_key_quotes.find_one({'chat_id':id},{'_id':0,'storage_path':0,'image_sha256':0})
-    return {'chat':session_view(chat),'messages':[safe_message(m) for m in messages],'key_quote':quote}
+    return {'chat':staff_view(chat),**page,'key_quote':quote}
+
 
 @router.post('/staff/website-chats/{id}/read')
-async def staff_chat_read(id:str,user=Depends(current_user)):
-    await staff_chat(id,user)
+async def staff_chat_read(id:str,user=Depends(current_user),through:str|None=None):
+    chat=await staff_chat(id,user)
+    stamp=chat.get('last_message_at') or now()
+    if through and through!=stamp:
+        return {'ok':False}
     await db.website_chat_reads.update_one({'chat_id':id,'user_id':user['id']},
-        {'$set':{'read_at':now()},'$setOnInsert':{'id':document()['id']}},upsert=True)
+        {'$max':{'read_at':stamp},'$setOnInsert':{'id':document()['id']}},upsert=True)
     return {'ok':True}
+
+async def chat_transaction(callback):
+    # Chat ownership, the reply and the audit record must commit together.
+    async with await db.client.start_session() as session:
+        return await session.with_transaction(callback)
+
+
+def ownership_filter(chat,revision):
+    if revision is not None and revision!=chat.get('assignment_revision',0):
+        fail(409,'CHAT_CHANGED','Chat assignment changed. Refresh the conversation.')
+    current=chat.get('assignment_revision',0)
+    return {'id':chat['id'],'status':chat['status'],'assigned_user_id':chat.get('assigned_user_id'),
+            'assignment_revision':current if current else {'$in':[None,0]},
+            'recipient_roles':chat.get('recipient_roles')}
+
+
+@router.post('/staff/website-chats/{id}/assignment')
+async def assign_chat(id:str,body:ChatAssignment,user=Depends(current_user)):
+    chat=await staff_chat(id,user,True)
+    condition=ownership_filter(chat,body.assignment_revision)
+    owner=chat.get('assigned_user_id')
+    if chat['status']=='closed':fail(409,'CHAT_CLOSED','The chat is closed.')
+    stamp=now()
+    if body.action=='claim':
+        if owner or chat['status']!='waiting_agent':
+            fail(409,'CHAT_CHANGED','Only a waiting chat can be claimed.')
+        changes={'assigned_user_id':user['id'],'status':'human','updated_at':stamp}
+    else:
+        if not owner or (owner!=user['id'] and not set(user.get('roles',[]))&{'admin','super_admin'}):
+            fail(409,'CHAT_CHANGED','This chat cannot be released.')
+        changes={'assigned_user_id':None,'status':'waiting_agent','updated_at':stamp,'queued_at':stamp}
+
+    async def commit(session):
+        result=await db.website_chats.update_one(condition,
+            {'$set':changes,'$inc':{'assignment_revision':1}},session=session)
+        if not result.matched_count:fail(409,'CHAT_CHANGED','Chat assignment changed. Refresh the conversation.')
+        await audit(user,'website_chat.'+body.action,'website_chat',id,
+            before={'owner':owner},after={'owner':changes['assigned_user_id']},session=session)
+    await chat_transaction(commit)
+    return {'status':changes['status'],'assignment_revision':body.assignment_revision+1}
+
 
 @router.post('/staff/website-chats/{id}/reply')
 async def staff_reply(id:str,body:AgentReply,user=Depends(current_user)):
     chat=await staff_chat(id,user,True)
     if chat['status']=='closed':fail(409,'CHAT_CLOSED','The chat is closed.')
-    msg=document(chat_id=id,role='agent',body=body.text,mode='human',agent_name=user.get('name','RTEQ team'),agent_id=user['id'],language=chat['language'])
-    await db.website_chat_messages.insert_one(msg.copy())
-    reply_at=now()
-    await db.website_chats.update_one({'id':id},{'$set':{'status':'human','assigned_user_id':user['id'],
-        'last_message_at':reply_at,'updated_at':reply_at}})
-    # The staff member's own outgoing reply is not an unread visitor message.
-    # Best-effort read marker: a marker outage must not cause a sent reply to
-    # return HTTP 500 and invite the technician to send it a second time.
+    if chat.get('assigned_user_id') not in (None,user['id']):
+        fail(409,'CHAT_ASSIGNED','Another agent is handling this conversation.')
+    key='agent:'+token_hash(json.dumps([id,user['id'],body.request_id])) if body.request_id else None
+
+    async def commit(session):
+        if key:
+            previous=await db.website_chat_messages.find_one({'_id':key,'chat_id':id,'agent_id':user['id']},session=session)
+            if previous:
+                if previous.get('body')!=body.text:fail(409,'REPLY_CHANGED','This request already delivered a different reply.')
+                return previous,False
+        condition=ownership_filter(chat,body.assignment_revision)
+        stamp=now()
+        mutation={'$set':{'status':'human','assigned_user_id':user['id'],'last_message_at':stamp,'updated_at':stamp}}
+        if not chat.get('assigned_user_id'):
+            mutation['$inc']={'assignment_revision':1}
+        saved=await db.website_chats.update_one(condition,mutation,session=session)
+        if not saved.matched_count:fail(409,'CHAT_CHANGED','Chat assignment changed. Refresh the conversation.')
+        msg=document(chat_id=id,role='agent',body=body.text,mode='human',agent_name=user.get('name','RTEQ team'),
+                     agent_id=user['id'],language=chat['language'],created_at=stamp)
+        if key:msg['_id']=key
+        await db.website_chat_messages.insert_one(msg.copy(),session=session)
+        await audit(user,'website_chat.agent_replied','website_chat',id,session=session)
+        return msg,True
+
+    msg,created=await chat_transaction(commit)
+    if not created:return safe_message(msg)
     try:
-        await db.website_chat_reads.update_one(
-            {'chat_id':id,'user_id':user['id']},
-            {'$set':{'read_at':reply_at},
-             '$setOnInsert':{'id':document()['id']}},upsert=True)
+        await db.website_chat_reads.update_one({'chat_id':id,'user_id':user['id']},
+            {'$max':{'read_at':msg['created_at']},'$setOnInsert':{'id':document()['id']}},upsert=True)
     except Exception:
         pass
     await learn_from_reply(user,body.text,'chat')
-    await audit(user,'website_chat.agent_replied','website_chat',id)
     return safe_message(msg)
 
 @router.get('/staff/website-chats/{id}/key-image')
