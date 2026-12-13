@@ -155,7 +155,6 @@ async def generate_abandoned_cart_notices(run_id):
         from notification_policy import notification_preferences
         from customer360_notifications import queue_customer_notice_email
         from mobile_push import queue_notice_push
-        await db.notifications.create_index('dedupe_key',unique=True,sparse=True)
         stamp=datetime.now(timezone.utc)
         cutoff=(stamp-timedelta(hours=1)).isoformat()
         query={'owner_user_id':{'$type':'string'},'tag':{'$type':'string','$ne':''},
