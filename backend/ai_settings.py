@@ -3,7 +3,9 @@ from fastapi import APIRouter,Depends
 from pydantic import Field
 from typing import Literal
 from cryptography.fernet import InvalidToken
-from core import db,Input,Result,document,now,fail,require,audit,rate_limit
+from core import db,Input,Result,document,now,fail,require,audit,rate_limit,permissions
+from knowledge_review import queue_condition
+from customer_assistance import GUIDES
 from auth import current_user,crypto
 from profile import StepUp,step_up,version_condition
 from ai_providers import validate_destination,validate_credentials,ProviderFailure
@@ -156,8 +158,9 @@ async def insights(user=Depends(current_user)):
         fail(403,'SUPER_ADMIN_REQUIRED','Super Admin access required.')
     stamp=datetime.now(timezone.utc)
     since=(stamp-timedelta(days=30)).isoformat()
-    cutoff=(stamp-timedelta(days=180)).isoformat()
-    runs, replies, stale, waiting = await asyncio.gather(
+    waiting_query={'status':'waiting_agent','assigned_user_id':None}
+    languages=['en','el',*GUIDES]
+    runs, replies, waiting, overdue, assigned, usage = await asyncio.gather(
         db.ai_runs.aggregate([
             {'$match':{'created_at':{'$gte':since}}},
             {'$group':{'_id':None,'runs':{'$sum':1},
@@ -169,13 +172,29 @@ async def insights(user=Depends(current_user)):
             {'$match':{'created_at':{'$gte':since},'role':'assistant','mode':{'$in':['knowledge','guided','handoff']}}},
             {'$group':{'_id':{'mode':'$mode','reason':'$escalation','topic':'$topic'},'n':{'$sum':1}}}
         ]).to_list(200),
-        db.knowledge_articles.count_documents({'ai_approval.state':'approved','website_visible':True,
-            'approved_snapshot.visibility':'customer','approved_snapshot.customer_id':None,
-            '$or':[{'ai_approval.approved_at':{'$lt':cutoff}},{'ai_approval.approved_at':None}]}),
-        db.website_chats.count_documents({'status':'waiting_agent'}))
+        db.website_chats.count_documents(waiting_query),
+        db.website_chats.count_documents({**waiting_query,'queued_at':{'$lte':(stamp-timedelta(minutes=15)).isoformat()}}),
+        db.website_chats.count_documents({'status':'human','assigned_user_id':{'$ne':None}}),
+        db.website_chat_messages.aggregate([
+            {'$match':{'created_at':{'$gte':since},'role':'assistant','mode':{'$in':['knowledge','guided','handoff']}}},
+            {'$project':{'mode':1,'code':{'$cond':[{'$in':['$guide_language',list(GUIDES)]},'$guide_language','$language']}}},
+            {'$match':{'code':{'$in':languages}}},
+            {'$group':{'_id':'$code','answers':{'$sum':1},
+                       'handoffs':{'$sum':{'$cond':[{'$eq':['$mode','handoff']},1,0]}}}}
+        ]).to_list(len(languages)))
+    review={}
+    if 'knowledge.write' in permissions(user):
+        from ai_knowledge import scope_filter
+        keys=['pending','changes','resolutions','due']
+        counts=await asyncio.gather(*(db.knowledge_articles.count_documents(
+            {'$and':[scope_filter(user),queue_condition(key)]}) for key in keys))
+        review=dict(zip(keys,counts))
     report={k:(runs[0].get(k,0) if runs else 0) for k in ('runs','failed','tokens','metered')}
     report.update(knowledge=0,guided=0,handoff=0,requested=0,specialist=0,unanswered=0,
-                  awaiting_agent=waiting,review_due=stale,topics={},since=since)
+                  awaiting_agent=waiting,waiting_15m=overdue,assigned=assigned,as_of=stamp.isoformat(),
+                  review_due=review.get('due',0),review=review,topics={},since=since,
+                  languages={item['_id']:{'answers':item['answers'],'handoffs':item['handoffs']}
+                             for item in usage if item['_id'] in languages})
     for row in replies:
         bucket=row['_id']
         mode=bucket['mode']

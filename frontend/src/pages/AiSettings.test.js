@@ -47,5 +47,11 @@ test('Super Admin can independently enable FAQ matching, staff signals and a res
  await act(async()=>get('website-faq-enabled').click());
  expect(get('website-faq-enabled').checked).toBe(true);
  expect(host.textContent).toContain('Support 5');
+ api.mockResolvedValueOnce({topics:{},languages:{ro:{answers:4,handoffs:1}},awaiting_agent:3,waiting_15m:2,assigned:5,
+  review:{pending:3,changes:2,resolutions:1,due:0}});
+ await act(async()=>get('assistant-insights').querySelector('button').click());
+ expect(get('assistant-review-stats').querySelector('a').getAttribute('href')).toBe('/workspace/knowledge?review=pending');
+ expect(get('assistant-inbox-stats').querySelector('a').getAttribute('href')).toBe('/workspace/messages?tab=live&queue=waiting_agent');
+ expect(get('assistant-language-stats').textContent).toContain('Română');
  await act(async()=>root.unmount());
 });

@@ -67,3 +67,24 @@ test('signed-in customers resume their thread and can request an agent without a
  expect(element.querySelector('[data-testid="request-live-agent"]')).toBeNull();
  await act(async()=>root.unmount());
 });
+
+test('selected Romanian guide remains visible during the agent handoff',async()=>{
+ mockUseApp.mockReturnValue({language:'en',user:{id:'customer'}});
+ publicApi.mockResolvedValue({enabled:true,guides_enabled:true});
+ let status='bot';
+ api.mockImplementation(async(path,method,payload)=>{
+  if(path==='/account/website-chats')return {conversations:[{id:'one',status}]};
+  if(method==='POST'&&payload?.request_agent)status='waiting_agent';
+  return {chat:{id:'one',status},messages:[{role:'user',body:'Hello',id:'seed'}]};
+ });
+ const node=document.createElement('div'),root=createRoot(node);
+ await act(async()=>root.render(<WebsiteChat inline portalMode/>));
+ const select=node.querySelector('select[aria-label="Help language"]');
+ await act(async()=>{select.value='ro';select.dispatchEvent(new Event('change',{bubbles:true}));});
+ const button=node.querySelector('[data-testid="request-live-agent"]');
+ expect(button.textContent).toContain('Discută cu un operator');
+ await act(async()=>button.click());
+ expect(api).toHaveBeenCalledWith('/account/website-chats/one/messages','POST',expect.objectContaining({guide_language:'ro',request_agent:true}));
+ expect(node.textContent).toContain('Echipa va răspunde aici');
+ await act(async()=>root.unmount());
+});
