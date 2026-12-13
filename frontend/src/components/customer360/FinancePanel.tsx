@@ -10,8 +10,8 @@ import {Fields,Spec} from './RecordForm';
 import {cLabel} from '../../customer360-labels';
 
 const walletSpecs:Spec[]=[{key:'amount_tokens',type:'number',required:true},{key:'payment_source',type:'select',options:['customer_payment','dealer','internal_adjustment','promotional_credit','refund_reversal']},{key:'method',type:'select',options:['bank','cash','card','online','other','not_applicable']},{key:'reference',required:true},{key:'transaction_date',type:'date',required:true},{key:'reason',type:'textarea',required:true},{key:'notes',type:'textarea'},{key:'invoice_decision',type:'select',options:['create','link','existing_payment','skip']}];
-const paymentSpecs:Spec[]=[{key:'amount_minor',type:'number',required:true},{key:'currency',required:true},{key:'payment_date',type:'date',required:true},{key:'method',type:'select',options:['bank','cash','card','online','other']},{key:'reference',required:true},{key:'invoice_id',type:'invoice'},{key:'notes',type:'textarea'}];
-const lineSpecs:Spec[]=[{key:'description',required:true},{key:'quantity',type:'number',required:true},{key:'unit_price_minor',type:'number',required:true},{key:'discount_minor',type:'number'},{key:'tax_treatment'}];
+const paymentSpecs:Spec[]=[{key:'amount_minor',type:'euro',required:true},{key:'currency',required:true},{key:'payment_date',type:'date',required:true},{key:'method',type:'select',options:['bank','cash','card','online','other']},{key:'reference',required:true},{key:'invoice_id',type:'invoice'},{key:'notes',type:'textarea'}];
+const lineSpecs:Spec[]=[{key:'description',required:true},{key:'quantity',type:'number',required:true},{key:'unit_price_minor',type:'euro',required:true},{key:'discount_minor',type:'euro'},{key:'tax_treatment'}];
 const newLine=()=>({description:'',quantity:1,unit_price_minor:0,discount_minor:0,tax_treatment:'pending_review'});
 export const money=(value:number,currency='EUR',language='en')=>(value/100).toLocaleString(language==='el'?'el-GR':'en-IE',{style:'currency',currency});
 
