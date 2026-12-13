@@ -260,3 +260,28 @@ def test_push_receipt_deactivates_unregistered_device(monkeypatch):
     assert devices.update[1]["$set"]["active"] is False
     assert jobs.upsert[1]["$set"]["state"] == "failed"
     assert jobs.upsert[1]["$set"]["error_code"] == "DeviceNotRegistered"
+
+
+
+def test_push_payload_routes_only_with_opaque_scoped_record_ids():
+    token = "ExponentPushToken[12345678901234567890]"
+    order = mobile_push.expo_payload(token, "en", "n1", {
+        "kind": "shop_shipment_update", "order_id": "order-1",
+        "customer_message": "Private message must not be copied",
+        "customer_id": "customer-1",
+    })
+    assert order["data"] == {
+        "screen": "notifications", "notice_id": "n1",
+        "target_screen": "shop_order", "target_id": "order-1",
+    }
+    cart = mobile_push.expo_payload(token, "en", "n2", {"kind": "abandoned_cart"})
+    assert cart["data"] == {
+        "screen": "notifications", "notice_id": "n2", "target_screen": "shop_cart",
+    }
+    support = mobile_push.expo_payload(token, "en", "n3", {
+        "kind": "support_ticket_reply", "ticket_id": "ticket-3",
+    })
+    assert support["data"]["target_screen"] == "support_ticket"
+    assert support["data"]["target_id"] == "ticket-3"
+    assert "customer_message" not in str(order["data"])
+    assert "customer_id" not in order["data"]
