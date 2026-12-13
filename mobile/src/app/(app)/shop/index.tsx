@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Link, useLocalSearchParams } from 'expo-router';
 
@@ -34,7 +34,7 @@ export default function ShopScreen() {
   const [error, setError] = useState('');
   const selectedOrder = useMemo(() => orders.find(order => order.id === params.orderId), [orders, params.orderId]);
 
-  const load = async (refresh = false) => {
+  const load = useCallback(async (refresh = false) => {
     if (!accessToken) return;
     if (refresh) setRefreshing(true);
     else setLoading(true);
@@ -57,11 +57,12 @@ export default function ShopScreen() {
       setLoading(false);
       setRefreshing(false);
     }
-  };
+  }, [accessToken, params.cart, params.orderId, locale]);
 
   useEffect(() => {
-    void load();
-  }, [accessToken, params.orderId, params.cart]);
+    const timer = setTimeout(() => { void load(); }, 0);
+    return () => clearTimeout(timer);
+  }, [load]);
 
   return (
     <AppScreen>
