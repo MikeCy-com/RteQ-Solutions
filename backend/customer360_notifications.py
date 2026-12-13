@@ -207,8 +207,8 @@ async def portal_notice_filter(user,customer_ids):
         licence_ids=await db.customers.distinct('id',{'$and':[scope,{'id':{'$in':customer_ids}}]})
     return {'customer_id':{'$in':customer_ids},'channel':'in_app',
             'kind':{'$in':MOBILE_PORTAL_NOTIFICATION_KINDS},
-            '$and':[{'$or':[{'kind':{'$ne':'license_expiry'}},{'customer_id':{'$in':licence_ids}}]},
-                    {'$or':[{'kind':{'$ne':'abandoned_cart'}},{'recipient_user_id':user['id']}]}]}
+            '$or':[{'kind':{'$ne':'license_expiry'}},{'customer_id':{'$in':licence_ids}}],
+            '$and':[{'$or':[{'kind':{'$ne':'abandoned_cart'}},{'recipient_user_id':user['id']}]}]}
 
 
 async def portal_notice_rows(user,customer_ids,limit,mobile=False):
