@@ -79,6 +79,13 @@ def test_mobile_portal_notifications_are_scoped_and_project_read_as_a_boolean(mo
         return {'portal_user_id': 'customer-user-1'}
 
     monkeypatch.setattr(notifications, 'customer_scope', scope)
+    async def notice_scope(_user,kind):
+        permission={'file_order_status':'file.read','file_order_question':'file.read',
+            'license_expiry':'licenses.read','shop_shipment_update':'shop.orders.view',
+            'support_ticket_reply':'support.read'}.get(kind)
+        if permission == 'licenses.read':return None
+        return {'portal_user_id':'customer-user-1'} if permission else None
+    monkeypatch.setattr(notifications,'portal_notice_customer_scope',notice_scope)
     user = {'id': 'customer-user-1', 'roles': ['customer'], 'denials': ['licenses.read']}
     result = asyncio.run(notifications.mobile_portal_notifications(user))
 
@@ -113,6 +120,12 @@ def test_mobile_mark_read_rejects_out_of_scope_ids_and_only_updates_scoped_notic
         return {'portal_user_id': 'customer-user-1'}
 
     monkeypatch.setattr(notifications, 'customer_scope', scope)
+    async def notice_scope(_user,kind):
+        permission={'file_order_status':'file.read','file_order_question':'file.read',
+            'license_expiry':'licenses.read','shop_shipment_update':'shop.orders.view',
+            'support_ticket_reply':'support.read'}.get(kind)
+        return {'portal_user_id':'customer-user-1'} if permission else None
+    monkeypatch.setattr(notifications,'portal_notice_customer_scope',notice_scope)
     user = {'id': 'customer-user-1', 'roles': ['customer']}
 
     async def run():
