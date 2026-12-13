@@ -9,6 +9,7 @@ import {Button,Notice,PageHeading} from './Elements';
 import {RecordsPanel} from './customer360/RecordsPanel';
 import DeviceMatches from './DeviceMatches';
 import {Renewals} from './LicenceRenewals';
+import {AccountActivity} from './AccountActivity';
 import './portal-devices.css';
 
 type Account={id:string;name:string;tools:boolean;licences:boolean;support:boolean};
@@ -46,6 +47,7 @@ export default function PortalDevices(){
      {canRequest&&<Link className="btn secondary small" data-testid="account-support" to="/portal/support/new"
       state={{cid:account.id,fromDevices:true,deviceTab:tab}}>{el?'Αίτημα υποστήριξης':'Request support'} <ArrowUpRight size={14}/></Link>}
     </div>
+    <AccountActivity key={account.id} cid={account.id} register={account.tools&&canRequest}/>
     {account.licences&&<Renewals key={'renew-'+account.id} cid={account.id} canRequest={canRequest} deviceTab={tab}/>}
     {account.tools&&user.customer_ids?.includes(account.id)&&<DeviceMatches key={'matches-'+account.id} cid={account.id}/>}
     <div className="c360-subnav">{tabs.map(key=><button type="button" data-testid={'portal-asset-tab-'+key} aria-pressed={tab===key}

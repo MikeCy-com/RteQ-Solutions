@@ -47,7 +47,7 @@ export const Fields=({specs,f,setF,options={},prefix='c360',readonly=[]}:{specs:
 export const RecordForm=({cid,kind,initial,options,onClose,onSaved}:{cid:string;kind:string;initial:any;options:any;onClose:()=>void;onSaved:()=>void})=>{
  const confirmation=useEditConfirmation();
  const{language,user}=useApp();const L=(k:string)=>cLabel(k,language);const specs=recordSpecs(kind);
- const[f,setF]=useState<any>(()=>Object.fromEntries(specs.map(s=>[s.key,initial?.[s.key]??(s.key==='tool_id'&&options.selectedTool?options.selectedTool:s.value)])));
+ const[f,setF]=useState<any>(()=>Object.fromEntries(specs.map(s=>[s.key,initial?.[s.key]??(kind==='tools'?options.registration?.[s.key]:undefined)??(s.key==='tool_id'&&options.selectedTool?options.selectedTool:s.value)])));
  const[points,setPoints]=useState<any[]>((initial?.remote_endpoints||[]).map((e:any)=>Object.fromEntries(['id','name','platform','teamviewer_id','device_identifier','preparation','enabled'].map(k=>[k,e[k]??(k==='enabled'?true:'')]))));
  const[technicalUnits,setTechnicalUnits]=useState<any[]>(()=>((initial?.technical_control_units||[]) as any[]).map(vehicleUnitForm));
  const[busy,setBusy]=useState(false),[error,setError]=useState<any>(null);

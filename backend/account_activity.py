@@ -133,4 +133,4 @@ async def review_device(ticket_id:str,response:Response,user=Depends(current_use
     match=await db.customer_tools.find_one({'serial_number':{'$regex':'^'+re.escape(serial)+'$','$options':'i'},
         'brand':{'$regex':'^'+re.escape(device['brand'])+'$','$options':'i'}},{'_id':0,'id':1})
     await audit(user,'device.registration_reviewed','ticket',ticket_id)
-    return {'brand':device['brand'],'name':device['name'],'serial_number':serial,'possible_duplicate':bool(match)}
+    return {'customer_id':cid,'brand':device['brand'],'name':device['name'],'serial_number':serial,'possible_duplicate':bool(match)}
