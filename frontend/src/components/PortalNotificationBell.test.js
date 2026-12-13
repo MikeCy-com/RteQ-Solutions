@@ -55,3 +55,14 @@ test('bulk mark-read uses the portal-only server-scoped endpoint',async()=>{
  expect(node.querySelector('[data-testid="portal-notifications-read-all"]').disabled).toBe(true);
  await act(async()=>root.unmount());
 });
+
+test('an expiry notice takes the user to the correct account and licence tab',async()=>{
+ api.mockImplementation(async path=>path==='/portal/notifications'?
+  [{id:'renew',customer_id:'second',kind:'license_expiry',license_domain:'subscriptions',title:'Renew',read_by:[]}]:{ok:true});
+ const node=document.createElement('div'),root=createRoot(node);
+ await act(async()=>root.render(<PortalNotificationBell/>));
+ await act(async()=>node.querySelector('[data-testid="portal-notification-bell"]').click());
+ await act(async()=>node.querySelector('[data-testid="portal-notification-renew"]').click());
+ expect(mockNavigate).toHaveBeenCalledWith('/portal/tools',{state:{deviceAccount:'second',deviceTab:'subscriptions'}});
+ await act(async()=>root.unmount());
+});

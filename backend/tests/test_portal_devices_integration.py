@@ -69,7 +69,7 @@ def test_portal_devices(monkeypatch):
                 return {**dict(customer_id='a',id=key,name=key,status='active',
                                starts_at=date(-120),ends_at=date(days)), **extra}
             await db.entitlements.insert_many([
-                licence('cover',2,type='support',tool_id='tool'),
+                licence('cover',2,type='support',tool_id='tool',renewal_price_minor=12500,currency='EUR'),
                 licence('moved',1,type='support',migrated_to='other'),
                 licence('scheduled',8,type='support',starts_at=date(2)),
                 licence('cancelled',1,type='support',status='cancelled')])
@@ -83,6 +83,8 @@ def test_portal_devices(monkeypatch):
             assert [r['id'] for r in result['items']] == ['soon','cover','elapsed','past']
             assert result['items'][2]['state']=='expired' and not result['has_more']
             cover = (await renew('a','support-licenses','cover'))['items'][0]
+            assert cover['estimate']=={'amount_minor':12500,'currency':'EUR'}
+            assert 'estimate' not in result['items'][0]
             assert cover['tool_name']=='Bench' and cover['serial_hint'] and 'PRIVATE' not in str(cover)
             assert not (await renew('a','updates','cover'))['items']
             hidden = (await renew('b'))['items'][0]
@@ -103,6 +105,7 @@ def test_portal_devices(monkeypatch):
             detail = await support.ticket_detail('second', user)
             assert detail['customer_name']=='A' and 'assigned_user_id' not in detail
             assert support.ticket_view({'assigned_user_id':'staff'}, {'roles':['admin']})['assigned_user_id']=='staff'
+            await check_account_operations(monkeypatch,db,user)
             await db.customer_contacts.update_one({'customer_id':'b'},{'$set':{'portal_enabled':False}})
             assert [a['id'] for a in await portal.device_accounts(Response(),user)] == ['a','c']
             with pytest.raises(HTTPException):
@@ -142,3 +145,80 @@ async def check_support_preview(db, support, user, date):
     assert len(queue) == 7
     assert {row['customer_name'] for row in queue} == {'A'}
     assert all('ai_request_key' not in row and 'assigned_user_id' not in row for row in queue)
+
+
+async def check_account_operations(monkeypatch,db,user):
+    import core
+    import account_activity as activity
+    import customer360_finance as finance
+    import operational_alerts as alerts
+    import quality_report as quality
+    import shop_inventory
+    import shop_policy
+    from unittest.mock import AsyncMock
+
+    for module in (activity,finance,quality,shop_policy,alerts,shop_inventory):
+        monkeypatch.setattr(module,'db',db)
+    admin={'id':'staff','name':'Reviewer','roles':['super_admin'],'_session':{'mfa_verified':True},
+           'grants':['shop.orders.manage','shop.products.view']}
+    buyer=dict(user,grants=['shop.orders.view'])
+    credit=finance.CreditPolicy(currency='EUR',limit_minor=85000,revision=0)
+    with pytest.raises(HTTPException):
+        await finance.set_credit('a',credit,buyer)
+    assert (await finance.set_credit('a',credit,admin))['limits']=={'EUR':85000}
+    with pytest.raises(HTTPException) as conflict:
+        await finance.set_credit('a',credit,admin)
+    assert conflict.value.status_code==409
+    await db.customer_documents.insert_many([
+        dict(id=key,customer_id='a',original_filename=key+'.pdf',category='manual',is_deleted=False,
+             status=state,visibility=scope,storage_path='private')
+        for key,state,scope in [('manual','clean','customer'),('secret','clean','staff'),('waiting','quarantined','customer')]])
+    await db.checkout_orders.insert_one(core.document(id='order',customer_id='a',payment_status='paid',verified_source='provider_api'))
+    for url in ('http://example.org','https://example.org/path?key=private','https://a@example.org','https://localhost'):
+        assert not activity.vendor_page(url)
+    delivery=activity.DeliveryPage(url='https://supplier.example.org/downloads',revision=0)
+    with pytest.raises(HTTPException):
+        await activity.set_page('order',delivery,buyer)
+    await activity.set_page('order',delivery,admin)
+    result=await activity.activity('a',Response(),buyer)
+    assert {d['kind'] for d in result['downloads']}=={'document','software'}
+    assert len(result['downloads'])==2 and 'private' not in str(result)
+    assert any(e.get('id')=='order' for e in result['events'])
+    assert not (await activity.activity('b',Response(),buyer))['downloads']
+    await db.checkout_orders.update_one({'id':'order'},{'$set':{'payment_status':'refunded'}})
+    assert len((await activity.activity('a',Response(),buyer))['downloads'])==1
+    with pytest.raises(HTTPException):
+        await activity.activity('d',Response(),buyer)
+    request=activity.Registration(name='Reader',brand='Test',serial_number='DEVICE-A1234',request_id='request-0001')
+    created=await activity.register('a',request,buyer)
+    assert created==await activity.register('a',request,buyer)
+    assert 'DEVICE-A1234' not in str(await db.tickets.find_one({'id':created['id']}))
+    with pytest.raises(HTTPException):
+        await activity.review_device(created['id'],Response(),buyer)
+    assert (await activity.review_device(created['id'],Response(),admin))['serial_number']=='DEVICE-A1234'
+    assert not await db.customer_tools.find_one({'serial_number':'DEVICE-A1234'})
+    await db.customer_tools.insert_many([dict(brand='Test',serial_number='DEVICE-A1234',customer_id=i,id='tool-'+i) for i in 'ab'])
+    assert (await activity.review_device(created['id'],Response(),admin))['possible_duplicate']
+    await db.customers.update_many({'id':{'$in':['a','b']}},{'$set':{'email':'private@example.org'}})
+    await db.website_chat_messages.insert_one(core.document(role='assistant',mode='guided',chat_id='example',
+        accuracy='incorrect',feedback='unhelpful',body='private'))
+    await db.users.insert_one(dict(id='staff',name='Reviewer',roles=['super_admin'],status='active'))
+    await db.products.insert_one(dict(id='one',publication={'title':{'en':'English'}}))
+    with pytest.raises(HTTPException):
+        await quality.report(Response(),dict(admin,_session={}))
+    with pytest.raises(HTTPException):
+        await quality.report(Response(),buyer)
+    report=(await quality.report(Response(),admin))['sections']
+    assert all('value' in row for row in report.values()),report
+    assert 'private' not in str(report) and 'DEVICE-A1234' not in str(report)
+    assert report['emails']['value']['groups']==report['devices']['value']['groups']==1
+    assert report['catalogue']['value']['el']==1
+    assert report['staff']['value'][0]['actions']>0
+    assert report['answers']['value']['scores']['assistant']['incorrect']==1
+    monkeypatch.setattr(shop_inventory,'inventory_status_counts',AsyncMock(return_value={'low_stock':1,'out_of_stock':0}))
+    await alerts.monitor_stock()
+    await alerts.monitor_stock()
+    assert await db.staff_notifications.count_documents({'kind':'operational_alert'})==1
+    monkeypatch.setattr(shop_inventory,'inventory_status_counts',AsyncMock(return_value={'low_stock':0,'out_of_stock':0}))
+    await alerts.monitor_stock()
+    assert await db.operational_alerts.count_documents({'status':'resolved'})==1

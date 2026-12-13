@@ -1,0 +1,6 @@
+.quality-report{padding:1rem 0;overflow-wrap:anywhere;min-width:0}
+.quality-report nav,.quality-report .quality-times{display:flex;flex-wrap:wrap;gap:.5rem 1rem;margin:.75rem 0}
+.quality-report article{border-top:1px solid #8794a54d;margin-top:1rem;padding-top:.75rem}
+.quality-report summary{cursor:pointer;padding:.65rem 0;font-weight:600}
+.quality-report details a.text-link{display:block;width:fit-content;white-space:normal;padding:.45rem 0}
+.quality-report .quality-times span{font-size:.875rem;padding:.45rem;border:1px solid #8794a54d;border-radius:8px}
