@@ -121,7 +121,7 @@ LABELS = {
  'eyebrow':('Section label','Ετικέτα ενότητας'), 'label':('Label','Ετικέτα'), 'path':('Destination','Προορισμός'),
  'visible':('Visible','Ορατό'), 'move_up':('Move up','Μετακίνηση πάνω'), 'move_down':('Move down','Μετακίνηση κάτω'),
  'key':('Translation key','Κλειδί μετάφρασης'), 'english':('English','Αγγλικά'), 'greek':('Greek','Ελληνικά'),
- 'seo_title':('SEO title','Τίτλος SEO'), 'seo_description':('SEO description','Περιγραφή SEO'), 'price':('Price (EUR cents)','Τιμή (λεπτά EUR)'),
+ 'seo_title':('SEO title','Τίτλος SEO'), 'seo_description':('SEO description','Περιγραφή SEO'), 'price':('Price (EUR)','Τιμή (€)'),
  'sku':('SKU','SKU'), 'brand':('Brand','Μάρκα'), 'enquire':('Enquire about this product','Ερώτηση για το προϊόν'),
  'marketing_subtitle':('Consent comes first. Relationships come next.','Πρώτα η συγκατάθεση. Έπειτα οι σχέσεις.'),
  'sales_access':('Sales access','Πρόσβαση πωλήσεων'), 'module_access':('Module access','Πρόσβαση στις ενότητες'),
