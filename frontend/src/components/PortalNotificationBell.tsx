@@ -17,6 +17,7 @@ function destination(row:PortalNotice){
  if(row.kind==='shop_shipment_update')
   return '/portal/shop/orders?order_id='+encodeURIComponent(row.order_id||'');
  if(row.kind==='license_expiry')return '/portal/tools';
+ if(row.kind==='abandoned_cart')return '/portal/shop/cart';
  return '/portal';
 }
 
