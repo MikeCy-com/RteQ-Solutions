@@ -16,8 +16,7 @@ module.exports = {
   directories: { output: 'dist' },
   files: ['main.cjs', 'preload.cjs', 'origin-policy.cjs', 'printer-policy.cjs', 'receipt-print.cjs', 'offline.html', 'offline.js', 'package.json'],
   asar: true,
-  // Production builds remain signed by default; only the isolated CI candidate may opt out.
-  forceCodeSigning: process.env.RTEQ_POS_ALLOW_UNSIGNED_CI !== 'true',
+  forceCodeSigning: true,
   win: {
     icon: 'build/rteq-pos.ico',
     target: [{ target: 'nsis', arch: ['x64'] }],
