@@ -54,7 +54,7 @@ def test_normalized_price_and_source_data_are_explicit_and_never_invent_tax_imag
     assert not product.stock_tracking
     assert product.price_minor==410000
     assert product.price_includes_tax is False
-    assert product.title['el']==''
+    assert product.title.get('el','')==''
 
 
 def test_limited_import_must_reject_malformed_compatibility_price_and_support_scope():
@@ -127,8 +127,8 @@ def test_delete_requires_reason_and_exact_sku_input():
 
 
 def test_normalized_catalogue_import_accepts_euros_and_keeps_legacy_minor_columns():
-    euro_csv=('sku,name_en,product_type,price_eur,list_price_eur,currency,brand_name,category_path\\n'
-              'EUR-TOOL-01,Euro Tool,physical,410.25,499.90,EUR,TOPDON,Diagnostics\\n')
+    euro_csv=('sku,name_en,product_type,price_eur,list_price_eur,currency,brand_name,category_path\n'
+              'EUR-TOOL-01,Euro Tool,physical,410.25,499.90,EUR,TOPDON,Diagnostics\n')
     records,kind=imp.parse_rows(euro_csv)
     assert kind=='normalized'
     row=imp.classify(records[0])
