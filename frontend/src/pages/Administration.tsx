@@ -70,6 +70,7 @@ export default function Administration(){
   }
  };
  const tabLabel=(key:string)=>{
+  if(key==='system_health')return language==='el'?'Κατάσταση συστήματος':'System health';
   if(key==='roles')return language==='el'?'Ρόλοι και δικαιώματα':'Roles & permissions';
   if(key==='users')return language==='el'?'Άτομα και πρόσβαση':'People & access';
   if(key==='audit')return language==='el'?'Ιστορικό ελέγχου':'Audit trail';
