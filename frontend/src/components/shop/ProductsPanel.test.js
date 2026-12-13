@@ -7,10 +7,10 @@ let mockRoles;
 const mockError = jest.fn();
 jest.mock('../../context', () => ({useApp: () => ({
   language: 'en', local: value => value?.en || '', error: mockError,
-  user: {roles: mockRoles, permissions: ['shop.products.publish', 'shop.products.delete']},
+  user: {roles: mockRoles, permissions: ['shop.products.publish', 'shop.products.delete', 'shop.inventory.view', 'shop.pricing.view']},
 })}));
 jest.mock('../../api', () => ({api: jest.fn()}));
-jest.mock('react-router-dom', () => ({useSearchParams: () => [new URLSearchParams()]}));
+jest.mock('react-router-dom', () => ({useSearchParams: () => [new URLSearchParams()], Link: ({to,children,...props}) => <a href={to} {...props}>{children}</a>}));
 jest.mock('../../hooks', () => ({useResourceEffect: (fn, deps) => require('react').useEffect(fn, deps)}));
 jest.mock('sonner', () => ({toast: {success: jest.fn()}}));
 jest.mock('./ProductEditor', () => ({ProductEditor: () => null, productTypes: []}));
@@ -30,7 +30,7 @@ const click = id => act(async () => { get(id).click(); });
 async function show(roles) {
   mockRoles = roles;
   const items = ['a', 'b'].map(id => ({
-    id, sku: 'SKU-' + id, revision: 3, product_type: 'physical', title: {en: 'Tool'}, status: 'draft',
+    id, sku: 'SKU-' + id, revision: 3, product_type: 'physical', title: {en: 'Tool'}, status: 'draft', price_minor: 15900, currency: 'EUR', inventory_summary: {on_hand: 8, reserved: 2, available: 6, tracked_items: 1},
   }));
   api.mockImplementation(async path => {
     if (path.startsWith('/shop/products?')) return {items, total: 2, page: 1, page_size: 20};
@@ -85,4 +85,27 @@ test('partial bulk failure reports the error and closes the stale selection', as
   expect(mockError).toHaveBeenCalledWith(expect.objectContaining({message: 'Check licence'}));
   expect(get('product-confirmation')).toBeNull();
   expect(get('shop-selection-count')).toBeNull();
+});
+
+test('product catalogue presents status, available stock, selling price and compact action menu in one row', async () => {
+  await show(['admin']);
+  expect(get('shop-products-table')).not.toBeNull();
+  expect(get('shop-status-a').value).toBe('draft');
+  expect(get('shop-availability-a').textContent).toContain('6');
+  expect(get('shop-availability-a').getAttribute('href')).toBe('/workspace/shop/inventory?q=SKU-a');
+  expect(get('shop-product-a').textContent).toContain('€159.00');
+  expect(get('shop-menu-toggle-a')).not.toBeNull();
+  expect(get('shop-edit-a')).toBeNull();
+  expect(get('shop-publish-a')).not.toBeNull();
+});
+
+test('changing a product status opens the existing audited confirmation instead of writing directly', async () => {
+  await show(['super_admin']);
+  await act(async () => {
+    const status = get('shop-status-a');
+    status.value = 'published';
+    status.dispatchEvent(new Event('change', {bubbles: true}));
+  });
+  expect(get('product-confirmation')).not.toBeNull();
+  expect(api.mock.calls.some(call => call[1] === 'POST')).toBe(false);
 });
