@@ -1,5 +1,7 @@
 """Unified knowledge service. Website visibility never gates permission-filtered AI retrieval."""
+import re
 from typing import Literal
+from knowledge_review import queue_condition, approval_issue
 from urllib.parse import urlsplit
 from fastapi import APIRouter,Depends,Query
 from pydantic import Field,field_validator,BaseModel
@@ -76,18 +78,24 @@ def manager_view(row):
         'has_draft_changes':bool(live and row.get('status')!='published'),'approved_title':live['title'] if live else None}
 
 @router.get('',response_model=list[Result])
-async def list_articles(customer_id:str|None=None,user=Depends(current_user),review_due:bool=False):
+async def list_articles(customer_id:str|None=None,user=Depends(current_user),review_due:bool=False,
+                        queue:Literal['all','pending','changes','resolutions','due']='all',
+                        skip:int=0,limit:int=200,q:str=''):
     await require(user,'knowledge.write')
     if customer_id:await customer_record(user,customer_id,'customer.read')
-    query=scope_filter(user,customer_id)
-    if review_due:
-        from datetime import datetime, timezone, timedelta
-        cutoff=(datetime.now(timezone.utc)-timedelta(days=180)).isoformat()
-        query={'$and':[query,{'ai_approval.state':'approved','website_visible':True,
-            'approved_snapshot.visibility':'customer','approved_snapshot.customer_id':None,
-            '$or':[{'ai_approval.approved_at':{'$lt':cutoff}},{'ai_approval.approved_at':None}]}]}
-    rows=await db.knowledge_articles.find(query,{'_id':0}).sort('updated_at',-1).to_list(200)
-    return [manager_view(r) for r in rows]
+    if skip<0 or not 1<=limit<=200 or len(q)>100:
+        fail(422,'INVALID_SEARCH','Use a valid page and up to 100 search characters.')
+    if review_due:queue='due'
+    conditions=[scope_filter(user,customer_id)]
+    if queue!='all':conditions.append(queue_condition(queue))
+    if q.strip():
+        expression=re.compile(re.escape(q.strip()),re.IGNORECASE)
+        conditions.append({'$or':[{field:expression} for field in
+            ('title','translations.en.title','translations.el.title','category','tags')]})
+    order='ai_approval.approved_at' if queue=='due' else 'updated_at'
+    rows=await db.knowledge_articles.find({'$and':conditions},{'_id':0}).sort(
+        [(order,-1 if queue=='all' else 1),('id',1)]).skip(skip).limit(limit).to_list(limit)
+    return [manager_view(row) for row in rows]
 
 async def list_readable(user,customer_id=None):
     await require(user,'ai.use')
@@ -154,17 +162,10 @@ async def approve_article(id:str,body:Approval,user=Depends(current_user)):
     update={'updated_at':now()}
     if body.action=='approve':
         if not body.reviewed_and_redacted:fail(422,'REVIEW_REQUIRED','Confirm accuracy, access scope and removal of sensitive data before approval.')
-        texts=[row.get('title',''),row.get('content','')]+[v for tr in (row.get('translations') or {}).values() for k,v in tr.items() if k in ('title','content','description')]
-        if any(redact(text)!=text for text in texts):fail(422,'SENSITIVE_CONTENT_DETECTED','Remove credential-like or sensitive identifiers before approving this article.')
-        if row.get('resolution_origin'):
-            from assistant_policy import restricted_guidance
-            if user['id'] in (row.get('created_by'),row.get('resolution_editor')):
-                fail(403,'SECOND_REVIEWER','A different reviewer must approve this resolution.')
-            texts.extend(row.get(k,'') for k in ('category','description','alt','seo_title','seo_description','slug','source_url','image'))
-            texts.extend(row.get('tags') or [])
-            texts.extend(v for tr in (row.get('translations') or {}).values() for v in tr.values() if isinstance(v,str))
-            if any(restricted_guidance(text) or redact(text)!=text for text in texts if text):
-                fail(422,'SPECIALIST_REQUIRED','Remove private identifiers, external links and technical procedures before approval.')
+        issue=approval_issue(row,user['id'])
+        if issue=='SECOND_REVIEWER':fail(403,issue,'A different reviewer must approve this resolution.')
+        if issue=='SPECIALIST_REQUIRED':fail(422,issue,'Remove private identifiers, external links and technical procedures before approval.')
+        if issue:fail(422,issue,'Remove sensitive identifiers from the article, translations and metadata before approval.')
         approved=snapshot(row)
         if row.get('website_visible'):validate_website(approved)
         update.update(approved_snapshot=approved,ai_approval={'state':'approved','content_hash':content_hash(approved),'approved_by':user['id'],'approved_at':now(),'reason':body.reason},approved_by=user['id'],status='published')

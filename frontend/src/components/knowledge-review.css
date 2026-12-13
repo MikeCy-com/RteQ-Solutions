@@ -1,0 +1,14 @@
+.knowledge-queues{display:flex;flex-wrap:wrap;gap:.45rem;margin:1rem 0}
+.knowledge-queues button{border:1px solid #87939d66;background:transparent;color:inherit;padding:.6rem .8rem;border-radius:.55rem;cursor:pointer;font:inherit;font-size:.86rem}
+.knowledge-queues button[aria-pressed=true]{background:#153348;color:white;border-color:#153348}
+.knowledge-comparison{font-size:.9rem;overflow-wrap:anywhere;line-height:1.55}
+.knowledge-comparison h4{margin:1rem 0 .25rem}
+.knowledge-comparison dl{margin:0}
+.knowledge-comparison [role=alert],.knowledge-comparison [role=status]{border-inline-start:3px solid #df922d;padding:.5rem .85rem}
+.review-field{padding:.55rem 0;border-bottom:1px solid #87939d40}
+.review-field dt{font-weight:600}
+.review-field.changed em{font-size:.74rem;background:#fff0d6;color:#674113;padding:.15rem .5rem;margin-inline-start:.5rem;border-radius:.4rem;font-style:normal}
+.review-field dd{margin:.25rem 0 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(12rem,100%),1fr));gap:.9rem;white-space:pre-wrap}
+.review-field dd div{min-width:0}
+.review-field dd small{display:block;font-weight:600;margin-bottom:.3rem}
+.review-field.changed dd div:last-child{border-inline-start:3px solid #32967c;padding-inline-start:.65rem}

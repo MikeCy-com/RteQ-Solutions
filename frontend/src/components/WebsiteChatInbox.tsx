@@ -3,13 +3,14 @@ import {Image as ImageIcon,MessageCircle,RefreshCw,Send,Settings2} from 'lucide-
 import {useLocation} from 'react-router-dom';
 import {useApp} from '../context';
 import {api} from '../api';
+import {chatGuides,guideCode} from '../chat-guides';
 import ChatTranscript from './ChatTranscript';
 import './WebsiteChatInbox.css';
 
 const initialSettings={enabled:true,timezone:'Europe/Nicosia',greeting:{en:'',el:''},display_name:{en:'RTEQ Solutions',el:'RTEQ Solutions'},business_hours:{en:'',el:''},store_address:{en:'',el:''},suggestions:{en:[],el:[]}};
 export default function WebsiteChatInbox(){
  const{language,user,error}=useApp();const greek=language==='el';const route=useLocation();
- const[rows,setRows]=useState<any[]>([]),[selected,setSelected]=useState<any>(null),[reply,setReply]=useState(''),[busy,setBusy]=useState(false),[showSettings,setShowSettings]=useState(false),[settings,setSettings]=useState<any>(initialSettings),[settingsBusy,setSettingsBusy]=useState(false),[filter,setFilter]=useState('all');
+ const[rows,setRows]=useState<any[]>([]),[selected,setSelected]=useState<any>(null),[reply,setReply]=useState(''),[busy,setBusy]=useState(false),[showSettings,setShowSettings]=useState(false),[settings,setSettings]=useState<any>(initialSettings),[settingsBusy,setSettingsBusy]=useState(false),[filter,setFilter]=useState(()=>new URLSearchParams(route.search).get('queue')==='waiting_agent'?'waiting_agent':'all');
  const admin=user.roles.some((role:string)=>['super_admin','admin'].includes(role));
  const canWrite=user.permissions?.includes('message.write')||
   (user.permissions?.includes('sales.view')&&user.roles.some((role:string)=>['sales_rep','sales_manager'].includes(role)));
@@ -127,7 +128,7 @@ export default function WebsiteChatInbox(){
    </div>}
   </div>
   <div className="rteq-inbox-columns"><aside className="rteq-inbox-list">{filtered.length?filtered.map(row=><button type="button" key={row.id} className={selected?.chat?.id===row.id?'active':''} disabled={busy} onClick={()=>select(row.id)} data-testid={'website-chat-'+row.id}><strong>{row.name}</strong><span>{row.subject||row.category}</span><small>{row.email||row.phone} · {label(row.status)}{row.assigned_user_id===user.id&&(greek?' · Δική μου':' · Mine')}</small>{row.unread&&<i/>}</button>):<p>{greek?'Δεν υπάρχουν συνομιλίες.':'No website chats yet.'}</p>}</aside>
-   <article className="rteq-inbox-detail">{selected?<><div className="rteq-inbox-person"><h3>{selected.chat.name}</h3><p>{selected.chat.email||''}{selected.chat.email&&selected.chat.phone?' · ':''}{selected.chat.phone||''}</p><span>{selected.chat.category} · {label(chat.status)}</span>{selected.chat.product_interest&&<p><strong>{greek?'Ενδιαφέρον προϊόντος:':'Product interest:'}</strong> <a href={selected.chat.product_interest.path} target="_blank" rel="noopener noreferrer">{selected.chat.product_interest.title}</a></p>}</div>
+   <article className="rteq-inbox-detail">{selected?<><div className="rteq-inbox-person"><h3>{selected.chat.name}</h3><p>{selected.chat.email||''}{selected.chat.email&&selected.chat.phone?' · ':''}{selected.chat.phone||''}</p><span>{selected.chat.category} · {label(chat.status)} · {chatGuides[guideCode(chat.guide_language)]?.name||(chat.language==='el'?'Ελληνικά':'English')}</span>{selected.chat.product_interest&&<p><strong>{greek?'Ενδιαφέρον προϊόντος:':'Product interest:'}</strong> <a href={selected.chat.product_interest.path} target="_blank" rel="noopener noreferrer">{selected.chat.product_interest.title}</a></p>}</div>
    {selected.key_quote&&<div className="rteq-inbox-quote"><strong>{greek?'Αίτημα προσφοράς κλειδιού':'Car key quotation'}</strong><p>{selected.key_quote.make} {selected.key_quote.model} · {selected.key_quote.year}</p><p>{selected.key_quote.notes}</p><a href={'/api/v1/staff/website-chats/'+selected.chat.id+'/key-image'} target="_blank" rel="noopener noreferrer"><ImageIcon size={16}/>{greek?'Προβολή φωτογραφίας κλειδιού':'View private key photograph'}</a></div>}
    <div className="rteq-chat-ownership" data-testid="chat-ownership">
     <strong>{mine?(greek?'Ανατέθηκε σε εσάς':'Assigned to you'):owner?(greek?'Ανατέθηκε σε άλλον εκπρόσωπο':'Assigned to another agent'):label(chat.status)}</strong>

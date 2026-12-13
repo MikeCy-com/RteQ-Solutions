@@ -23,6 +23,10 @@ def classify(subject, description):
 # Only the fixed guide, verified opening times and official address are used here.
 # All other requests in these languages go to staff, without model generation.
 GUIDES = {
+ 'ro': ('program de lucru|orar|cand deschideti','adresa|unde va aflati','licent|reinnoi|prelungire','operator|persoana|agent|consultant',
+        'Program de lucru','Adresă','În portal, deschideți lista de dispozitive și selectați asistența pentru dispozitivul dorit. Cererea unei oferte nu prelungește licența.','Solicitarea a fost trimisă echipei RTEQ. Veți primi răspunsul aici.'),
+ 'pl': ('godziny otwarcia|kiedy otwarte','adres|gdzie jestescie','licencj|odnowi|przedlu','konsultant|czlowiek|pracownik|agent',
+        'Godziny otwarcia','Adres','W portalu wybierz urządzenie i otwórz pomoc techniczną. Prośba o wycenę nie przedłuża licencji.','Prośba została przekazana zespołowi RTEQ. Odpowiedź pojawi się tutaj.'),
  'de': ('offnungszeiten|wann.*geoffnet|wann.*offen','adresse|standort|wo seid','lizenz|erneuern','mitarbeiter|mensch|berater',
         'Öffnungszeiten','Adresse','Öffnen Sie im Kundenportal „Tools“ und wählen Sie die gewünschte Verlängerung. Eine Angebotsanfrage verlängert die Lizenz noch nicht.','Ihre Anfrage wurde an das RTEQ-Team weitergeleitet.'),
  'fr': ('horaires|heures d.ouverture','adresse|ou etes','licence|renouvel','conseiller|humain|operateur',
@@ -36,10 +40,14 @@ GUIDES = {
 }
 
 
+def asks_for_agent(question,language):
+    return language in GUIDES and bool(re.search(GUIDES[language][3],normalized(question)))
+
+
 def guide(question, config):
     text=normalized(question).strip()
-    prefix=re.match(r'^\[(de|fr|it|es|bg)\]\s*',text)
-    if not prefix:
+    prefix=re.match(r'^\[([a-z]{2})\]\s*',text)
+    if not prefix or prefix.group(1) not in GUIDES:
         return None
     language=prefix.group(1)
     words=text[prefix.end():]

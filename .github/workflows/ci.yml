@@ -146,7 +146,7 @@ jobs:
           tests/test_customer360_settings_projection.py
           tests/test_dealer_access_admin.py
           tests/test_role_capability_matrix.py
-          tests/test_role_admin_policy.py tests/test_custom_roles.py tests/test_ai_extractive.py tests/test_ai_policy_controls.py
+          tests/test_role_admin_policy.py tests/test_custom_roles.py tests/test_ai_extractive.py tests/test_ai_policy_controls.py tests/test_assistant_review.py
           tests/test_role_capability_bundles.py
           tests/test_admin_permission_overrides.py
           tests/test_emergency_session_revocation.py
@@ -257,7 +257,7 @@ jobs:
           done
           exit 1
       - name: Verify database startup, supplier transactions and customer workflows
-        run: python -m pytest -c tests/pytest_ai.ini tests/test_shop_suppliers.py tests/test_customer_import.py tests/test_event_registration_integration.py tests/test_customer_invites_integration.py tests/test_database_startup_integration.py tests/test_live_chat_integration.py
+        run: python -m pytest -c tests/pytest_ai.ini tests/test_shop_suppliers.py tests/test_customer_import.py tests/test_event_registration_integration.py tests/test_customer_invites_integration.py tests/test_database_startup_integration.py tests/test_live_chat_integration.py tests/test_assistant_review_integration.py
         working-directory: backend
         env:
           RTEQ_TEST_MONGO_URI: mongodb://127.0.0.1:27018/?directConnection=true

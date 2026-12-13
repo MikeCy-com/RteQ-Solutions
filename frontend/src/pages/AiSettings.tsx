@@ -7,6 +7,7 @@ import {useResourceEffect} from '../hooks';
 import {AiNav} from '../components/AiShared';
 import {PageHeading,Button,Field,Modal,Badge,Notice,DateText} from '../components/Elements';
 import {InlineError} from '../components/InlineError';
+import {chatGuides} from '../chat-guides';
 import '../ai.css';
 
 export default function AiSettings({embedded=false}:{embedded?:boolean}){
@@ -98,7 +99,7 @@ export default function AiSettings({embedded=false}:{embedded?:boolean}){
       {[
        ['use_approved_resolutions','Use separately reviewed support resolutions in assistant answers','Χρήση εγκεκριμένων λύσεων υποστήριξης'],
        ['ticket_classification','Suggest ticket topics to staff without changing cover or priority','Αυτόματη ταξινόμηση αιτημάτων χωρίς αλλαγή κάλυψης ή προτεραιότητας'],
-       ['multilingual_guides','Offer guided help in Bulgarian, German, French, Italian and Spanish','Καθοδήγηση στα βουλγαρικά, γερμανικά, γαλλικά, ιταλικά και ισπανικά'],
+       ['multilingual_guides','Offer guided help in Bulgarian, German, French, Italian, Spanish, Polish and Romanian','Καθοδήγηση στα βουλγαρικά, γερμανικά, γαλλικά, ιταλικά, ισπανικά, πολωνικά και ρουμανικά'],
        ['device_recommendations','Show compatible products for registered tools','Προτάσεις για καταχωρημένα εργαλεία']
       ].map(([key,en,gr])=><label key={key} className="checkbox-label"><input type="checkbox" data-testid={'policy-'+key} disabled={busy||!!dirty} checked={policy[key]} onChange={event=>setPolicy({...policy,[key]:event.target.checked})}/>{el?gr:en}</label>)}
       <label className="checkbox-label"><input type="checkbox" data-testid="learn-from-staff" disabled={busy||!!dirty} checked={policy.learn_from_staff} onChange={event=>setPolicy({...policy,learn_from_staff:event.target.checked})}/>{el?'Προτεραιότητα σε δημόσια άρθρα που αναφέρουν τεχνικοί και διαχειριστές':'Prioritise public articles cited by technicians and administrators'}</label>
@@ -143,7 +144,29 @@ function AssistantInsights({el}:{el:boolean}){
     ['unanswered','No confirmed answer','Χωρίς επιβεβαιωμένη απάντηση']].map(([key,en,gr])=><div key={key}><strong>{report[key]}</strong> {t(en,gr)}</div>)}</div>
    <p>{t('Recorded AI runs','Καταγεγραμμένες εκτελέσεις')} {report.runs} · {report.failed} {t('failed','αποτυχίες')} · {report.tokens} tokens ({report.metered} {t('metered runs','μετρημένες εκτελέσεις')})</p>
    <p>{t('Topics to review','Θέματα για έλεγχο')} · {Object.keys(report.topics).sort((a,b)=>report.topics[b]-report.topics[a]).map(k=>labels[k]+' '+report.topics[k]).join(' · ')||'—'}</p>
-   <p><a className="text-link" href="/workspace/messages?tab=live">{report.awaiting_agent} {t('waiting for an agent','σε αναμονή')}</a> · <a className="text-link" href="/workspace/knowledge?review=due">{report.review_due} {t('public articles due for review','δημόσια άρθρα προς έλεγχο')}</a></p>
+   <h3>{t('Live agent queue','Αναμονή εκπροσώπου')}</h3>
+   <div className="shop-kpis" data-testid="assistant-inbox-stats">
+    <a className="text-link" href="/workspace/messages?tab=live&queue=waiting_agent"><strong>{report.awaiting_agent}</strong> {t('Waiting for an agent','Αναμονή εκπροσώπου')}</a>
+    <div><strong>{report.waiting_15m}</strong> {t('Waiting 15 minutes or more','Αναμονή τουλάχιστον 15 λεπτών')}</div>
+    <div><strong>{report.assigned}</strong> {t('Assigned conversations','Ανατεθειμένες συνομιλίες')}</div>
+   </div>
+   <small>{t('Wait time counts chats with a recorded queue time.','Η διάρκεια υπολογίζεται για συνομιλίες με γνωστή ώρα εισόδου.')}</small>
+   {report.review?.pending!==undefined&&<>
+    <h3>{t('Knowledge review','Έλεγχος γνώσεων')}</h3>
+    <div className="shop-kpis" data-testid="assistant-review-stats">
+     {[['pending','Awaiting approval','Προς έγκριση'],['changes','Updated drafts','Αλλαγές σε άρθρα'],['resolutions','Support resolutions','Λύσεις υποστήριξης'],['due','Public review due','Δημόσια άρθρα προς επανέλεγχο']].map(([key,en,gr])=>
+      <a key={key} className="text-link" href={'/workspace/knowledge?review='+key}><strong>{report.review[key]}</strong> {t(en,gr)}</a>)}
+    </div>
+    <small>{t('Shared articles only. Updated drafts and support resolutions can overlap.','Μόνο κοινόχρηστα άρθρα. Οι κατηγορίες μπορεί να επικαλύπτονται.')}</small>
+   </>}
+   {!!Object.keys(report.languages||{}).length&&<>
+    <h3>{t('Assistant replies by language · 30 days','Απαντήσεις ανά γλώσσα · 30 ημέρες')}</h3>
+    <div className="table-wrap"><table data-testid="assistant-language-stats">
+     <thead><tr><th>{t('Language','Γλώσσα')}</th><th>{t('Replies','Απαντήσεις')}</th><th>{t('Of which handed off','Από αυτές με παραπομπή')}</th></tr></thead>
+     <tbody>{Object.keys(report.languages).sort().map(code=><tr key={code}><td>{chatGuides[code]?.name||(code==='el'?'Ελληνικά':'English')}</td>
+      <td>{report.languages[code].answers}</td><td>{report.languages[code].handoffs}</td></tr>)}</tbody></table></div>
+   </>}
+   <p>{t('Last checked','Τελευταίος έλεγχος')} <DateText value={report.as_of}/></p>
    <small>{t('Handoff reasons are counted from the date tracking began. Token totals include only runs with reported usage.','Οι λόγοι παραπομπής μετρώνται από την έναρξη καταγραφής. Μόνο διαθέσιμες μετρήσεις token.')}</small>
   </>}
  </section>;

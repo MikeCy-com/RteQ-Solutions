@@ -16,7 +16,7 @@ from core import db,Input,document,now,fail,rate_limit,require,permissions,staff
 from ai_knowledge import retrieve_public
 from ai_extractive import grounded_extractive_answer
 from ai_text import redact
-from customer_assistance import guide
+from customer_assistance import guide, GUIDES, asks_for_agent
 from assistant_policy import learn_from_reply,rank_public,needs_specialist,wants_agent,website_faq
 from notification_center import notify
 
@@ -76,7 +76,7 @@ def allowed_origin(request):
 
 def session_view(row):
     return {key:row.get(key) for key in ('id','name','email','phone','language','status','category','subject',
-        'updated_at','created_at','key_quote_id','product_interest','last_message_at')}
+        'updated_at','created_at','key_quote_id','product_interest','last_message_at','guide_language')}
 
 
 def staff_view(row):
@@ -178,7 +178,7 @@ class StartChat(Input):
         return self
 
 class PublicSend(Input):
-    guide_language:Literal['','de','it','fr','es','bg']=''
+    guide_language:Literal['','de','it','fr','es','bg','pl','ro']=''
     request_agent:bool=False
     token:str=Field(min_length=30,max_length=160)
     text:str=Field(min_length=2,max_length=2000)
@@ -196,7 +196,7 @@ class AccountChatStart(Input):
         return self
 
 class AccountSend(Input):
-    guide_language:Literal['','de','it','fr','es','bg']=''
+    guide_language:Literal['','de','it','fr','es','bg','pl','ro']=''
     request_agent:bool=False
     text:str=Field(min_length=2,max_length=2000)
     language:Literal['en','el']='en'
@@ -394,14 +394,15 @@ async def send_website_message(id:str,text:str,language:str,row:dict,request:Req
     if row['message_count']>=150:fail(429,'CHAT_LIMIT','This conversation has reached its message limit.')
     question=text.strip()
     category=intent(question)
-    if request_agent or wants_agent(question) or row['status'] in ('waiting_agent','human'):
+    requested=request_agent or wants_agent(question) or asks_for_agent(question,guide_language)
+    if requested or row['status'] in ('waiting_agent','human'):
         category=row.get('category','general')
     message=document(chat_id=id,role='user',body=question,mode='visitor',language=language)
     await db.website_chat_messages.insert_one(message.copy())
     if row['status'] in ('waiting_agent','human'):
         # An agent owns the thread now; don't send a repeated bot handoff.
         answer,needs_agent,links,sources='',False,[],[]
-    elif request_agent or wants_agent(question):
+    elif requested:
         answer=('Σας συνδέουμε με την ομάδα RTEQ. Θα απαντήσουμε εδώ.' if language=='el'
                 else 'Your request is in the RTEQ team’s queue. An agent will reply here.')
         needs_agent,links,sources=True,[],[]
@@ -410,16 +411,20 @@ async def send_website_message(id:str,text:str,language:str,row:dict,request:Req
             ('['+guide_language+'] ' if guide_language else '')+question,language,category)
         except Exception:
             answer,needs_agent,links,sources=PROMPTS[language]['handoff'],True,[],[]
+    if needs_agent and guide_language in GUIDES:
+        answer=GUIDES[guide_language][-1]
     if needs_agent and not answer:answer=PROMPTS[language]['handoff']
     agent_message=document(chat_id=id,role='assistant',body=answer,
         mode='handoff' if needs_agent else 'knowledge' if sources else 'guided',
-        topic=category, escalation=('requested' if request_agent or wants_agent(question) else
+        topic=category, escalation=('requested' if requested else
             'specialist' if needs_specialist(question) else 'unanswered') if needs_agent else None,
-        language=language,links=links,source_ids=sources) if answer else None
+        language=language,guide_language=guide_language,links=links,source_ids=sources) if answer else None
     new_status='waiting_agent' if needs_agent and row['status']!='human' else row['status']
     category=category if category!='general' else row.get('category','general')
     roles=recipient_roles(category)
     changes={'updated_at':now(),'last_message_at':now(),'status':new_status,'category':category,'recipient_roles':roles,'subject':question[:120]}
+    if row['status']=='bot' or guide_language:
+        changes['guide_language']=guide_language
     if new_status=='waiting_agent' and row['status']!='waiting_agent':
         changes['queued_at']=changes['updated_at']
     if category=='product' and links and links[0].get('id'):changes['product_interest']=links[0]
@@ -443,7 +448,7 @@ async def send_website_message(id:str,text:str,language:str,row:dict,request:Req
     if needs_agent and row['status']=='bot':
         await notify('website_chat.escalated',entity_id=id,summary='Website chat needs a live agent',recipient_roles=roles)
     await audit(None,'website_chat.message_received','website_chat',id,after={'intent':category,'handoff':needs_agent})
-    return {'chat':session_view({**row,'status':new_status,'category':category}),
+    return {'chat':session_view({**row,**(changes if saved.matched_count else {}),'status':new_status,'category':category}),
         'messages':[safe_message(m) for m in [message,agent_message] if m],
         'handoff':new_status=='waiting_agent','key_quote_requested':category=='key_quote' and new_status=='bot'}
 
