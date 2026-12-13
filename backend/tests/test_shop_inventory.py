@@ -87,7 +87,7 @@ def test_product_projection_hides_selling_prices_without_pricing_view_permission
             'variants': [{'id': 'published-variant', 'price_minor': 12900}],
         },
     }
-    catalogue_user = {'roles': ['catalogue_manager'], 'permissions': ['shop.products.view']}
+    catalogue_user = {'roles': ['catalog_manager']}
     projection = product_projection(row, catalogue_user)
     assert 'price_minor' not in projection
     assert 'list_price_minor' not in projection
@@ -97,7 +97,7 @@ def test_product_projection_hides_selling_prices_without_pricing_view_permission
     assert 'list_price_minor' not in projection['publication']
     assert 'price_minor' not in projection['publication']['variants'][0]
 
-    pricing_user = {'roles': ['shop_manager'], 'permissions': ['shop.pricing.view']}
+    pricing_user = {'roles': ['shop_manager']}
     pricing_projection = product_projection(row, pricing_user)
     assert pricing_projection['price_minor'] == 15900
     assert pricing_projection['variants'][0]['price_minor'] == 12900
