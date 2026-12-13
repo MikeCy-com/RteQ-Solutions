@@ -210,7 +210,9 @@ def expo_payload(token, language="en", notice_id="", notice=None):
                  "kind": (notice or {}).get("kind", ""),
                  "order_id": (notice or {}).get("order_id", ""),
                  "ticket_id": (notice or {}).get("ticket_id", ""),
-                 "license_domain": (notice or {}).get("license_domain", "")},
+                 "license_domain": (notice or {}).get("license_domain", ""),
+                 "cart_count": (notice or {}).get("cart_count", 0),
+                 "shop_path": (notice or {}).get("shop_path", "")},
     }
 
 
@@ -308,7 +310,7 @@ async def process_one():
         "language": 1, "roles": 1, "customer_ids": 1, "organization_id": 1, "grants": 1, "denials": 1,
         "notification_preferences": 1})
     notice = await db.notifications.find_one({"id": job["notice_id"], "channel": "in_app"},
-        {"_id": 0, "id": 1, "customer_id": 1, "kind": 1, "order_id": 1, "ticket_id": 1, "license_domain": 1})
+        {"_id": 0, "id": 1, "customer_id": 1, "kind": 1, "order_id": 1, "ticket_id": 1, "license_domain": 1, "cart_count": 1, "shop_path": 1})
     preferences = notification_preferences(user or {})
     roles = set((user or {}).get("roles") or [])
     if not device or not user or not notice or not roles.issubset({"customer", "dealer"}) or not roles or not preferences["in_app"] or not preferences["push"]:
