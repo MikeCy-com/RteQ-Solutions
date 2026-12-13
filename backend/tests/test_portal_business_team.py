@@ -188,3 +188,61 @@ def test_business_team_disable_rejects_concurrent_contact_change(monkeypatch):
         update.assert_awaited_once()
 
     asyncio.run(run())
+
+
+
+def test_business_team_invitation_uses_existing_customer_invite_workflow(monkeypatch):
+    import customer_invites
+    contact = {'id':'contact-1','customer_id':'company-1','email':'tech@example.test',
+               'portal_user_id':None,'team_role':'technician'}
+    issue = AsyncMock(return_value={'ok':True,'delivery_queued':True})
+    monkeypatch.setattr(portal_business,'business_owner_customer',AsyncMock(return_value={'id':'company-1'}))
+    monkeypatch.setattr(portal_business.db if hasattr(portal_business,'db') else SimpleNamespace(),
+                        'customer_contacts', SimpleNamespace(find_one=AsyncMock(return_value=contact)),
+                        raising=False)
+    monkeypatch.setattr(customer_invites,'_issue',issue)
+    monkeypatch.setattr(portal_business,'audit',AsyncMock())
+
+    async def run():
+        result = await portal_business.invite_business_team_member(
+            'company-1','contact-1',
+            {'id':'owner-1','roles':['customer'],'customer_ids':['company-1']},
+        )
+        assert result == {'ok':True,'delivery_queued':True}
+        issue.assert_awaited_once()
+        args,kwargs=issue.await_args
+        assert args[0]=='company-1'
+        assert args[1].contact_id=='contact-1'
+        assert args[2]['id']=='owner-1'
+        assert kwargs['manual'] is False
+
+    asyncio.run(run())
+
+
+def test_business_team_profile_update_is_contact_and_revision_scoped(monkeypatch):
+    contact={'id':'contact-1','customer_id':'company-1','record_version':2,
+             'name':'Old name','phone':'111','language':'en'}
+    updates=[]
+    async def update_one(query,change):
+        updates.append((query,change))
+        return SimpleNamespace(modified_count=1)
+    monkeypatch.setattr(portal_business,'business_owner_customer',AsyncMock(return_value={'id':'company-1'}))
+    monkeypatch.setattr(portal_business,'db',SimpleNamespace(customer_contacts=SimpleNamespace(
+        find_one=AsyncMock(return_value=contact),update_one=AsyncMock(side_effect=update_one))))
+    monkeypatch.setattr(portal_business,'audit',AsyncMock())
+
+    async def run():
+        result=await portal_business.update_business_team_member(
+            'company-1','contact-1',
+            portal_business.TeamMemberUpdate(name='Updated name',phone='222',language='el',record_version=2),
+            {'id':'owner-1','roles':['customer'],'customer_ids':['company-1']},
+        )
+        assert result=={'ok':True}
+        query,change=updates[0]
+        assert query=={'id':'contact-1','customer_id':'company-1','record_version':2}
+        assert change['$set']['name']=='Updated name'
+        assert change['$set']['phone']=='222'
+        assert change['$set']['language']=='el'
+        assert change['$inc']=={'record_version':1}
+
+    asyncio.run(run())
