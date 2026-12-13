@@ -1,5 +1,6 @@
 """Private, permission-specific customer activity and approved download pages."""
 import re
+from typing import Literal
 from urllib.parse import urlsplit
 from fastapi import APIRouter, Depends, Response
 from pydantic import Field
@@ -89,6 +90,7 @@ async def activity(customer_id:str,response:Response,user=Depends(current_user))
 
 
 class Registration(Input):
+    language:Literal['en','el']='en'
     name:str=Field(min_length=2,max_length=100)
     brand:str=Field(min_length=1,max_length=60)
     serial_number:str=Field(min_length=2,max_length=160,pattern=r'^[A-Za-z0-9][A-Za-z0-9._/ -]+$')
@@ -104,8 +106,12 @@ async def register(cid:str,body:Registration,user=Depends(current_user)):
     await customer_record(user,cid,'support.read')
     if '://' in body.serial_number or any(c in body.brand+body.name for c in '\r\n'):
         fail(422,'INVALID_DEVICE','Check the device details.')
-    ticket=Ticket(customer_id=cid,category='sales',subject='Device registration · '+body.name,
-                  description='Please verify ownership before registering this device. '+body.brand+' · '+body.name+
+    el=body.language=='el'
+    title='Εγγραφή συσκευής' if el else 'Device registration'
+    prompt=('Επιβεβαιώστε την ιδιοκτησία πριν από την εγγραφή της συσκευής.' if el else
+            'Please verify ownership before registering this device.')
+    ticket=Ticket(customer_id=cid,category='sales',subject=title+' · '+body.name,
+                  description=prompt+' '+body.brand+' · '+body.name+
                               ' · '+mask_identifier(body.serial_number))
     result=await open_ticket(ticket,user,idempotency_key=body.request_id,source='device_registration',registration=body)
     return {'id':result['id'],'ticket_no':result['ticket_no']}

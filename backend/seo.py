@@ -123,7 +123,8 @@ async def metadata(path):
     elif bare=='/company':
         description = ('Γνωρίστε τη RTEQ Automotive Solutions Ltd, την εξέλιξή μας από την ImmoTools Cyprus και τον ιδρυτή Αντώνη Αρέστη.' if lang=='el' else 'Meet RTEQ Automotive Solutions Ltd, discover our roots in ImmoTools Cyprus and learn about founder Antonis Aresti.')
         body = description
-    canonical=ORIGIN+local_path(bare,lang)
+    canonical_path='/shop' if bare=='/products' else bare
+    canonical=ORIGIN+local_path(canonical_path,lang)
     if bare in STATIC:
         override=seo.get('page_metadata',{}).get(bare,{})
         title=loc(override.get('title'),lang) or title
@@ -131,10 +132,10 @@ async def metadata(path):
         noindex=noindex or bool(override.get('noindex',False))
     if not schema:schema={'@type':'WebPage','name':title}
     schema.update({'@context':'https://schema.org','url':canonical,'inLanguage':'el' if lang=='el' else 'en'})
-    alternate=[{'lang':l,'url':ORIGIN+local_path(bare,l)} for l in ('en','el')]
+    alternate=[{'lang':l,'url':ORIGIN+local_path(canonical_path,l)} for l in ('en','el')]
     head=f'<title>{esc(title.replace(chr(10)," ")+seo.get("title_suffix",""))}</title><meta name="description" content="{esc(description)}"><link rel="canonical" href="{esc(canonical)}"><meta name="robots" content="{"noindex, nofollow" if noindex else "index, follow"}">'
     head+=''.join(f'<link rel="alternate" hreflang="{l["lang"]}" href="{esc(l["url"])}">' for l in alternate)
-    head+=f'<link rel="alternate" hreflang="x-default" href="{esc(ORIGIN+bare)}"><meta property="og:type" content="{"article" if schema.get("@type")=="Article" else "website"}"><meta property="og:title" content="{esc(title)}"><meta property="og:description" content="{esc(description)}"><meta property="og:url" content="{esc(canonical)}"><meta property="og:image" content="{esc(absolute(image))}"><meta name="twitter:card" content="summary_large_image">'
+    head+=f'<link rel="alternate" hreflang="x-default" href="{esc(ORIGIN+canonical_path)}"><meta property="og:type" content="{"article" if schema.get("@type")=="Article" else "website"}"><meta property="og:title" content="{esc(title)}"><meta property="og:description" content="{esc(description)}"><meta property="og:url" content="{esc(canonical)}"><meta property="og:image" content="{esc(absolute(image))}"><meta name="twitter:card" content="summary_large_image">'
     jsonld=json.dumps(schema,ensure_ascii=False).replace('<','\\u003c').replace('>','\\u003e')
     head+='<script type="application/ld+json">'+jsonld+'</script>'
     nav=''.join(f'<a href="{esc(local_path(n["path"],lang))}">{esc(loc(n.get("label"),lang) or cfg["labels"][lang].get(n["label_key"],n["label_key"]))}</a> ' for n in cfg['public_nav'] if n['visible'])
@@ -149,15 +150,22 @@ async def resolve(path:str=Query('/',max_length=500)):return await metadata(path
 async def sitemap():
     cfg=await db.settings.find_one({'id':'site'},{'_id':0})
     overrides=cfg['composition']['seo'].get('page_metadata',{})
-    paths=[p for p in STATIC if p not in ('/search','/cart','/assistant','/products/compare','/partners') and not overrides.get(p,{}).get('noindex',False)]
+    paths=[p for p in STATIC if p not in ('/search','/cart','/assistant','/products/compare','/partners','/products') and not overrides.get(p,{}).get('noindex',False)]
     from shop_category_tree import active_categories
-    paths.extend('/shop/category/'+row['slug'] for row in await active_categories())
+    def add(prefix,slug):
+        if isinstance(slug,str) and re.fullmatch(r'[\w-]+',slug):
+            paths.append(prefix+slug)
+    for row in await active_categories():
+        add('/shop/category/',row.get('slug'))
     for kind,coll in COLLECTIONS.items():
         if kind=='articles':
-            paths.extend('/knowledge/'+slug for slug in await public_slugs());continue
-        async for r in db[coll].find({'publication':{'$type':'object'},'publication.noindex':{'$ne':True}},{'_id':0,'publication.slug':1}):paths.append(PREFIX[kind]+r['publication']['slug'])
+            for slug in await public_slugs():
+                add('/knowledge/',slug)
+            continue
+        async for r in db[coll].find({'publication':{'$type':'object'},'publication.noindex':{'$ne':True}},{'_id':0,'publication.slug':1}):
+            add(PREFIX[kind],r['publication'].get('slug'))
     entries=[]
-    for path in paths:
+    for path in dict.fromkeys(paths):
         for lang in ('en','el'):
             links=''.join(f'<xhtml:link rel="alternate" hreflang="{l}" href="{esc(ORIGIN+local_path(path,l))}"/>' for l in ('en','el'))
             entries.append(f'<url><loc>{esc(ORIGIN+local_path(path,lang))}</loc>{links}</url>')

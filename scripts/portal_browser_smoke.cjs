@@ -31,11 +31,18 @@ const config = {
 const customer = {id:'sample',name:'Test Workshop',roles:['customer'],account_type:'business',
   business_approval_state:'approved', customer_ids:['shop'],permissions:['self.read','self.write']};
 const admin = {id:'reviewer', name:'Test Reviewer',roles:['super_admin'],
-  permissions:['tuning.catalog.read','tuning.catalog.manage']};
+  permissions:['tuning.catalog.read','tuning.catalog.manage','operations.alerts.read']};
 function respond(url,staff,account) {
   const endpoint=url.pathname.slice('/api/v1'.length);
   switch(endpoint) {
     case '/public/config': return config;
+    case '/admin/operational-health': return {services:{},counters:{},queues:{},generated_at:'2026-03-01'};
+    case '/admin/editor-overview': return {counts:{products:1},checked:'2026-03-01'};
+    case '/admin/quality-report': return {checked_at:'2026-03-01',sections:{
+      lookup:{ms:1,value:true},devices:{ms:5,value:{groups:0,examples:[]}},
+      answers:{ms:3,value:{scores:{assistant:{correct:2,incorrect:1,unanswered:1}},
+        gaps:[{topic:'general',reason:'unanswered',chat:'sample-chat',at:'2026-03-01'}]}}
+    }};
     case '/auth/session': return {user:account || (staff?admin:customer)};
     case '/account/website-chats':return {conversations:[{id:'sample-chat',status:'human'}]};
     case '/staff/website-chats':return [{id:'sample-chat',name:'Sample visitor',status:'waiting_agent'}];
@@ -192,6 +199,13 @@ async function smoke(browser,width,staff,launch='',account=null) {
       }else{
         const home=staff?'/workspace':'/portal';
         await test('dashboard-greeting').waitFor();
+        if(staff&&!account){
+          await test('quality-run').click();
+          await page.getByText('67% (2/3)',{exact:false}).first().waitFor();
+          await page.locator('.quality-report article summary').first().click();
+          assert.equal(await page.locator('.quality-report a[href*="sample-chat"]').getAttribute('href'),
+            '/workspace/messages?tab=live&chat=sample-chat');
+        }else assert.equal(await test('quality-run').count(),0);
         assert.equal(new URL(page.url()).pathname,home);
         assert.equal(await test('workspace-view-website').count(),0);
         assert.equal(await test('install-rteq').count(),0);
@@ -311,6 +325,7 @@ async function smoke(browser,width,staff,launch='',account=null) {
       await page.getByText('Reader manual.pdf',{exact:false}).first().waitFor();
       assert.equal(await page.locator('.account-activity a').getAttribute('href'),'/portal/shop/orders?order_id=purchase');
       await test('register-device').click();
+      assert.ok(await page.locator('.account-activity').evaluate(section=>section.scrollWidth<=section.clientWidth+1));
       await page.getByLabel('Serial number',{exact:true}).fill('DEVICE-1234');
       assert.match(await test('renewal-estimate').innerText(),/125/);
       await test('device-account').selectOption('second');

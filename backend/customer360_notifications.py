@@ -199,10 +199,35 @@ async def note_reminder_cron(request:Request,background:BackgroundTasks):
     background.add_task(generate_note_reminders,run_id)
     return {'accepted':True}
 
+async def portal_notice_filter(user,customer_ids):
+    # A contact can have message access and licence access on different accounts.
+    licence_ids=[]
+    if customer_ids and 'licenses.read' not in user.get('denials',[]):
+        scope=await customer_scope(user,'licenses.read')
+        licence_ids=await db.customers.distinct('id',{'$and':[scope,{'id':{'$in':customer_ids}}]})
+    return {'customer_id':{'$in':customer_ids},'channel':'in_app',
+            'kind':{'$in':MOBILE_PORTAL_NOTIFICATION_KINDS},
+            '$or':[{'kind':{'$ne':'license_expiry'}},{'customer_id':{'$in':licence_ids}}]}
+
+
+async def portal_notice_rows(user,customer_ids,limit,mobile=False):
+    if not customer_ids:return []
+    query=await portal_notice_filter(user,customer_ids)
+    projection={'_id':0,**{key:1 for key in MOBILE_PORTAL_NOTIFICATION_FIELDS},'read_by':1}
+    rows=await db.notifications.find(query,projection).sort('created_at',-1).limit(limit).to_list(limit)
+    views=[mobile_portal_notification_view(row,user['id']) for row in rows]
+    if not mobile:
+        for view in views:
+            view['read_by']=[user['id']] if view.pop('read') else []
+    return views
+
+
 @router.get('/customers/{cid}/360/notifications',response_model=list[Result])
 async def notifications(cid:str,user=Depends(current_user)):
     await authorize(user,cid,'message.read')
+    if not staff(user):return await portal_notice_rows(user,[cid],200)
     return await db.notifications.find({'customer_id':cid,'channel':'in_app'},{'_id':0,'dedupe_key':0}).sort('created_at',-1).limit(200).to_list(200)
+
 
 @router.get('/portal/notifications',response_model=list[Result])
 async def portal_notifications(user=Depends(current_user)):
@@ -210,9 +235,8 @@ async def portal_notifications(user=Depends(current_user)):
     if not notification_preferences(user)['in_app']:return []
     scope=await customer_scope(user,'message.read')
     customer_ids=await db.customers.distinct('id',{'$and':[scope,{'status':'active'}]})
-    if not customer_ids:return []
-    return await db.notifications.find({'customer_id':{'$in':customer_ids},'channel':'in_app','kind':{'$in':['file_order_status','file_order_question','license_expiry','shop_shipment_update','support_ticket_reply']}},
-        {'_id':0,'dedupe_key':0}).sort('created_at',-1).limit(100).to_list(100)
+    return await portal_notice_rows(user,customer_ids,100)
+
 
 @router.post('/portal/notifications/read-all',response_model=Result)
 async def portal_mark_all_notifications_read(user=Depends(current_user)):
@@ -222,19 +246,17 @@ async def portal_mark_all_notifications_read(user=Depends(current_user)):
     scope=await customer_scope(user,'message.read')
     customer_ids=await db.customers.distinct('id',{'$and':[scope,{'status':'active'}]})
     if not customer_ids:return {'ok':True,'marked':0}
-    result=await db.notifications.update_many({
-        'customer_id':{'$in':customer_ids},'channel':'in_app',
-        'kind':{'$in':['file_order_status','file_order_question','license_expiry',
-                       'shop_shipment_update','support_ticket_reply']},
-        'read_by':{'$ne':user['id']},
-    },{'$addToSet':{'read_by':user['id']}})
+    query=await portal_notice_filter(user,customer_ids)
+    query['read_by']={'$ne':user['id']}
+    result=await db.notifications.update_many(query,{'$addToSet':{'read_by':user['id']}})
     return {'ok':True,'marked':result.modified_count}
 
 
 @router.post('/customers/{cid}/360/notifications/{id}/read',response_model=Result)
 async def mark_read(cid:str,id:str,user=Depends(current_user)):
     await authorize(user,cid,'message.read')
-    result=await db.notifications.update_one({'id':id,'customer_id':cid,'channel':'in_app'},{'$addToSet':{'read_by':user['id']}})
+    query={'customer_id':cid,'channel':'in_app'} if staff(user) else await portal_notice_filter(user,[cid])
+    result=await db.notifications.update_one({**query,'id':id},{'$addToSet':{'read_by':user['id']}})
     if not result.matched_count:fail(404,'NOT_FOUND','Notification not found.')
     return {'ok':True}
 
@@ -259,11 +281,7 @@ async def mobile_portal_notifications(user=Depends(current_user)):
     if not notification_preferences(user)['in_app']:return []
     scope=await customer_scope(user,'message.read')
     customer_ids=await db.customers.distinct('id',{'$and':[scope,{'status':'active'}]})
-    if not customer_ids:return []
-    projection={'_id':0,**{key:1 for key in MOBILE_PORTAL_NOTIFICATION_FIELDS},'read_by':1}
-    rows=await db.notifications.find({'customer_id':{'$in':customer_ids},'channel':'in_app',
-        'kind':{'$in':MOBILE_PORTAL_NOTIFICATION_KINDS}},projection).sort('created_at',-1).limit(100).to_list(100)
-    return [mobile_portal_notification_view(row,user['id']) for row in rows]
+    return await portal_notice_rows(user,customer_ids,100,mobile=True)
 
 
 @router.post('/mobile/notifications/{id}/read',response_model=Result)
@@ -271,12 +289,13 @@ async def mobile_mark_notification_read(id:str,user=Depends(current_user)):
     if staff(user):fail(403,'PORTAL_ONLY','Mobile notifications are available to customer accounts only.')
     scope=await customer_scope(user,'message.read')
     customer_ids=await db.customers.distinct('id',{'$and':[scope,{'status':'active'}]})
-    row=await db.notifications.find_one({'id':id,'customer_id':{'$in':customer_ids},'channel':'in_app',
-        'kind':{'$in':MOBILE_PORTAL_NOTIFICATION_KINDS}},{'_id':0,'id':1})
+    query=await portal_notice_filter(user,customer_ids)
+    query['id']=id
+    row=await db.notifications.find_one(query,{'_id':0,'id':1})
     if not row:fail(404,'NOT_FOUND','Notification not found.')
-    await db.notifications.update_one({'id':id,'customer_id':{'$in':customer_ids},'channel':'in_app'},
-        {'$addToSet':{'read_by':user['id']}})
+    await db.notifications.update_one(query,{'$addToSet':{'read_by':user['id']}})
     return {'ok':True}
+
 
 @router.get('/staff/notifications',response_model=list[Result])
 async def staff_note_notifications(user=Depends(current_user)):

@@ -3,14 +3,15 @@ import {createRoot} from 'react-dom/client';
 import {api} from '../api';
 import PortalNotificationBell from './PortalNotificationBell';
 
+let mockLanguage="en";
 const mockNavigate=jest.fn();
 jest.mock('../api',()=>({api:jest.fn()}));
 jest.mock('react-router-dom',()=>({useNavigate:()=>mockNavigate}));
-jest.mock('../context',()=>({useApp:()=>({language:'en',user:{id:'portal-user'}})}));
+jest.mock('../context',()=>({useApp:()=>({language:mockLanguage,user:{id:'portal-user'}})}));
 jest.mock('sonner',()=>({toast:{error:jest.fn()}}));
 globalThis.IS_REACT_ACT_ENVIRONMENT=true;
 
-afterEach(()=>{jest.resetAllMocks();document.body.innerHTML='';});
+afterEach(()=>{mockLanguage='en';jest.resetAllMocks();document.body.innerHTML='';});
 
 test('customer/dealer bell reads only portal-scoped records and marks them read',async()=>{
  const notice={id:'notice-1',kind:'support_ticket_reply',customer_id:'owned-customer',
@@ -64,5 +65,20 @@ test('an expiry notice takes the user to the correct account and licence tab',as
  await act(async()=>node.querySelector('[data-testid="portal-notification-bell"]').click());
  await act(async()=>node.querySelector('[data-testid="portal-notification-renew"]').click());
  expect(mockNavigate).toHaveBeenCalledWith('/portal/tools',{state:{deviceAccount:'second',deviceTab:'subscriptions'}});
+ await act(async()=>root.unmount());
+});
+
+test('Greek customers can reach notices beyond the first 25',async()=>{
+ mockLanguage='el';
+ api.mockResolvedValue(Array.from({length:26},(_,i)=>({id:String(i),customer_id:'first',kind:'license_expiry',
+  title:'Reader',days_remaining:7,read_by:[]})));
+ const node=document.createElement('div'),root=createRoot(node);
+ await act(async()=>root.render(<PortalNotificationBell/>));
+ await act(async()=>node.querySelector('[data-testid="portal-notification-bell"]').click());
+ expect(node.textContent).toContain('Λήξη άδειας');
+ expect(node.querySelector('[data-testid="portal-notification-25"]')).toBeNull();
+ await act(async()=>node.querySelector('[data-testid="more-notices"]').click());
+ expect(node.querySelector('[data-testid="portal-notification-25"]')).toBeTruthy();
+ expect(node.querySelector('[data-testid="more-notices"]')).toBeNull();
  await act(async()=>root.unmount());
 });

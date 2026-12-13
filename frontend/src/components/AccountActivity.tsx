@@ -65,7 +65,7 @@ function RegisterDevice({cid}:{cid:string}){
    locked.current=true;setBusy(true);
    try{
     if(!key.current)key.current=crypto.randomUUID();
-    setTicket(await api('/portal/device-requests/'+encodeURIComponent(cid),'POST',{brand,name,serial_number:serial,request_id:key.current}));
+    setTicket(await api('/portal/device-requests/'+encodeURIComponent(cid),'POST',{language:el?'el':'en',brand,name,serial_number:serial,request_id:key.current}));
     setSerial('');
    }catch(e){error(e);}finally{setBusy(false);locked.current=false;}
   }}>

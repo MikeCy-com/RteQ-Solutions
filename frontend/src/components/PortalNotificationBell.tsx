@@ -8,7 +8,7 @@ import './StaffEventBell.css';
 
 type PortalNotice={id:string;customer_id:string;kind:string;created_at?:string;
  title?:string;order_no?:string;ticket_no?:string;order_id?:string;ticket_id?:string;
- license_domain?:string;license_id?:string;subject?:string;to_status?:string;shipment_status?:string;read_by?:string[]};
+ days_remaining?:number;license_domain?:string;license_id?:string;subject?:string;to_status?:string;shipment_status?:string;read_by?:string[]};
 
 function destination(row:PortalNotice){
  if(row.kind==='support_ticket_reply')return '/portal/support/'+encodeURIComponent(row.ticket_id||'');
@@ -22,9 +22,17 @@ function destination(row:PortalNotice){
 
 export default function PortalNotificationBell(){
  const {user,language}=useApp(),el=language==='el',navigate=useNavigate();
+ const [limit,setLimit]=useState(25);
+ const labels:Record<string,string>=el?{
+  file_order_status:'Κατάσταση παραγγελίας αρχείου',file_order_question:'Ερώτηση για παραγγελία αρχείου',
+  support_ticket_reply:'Απάντηση υποστήριξης',shop_shipment_update:'Ενημέρωση αποστολής',license_expiry:'Λήξη άδειας'
+ }:{
+  file_order_status:'File order status',file_order_question:'File order question',
+  support_ticket_reply:'Support reply',shop_shipment_update:'Shipment update',license_expiry:'Licence expiry'
+ };
  const[rows,setRows]=useState<PortalNotice[]>([]),[open,setOpen]=useState(false),[busy,setBusy]=useState(false);
  useEffect(()=>{
-  let active=true,loading=false;setRows([]);setOpen(false);
+  let active=true,loading=false;setRows([]);setOpen(false);setLimit(25);
   const load=async()=>{
    if(loading)return;
    loading=true;
@@ -78,14 +86,18 @@ export default function PortalNotificationBell(){
     </button>
    </div>
    <div className="staff-event-list">
-    {rows.length?rows.slice(0,25).map(row=><button type="button" key={row.id} disabled={busy}
+    {rows.length?rows.slice(0,limit).map(row=><button type="button" key={row.id} disabled={busy}
       data-testid={'portal-notification-'+row.id}
       className={!row.read_by?.includes(user.id)?'unread':''} onClick={()=>void markOne(row)}>
      <span className="staff-event-dot"/>
-     <div><strong>{row.order_no||row.ticket_no||row.title||row.kind.replaceAll('_',' ')}</strong>
-      <small>{row.kind.replaceAll('_',' ')}{row.to_status?' · '+row.to_status:''}
+     <div><strong>{row.order_no||row.ticket_no||row.title||labels[row.kind]}</strong>
+      <small>{(row.order_no||row.ticket_no||row.title)?labels[row.kind]:null}
+       {row.to_status?' · '+row.to_status.replaceAll('_',' '):''}
+       {row.kind==='license_expiry'&&typeof row.days_remaining==='number'&&
+        (' · '+new Intl.RelativeTimeFormat(el?'el':'en',{numeric:'auto'}).format(row.days_remaining,'day'))}
        {row.created_at?' · '+new Date(row.created_at).toLocaleString(el?'el-CY':'en-GB'):''}</small></div>
     </button>):<p>{el?'Δεν υπάρχουν ειδοποιήσεις.':'No notifications yet.'}</p>}
+    {rows.length>limit&&<button type="button" data-testid="more-notices" onClick={()=>setLimit(n=>n+25)}>{el?'Περισσότερες ειδοποιήσεις':'Show more notifications'}</button>}
    </div>
   </div>}
  </div>;
