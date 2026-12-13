@@ -58,3 +58,16 @@ def test_sensitive_metadata_and_independent_resolution_review(monkeypatch):
     assert approval_issue(draft,'three') is None
     draft['tags']=['internal procedures']
     assert approval_issue(draft,'three')=='SPECIALIST_REQUIRED'
+
+
+def test_romanian_hours_button_uses_verified_hours_and_never_relaxes_specialist_routing(monkeypatch):
+    config={'hours':'09–17','location':'Office'}
+    monkeypatch.setattr(chat,'settings_view',AsyncMock(return_value=config))
+    settings=AsyncMock()
+    settings.find_one.return_value={'knowledge_only_enabled':True,'multilingual_guides':True}
+    monkeypatch.setattr(chat,'db',SimpleNamespace(ai_settings=settings))
+    assert asyncio.run(chat.auto_answer('[ro] Program de lucru','en'))[:2]==('Program de lucru · 09–17',False)
+    for question in ('[ro] Program de lucru ECU','[ro] Program de lucru programming','[ro] program ECU'):
+        assert asyncio.run(chat.auto_answer(question,'en'))[1]
+    settings.find_one.return_value={'knowledge_only_enabled':True,'multilingual_guides':False}
+    assert asyncio.run(chat.auto_answer('[ro] Program de lucru','en'))[1]

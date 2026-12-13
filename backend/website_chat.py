@@ -16,7 +16,7 @@ from core import db,Input,document,now,fail,rate_limit,require,permissions,staff
 from ai_knowledge import retrieve_public
 from ai_extractive import grounded_extractive_answer
 from ai_text import redact
-from customer_assistance import guide, GUIDES, asks_for_agent
+from customer_assistance import guide, GUIDES, asks_for_agent, is_hours_prompt
 from assistant_policy import learn_from_reply,rank_public,needs_specialist,wants_agent,website_faq
 from notification_center import notify
 
@@ -334,7 +334,8 @@ async def validated_public_ai_answer(question,language,sources):
 
 async def auto_answer(question,lang,category=None):
     templates=PROMPTS[lang];cat=category or intent(question);config=await settings_view(lang)
-    if wants_agent(question) or needs_specialist(question):return templates['handoff'],True,[],[]
+    if wants_agent(question) or (needs_specialist(question) and not is_hours_prompt(question)):
+        return templates['handoff'],True,[],[]
     policy=await db.ai_settings.find_one({'id':'gateway'},{'_id':0}) or {}
     if not policy or not (policy.get('enabled') or policy.get('knowledge_only_enabled',True)):
         return templates['handoff'],True,[],[]
@@ -394,6 +395,7 @@ async def send_website_message(id:str,text:str,language:str,row:dict,request:Req
     if row['message_count']>=150:fail(429,'CHAT_LIMIT','This conversation has reached its message limit.')
     question=text.strip()
     category=intent(question)
+    guided_question=('['+guide_language+'] ' if guide_language else '')+question
     requested=request_agent or wants_agent(question) or asks_for_agent(question,guide_language)
     if requested or row['status'] in ('waiting_agent','human'):
         category=row.get('category','general')
@@ -407,8 +409,7 @@ async def send_website_message(id:str,text:str,language:str,row:dict,request:Req
                 else 'Your request is in the RTEQ team’s queue. An agent will reply here.')
         needs_agent,links,sources=True,[],[]
     else:
-        try:answer,needs_agent,links,sources=await auto_answer(
-            ('['+guide_language+'] ' if guide_language else '')+question,language,category)
+        try:answer,needs_agent,links,sources=await auto_answer(guided_question,language,category)
         except Exception:
             answer,needs_agent,links,sources=PROMPTS[language]['handoff'],True,[],[]
     if needs_agent and guide_language in GUIDES:
@@ -417,7 +418,7 @@ async def send_website_message(id:str,text:str,language:str,row:dict,request:Req
     agent_message=document(chat_id=id,role='assistant',body=answer,
         mode='handoff' if needs_agent else 'knowledge' if sources else 'guided',
         topic=category, escalation=('requested' if requested else
-            'specialist' if needs_specialist(question) else 'unanswered') if needs_agent else None,
+            'specialist' if needs_specialist(question) and not is_hours_prompt(guided_question) else 'unanswered') if needs_agent else None,
         language=language,guide_language=guide_language,links=links,source_ids=sources) if answer else None
     new_status='waiting_agent' if needs_agent and row['status']!='human' else row['status']
     category=category if category!='general' else row.get('category','general')

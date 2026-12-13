@@ -40,6 +40,12 @@ GUIDES = {
 }
 
 
+def is_hours_prompt(question):
+    # The Romanian opening-hours button is an exact phrase. Other uses of
+    # "program" must still go through specialist routing.
+    return normalized(question).strip()=='[ro] program de lucru'
+
+
 def asks_for_agent(question,language):
     return language in GUIDES and bool(re.search(GUIDES[language][3],normalized(question)))
 
@@ -53,7 +59,7 @@ def guide(question, config):
     words=text[prefix.end():]
     hours,address,licence,human,label,location,renew,transfer=GUIDES[language]
     fallback=(transfer,True,[],[])
-    if needs_specialist(words) or re.search(human,words):
+    if (needs_specialist(words) and not is_hours_prompt(question)) or re.search(human,words):
         return fallback
     if re.search(hours,words) and config.get('hours'):
         return label+' · '+config['hours'],False,[],[]
