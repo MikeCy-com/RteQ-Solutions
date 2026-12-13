@@ -141,7 +141,7 @@ export type MobileNotificationPreferences = { in_app: boolean; email: boolean; p
 export type MobilePortalNotification = {
   id: string;
   customer_id: string;
-  kind: 'file_order_status' | 'file_order_question' | 'license_expiry' | 'shop_shipment_update' | 'support_ticket_reply';
+  kind: 'file_order_status' | 'file_order_question' | 'license_expiry' | 'shop_shipment_update' | 'support_ticket_reply' | 'abandoned_cart';
   title?: string;
   created_at: string;
   read: boolean;
@@ -160,6 +160,8 @@ export type MobilePortalNotification = {
   carrier?: string;
   tracking_number?: string;
   tracking_url?: string;
+  cart_item_count?: number;
+  cart_url?: string;
   ticket_id?: string;
   ticket_no?: string;
   subject?: string;
