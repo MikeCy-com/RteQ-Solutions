@@ -8,10 +8,11 @@ import {Button,Modal,FormActions,Badge,DateText} from '../Elements';
 import {InlineError} from '../InlineError';
 import {Fields,Spec} from './RecordForm';
 import {cLabel} from '../../customer360-labels';
+import EuroInput from '../EuroInput';
 
 const walletSpecs:Spec[]=[{key:'amount_tokens',type:'number',required:true},{key:'payment_source',type:'select',options:['customer_payment','dealer','internal_adjustment','promotional_credit','refund_reversal']},{key:'method',type:'select',options:['bank','cash','card','online','other','not_applicable']},{key:'reference',required:true},{key:'transaction_date',type:'date',required:true},{key:'reason',type:'textarea',required:true},{key:'notes',type:'textarea'},{key:'invoice_decision',type:'select',options:['create','link','existing_payment','skip']}];
-const paymentSpecs:Spec[]=[{key:'amount_minor',type:'number',required:true},{key:'currency',required:true},{key:'payment_date',type:'date',required:true},{key:'method',type:'select',options:['bank','cash','card','online','other']},{key:'reference',required:true},{key:'invoice_id',type:'invoice'},{key:'notes',type:'textarea'}];
-const lineSpecs:Spec[]=[{key:'description',required:true},{key:'quantity',type:'number',required:true},{key:'unit_price_minor',type:'number',required:true},{key:'discount_minor',type:'number'},{key:'tax_treatment'}];
+const paymentSpecs:Spec[]=[{key:'amount_minor',type:'euro',required:true},{key:'currency',required:true},{key:'payment_date',type:'date',required:true},{key:'method',type:'select',options:['bank','cash','card','online','other']},{key:'reference',required:true},{key:'invoice_id',type:'invoice'},{key:'notes',type:'textarea'}];
+const lineSpecs:Spec[]=[{key:'description',required:true},{key:'quantity',type:'number',required:true},{key:'unit_price_minor',type:'euro',required:true},{key:'discount_minor',type:'euro'},{key:'tax_treatment'}];
 const newLine=()=>({description:'',quantity:1,unit_price_minor:0,discount_minor:0,tax_treatment:'pending_review'});
 export const money=(value:number,currency='EUR',language='en')=>(value/100).toLocaleString(language==='el'?'el-GR':'en-IE',{style:'currency',currency});
 
@@ -39,13 +40,12 @@ function CreditLimit({cid,policy,totals,refresh}:{cid:string;policy:any;totals:a
   })}
   {user.permissions.includes('finance.write')&&<form className="c360-actions" onSubmit={event=>{
    event.preventDefault();
-   if(/^\d{1,9}([.,]\d{1,2})?$/.test(amount))void save(Math.round(Number(amount.replace(',','.'))*100));
+   if(/^\d+$/.test(amount))void save(Number(amount));
   }}>
    <select aria-label={tr('Currency','Νόμισμα')} value={code} disabled={busy} onChange={event=>{setCode(event.target.value);setAmount('');}}>
     {currencies.map(key=><option key={key}>{key}</option>)}
    </select>
-   <input aria-label={tr('New limit','Νέο όριο')} required inputMode="decimal" pattern="[0-9]{1,9}([.,][0-9]{1,2})?" placeholder="0.00"
-    disabled={busy} value={amount} onChange={event=>setAmount(event.target.value)}/>
+   <EuroInput aria-label={tr('New limit (€)','Νέο όριο (€)')} required currency={code} disabled={busy} value={amount} onMinor={setAmount}/>
    <Button type="submit" disabled={busy}>{tr('Save limit','Αποθήκευση ορίου')}</Button>
    {policy.limits[code]!=null&&<Button type="button" disabled={busy} variant="secondary small" onClick={()=>void save(null)}>{tr('Remove limit','Κατάργηση ορίου')}</Button>}
   </form>}
