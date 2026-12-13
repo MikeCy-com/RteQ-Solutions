@@ -13,13 +13,17 @@ def mocks(monkeypatch,fail_read=False):
     async def staff_chat(*args,**kwargs):
         return {'id':'chat-1','language':'en','status':'human'}
     async def audit(*args,**kwargs):return None
+    async def transaction(callback):return await callback(None)
+    monkeypatch.setattr(chat,'chat_transaction',transaction)
     monkeypatch.setattr(chat,'staff_chat',staff_chat)
     monkeypatch.setattr(chat,'audit',audit)
     monkeypatch.setattr(chat,'now',lambda:'2026-11-25T14:22:00+00:00')
     class Messages:
-        async def insert_one(self,row):messages.append(row)
+        async def insert_one(self,row,session=None):messages.append(row)
     class Chats:
-        async def update_one(self,q,update):updates.append(update)
+        async def update_one(self,q,update,session=None):
+            updates.append(update)
+            return SimpleNamespace(matched_count=1)
     class Reads:
         async def update_one(self,q,update,upsert=False):
             if fail_read:raise RuntimeError('temporary read marker failure')
@@ -40,7 +44,7 @@ def test_agent_outgoing_message_is_marked_read_at_same_timestamp(monkeypatch):
     assert len(messages)==1
     assert len(reads)==1
     assert reads[0][0]=={'chat_id':'chat-1','user_id':'agent-1'}
-    assert reads[0][1]['$set']['read_at']==updates[0]['$set']['last_message_at']
+    assert reads[0][1]['$max']['read_at']==updates[0]['$set']['last_message_at']
 
 
 def test_chat_read_marker_outage_cannot_make_sent_reply_fail_and_invite_duplicates(monkeypatch):

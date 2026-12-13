@@ -49,3 +49,14 @@
 .rteq-inbox-actions{display:flex;gap:12px;margin-top:18px}
 .rteq-inbox-actions button{padding:10px 18px;cursor:pointer}
 @media(max-width:850px){.rteq-inbox-columns{grid-template-columns:1fr}.rteq-inbox-list{max-height:210px;border-right:0;border-bottom:1px solid #dbe1e5}.rteq-inbox-detail{max-height:none;min-height:440px}.rteq-settings-grid{grid-template-columns:1fr}}
+
+.rteq-chat-ownership{display:flex;align-items:center;gap:.65rem;flex-wrap:wrap;padding:.7rem 1.25rem;background:#fff5e5;color:#66400c;font-size:.83rem;border-bottom:1px solid #f1debb}
+.rteq-chat-ownership button,.rteq-inbox-filters button,.rteq-inbox-thread>.rteq-chat-history-back{border-radius:6px;border:1px solid #becad0;background:#fff;color:#15232b;cursor:pointer;padding:.55rem .85rem;font-weight:600}
+.rteq-chat-ownership button{margin-inline-start:auto;border-color:#263944;background:#263944;color:white}
+.rteq-inbox-filters{flex-wrap:wrap;gap:.6rem}
+.rteq-inbox-filters select{max-width:100%}
+.rteq-inbox-filters>div{display:flex;gap:.45rem}
+.rteq-inbox-filters button:disabled,.rteq-chat-ownership button:disabled{opacity:.5;cursor:default}
+.rteq-inbox-thread>.rteq-chat-history-back{align-self:center}
+.rteq-inbox-thread{min-height:10rem;max-height:62vh}
+.rteq-inbox-turn,.rteq-inbox-person,.rteq-inbox-list button{overflow-wrap:anywhere}

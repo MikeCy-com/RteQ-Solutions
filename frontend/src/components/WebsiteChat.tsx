@@ -5,6 +5,7 @@ import {supportedImageFile} from '../image-upload';
 import {useApp} from '../context';
 import {PublicLink} from '../public-links';
 import {footerSafeChatBottom} from '../chat-footer-position';
+import ChatTranscript from './ChatTranscript';
 import './WebsiteChat.css';
 
 type Turn={id:string;role:'user'|'assistant'|'agent';body:string;created_at?:string;mode?:string;links?:{title:string;path:string}[];agent_name?:string};
@@ -40,6 +41,7 @@ export default function WebsiteChat({portalMode=false,inline=false}:{portalMode?
    else setArchive(await api<any[]>('/ai/conversations'));
   }catch{setHistoryError(true);}finally{setBusy(false);}
  };
+ const [earlier,setEarlier]=useState(false),[pastEarlier,setPastEarlier]=useState(false);
  const[historyOpen,setHistoryOpen]=useState(false),[pastChats,setPastChats]=useState<any[]>([]),
  [pastMessages,setPastMessages]=useState<Turn[]>([]),[selectedPast,setSelectedPast]=useState<string|null>(null),
  [historyError,setHistoryError]=useState(false);
@@ -94,7 +96,7 @@ export default function WebsiteChat({portalMode=false,inline=false}:{portalMode?
    if(inline&&latest){
     const detail=await api<any>('/account/website-chats/'+encodeURIComponent(latest.id));
     if(active&&detail.chat?.status!=='closed'){
-     setMessages(detail.messages||[]);setStatus(detail.chat?.status||'bot');setSession({id:latest.id});
+     setEarlier(Boolean(detail.has_earlier));setMessages(detail.messages||[]);setStatus(detail.chat?.status||'bot');setSession({id:latest.id});
     }
    }
   }).catch(()=>{if(active)setHistoryError(true);}).finally(()=>{if(active)setResuming(false);});
@@ -107,28 +109,29 @@ export default function WebsiteChat({portalMode=false,inline=false}:{portalMode?
  };
  const viewConversation=async(id:string)=>{
   if(busy)return;setBusy(true);setSelectedPast(id);setPastMessages([]);setHistoryError(false);
-  try{const r=await api<{messages:Turn[];chat?:{status:string}}>(`/account/website-chats/${encodeURIComponent(id)}`);
-   setPastMessages(r.messages||[]);
+  try{const r=await api<{messages:Turn[];has_earlier?:boolean;chat?:{status:string}}>(`/account/website-chats/${encodeURIComponent(id)}`);
+   setPastEarlier(Boolean(r.has_earlier));setPastMessages(r.messages||[]);
    if(r.chat&&r.chat.status!=='closed'){
-    setSession({id});setStatus(r.chat.status);setMessages(r.messages||[]);setHistoryOpen(false);setQuoteMode(false);setNeedsContact(false);setDraft('');setPendingQuestion('');setPendingAgent(false);
+    setSession({id});setEarlier(Boolean(r.has_earlier));setStatus(r.chat.status);setMessages(r.messages||[]);setHistoryOpen(false);setQuoteMode(false);setNeedsContact(false);setDraft('');setPendingQuestion('');setPendingAgent(false);
    }
   }catch{setHistoryError(true);}finally{setBusy(false);}
  };
  useEffect(()=>{let active=true;Promise.resolve().then(()=>publicApi('/public/chat/config?language='+lang)).then(c=>{if(active)setConfig(c);}).catch(()=>{if(active)setConfig({enabled:true});});return()=>{active=false;};},[lang]);
  useEffect(()=>{
   if(!session||!open||historyOpen||busy||closed)return;
-  let alive=true;
-  const refresh=()=>(
+  let alive=true,loading=false;
+  const refresh=()=>{if(loading||document.hidden)return;loading=true;return (
    isAccount?api<any>(`/account/website-chats/${encodeURIComponent(session.id)}`)
     :publicApi<any>('/public/chat/'+session.id+'/history','POST',{token:session.token})
-  ).then(r=>{if(alive){setMessages(r.messages||[]);setStatus(r.chat?.status||'bot');}}).catch((err:any)=>{
+  ).then(r=>{if(alive){setEarlier(Boolean(r.has_earlier));setMessages(r.messages||[]);setStatus(r.chat?.status||'bot');}}).catch((err:any)=>{
    if(alive&&err.status===404){setSession(null);setMessages([]);}
-  });
+  }).finally(()=>{loading=false;});};
   void refresh();
   const interval=window.setInterval(refresh,9000);
   return()=>{alive=false;window.clearInterval(interval);};
  },[session,open,historyOpen,isAccount,busy,closed]);
- useEffect(()=>{if(open&&!historyOpen)bottom.current?.scrollIntoView?.({behavior:'smooth',block:'nearest'});},[messages,open,needsContact,quoteMode,historyOpen]);
+ const lastTurn=messages[messages.length-1]?.id;
+ useEffect(()=>{if(open&&!historyOpen)bottom.current?.scrollIntoView?.({behavior:'smooth',block:'nearest'});},[lastTurn,open,needsContact,quoteMode,historyOpen]);
  useEffect(()=>{if(!open||inline)return;const onKey=(event:KeyboardEvent)=>{if(event.key==='Escape'){setOpen(false);launcher.current?.focus();}};window.addEventListener('keydown',onKey);return()=>window.removeEventListener('keydown',onKey);},[open,inline]);
  const startChat=async(e:React.FormEvent)=>{e.preventDefault();if(busy)return;setFailure('');
   if(!contact.name.trim()||!(contact.email.trim()||contact.phone.replace(/\D/g,'').length>=7)){setFailure(l.required);return;}
@@ -138,7 +141,7 @@ export default function WebsiteChat({portalMode=false,inline=false}:{portalMode?
    const r=isAccount?await api<any>('/account/website-chats','POST',{language:lang,privacy_accepted:contact.privacy_accepted})
     :await publicApi<any>('/public/chat/start','POST',{...contact,language:lang});
    const next:Session={id:r.chat.id,token:r.token};
-   setSession(next);setMessages(r.messages||[]);setNeedsContact(false);
+   setSession(next);setEarlier(false);setMessages(r.messages||[]);setNeedsContact(false);
    if(isAccount)setPastChats(old=>[r.chat,...old]);
    if(pendingQuestion){
     const q=pendingQuestion;setPendingQuestion('');
@@ -206,11 +209,11 @@ export default function WebsiteChat({portalMode=false,inline=false}:{portalMode?
      {archiveTurns.map(turn=><div key={turn.id} className={'rteq-chat-message '+(turn.role==='user'?'visitor':'assistant')}>{turn.status==='stale'?(lang==='el'?'Η απάντηση δεν είναι πλέον διαθέσιμη.':'This answer is no longer current.'):turn.answer?.answer||turn.body}</div>)}
     </details>}
     {selectedPast&&<div className="rteq-chat-history-messages" data-testid="chat-history-messages">
-     {pastMessages.map(msg=><div className={'rteq-chat-message '+(msg.role==='user'?'visitor':'assistant')} key={msg.id}><div>{msg.body}</div></div>)}
+     <ChatTranscript key={selectedPast} chatId={selectedPast} language={lang} audience="account" messages={pastMessages} hasEarlier={pastEarlier} renderTurn={(msg:Turn)=><div className={'rteq-chat-message '+(msg.role==='user'?'visitor':'assistant')} key={msg.id}><div>{msg.body}</div></div>}/>
     </div>}
    </div>:<><div className="rteq-chat-body" aria-live="polite"><div className="rteq-chat-day">RTEQ SOLUTIONS</div>
    {messages.length===0&&<div className="rteq-chat-message assistant">{config?.greeting||l.greeting}</div>}
-   {messages.map(msg=><div className={'rteq-chat-message '+(msg.role==='user'?'visitor':'assistant')} key={msg.id} data-testid={'chat-turn-'+msg.role}><div>{msg.body}</div>{(msg.links||[]).map(link=><PublicLink key={link.path} className="rteq-chat-link" to={link.path} onClick={()=>{if(!inline)setOpen(false);}}>{link.title}<ArrowRight size={14}/></PublicLink>)}{msg.role==='agent'&&<small>{msg.agent_name||'RTEQ team'}</small>}</div>)}
+   {session&&<ChatTranscript key={session.id} chatId={session.id} language={lang} audience={isAccount?'account':'guest'} token={session.token} messages={messages} hasEarlier={earlier} renderTurn={(msg:Turn)=><div className={'rteq-chat-message '+(msg.role==='user'?'visitor':'assistant')} key={msg.id} data-testid={'chat-turn-'+msg.role}><div>{msg.body}</div>{(msg.links||[]).map(link=><PublicLink key={link.path} className="rteq-chat-link" to={link.path} onClick={()=>{if(!inline)setOpen(false);}}>{link.title}<ArrowRight size={14}/></PublicLink>)}{msg.role==='agent'&&<small>{msg.agent_name||'RTEQ team'}</small>}</div>}/>}
    {config?.guides_enabled&&!needsContact&&!waiting&&!human&&!closed&&<label className="rteq-chat-guide">
     {language==='el'?'Γλώσσα οδηγού':'Help language'}
     <select value={guide} disabled={busy} onChange={event=>setGuide(event.target.value)} aria-label="Help language">

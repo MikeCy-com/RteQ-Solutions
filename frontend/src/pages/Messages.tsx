@@ -40,7 +40,7 @@ export default function Messages(){
   <PageHeading title={portal?(language==='el'?'Βοηθός AI RTEQ':'RTEQ AI Assistant'):t('messages')} subtitle={portal?(language==='el'?'Συνομιλήστε με τον βοηθό ή την ομάδα μας.':'Ask a question or talk to the RTEQ team.'):t('support_subtitle')} action={tab==='live'||tab==='assistant'||chatOnly?undefined:<Button data-testid="new-conversation" onClick={()=>setOpen(true)}><Plus size={17}/>{t('new_message')}</Button>}/>
   {!chatOnly&&<Tabs items={[...(portal?[{id:'assistant',label:language==='el'?'Βοηθός και εκπρόσωπος':'Assistant & live agent'}]:[]),{id:'messages',label:language==='el'?'Συνομιλίες':'Conversations'},{id:'timeline',label:language==='el'?'Ιστορικό επικοινωνίας':'Communication timeline'},...(!portal?[{id:'website',label:t('website')},{id:'live',label:language==='el'?'Ζωντανό chat ιστοσελίδας':'Website live chat'}]:[])]} value={tab} onChange={setTab}/>}
   {portal&&<div hidden={!chatOnly&&tab!=='assistant'}><WebsiteChat key={user?.id} inline portalMode/></div>}
-  {chatOnly||tab==='assistant'?null:tab==='live'?<WebsiteChatInbox/>:tab==='timeline'?<section>
+  {chatOnly||tab==='assistant'?null:tab==='live'?<WebsiteChatInbox key={user?.id}/>:tab==='timeline'?<section>
    <Field label={t('customer')}><select aria-label={t('customer')} data-testid="communication-account" value={timelineCid} onChange={e=>setTimelineCid(e.target.value)}>{accounts.map(row=><option key={row.id} value={row.id}>{row.business_name}</option>)}</select></Field>
    {timelineCid?<CommunicationsTimeline key={timelineCid} cid={timelineCid} portal={portal} version={timelineVersion}/>:<Empty/>}
   </section>:<div className="inbox-layout">

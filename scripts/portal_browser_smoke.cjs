@@ -37,6 +37,17 @@ function respond(url,staff,account) {
   switch(endpoint) {
     case '/public/config': return config;
     case '/auth/session': return {user:account || (staff?admin:customer)};
+    case '/account/website-chats':return {conversations:[{id:'sample-chat',status:'human'}]};
+    case '/staff/website-chats':return [{id:'sample-chat',name:'Sample visitor',status:'waiting_agent'}];
+    case '/staff/website-chats/sample-chat':
+    case '/account/website-chats/sample-chat':{
+      const chat={id:'sample-chat',name:'Sample visitor',status:staff?'waiting_agent':'human',assignment_revision:0};
+      if(url.searchParams.get('before')==='turn-1')
+        return {chat,has_earlier:false,messages:[{id:'first',role:'user',body:'Earlier question'}]};
+      return {chat,has_earlier:true,messages:Array.from({length:180},(_,i)=>({
+        id:'turn-'+(i+1),role:i===179?'agent':'user',body:i===179?'Latest reply':'Turn '+i
+      }))};
+    }
     case '/shop/saved-cart': return {tag:'test',items:[{product_id:'adapter',quantity:1}],idle:true};
     case '/shop/device-matches/shop': return [{id:'adapter',title:{en:'Workshop adapter'},slug:'adapter',tools:['Tool active']}];
     case '/support/request-accounts': return [{id:'shop',name:'Test Workshop'}];
@@ -273,6 +284,17 @@ async function smoke(browser,width,staff,launch='',account=null) {
       assert.match(await subject.inputValue(),/Tool expired/);
       console.log(width,'Registered device to expired coverage and unsent quote passed');
       console.log(width,'support coverage changes, read-only garage, vehicle context and renewal passed');
+    }
+    if(!launch){
+      await visit(staff?'/workspace/messages?tab=live&chat=sample-chat':'/portal/assistant');
+      const area=test(staff?'website-chat-inbox':'chat-panel');
+      await area.getByText('Latest reply',{exact:true}).waitFor();
+      if(staff)await test('chat-ownership').waitFor();
+      else assert.equal(await test('request-live-agent').count(),0);
+      await area.getByTestId('earlier-chat-turns').click();
+      await area.getByText('Earlier question',{exact:true}).waitFor();
+      assert.equal(await area.getByText('Latest reply',{exact:true}).count(),1);
+      console.log(width,staff?'staff':'customer','chat history and latest reply passed');
     }
     assert.deepEqual(writes,[]);
     assert.deepEqual(faults,[]);
