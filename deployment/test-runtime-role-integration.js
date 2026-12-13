@@ -13,9 +13,10 @@ const fixture=db.getSiblingDB(name);
 if (fixture.getCollectionNames().length || fixture.getUser('runtime_fixture') || fixture.getRole(ROLE_NAME)) {
   throw new Error('Fixture must be empty; never reuse an existing database.');
 }
-const collections=['audit_events','customers','editor_recovery','workshop_jobs','shop_saved_carts'];
+const collections=['audit_events','customers','editor_recovery','workshop_jobs','shop_saved_carts','payment_events'];
 commandWorked(fixture.runCommand({create:'audit_events'}));
 commandWorked(fixture.runCommand({create:'customers'}));
+commandWorked(fixture.runCommand({create:'payment_events'}));
 commandWorked(fixture.runCommand({createIndexes:'audit_events',indexes:[{key:{id:1},name:'id_unique',unique:true}]}));
 fixture.createRole({role:ROLE_NAME,privileges:buildRuntimePrivileges(name,collections),roles:[]});
 const password=randomBytes(32).toString('hex');
@@ -30,6 +31,21 @@ check.equal(String(assignedRoles[0].db),name);
 commandWorked(runtime.runCommand({insert:'customers',documents:[{id:'customer-fixture'}]}));
 commandWorked(runtime.runCommand({update:'customers',updates:[{q:{id:'customer-fixture'},u:{$set:{verified:true}}}]}));
 commandWorked(runtime.runCommand({createIndexes:'customers',indexes:[{key:{id:1},name:'fixture_id'}]}));
+commandWorked(runtime.runCommand({createIndexes:'payment_events',indexes:[
+  {key:{id:1},name:'payment_event_id',unique:true,sparse:true},
+  {key:{provider:1,event_id:1},name:'payment_provider_event_unique',unique:true},
+  {key:{provider:1,status:1,next_attempt_at:1,created_at:1},name:'payment_event_worker_queue'}
+]}));
+commandWorked(runtime.runCommand({insert:'payment_events',documents:[{
+  id:'payment-event-fixture',provider:'stripe',event_id:'evt_fixture',
+  status:'queued',attempt_count:0,processed:false,created_at:new Date().toISOString()
+}]}));
+commandWorked(runtime.runCommand({update:'payment_events',updates:[{
+  q:{provider:'stripe',event_id:'evt_fixture',processed:false},
+  u:{$set:{status:'processing'},$inc:{attempt_count:1}}
+}]}));
+check.equal(runtime.payment_events.findOne({provider:'stripe',event_id:'evt_fixture'}).attempt_count,1);
+
 // Prove the optional collections work with collection-level grants only.
 for(const collection of ['editor_recovery','workshop_jobs','shop_saved_carts']){
   commandWorked(runtime.runCommand({create:collection}));
