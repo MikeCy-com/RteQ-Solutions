@@ -28,9 +28,9 @@ test('read-only workshop can inspect history without editing jobs or seeing rest
 });
 test('renewal reminder links to a request and makes no purchase',async()=>{
  api.mockResolvedValue({items:[{name:'Cover',id:'a',kind:'support-licenses',ends_at:'2026-01-01',state:'expired'}]});
- await act(async()=>root.render(<Renewals cid="mine"/>));
+ await act(async()=>root.render(<Renewals cid="mine" canRequest/>));
  expect(node.querySelector('a').getAttribute('href')).toBe('/portal/support/new');
- expect(api.mock.calls).toEqual([['/garage/mine/renewals?days=30']]);
+ expect(api.mock.calls).toEqual([['/portal/licence-renewals?customer_id=mine&days=30&skip=0']]);
 });
 test('job payload cannot reassign ownership or parent vehicle',()=>{
  const values=jobPayload({title:'Visit',customer_id:'other',vehicle_id:'other',mileage_km:'250',due:'',record_version:2});

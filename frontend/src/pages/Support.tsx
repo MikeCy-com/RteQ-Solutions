@@ -19,6 +19,12 @@ const newForm=()=>({vehicle_id:'',tool_id:'',subject:'',description:'',category:
 const acceptedAttachments='.pdf,.png,.jpg,.jpeg,.webp,.txt,.log,.csv';
 
 export default function Support(){
+ const {user}=useApp();
+ const location=useLocation();
+ return <SupportPage key={JSON.stringify([user.id,location.pathname,location.key])}/>;
+}
+
+function SupportPage(){
  const{t,user,error,language}=useApp();
  const location=useLocation(),navigate=useNavigate();
  const portal=location.pathname.startsWith('/portal'),creating=location.pathname.replace(/\/$/,'')==='/portal/support/new';
@@ -27,7 +33,12 @@ export default function Support(){
  const[accounts,setAccounts]=useState<any[]|null>(null),[cid,setCid]=useState('');
  const[coverage,setCoverage]=useState<any>(null),[refresh,setRefresh]=useState(0),[failed,setFailed]=useState(false);
  const requestKey=useRef('');
- const initialSelection=useRef(location.state as {cid?:string;toolId?:string;vehicleId?:string;renewal?:{id:string;kind:string}}|null);
+ const origin=location.state as {cid?:string;toolId?:string;vehicleId?:string;fromDevices?:boolean;deviceTab?:string;renewal?:{id:string;kind:string}}|null;
+ const initialSelection=useRef(origin);
+ const returnPath=origin?.fromDevices?'/portal/tools':'/portal/support';
+ const returnState=origin?.fromDevices?{deviceAccount:cid||origin.cid,deviceTab:origin.deviceTab}:undefined;
+ const [coverageRetry,setCoverageRetry]=useState(0);
+ const resetRequest=()=>{setF(newForm());setCoverage(null);setFiles([]);setVehicles([]);setTools([]);requestKey.current='';};
  const[rows,setRows]=useState<any[]>([]),[vehicles,setVehicles]=useState<any[]>([]),[tools,setTools]=useState<any[]>([]);
  const[busy,setBusy]=useState(false),[optionsBusy,setOptionsBusy]=useState(false),[search,setSearch]=useState(''),[f,setF]=useState<any>(newForm()),[files,setFiles]=useState<File[]>([]);
  const[createdTicketId,setCreatedTicketId]=useState(''),[attachmentProgress,setAttachmentProgress]=useState('');
@@ -37,20 +48,23 @@ export default function Support(){
  useResourceEffect(()=>{
   if(!creating||!canRequest)return;
   let live=true;
-  setFailed(false);
+  setFailed(false);setAccounts(null);
   api<any[]>('/support/request-accounts').then(values=>{
    if(!live)return;
-   setAccounts(values);setCid(old=>values.some(a=>a.id===old)?old:values.find(a=>a.id===initialSelection.current?.cid)?.id||values[0]?.id||'');
+   const preferred=cid||initialSelection.current?.cid;
+   const next=preferred?values.find(a=>a.id===preferred)?.id:values[0]?.id;
+   if(!next){initialSelection.current=null;resetRequest();}
+   setAccounts(values);setCid(next||'');
   }).catch(()=>{if(live)setFailed(true);});
   return()=>{live=false;};
  },[creating,canRequest,user.id,refresh]);
  useResourceEffect(()=>{
-  if(!creating||!cid)return;
+  if(!creating||!cid||!accounts?.some(a=>a.id===cid))return;
   let live=true;setOptionsBusy(true);setTools([]);setVehicles([]);
   api('/support/ticket-options?customer_id='+encodeURIComponent(cid)).then(data=>{
    if(!live)return;
    setTools(data.tools||[]);setVehicles(data.vehicles||[]);
-   const requested=initialSelection.current;initialSelection.current=null;
+   const requested=initialSelection.current;
    if(!requested||requested.cid!==cid)return;
    if(requested.toolId&&!requested.renewal&&data.tools?.some((tool:any)=>tool.id===requested.toolId))
     setF((previous:any)=>({...previous,tool_id:requested.toolId!}));
@@ -58,29 +72,34 @@ export default function Support(){
     setF((previous:any)=>({...previous,vehicle_id:requested.vehicleId!}));
    if(requested.renewal){
     const ref=requested.renewal;
-    return api('/garage/'+encodeURIComponent(cid)+'/renewals?days=90&record='+encodeURIComponent(ref.id)).then(list=>{
+    const params=new URLSearchParams({customer_id:cid,days:'90',kind:ref.kind,record:ref.id});
+    return api('/portal/licence-renewals?'+params).then(list=>{
      if(!live)return;
+     initialSelection.current=null;
      const row=list.items?.find((item:any)=>item.id===ref.id&&item.kind===ref.kind);
      if(!row){toast.error(tr('Reopen the licence to check renewal availability.','Ελέγξτε τη διαθεσιμότητα ανανέωσης.'));return;}
      const subject=tr('Licence renewal','Ανανέωση άδειας')+' · '+row.name;
-     setF({...newForm(),category:'sales',subject:subject.slice(0,200),
-      description:tr('Please send a renewal quote for ','Ζητώ προσφορά ανανέωσης για ')+row.name+' ('+row.ends_at.slice(0,10)+') · '+row.id});
+     const device=data.tools?.find((tool:any)=>tool.id===row.tool_id);
+     const label=[row.tool_name,row.serial_hint].filter(Boolean).join(' · ');
+     setF({...newForm(),category:'sales',tool_id:device?.id||'',subject:subject.slice(0,200),
+      description:tr('Please send a renewal quote for ','Ζητώ προσφορά ανανέωσης για ')+row.name+' ('+row.ends_at.slice(0,10)+') · '+row.id+(label?' · '+label:'')});
     });
    }
+   initialSelection.current=null;
   }).catch(()=>{if(live)setFailed(true);}).finally(()=>{if(live)setOptionsBusy(false);});
   return()=>{live=false;};
- },[creating,cid,refresh]);
+ },[creating,cid,accounts]);
  useResourceEffect(()=>{
-  if(!creating||!cid||!f.tool_id||f.category!=='technical'||createdTicketId)return;
+  if(!creating||!cid||!accounts||!f.tool_id||f.category!=='technical'||createdTicketId)return;
   let live=true;
   setCoverage(null);
   api('/support/tool-coverage?'+new URLSearchParams({customer_id:cid,tool_id:f.tool_id})).then(value=>{
    if(live)setCoverage(value);
   }).catch(()=>{if(live)setCoverage({state:'error'});});
   return()=>{live=false;};
- },[creating,cid,f.tool_id,f.category,refresh,createdTicketId]);
- const cancel=()=>navigate('/portal/support');
- const ready=!!cid&&!failed&&!optionsBusy&&(f.category==='sales'||(!!f.tool_id&&coverage?.state==='active'));
+ },[creating,cid,f.tool_id,f.category,coverageRetry,accounts,createdTicketId]);
+ const cancel=()=>origin?.fromDevices?navigate(returnPath,{state:returnState}):navigate(returnPath);
+ const ready=!!cid&&!!accounts&&!failed&&!optionsBusy&&(f.category==='sales'||(!!f.tool_id&&coverage?.state==='active'));
  const changeTool=(id:string)=>{setF((current:any)=>({...newForm(),tool_id:id,vehicle_id:current.vehicle_id}));setCoverage(null);setFiles([]);requestKey.current='';};
  const visible=rows.filter(x=>(x.subject+x.ticket_no+x.customer_name+(x.suggested_topic?.topic||'')).toLowerCase().includes(search.toLowerCase()));
  const attachmentStatus=(count:number)=>language==='el'?count+' συνημμένα μεταφορτώθηκαν':count+' attachment'+(count===1?'':'s')+' uploaded';
@@ -113,7 +132,7 @@ export default function Support(){
     }
    }
    setFiles([]);setCreatedTicketId('');setAttachmentProgress('');navigate('/portal/support/'+ticketId,{replace:true});
-  }catch(e:any){if(e.code==='ENTITLEMENT_REQUIRED'){setCoverage(null);setRefresh(r=>r+1);}error(e);}
+  }catch(e:any){if(e.code==='ENTITLEMENT_REQUIRED'){setCoverage(null);setCoverageRetry(r=>r+1);}error(e);}
   finally{submitLock.current=false;setBusy(false);setAttachmentProgress('');}
  };
  const slaLabel=(state:string)=>language==='el'?({pending:'Σε αναμονή',met:'Εντός στόχου',breached:'Εκπρόθεσμη',paused:'Παύση'} as any)[state]||state:state;
@@ -124,20 +143,25 @@ export default function Support(){
   {!portal&&user.permissions?.includes('support.assign')&&<><InboundSupportInbox/><SupportSLAReport/><SupportRoutingRules/><SupportSLAPolicy/></>}
   </>}
   {creating&&<section className="support-request-page">
-   <Link className="text-link" to="/portal/support">← {t('support')}</Link>
+   <Link className="text-link" to={returnPath} state={returnState}>← {origin?.fromDevices?tr('My devices and licences','Οι συσκευές και οι άδειές μου'):t('support')}</Link>
    <PageHeading title={tr('Request support','Αίτημα υποστήριξης')} subtitle={tr('Choose the registered tool you need help with.','Επιλέξτε το καταχωρημένο εργαλείο σας.')}/>
    {!canRequest||accounts?.length===0?<Notice>{tr('No account allows you to submit support requests. Ask your administrator for Support read and write access.','Ζητήστε από τον διαχειριστή δικαιώματα ανάγνωσης και υποβολής αιτημάτων.')}</Notice>
    :failed?<Notice>{tr('Could not load your account or tools.','Δεν φορτώθηκαν τα στοιχεία σας.')} <Button onClick={()=>setRefresh(r=>r+1)}>{tr('Retry','Επανάληψη')}</Button></Notice>
    :!accounts?<p role="status">{t('loading')}</p>:<>
    <fieldset disabled={busy||!!createdTicketId}>
-    {accounts.length>1&&<Field label={t('customer')}><select value={cid} onChange={event=>{changeTool('');setF(newForm());setTools([]);setVehicles([]);setCid(event.target.value);}}>{accounts.map(a=><option key={a.id} value={a.id}>{a.business_name}</option>)}</select></Field>}
-    <Field label={t('category')}><select data-testid="ticket-category" value={f.category} onChange={event=>{changeTool('');setF({...newForm(),category:event.target.value});}}>{['technical','sales'].map(value=><option value={value} key={value}>{t(value)}</option>)}</select></Field>
+    {!cid&&<Notice>{tr('That account is unavailable. Choose an account to start a new request.','Ο λογαριασμός δεν είναι διαθέσιμος. Επιλέξτε λογαριασμό για νέο αίτημα.')}</Notice>}
+    {accounts.length>1||!cid?<Field label={t('customer')}><select data-testid="ticket-account" value={cid}
+     onChange={event=>{initialSelection.current=null;resetRequest();setCid(event.target.value);}}>
+     {!cid&&<option value="" disabled>{tr('Choose account','Επιλέξτε λογαριασμό')}</option>}
+     {accounts.map(a=><option key={a.id} value={a.id}>{a.business_name||a.name||a.id}</option>)}
+    </select></Field>:<strong>{accounts[0].business_name||accounts[0].name||accounts[0].id}</strong>}
+    <Field label={t('category')}><select data-testid="ticket-category" disabled={!cid||optionsBusy} value={f.category} onChange={event=>{changeTool('');setF({...newForm(),category:event.target.value});}}>{['technical','sales'].map(value=><option value={value} key={value}>{t(value)}</option>)}</select></Field>
     {f.category==='technical'&&<Field label={tr('1. Select your tool','1. Επιλέξτε εργαλείο')}><select data-testid="ticket-tool" disabled={optionsBusy||!tools.length} value={f.tool_id} onChange={event=>changeTool(event.target.value)}>
      <option value="">{optionsBusy?t('loading'):tr('Choose a device','Επιλέξτε συσκευή')}</option>
      {tools.map(tool=><option key={tool.id} value={tool.id}>{[tool.name,tool.brand,tool.sku,tool.serial_hint].filter(Boolean).join(' · ')}</option>)}
     </select></Field>}
    </fieldset>
-   {f.category==='technical'&&<div role="status" aria-live="polite">
+   {cid&&f.category==='technical'&&<div role="status" aria-live="polite">
     {!optionsBusy&&!tools.length&&<Notice>{tr('No eligible tools are registered. Ask our team to link your device.','Δεν υπάρχουν διαθέσιμα εργαλεία. Ζητήστε σύνδεση συσκευής.')}</Notice>}
     {f.tool_id&&(!coverage?<p>{tr('Checking support licence…','Έλεγχος άδειας υποστήριξης…')}</p>:<Notice>
      {coverage.state==='active'?tr('Support active until ','Υποστήριξη έως ')+new Date(coverage.ends_at).toLocaleDateString(el?'el-GR':'en-GB'):
@@ -154,7 +178,7 @@ export default function Support(){
         description:[title,selected.brand,selected.name,selected.serial_hint].filter(Boolean).join(' · ')});
       setCoverage(null);requestKey.current='';
      }}>{coverage.state==='expired'?tr('Request a renewal quote','Ζητήστε προσφορά ανανέωσης'):tr('Ask for a licence quote','Ζητήστε προσφορά άδειας')}</Button>}
-     {!ready&&<Button variant="secondary small" onClick={()=>setRefresh(r=>r+1)}>{tr('Check again','Νέος έλεγχος')}</Button>}
+     {!ready&&<Button variant="secondary small" onClick={()=>setCoverageRetry(r=>r+1)}>{tr('Check again','Νέος έλεγχος')}</Button>}
     </Notice>)}
     {!ready&&<Link className="text-link" to="/portal/assistant">{coverage?.state==='expired'?tr('Ask about renewal','Ζητήστε ανανέωση'):tr('Talk to the RTEQ team','Μιλήστε με την ομάδα RTEQ')}</Link>}
    </div>}
