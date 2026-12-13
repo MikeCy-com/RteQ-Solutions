@@ -338,7 +338,11 @@ def test_cart_recovery_recommendations_and_wholesale(monkeypatch):
                 tag=saved.json()
                 loaded=await browser.get(url)
                 assert loaded.headers['cache-control']=='private, no-store'
-                assert loaded.json()['items']==[line] and loaded.json()['tag']==tag['tag']
+                assert loaded.json()['tag']==tag['tag']
+                assert loaded.json()['items'][0]['product_id']=='adapter'
+                assert loaded.json()['items'][0]['quantity']==3
+                assert loaded.json()['items'][0]['title']=={'en':'adapter'}
+                assert 'price_minor' not in loaded.json()['items'][0]
                 assert (await browser.put(url,json=body.model_dump())).status_code==409
             with pytest.raises(HTTPException):
                 await shop.save_cart(body,owner)
