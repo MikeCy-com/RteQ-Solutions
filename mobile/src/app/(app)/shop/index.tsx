@@ -17,6 +17,10 @@ import { AppScreen, BrandHeader, Card, colors, ErrorMessage, PrimaryButton } fro
 const webOrigin = (process.env.EXPO_PUBLIC_WEB_ORIGIN || '').replace(/\/+$/, '');
 const shopCartUrl = /^https:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(webOrigin) ? webOrigin + '/portal/shop/cart' : '';
 
+function localizedName(value: Record<string, string> | undefined, locale: Locale) {
+  return value?.[locale] || value?.[locale === 'el' ? 'en' : 'el'] || value?.en || value?.el || '';
+}
+
 function money(value: number | undefined, currency: string | undefined, locale: Locale) {
   if (!Number.isInteger(value) || !currency || !/^[A-Z]{3}$/.test(currency)) return '—';
   return new Intl.NumberFormat(locale === 'el' ? 'el-CY' : 'en-GB', {
@@ -87,7 +91,7 @@ export default function ShopScreen() {
           </Text>
           {cart?.items.map((item, index) => (
             <Text key={item.product_id + ':' + (item.variant_id || '') + ':' + index} style={styles.detail}>
-              {item.product_id}{item.variant_id ? ' · ' + item.variant_id : ''} × {item.quantity}
+              {localizedName(item.title, locale) || item.sku || item.product_id}{localizedName(item.variant_name, locale) ? ' · ' + localizedName(item.variant_name, locale) : item.variant_id ? ' · ' + item.variant_id : ''} × {item.quantity}
             </Text>
           ))}
           {shopCartUrl ? <Pressable accessibilityRole="button" style={styles.action} onPress={() => Linking.openURL(shopCartUrl)}>
