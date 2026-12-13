@@ -349,7 +349,11 @@ def test_cart_recovery_recommendations_and_wholesale(monkeypatch):
             assert not (await shop.read_cart(res,dict(owner,id='other')))['items']
             await db.shop_saved_carts.update_one({}, {'$set':{'updated':(datetime.now(timezone.utc)-timedelta(hours=1)).isoformat()}})
             recovered=await shop.read_cart(res,owner)
-            assert recovered['items']==[line] and recovered['idle']
+            assert recovered['idle']
+            assert recovered['items'][0]['product_id']=='adapter'
+            assert recovered['items'][0]['quantity']==3
+            assert recovered['items'][0]['title']=={'en':'adapter'}
+            assert 'price_minor' not in recovered['items'][0]
             await db.shop_settings.insert_one({'id':'shop','currency':'EUR','price_precedence':['customer','dealer','tier','quantity','promotion']})
             await db.dealer_price_tiers.insert_one({'id':'trade','status':'active','member_org_ids':['dealer']})
             await db.price_rules.insert_one({'id':'tier-price','scope':'tier','status':'active','approved_by':'manager','currency':'EUR',
