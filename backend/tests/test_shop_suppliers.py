@@ -980,12 +980,18 @@ def test_issued_shop_invoice_pdf_uses_immutable_snapshot_and_rejects_drafts():
 def test_paid_shop_license_grants_bind_tool_and_renew_once(run_api, monkeypatch):
     import core
     import shop_license_fulfilment as licences
+    import shop_licenses as choices
+    from shop_order_licences import activation_filter, order_progress
+    from unittest.mock import AsyncMock
     from datetime import datetime, timedelta
 
     async def check(http, db, principal):
         monkeypatch.setattr(core, 'db', db)
         monkeypatch.setattr(core, 'client', db.client)
         monkeypatch.setattr(licences, 'db', db)
+        monkeypatch.setattr(choices, 'db', db)
+        monkeypatch.setattr(choices, 'order_scope', AsyncMock(return_value={'customer_id': 'buyer'}))
+        monkeypatch.setattr(choices, 'authorize', AsyncMock())
         await db.launch_approvals.insert_many([
             {'gate': gate, 'status': 'approved', 'evidence_reference': 'test-only'}
             for gate in ('wallet_policy', 'tax_policy', 'lawful_catalog', 'shop_license_fulfilment')])
@@ -1030,13 +1036,34 @@ def test_paid_shop_license_grants_bind_tool_and_renew_once(run_api, monkeypatch)
         row = await db.update_licenses.find_one({'id': first['license_id']})
         assert row['customer_id'] == 'buyer' and row['tool_id'] == 'tool'
         assert datetime.fromisoformat(row['ends_at']) - datetime.fromisoformat(row['starts_at']) == timedelta(days=365)
-        next_order = {**order, 'id': 'renewal-order', 'payment_status': 'paid'}
+        issued = await db.checkout_orders.find_one({'id':order['id']})
+        assert order_progress(issued)['entries'][0]['state'] == 'issued'
+        next_order = {**order, 'id': 'renewal-order', 'payment_status': 'paid',
+                      'license_fulfilment_status': 'awaiting_activation', 'license_auto_review_required': True}
         await db.checkout_orders.insert_one(next_order.copy())
+        assert await db.checkout_orders.count_documents(activation_filter('review')) == 1
+        async def lookup(tool):
+            return await choices.grant_options(next_order['id'], grants[0]['key'], tool, '', actor)
+        assert [item['id'] for item in (await lookup(None))['tools']] == ['tool']
+        for target in ('other-tool','incompatible'):
+            with pytest.raises(HTTPException) as unavailable:
+                await lookup(target)
+            assert unavailable.value.status_code == 404
+        suggestions = await lookup('tool')
+        assert suggestions['requires_renewal']
+        assert suggestions['renewals'] == [{'id':row['id'], 'ends_at':row['ends_at']}]
         with pytest.raises(HTTPException) as error:
             await licences.fulfil_paid_license(next_order['id'], body('tool'), actor, {})
         assert error.value.detail['code'] == 'LICENSE_RENEWAL_REQUIRED'
         renewal = await licences.fulfil_paid_license(next_order['id'], body('tool', row['id']), actor, {})
         assert renewal['license_id'] == row['id']
+        with pytest.raises(HTTPException) as closed:
+            await lookup('tool')
+        assert closed.value.status_code == 409
+        assert await db.checkout_orders.count_documents(activation_filter('pending')) == 0
+        assert await db.checkout_orders.count_documents(activation_filter('complete')) == 2
+        renewed = await db.checkout_orders.find_one({'id':next_order['id']})
+        assert order_progress(renewed)['entries'][0]['state'] == 'renewed'
         assert datetime.fromisoformat(renewal['ends_at']) - datetime.fromisoformat(row['ends_at']) == timedelta(days=365)
         assert await db.update_licenses.count_documents({}) == 1
 

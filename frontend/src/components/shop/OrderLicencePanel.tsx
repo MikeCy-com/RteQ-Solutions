@@ -44,7 +44,7 @@ export default function OrderLicencePanel({order,onChanged}:{order:any;onChanged
   {selected&&<form onSubmit={async e=>{e.preventDefault();if(busy||!ready)return;setBusy(true);try{
    if(correcting)await api(path+'/refund-correction','POST',{grant_key:grantKey,activation_reference:reference.trim(),reason:reason.trim()});
    else await api(path+'/fulfil','POST',{grant_key:grantKey,tool_id:tool||null,renew_license_id:renew.trim()||null,activation_reference:reference.trim(),reason:reason.trim()});
-   setGrantKey('');const refreshed=await load();if(refreshed)onChanged({license_fulfilment_status:refreshed.license_fulfilment_status,license_fulfilments:refreshed.license_fulfilments});
+   setGrantKey('');const refreshed=await load();if(refreshed)onChanged({fulfilment_status:refreshed.fulfilment_status??order.fulfilment_status,license_fulfilment_status:refreshed.license_fulfilment_status,license_fulfilments:refreshed.license_fulfilments});
   }catch(e){error(e);}finally{setBusy(false);}}}>
    {correcting?<Notice>{t('Confirm completed vendor cancellation or restoration of prior coverage. Only fully refunded and credited orders with unchanged licence records qualify.','Επιβεβαιώστε την ακύρωση παρόχου ή αποκατάσταση προηγούμενης κάλυψης. Απαιτείται πλήρης επιστροφή και πιστωτικό.')}</Notice>:<Notice>{t('Confirm the real provider activation or approved internal coverage before granting access. An existing license can only be renewed if its definition and tool match.','Επιβεβαιώστε την πραγματική ενεργοποίηση παρόχου ή την εγκεκριμένη εσωτερική κάλυψη. Η ανανέωση απαιτεί αντίστοιχη άδεια και εργαλείο.')}</Notice>}
    {!correcting&&selected.requires_tool&&(!tool?<div>

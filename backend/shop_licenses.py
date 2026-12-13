@@ -128,7 +128,7 @@ async def order_license_grants(order_id:str,user=Depends(current_user)):
     scope=await order_scope(user,'shop.licenses.assign')
     order=await db.checkout_orders.find_one({'$and':[scope,{'id':order_id}]},{'_id':0,
         'customer_id':1,'license_grants':1,'license_fulfilments':1,'license_fulfilment_status':1,'payment_status':1,
-        'license_auto_review_required':1,'license_refund_corrections':1})
+        'license_auto_review_required':1,'license_refund_corrections':1,'fulfilment_status':1})
     if not order:
         fail(404,'NOT_FOUND','Order not found.')
     await authorize(user,order['customer_id'],'licenses.write')
