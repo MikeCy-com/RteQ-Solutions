@@ -7,6 +7,7 @@ import {api} from '../api';
 import {useResourceEffect} from '../hooks';
 import {Badge,Button,Empty,Field,Modal,Notice,PageHeading} from '../components/Elements';
 import {money} from '../components/customer360/FinancePanel';
+import EuroInput from '../components/EuroInput';
 
 const blank=()=>({organization_id:'',partner_type:'reseller',account_manager_user_id:'',territory:'',approved_product_ids:[] as string[],tier:'',price_list_id:'',target_minor:0,target_currency:'EUR',payment_terms:'',contract_starts_at:'',contract_ends_at:'',revision:1});
 const kinds=['distributor','reseller','workshop','affiliate','regional_agent','enterprise_fleet'];
@@ -49,7 +50,7 @@ export default function SalesPartners(){
    <Field label={t('Territories (comma separated)','Περιοχές (χωρισμένες με κόμμα)')}><input maxLength={500} value={editor.territory} onChange={e=>change('territory',e.target.value)}/></Field>
    <Field label={t('Commercial tier label','Ετικέτα εμπορικής βαθμίδας')}><input maxLength={80} value={editor.tier} onChange={e=>change('tier',e.target.value)}/></Field>
    <Field label={t('Price list reference','Αναφορά τιμοκαταλόγου')}><input maxLength={100} value={editor.price_list_id||''} onChange={e=>change('price_list_id',e.target.value||null)}/></Field>
-   <Field label={t('Target amount (minor units)','Στόχος (μικρότερες μονάδες)')}><input type="number" min={0} max={10000000000} value={editor.target_minor} onChange={e=>change('target_minor',e.target.value)}/></Field>
+   <Field label={t('Target amount (€)','Στόχος (€)')}><EuroInput currency={editor.target_currency||'EUR'} value={editor.target_minor??0} onMinor={digits=>change('target_minor',digits===''?0:Number(digits))}/></Field>
    <Field label={t('Target currency','Νόμισμα στόχου')}><input required pattern="[A-Z]{3}" maxLength={3} value={editor.target_currency} onChange={e=>change('target_currency',e.target.value.toUpperCase())}/></Field>
    <Field label={t('Contract starts at (with timezone)','Έναρξη σύμβασης (με ζώνη ώρας)')}><input type="datetime-local" value={editor.contract_starts_at} onChange={e=>change('contract_starts_at',e.target.value)}/></Field>
    <Field label={t('Contract ends at (with timezone)','Λήξη σύμβασης (με ζώνη ώρας)')}><input type="datetime-local" value={editor.contract_ends_at} onChange={e=>change('contract_ends_at',e.target.value)}/></Field>
