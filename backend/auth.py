@@ -158,7 +158,9 @@ async def current_user(request: Request):
             fail(403, 'CSRF_REJECTED', 'Request verification failed. Refresh and try again.')
     if (any(r not in ('customer','dealer') for r in user['roles']) or user.get('mfa_enabled')) and not session.get('mfa_verified'):
         fail(403, 'MFA_REQUIRED', 'Multi-factor authentication is required.')
-    await db.sessions.update_one({'id': session['id']}, {'$set': {'last_active': now()}})
+    # The automatic status heartbeat must not extend an idle session.
+    if getattr(request, 'scope', {}).get('path','').rstrip('/') != '/api/v1/system-status':
+        await db.sessions.update_one({'id': session['id']}, {'$set': {'last_active': now()}})
     user['_session'] = session
     return user
 

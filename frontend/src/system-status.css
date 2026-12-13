@@ -1,0 +1,61 @@
+.ss-page{max-width:1380px;margin:0 auto;color:#1c3143;min-width:0;line-height:1.45;font-size:.92rem;overflow-wrap:anywhere}
+.ss-page :is(h1,h2,h3,p){margin:0}
+.ss-page h1{font-size:clamp(1.55rem,3vw,2.1rem)}
+.ss-page h2,.ss-page h3{display:flex;align-items:center;gap:8px;font-size:1.11rem;line-height:1.35}
+.ss-page h3{font-size:1rem}
+.ss-page p{color:#516579;font-size:.88rem;margin-top:8px}
+.ss-row,.ss-row label,.ss-tabs,.ss-summary,.ss-counts,.ss-coverage,.ss-pill,.ss-columns>span:first-child{display:flex;align-items:center;gap:8px}
+.ss-row,.ss-coverage{justify-content:space-between;flex-wrap:wrap}
+.ss-row label{font-size:.84rem;font-weight:600;cursor:pointer;flex-wrap:wrap}
+.ss-row input[type=checkbox]{width:17px;height:17px;margin:0;accent-color:#965600}
+.ss-row input[type=date]{font:inherit;border:1px solid #cbd6df;border-radius:8px;color:inherit;padding:7px;min-height:40px;max-width:100%}
+.ss-tabs{border-bottom:1px solid #d6dfe7;margin:12px 0 18px;gap:20px}
+.ss-tabs button{font:inherit;font-weight:600;cursor:pointer;padding:12px 0;border:none;border-bottom:3px solid transparent;background:none;color:#516579;min-height:44px}
+.ss-tabs button[aria-pressed=true]{color:#102a40;border-bottom-color:#ee9800}
+.ss-page .is-operational{--tone:#106343;--wash:#e4f7ed;--edge:#98d7b4}
+.ss-page .is-warning{--tone:#784600;--wash:#fff5cb;--edge:#e5b72b}
+.ss-page .is-unavailable{--tone:#9b2330;--wash:#fff0f1;--edge:#f3a5ab}
+.ss-summary{padding:18px 22px;gap:14px;flex-wrap:wrap;color:var(--tone);background:var(--wash);border:1px solid var(--edge);border-radius:14px;margin-bottom:18px}
+.ss-summary>div:first-of-type{flex:1 1 270px}
+.ss-summary :is(h2,p){color:inherit}
+.ss-summary p{margin:3px 0 0;font-size:.82rem}
+.ss-counts{margin-left:auto;justify-content:space-around;gap:20px;font-size:.79rem;flex-wrap:wrap}
+.ss-counts span{text-align:center}
+.ss-counts b{font-size:1.18rem;display:block;font-variant-numeric:tabular-nums}
+.ss-grid{display:grid;grid-template-columns:minmax(0,2fr) minmax(255px,1fr);align-items:start;gap:18px;margin-bottom:20px}
+.ss-panel{background:white;border:1px solid #dce3e9;border-radius:15px;min-width:0;padding:clamp(14px,1.5vw,22px)}
+.ss-panel>.ss-row{margin-bottom:14px}
+.ss-columns{display:grid;grid-template-columns:minmax(0,1fr) 92px 138px;align-items:center;gap:8px}
+.ss-caption{font-size:.78rem;color:#596b7d;padding:8px 0}
+.ss-service{border-top:1px solid #e6ebf0}
+.ss-service summary{cursor:pointer;list-style:none;padding:12px 0;font-weight:600}
+.ss-service summary::-webkit-details-marker{display:none}
+.ss-service summary svg,.ss-summary>svg{flex-shrink:0}
+.ss-service[open] summary>span:first-child svg{transform:rotate(90deg)}
+.ss-service p{margin:0 0 14px;padding-left:22px;border-left:3px solid var(--edge)}
+.ss-time{font-variant-numeric:tabular-nums;font-weight:400;color:#516579;font-size:.83rem}
+.ss-pill{font-weight:600;border-radius:16px;background:var(--wash);color:var(--tone);justify-self:start;gap:5px;font-size:.79rem;padding:5px 9px}
+.ss-panel .ss-note,.ss-incident small{font-size:.8rem;color:#586b7d}
+.ss-security h2{margin-bottom:10px}
+.ss-security h3{margin-top:20px}
+.ss-security a{display:grid;grid-template-columns:18px minmax(0,1fr) 15px;align-items:center;gap:8px;min-height:46px;color:inherit;padding:10px 0;border-bottom:1px solid #e6ebf0}
+.ss-security a:hover span{text-decoration:underline}
+.ss-security a svg:first-child{color:#117348}
+.ss-security a svg:first-child:is(.lucide-triangle-alert,.lucide-alert-triangle){color:#946000}
+.ss-security a:last-of-type svg{color:#526a80}
+.ss-coverage{background:#f1f5f8;padding:14px;border-radius:9px;margin:14px 0;font-variant-numeric:tabular-nums}
+.ss-panel .ss-gap{color:#845000}
+.ss-incident{border-left:3px solid var(--edge);padding:4px 14px;margin:18px 0}
+.ss-incident p{margin:4px 0}
+@media(max-width:1020px){.ss-grid{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:650px){
+ .ss-summary{padding:14px;gap:10px}
+ .ss-summary>div:first-of-type{flex-basis:70%}
+ .ss-counts{width:100%;margin:0;gap:6px;border-top:1px solid var(--edge);padding-top:10px}
+ .ss-caption{display:none}
+ .ss-columns{grid-template-columns:minmax(0,1fr) auto;gap:2px 6px}
+ .ss-time{grid-column:1;padding-left:23px}
+ .ss-columns .ss-pill{grid-row:1/3;grid-column:2}
+ .ss-tabs{gap:14px;font-size:.85rem}
+ .ss-page .ss-row>.btn{min-height:40px}
+}

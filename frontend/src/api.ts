@@ -30,9 +30,9 @@ async function signalFetch(path:string,perform:()=>Promise<Response>):Promise<Re
  try{return await perform();}
  finally{emit('end');}
 }
-export async function api<T = any>(path:string, method='GET', body?:unknown, extraHeaders:Record<string,string>={}):Promise<T> {
+export async function api<T = any>(path:string, method='GET', body?:unknown, extraHeaders:Record<string,string>={},signal?:AbortSignal):Promise<T> {
   let response:Response;
-  try { response = await signalFetch(path,()=>fetch(`${API}${path}`, {method, credentials:'include', headers:{'Content-Type':'application/json','X-CSRF-Token':csrf,...extraHeaders}, ...(body !== undefined ? {body:JSON.stringify(body)} : {})})); }
+  try { response = await signalFetch(path,()=>fetch(`${API}${path}`, {method, signal, credentials:'include', headers:{'Content-Type':'application/json','X-CSRF-Token':csrf,...extraHeaders}, ...(body !== undefined ? {body:JSON.stringify(body)} : {})})); }
   catch { throw new ApiError('Connection unavailable. Please try again.','NETWORK',0); }
   const data = await readJson(response,path);
   if(!response.ok)throw responseError(data,response.status);

@@ -328,11 +328,17 @@ async def run_monitor_worker():
     next_stock=0
     while True:
         try:
-            await monitor_once()
+            report = await monitor_once()
         except asyncio.CancelledError:
             raise
         except Exception as exc:
+            report = None
             logging.warning('operational_alert_monitor_failed error_type=%s', type(exc).__name__)
+        try:
+            from service_status import capture
+            await asyncio.wait_for(capture(report['metrics'] if report else None), timeout=12)
+        except Exception as exc:
+            logging.warning('service_status_sample_failed error_type=%s',type(exc).__name__)
         if loop.time()>=next_stock:
             next_stock=loop.time()+600
             try:

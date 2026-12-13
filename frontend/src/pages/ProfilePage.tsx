@@ -1,4 +1,5 @@
 import BusinessDetails from '../components/BusinessDetails';
+import {useLocation} from 'react-router-dom';
 import React,{useState} from 'react';
 import {Save,UserRound,ShieldCheck,KeyRound,Mail,Bell,Smartphone,Upload,Trash2,LogOut,ArrowRight,Check,Camera,Monitor,Clock} from 'lucide-react';
 import {QRCodeSVG} from 'qrcode.react';
@@ -15,7 +16,8 @@ import '../profile.css';
 
 
 export default function ProfilePage(){
- const{user,t,language,setLanguage,signIn,error}=useApp();const[profile,setProfile]=useState<any>(null),[form,setForm]=useState<ProfileDetails|null>(null),[options,setOptions]=useState<any>({countries:[],timezones:[],languages:['en','el']}),[tab,setTab]=useState('personal_details'),[busy,setBusy]=useState(false),[failure,setFailure]=useState<any>(null);
+ const requested=new URLSearchParams(useLocation().search).get('tab');
+ const{user,t,language,setLanguage,signIn,error}=useApp();const[profile,setProfile]=useState<any>(null),[form,setForm]=useState<ProfileDetails|null>(null),[options,setOptions]=useState<any>({countries:[],timezones:[],languages:['en','el']}),[tab,setTab]=useState(requested==='sign_in_security'||requested==='active_sessions'?requested:'personal_details'),[busy,setBusy]=useState(false),[failure,setFailure]=useState<any>(null);
  const load=async()=>{const p=await api('/auth/profile');setProfile(p);setForm(p.details);};
  useResourceEffect(()=>{load().catch(setFailure);api('/auth/profile/options').then(setOptions).catch(setFailure);},[user.id]);
  const update=(k:string,v:string)=>form&&setForm({...form,[k]:v});

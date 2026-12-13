@@ -1,6 +1,6 @@
 import React,{useEffect,useState} from 'react';
 import {Link} from 'react-router-dom';
-import {ArrowRight,ShieldCheck,LockKeyhole} from 'lucide-react';
+import {ArrowLeft,ArrowRight,ShieldCheck,LockKeyhole} from 'lucide-react';
 import {useApp} from '../context';
 import {publicApi} from '../api';
 import {Button,Field} from '../components/Elements';
@@ -48,7 +48,7 @@ export default function CustomerInvitationPage(){
    <span className="auth-visual-footer">RTEQ OS · CUSTOMER PORTAL</span>
   </div>
   <div className="auth-panel">
-   <div className="auth-top"><Link to="/login"><ArrowRight size={16}/>{el?'Πίσω στη σύνδεση':'Back to login'}</Link><LanguageSwitch/></div>
+   <div className="auth-top"><Link to="/login"><ArrowLeft size={16}/>{el?'Πίσω στη σύνδεση':'Back to login'}</Link><LanguageSwitch/></div>
    <main className="auth-form-wrap">
     <div className="auth-symbol"><ShieldCheck size={25}/></div>
     <span className="eyebrow">RTEQ SOLUTIONS · CUSTOMER PORTAL</span>
