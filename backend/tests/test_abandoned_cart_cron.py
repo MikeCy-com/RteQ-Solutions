@@ -93,3 +93,28 @@ async def test_abandoned_cart_cron_rejects_wrong_event_envelope_before_queueing(
     assert error.value.status_code == 400
     assert error.value.detail['code'] == 'INVALID_BODY'
     insert.assert_not_awaited()
+
+
+
+@pytest.mark.asyncio
+async def test_abandoned_cart_cron_is_idempotent_for_duplicate_run_id(monkeypatch):
+    from pymongo.errors import DuplicateKeyError
+
+    monkeypatch.setenv('WEBHOOK_CRON_SECRET', 'configured-secret')
+
+    async def duplicate(*args, **kwargs):
+        raise DuplicateKeyError('duplicate run')
+
+    insert = AsyncMock(side_effect=duplicate)
+    monkeypatch.setattr(shop_assistance, 'db', SimpleNamespace(cron_runs=SimpleNamespace(insert_one=insert)))
+    monkeypatch.setattr(shop_assistance, 'ensure_unique_sparse_id_index', AsyncMock())
+    background = FakeBackground()
+    result = await shop_assistance.abandoned_cart_cron(
+        FakeRequest(
+            {'authorization': 'Bearer configured-secret', 'x-webhook-id': 'same-run'},
+            {'event': 'schedule.triggered', 'run_id': 'same-run'},
+        ),
+        background,
+    )
+    assert result == {'accepted': True, 'duplicate': True}
+    assert background.tasks == []
