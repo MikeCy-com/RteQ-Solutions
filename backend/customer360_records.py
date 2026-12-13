@@ -145,13 +145,15 @@ async def list_records(cid:str,kind:str,skip:int=Query(0,ge=0),limit:int=Query(2
     query=query_for(cid,kind)
     if tool_id:
         if domain!='licenses':fail(422,'INVALID_FILTER','Choose a licence record type.')
+        if not staff(user) and not await allowed(user,cid,'tools.read'):
+            fail(404,'NOT_FOUND','Record not found.')
         query['tool_id']={'$in':[tool_id,None]} if kind=='support-licenses' else tool_id
     rows=await db[collection].find(query,{'_id':0}).sort([('pinned',-1),('created_at',-1),('id',-1)]).skip(skip).limit(limit).to_list(limit)
     if kind=='tools' and rows:
         by_id={row['id']:row for row in rows}
         for row in rows:
             row['warranty_status']='unknown' if not row.get('warranty_end') else 'expired' if row['warranty_end']<now()[:10] else 'active'
-        if await allowed(user,cid,'licenses.read'):
+        if 'licenses.read' not in user.get('denials',[]) and await allowed(user,cid,'licenses.read'):
             await add_device_coverage(db,cid,rows,now())
             states={}
             async for licence in db.update_licenses.find({'customer_id':cid,'tool_id':{'$in':list(by_id)}},
@@ -177,13 +179,16 @@ async def list_records(cid:str,kind:str,skip:int=Query(0,ge=0),limit:int=Query(2
     views=[technical_view(r,user) for r in rows]
     if kind in ('updates','support-licenses','subscriptions'):
         # Resolve names by customer and tool together. Never include remote identifiers.
-        ids=list({r['tool_id'] for r in rows if r.get('tool_id')})
+        can_see_devices=staff(user) or ('tools.read' not in user.get('denials',[]) and await allowed(user,cid,'tools.read'))
+        ids=list({r['tool_id'] for r in rows if r.get('tool_id')}) if can_see_devices else []
         tools=await db.customer_tools.find({'customer_id':cid,'id':{'$in':ids}},
             {'_id':0,'id':1,'name':1}).to_list(len(ids)) if ids else []
         names={tool['id']:tool.get('name') for tool in tools}
         for row,view in zip(rows,views):
             view['tool_name']=names.get(row.get('tool_id'))
             if not staff(user):
+                if not can_see_devices and view.pop('tool_id',None):
+                    view['device_bound']=True
                 view.pop('cancellation_details',None)
                 view['licence_events']=public_licence_events(row)
     return views
@@ -194,7 +199,8 @@ def public_licence_events(row):
     events=[]
     for item in (row.get('history') or [])[-50:]:
         if not isinstance(item,dict) or item.get('action') not in (
-                'registered','details_updated','renew','suspend','reactivate','cancel'):
+                'registered','details_updated','renew','suspend','reactivate','cancel',
+                'shop_activation','shop_renewal','shop_refund_restore_prior_term','shop_refund_cancel_grant'):
             continue
         event={'action':item['action']}
         for key in ('at','old_expiration','new_expiration'):

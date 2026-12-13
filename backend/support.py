@@ -17,7 +17,10 @@ from support_routing import ticket_is_claimable,select_routing_policy,choose_qua
 from support_sla import snapshot_for_policy,deadlines_for_snapshot,business_minutes_between,add_business_minutes,sla_projection,sla_report,DAY_KEYS
 from customer360_notifications import create_support_ticket_reply_notice,create_staff_support_reply_notice
 
+from portal_devices import router as portal_devices_router
+
 router=APIRouter()
+router.include_router(portal_devices_router)
 
 _STAFF_TICKET_FIELDS={'required_technician_skills','technician_skills_configured','assignment_reason',
     'routing_policy_id','routing_context','routing_state','suggested_topic'}
@@ -347,7 +350,7 @@ async def request_accounts(user=Depends(current_user)):
     if staff(user):fail(403,'CUSTOMER_INITIATED','Use your own customer login.')
     scope=[await customer_scope(user,permission) for permission in ('support.read','support.write')]
     return await db.customers.find({'$and':scope+[{'status':'active','support_enabled':{'$ne':False}}]},
-        {'_id':0,'id':1,'business_name':1}).sort([('business_name',1),('id',1)]).limit(1000).to_list(1000)
+        {'_id':0,'id':1,'business_name':1,'name':1}).sort([('business_name',1),('id',1)]).limit(1000).to_list(1000)
 
 
 async def tool_coverage(cid,tool_id):

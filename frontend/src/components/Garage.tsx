@@ -23,25 +23,7 @@ function useQueue(path:string,version:number){
  },[path,version]);
  return reply?.path===path?reply:null;
 }
-export function Renewals({cid}:{cid:string}){
- const el=useApp().language==='el';
- const [days,setDays]=useState('30');
- const result=useQueue('/garage/'+encodeURIComponent(cid)+'/renewals?days='+days,0);
- const list=result?.value;
- return <section className="garage-box" data-testid="renewals">
-  <header><h2>{el?'Ανανεώσεις':'Renewals'}</h2>
-   <select aria-label={el?'Περίοδος':'Reminder window'} value={days} onChange={event=>setDays(event.target.value)}>
-    {['7','30','60','90'].map(n=><option key={n} value={n}>{el?'Επόμενες':'Next'} {n} {el?'ημέρες':'days'}</option>)}
-   </select></header>
-  <small>{el?'Περιλαμβάνονται λήξεις των τελευταίων 90 ημερών.':'Includes licences expired in the last 90 days.'}</small>
-  {result?.failed?<Notice>{el?'Δεν είναι διαθέσιμες οι ανανεώσεις.':'Renewals unavailable for this account.'}</Notice>:!list?<p role="status">…</p>:
-   list.items?.length?list.items.map((row:any)=><article key={row.kind+row.id}>
-    <span><strong>{row.name}</strong> · {row.state==='expired'?(el?'Έληξε':'Expired'):(el?'Λήγει':'Expires')} {row.ends_at.slice(0,10)}</span>
-    <Link className="text-link" to="/portal/support/new" state={{cid,renewal:{id:row.id,kind:row.kind}}}>{el?'Αίτηση ανανέωσης':'Request renewal'} →</Link>
-   </article>):<p>{el?'Δεν υπάρχουν ανανεώσεις για αυτή την περίοδο.':'No renewals in this period.'}</p>}
-  {list?.truncated&&<small>{el?'Πρώτες 200 εγγραφές':'Showing the first 200 matches'}</small>}
- </section>;
-}
+export {Renewals} from './LicenceRenewals';
 
 export default function Garage({cid,version,onEdit,refresh}:{cid:string;version:number;onEdit:(kind:string,row?:any)=>void;refresh:()=>void}){
  const {language,error}=useApp();const el=language==='el',tr=(en:string,gr:string)=>el?gr:en;

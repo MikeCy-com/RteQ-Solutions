@@ -4,13 +4,15 @@ import {api,uploadFile} from '../api';
 import Support from './Support';
 
 const mockNavigate=jest.fn();
+let mockState=null;
+afterEach(()=>{mockState=null;});
 let mockRoutePath='/workspace/support';
 jest.mock('../api',()=>({api:jest.fn(),uploadFile:jest.fn()}));
 jest.mock('../context',()=>({useApp:()=>({t:key=>key,error:jest.fn(),language:'en',user:{id:'support-1',roles:mockRoutePath.startsWith('/portal')?['customer']:['admin'],permissions:mockRoutePath.startsWith('/portal')?['self.read','self.write']:['support.read','support.write','support.assign']}})}));
 jest.mock('../hooks',()=>({useResourceEffect:(effect,deps)=>require('react').useEffect(effect,deps)}));
 jest.mock('react-router-dom',()=>{
  const ReactLib=jest.requireActual('react');
- return {useNavigate:()=>mockNavigate,Link:({to,children,...props})=>ReactLib.createElement('a',{...props,href:to},children),useLocation:()=>({pathname:mockRoutePath})};
+ return {useNavigate:()=>mockNavigate,Link:({to,children,...props})=>ReactLib.createElement('a',{...props,href:to},children),useLocation:()=>({pathname:mockRoutePath,state:mockState})};
 });
 jest.mock('../components/SupportRoutingRules',()=>()=>null);
 jest.mock('../components/SupportSLAPolicy',()=>()=>null);
@@ -112,5 +114,64 @@ test('retrying failed attachments never creates a duplicate support ticket',asyn
  expect(uploadFile).toHaveBeenCalledTimes(2);
  expect(api.mock.calls.filter(([path,method])=>path==='/support/tickets'&&method==='POST')).toHaveLength(1);
  expect(container.querySelector('[data-testid="support-ticket-created-note"]')).toBeNull();
+ await act(async()=>root.unmount());
+});
+
+test('a revoked account link requires explicit selection and never applies the old device',async()=>{
+ mockRoutePath='/portal/support/new';
+ mockState={cid:'revoked',toolId:'old',fromDevices:true};
+ api.mockReset().mockImplementation(async path=>path==='/support/request-accounts'?[{id:'current',name:'Current'}]:{tools:[]});
+ const node=document.createElement('div'),root=createRoot(node);
+ await act(async()=>root.render(<Support/>));
+ const account=node.querySelector('[data-testid="ticket-account"]');
+ expect(account.value).toBe('');
+ expect(node.textContent).toContain('That account is unavailable');
+ expect(api.mock.calls).toEqual([['/support/request-accounts']]);
+ await act(async()=>{account.value='current';account.dispatchEvent(new Event('change',{bubbles:true}));});
+ expect(api).toHaveBeenCalledWith('/support/ticket-options?customer_id=current');
+ expect(node.querySelector('form')).toBeNull();
+ await act(async()=>root.unmount());
+});
+
+test('renewal is verified for its account and device before submitting an editable quote',async()=>{
+ mockRoutePath='/portal/support/new';
+ mockState={cid:'b',fromDevices:true,renewal:{id:'r',kind:'updates'}};
+ Object.defineProperty(globalThis,'crypto',{configurable:true,value:{randomUUID:()=> 'quote-key'}});
+ api.mockReset().mockImplementation(async path=>{
+  if(path==='/support/request-accounts')return [{id:'a'},{id:'b'}];
+  if(path==='/support/ticket-options?customer_id=b')return {tools:[{id:'t',name:'Reader'}]};
+  if(path==='/portal/licence-renewals?customer_id=b&days=90&kind=updates&record=r')
+   return {items:[{id:'r',kind:'updates',name:'Updates',tool_id:'t',tool_name:'Reader',ends_at:'2030-01-01'}]};
+  if(path==='/support/tickets')return {id:'created'};
+  throw Error(path);
+ });
+ const node=document.createElement('div'),root=createRoot(node);
+ await act(async()=>root.render(<Support/>));
+ expect(node.querySelector('[data-testid="ticket-description"]').value).toContain('Reader');
+ expect(api.mock.calls.some(([,method])=>method==='POST')).toBe(false);
+ await act(async()=>{node.querySelector('form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));});
+ expect(api).toHaveBeenCalledWith('/support/tickets','POST',expect.objectContaining({customer_id:'b',tool_id:'t',category:'sales'}),expect.anything());
+ await act(async()=>root.unmount());
+});
+
+test('changing accounts drops device eligibility and ignores late coverage results',async()=>{
+ mockRoutePath='/portal/support/new';
+ mockState={cid:'a',toolId:'first',fromDevices:true};
+ let finish;
+ api.mockReset().mockImplementation(async path=>{
+  if(path==='/support/request-accounts')return [{id:'a'},{id:'b'}];
+  if(path==='/support/ticket-options?customer_id=a')return {tools:[{id:'first'}]};
+  if(path==='/support/ticket-options?customer_id=b')return {tools:[{id:'second'}]};
+  if(path==='/support/tool-coverage?customer_id=a&tool_id=first')return new Promise(resolve=>{finish=resolve;});
+  throw Error(path);
+ });
+ const node=document.createElement('div'),root=createRoot(node);
+ await act(async()=>root.render(<Support/>));
+ const account=node.querySelector('[data-testid="ticket-account"]');
+ await act(async()=>{account.value='b';account.dispatchEvent(new Event('change',{bubbles:true}));});
+ await act(async()=>{finish({state:'active',ends_at:'2030-01-01'});});
+ expect(node.querySelector('[data-testid="ticket-tool"]').value).toBe('');
+ expect(node.querySelector('option[value="first"]')).toBeNull();
+ expect(node.querySelector('form')).toBeNull();
  await act(async()=>root.unmount());
 });

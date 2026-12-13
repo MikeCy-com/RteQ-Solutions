@@ -61,7 +61,12 @@ function respond(url,staff,account) {
         [{id:'one',title:'Inspection due',status:'working',branch:'East',due:'2020-03-10'}]:[]};
     }
     case '/garage/shop/vehicles/truck': return {jobs:[],tickets:[],orders:[]};
-    case '/garage/shop/renewals': return {items:[{id:'lic',name:'Workshop cover',kind:'support-licenses',state:'active',ends_at:'2032-05-01'}]};
+    case '/portal/device-accounts':return [
+      {id:'shop',name:'Test Workshop',tools:true,licences:true,support:true},
+      {id:'second',name:'Second account',tools:false,licences:true,support:false}];
+    case '/portal/licence-renewals':return {items:url.searchParams.get('customer_id')==='shop'?
+      [{id:'lic',name:'Workshop cover',kind:'support-licenses',state:'active',ends_at:'2032-05-01',
+        device_bound:true,tool_id:'active',tool_name:'Tool active'}]:[]};
     case '/tuning-catalog/browse/makes': return {items:[make],total:1,page_size:50,related:{}};
     case '/tuning-catalog/browse/models': return {items:[{id:'xf',name:'XF',slug:'xf',status:'active',make_id:'daf',vehicle_types:['truck']}],total:1,page_size:50,related:{makes:[make]}};
     default: return [];
@@ -270,10 +275,23 @@ async function smoke(browser,width,staff,launch='',account=null) {
       assert.equal(await test('ticket-vehicle').inputValue(),'truck');
       await visit('/portal/tools');
       assert.equal(await test('device-matches').getByRole('link').getAttribute('href'),'/products/adapter');
+      await test('device-account').selectOption('second');
+      await test('portal-asset-tab-updates').waitFor();
+      await test('renewals').getByText('No renewals in this period.').waitFor();
+      for(const id of ['portal-asset-tab-tools','account-support','device-support-expired','device-matches']){
+        assert.equal(await test(id).count(),0);
+      }
+      assert.equal(await test('renewals').getByRole('link').count(),0);
+      await test('device-account').selectOption('shop');
+      await test('device-support-expired').waitFor();
       await test('renewals').getByRole('link',{name:/Request renewal/}).click();
       await subject.waitFor();
       assert.equal(await test('ticket-category').inputValue(),'sales');
       assert.match(await subject.inputValue(),/Workshop cover/);
+      assert.match(await test('ticket-description').inputValue(),/Tool active/);
+      await page.getByRole('link',{name:/← My devices and licences/}).click();
+      await test('device-account').waitFor();
+      assert.equal(await test('device-account').inputValue(),'shop');
       await visit('/portal/devices');
       await test('device-support-expired').click();
       await test('device-licence-enquiry').waitFor();
