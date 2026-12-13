@@ -174,28 +174,22 @@ def test_seeded_file_service_catalogue_has_expected_counts_safe_activation_and_v
     for node in ast.walk(tree):
         if isinstance(node, (ast.Assign, ast.AnnAssign)):
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            value = node.value
             for target in targets:
-                if isinstance(target, ast.Name) and target.id in {'starter_file_services', 'price_list_services'}:
-                    assignments[target.id] = ast.literal_eval(value)
+                if isinstance(target, ast.Name) and target.id == 'file_service_catalogue':
+                    assignments[target.id] = ast.literal_eval(node.value)
 
-    assert set(assignments) == {'starter_file_services', 'price_list_services'}
-    starter = assignments['starter_file_services']
-    supplied = assignments['price_list_services']
-    assert len(starter) == 59
-    assert len(supplied) == 16
-    catalogue = starter + supplied
+    assert set(assignments) == {'file_service_catalogue'}
+    catalogue = assignments['file_service_catalogue']
     assert len(catalogue) == 75
-
     ids = [row['id'] for row in catalogue]
     assert len(ids) == len(set(ids))
-    for source_name, rows in (('starter', starter), ('supplied', supplied)):
-        orders = [row['catalogue_source_order'] for row in rows]
-        assert sorted(orders) == list(range(1, len(rows) + 1))
+    orders = [row['catalogue_source_order'] for row in catalogue]
+    assert sorted(orders) == list(range(1, 76))
+    assert all(row.get('catalogue_source') == 'manager_service_list' for row in catalogue)
     assert all(isinstance(row.get('token_price'), int) and row['token_price'] >= 0 for row in catalogue)
     assert all(row.get('status') == 'inactive' for row in catalogue)
     assert all(row.get('approval_state') == 'pending_approval' for row in catalogue)
     assert all(row.get('approved_by') is None and row.get('approved_at') is None for row in catalogue)
-    assert all(row.get('catalogue_source') for row in catalogue)
-    # Emissions-related entries remain blocked for explicit legal review before activation.
+    # Prices belong to each File Service record; no separate price-list model is seeded.
+    assert all('token_price' in row for row in catalogue)
     assert all(row.get('legal_review_required') is True for row in catalogue if row.get('category') == 'emissions')
