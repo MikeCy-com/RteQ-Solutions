@@ -2,7 +2,6 @@
 import re
 from core import db,document,now,PERMISSIONS
 from shop_policy import SHOP_PERMISSIONS,PROFILES
-from id_index_migration import ensure_unique_sparse_id_index
 from inventory_migration import ensure_stock_location_index
 
 async def initialize_shop():
@@ -28,8 +27,6 @@ async def initialize_shop():
     await db.inventory_transfers.create_index([('destination_location_id',1),('created_at',-1)],name='inventory_transfers_by_destination')
     await db.inventory_movements.create_index([('stock_key',1),('location_id',1),('created_at',-1)],name='inventory_movement_location_history')
     await db.migration_manifests.update_one({'id':'shop-foundation-v1'},{'$setOnInsert':{'id':'shop-foundation-v1','created_at':now(),'product_count':await db.products.count_documents({}),'brand_count':await db.brands.count_documents({})}},upsert=True)
-    for name in ('product_categories','product_collections','license_definitions','price_rules','dealer_price_tiers','shop_presentations','shop_presentation_history','shop_settings','shop_promotions','shop_promotion_claims','product_revisions','shop_shipments'):
-        await ensure_unique_sparse_id_index(db[name])
     await db.shop_promotions.create_index('code', unique=True, name='shop_promotions_coupon_code_unique')
     await db.shop_promotion_claims.create_index('order_id', unique=True, name='shop_promotion_claim_order_unique')
     await db.shop_promotion_claims.create_index([('promotion_id',1),('status',1),('customer_id',1)], name='shop_promotion_claim_usage')
