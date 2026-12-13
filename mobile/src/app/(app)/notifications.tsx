@@ -55,12 +55,13 @@ async function expoPushToken(requestPermission: boolean) {
   return (await Notifications.getExpoPushTokenAsync({ projectId })).data;
 }
 
-const notificationKindKeys: Record<MobilePortalNotification['kind'], 'notificationOrderUpdate' | 'notificationOrderQuestion' | 'notificationShipmentUpdate' | 'notificationSupportReply' | 'notificationLicenseExpiry'> = {
+const notificationKindKeys: Record<MobilePortalNotification['kind'], 'notificationOrderUpdate' | 'notificationOrderQuestion' | 'notificationShipmentUpdate' | 'notificationSupportReply' | 'notificationLicenseExpiry' | 'notificationAbandonedCart'> = {
   file_order_status: 'notificationOrderUpdate',
   file_order_question: 'notificationOrderQuestion',
   shop_shipment_update: 'notificationShipmentUpdate',
   support_ticket_reply: 'notificationSupportReply',
   license_expiry: 'notificationLicenseExpiry',
+  abandoned_cart: 'notificationAbandonedCart',
 };
 
 export default function NotificationsScreen() {
@@ -255,6 +256,7 @@ export default function NotificationsScreen() {
             row.shipment_status ? `${row.carrier ? `${row.carrier} · ` : ''}${row.shipment_status.replaceAll('_', ' ')}${row.tracking_number ? ` · ${row.tracking_number}` : ''}` : '',
             row.days_remaining !== undefined ? `${row.days_remaining} ${locale === 'el' ? 'ημέρες' : 'days'} · ${row.expires_at ? new Date(row.expires_at).toLocaleDateString(locale === 'el' ? 'el-CY' : 'en-GB') : ''}` : '',
             row.to_status ? row.to_status.replaceAll('_', ' ') : '',
+            row.kind === 'abandoned_cart' && row.cart_item_count ? `${row.cart_item_count} ${locale === 'el' ? 'προϊόντα στο καλάθι' : 'items in your cart'}` : '',
           ].filter(Boolean);
           const title = row.order_no || row.ticket_no || row.title || text(locale, notificationKindKeys[row.kind]);
           const card = (
@@ -268,6 +270,12 @@ export default function NotificationsScreen() {
               <Text style={styles.date}>{new Date(row.created_at).toLocaleString(locale === 'el' ? 'el-CY' : 'en-GB')}</Text>
               {row.order_id && row.kind !== 'shop_shipment_update' ? <Link href={{ pathname: '/files/[orderId]', params: { orderId: row.order_id } }} asChild>
                 <Pressable accessibilityRole="button" style={styles.openButton}><Text style={styles.openText}>{text(locale, 'notificationOpenOrder')}</Text></Pressable>
+              </Link> : null}
+              {row.kind === 'shop_shipment_update' && row.order_id ? <Link href={{ pathname: '/shop', params: { orderId: row.order_id } }} asChild>
+                <Pressable accessibilityRole="button" style={styles.openButton}><Text style={styles.openText}>{locale === 'el' ? 'Άνοιγμα παραγγελίας καταστήματος' : 'Open Shop order'}</Text></Pressable>
+              </Link> : null}
+              {row.kind === 'abandoned_cart' ? <Link href={{ pathname: '/shop', params: { cart: '1' } }} asChild>
+                <Pressable accessibilityRole="button" style={styles.openButton}><Text style={styles.openText}>{locale === 'el' ? 'Άνοιγμα καλαθιού' : 'Open saved cart'}</Text></Pressable>
               </Link> : null}
               {row.ticket_id ? <Link href={{ pathname: '/support/[ticketId]', params: { ticketId: row.ticket_id } }} asChild>
                 <Pressable accessibilityRole="button" style={styles.openButton}><Text style={styles.openText}>{text(locale, 'notificationOpenSupport')}</Text></Pressable>
