@@ -197,16 +197,26 @@ async def queue_notice_push(notice, customer_id, session=None):
     return queued
 
 
-def expo_payload(token, language="en", notice_id=""):
+def expo_payload(token, language="en", notice_id="", notice=None):
     # Lock-screen text and data stay generic; users must sign in to read the notice.
     greek = language == "el"
+    data = {"screen": "notifications", "notice_id": notice_id}
+    notice = notice if isinstance(notice, dict) else {}
+    if notice.get("kind") in ("file_order_status", "file_order_question") and isinstance(notice.get("order_id"), str):
+        data.update(target_screen="file_order", target_id=notice["order_id"])
+    elif notice.get("kind") == "support_ticket_reply" and isinstance(notice.get("ticket_id"), str):
+        data.update(target_screen="support_ticket", target_id=notice["ticket_id"])
+    elif notice.get("kind") == "shop_shipment_update" and isinstance(notice.get("order_id"), str):
+        data.update(target_screen="shop_order", target_id=notice["order_id"])
+    elif notice.get("kind") == "abandoned_cart":
+        data.update(target_screen="shop_cart")
     return {
         "to": token,
         "title": "RTEQ · Νέα ενημέρωση" if greek else "RTEQ · New update",
         "body": "Συνδεθείτε για να δείτε την ενημέρωση." if greek else "Sign in to view your update.",
         "sound": "default",
         "channelId": "rteq-updates",
-        "data": {"screen": "notifications", "notice_id": notice_id},
+        "data": data,
     }
 
 
@@ -303,7 +313,7 @@ async def process_one():
     user = await db.users.find_one({"id": job["user_id"], "status": "active"}, {"_id": 0, "id": 1,
         "language": 1, "roles": 1, "customer_ids": 1, "organization_id": 1, "grants": 1, "denials": 1,
         "notification_preferences": 1})
-    notice = await db.notifications.find_one({"id": job["notice_id"], "channel": "in_app"}, {"_id": 0, "id": 1, "customer_id": 1})
+    notice = await db.notifications.find_one({"id": job["notice_id"], "channel": "in_app"}, {"_id": 0, "id": 1, "customer_id": 1, "kind": 1, "order_id": 1, "ticket_id": 1})
     preferences = notification_preferences(user or {})
     roles = set((user or {}).get("roles") or [])
     if not device or not user or not notice or not roles.issubset({"customer", "dealer"}) or not roles or not preferences["in_app"] or not preferences["push"]:
@@ -323,7 +333,7 @@ async def process_one():
         await db.mobile_push_devices.update_one({"id": device["id"], "active": True}, {"$set": {"active": False, "revoked_at": now(), "revoked_reason": "token_decryption_failed"}})
         await db.mobile_push_jobs.update_one(lease, {"$set": {"state": "failed", "error_code": "TOKEN_UNAVAILABLE", "completed_at": now(), "updated_at": now()}, "$unset": {"lease_id": "", "lease_until": ""}})
         return True
-    result = await send_expo_payload(expo_payload(token, user.get("language", "en"), notice["id"]))
+    result = await send_expo_payload(expo_payload(token, user.get("language", "en"), notice["id"], notice))
     if result.get("ok"):
         await db.mobile_push_jobs.update_one(lease, {"$set": {"state": "accepted", "provider_ticket_id": result.get("ticket_id", ""), "accepted_at": now(), "updated_at": now()}, "$unset": {"lease_id": "", "lease_until": "", "error_code": ""}})
         return True
