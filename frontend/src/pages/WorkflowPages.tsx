@@ -29,6 +29,7 @@ import {categoryForFileAsset,defaultFileAssetCategory,fileCategoriesForRole,isRe
 import '../tuning-order.css';
 
 const localDate=()=>{const value=new Date();value.setMinutes(value.getMinutes()-value.getTimezoneOffset());return value.toISOString().slice(0,10);};
+// Draft monetary values stay as integer minor-unit digit strings until the API payload.
 const newInvoiceDraft=()=>({customer_id:'',currency:'EUR',due_date:'',notes:'',lines:[{description:'',quantity:1,unit_price_minor:'0',discount_minor:'0'}]});
 const newCreditNoteDraft=()=>({customer_id:'',invoice_id:'',amount_minor:'0',currency:'EUR',reason:'',reference:'',notes:''});
 
