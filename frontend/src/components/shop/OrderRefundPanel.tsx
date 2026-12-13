@@ -2,12 +2,13 @@ import React,{useState} from 'react';
 import {api} from '../../api';
 import {useApp} from '../../context';
 import {Button,Field,Notice} from '../Elements';
+import EuroInput from '../EuroInput';
 import {useResourceEffect} from '../../hooks';
 
 export default function OrderRefundPanel({order}:{order:any}){
  const {user,language,error}=useApp(),el=language==='el';
  const t=(en:string,gr:string)=>el?gr:en;
- const [data,setData]=useState<any>(null),[amount,setAmount]=useState(''),[reason,setReason]=useState(''),[ref,setRef]=useState(''),[busy,setBusy]=useState(false),[key,setKey]=useState(()=>crypto.randomUUID());
+ const [data,setData]=useState<any>(null),[amountMinor,setAmountMinor]=useState(''),[reason,setReason]=useState(''),[ref,setRef]=useState(''),[busy,setBusy]=useState(false),[key,setKey]=useState(()=>crypto.randomUUID());
  const path='/shop/management/orders/'+encodeURIComponent(order.id)+'/refund-operation';
  const load=()=>api(path).then(setData).catch(error);
  useResourceEffect(()=>{void load();},[order.id]);
@@ -15,9 +16,9 @@ export default function OrderRefundPanel({order}:{order:any}){
  const canCreate=user.permissions.includes('shop.refunds.create');
  const canApprove=user.permissions.includes('shop.refunds.approve');
  const canCredit=canApprove&&user.permissions.includes('finance.write');
- const minor=/^\d+(\.\d{1,2})?$/.test(amount)?Math.round(Number(amount)*100):0;
+ const minor=Number(amountMinor||0);
  const command=async(suffix:string,body:any)=>{if(busy)return;setBusy(true);try{
-  await api(path+suffix,'POST',body);setReason('');setRef('');if(!suffix){setAmount('');setKey(crypto.randomUUID());}await load();
+  await api(path+suffix,'POST',body);setReason('');setRef('');if(!suffix){setAmountMinor('');setKey(crypto.randomUUID());}await load();
  }catch(e){error(e);}finally{setBusy(false);}};
  if(!data||(!data.eligible&&!op))return null;
  const completed=!op||['rejected','failed'].includes(op.state)||(op.state==='settled'&&op.credit_status==='prepared');
@@ -27,7 +28,7 @@ export default function OrderRefundPanel({order}:{order:any}){
  <p>{t('Remaining payment','Υπόλοιπο πληρωμής')}: {money(data.remaining_minor)}</p>
  {op&&<div><strong>{money(op.amount_minor)} · {op.state}</strong><p>{op.reason}</p>{op.provider_refund_id&&<small>{op.provider_refund_id}</small>}{op.credit_note_id&&<p>{t('Credit note draft','Προσχέδιο πιστωτικού')}: {op.credit_note_id}</p>}</div>}
  {completed&&data.eligible&&canCreate&&data.remaining_minor>0&&<form onSubmit={e=>{e.preventDefault();void command('',{request_id:key,amount_minor:minor,reason});}}>
- <Field label={t('Refund amount','Ποσό επιστροφής')}><input required inputMode="decimal" value={amount} onChange={e=>setAmount(e.target.value)}/></Field>
+ <Field label={t('Refund amount','Ποσό επιστροφής')}><EuroInput required minMinor={1} maxMinor={Number(data.remaining_minor||0)} currency={data.currency||order.currency||'EUR'} value={amountMinor} onMinor={setAmountMinor}/></Field>
  <Field label={t('Reason','Αιτιολογία')}><textarea required minLength={5} maxLength={1000} value={reason} onChange={e=>setReason(e.target.value)}/></Field>
  <Button disabled={busy||minor<=0||minor>data.remaining_minor||reason.trim().length<5}>{t('Request refund','Αίτημα επιστροφής')}</Button></form>}
  {op?.state==='requested'&&canApprove&&op.requested_by!==user.id&&<form onSubmit={e=>{e.preventDefault();void command('/approval',{request_id:op.id,decision:'approve',reason});}}>

@@ -6,6 +6,7 @@ import {api,download} from '../../api';
 import {useResourceEffect} from '../../hooks';
 import {Button,Modal,FormActions,Badge,DateText} from '../Elements';
 import {InlineError} from '../InlineError';
+import EuroInput from '../EuroInput';
 import {Fields,Spec} from './RecordForm';
 import {cLabel} from '../../customer360-labels';
 
@@ -19,13 +20,13 @@ function CreditLimit({cid,policy,totals,refresh}:{cid:string;policy:any;totals:a
  const {language,user,error}=useApp();
  const tr=(en:string,gr:string)=>language==='el'?gr:en;
  const currencies=Array.from(new Set(['EUR',...Object.keys(totals),...Object.keys(policy.limits)])).filter(key=>/^[A-Z]{3}$/.test(key));
- const [code,setCode]=useState('EUR'),[amount,setAmount]=useState(''),[busy,setBusy]=useState(false);
+ const [code,setCode]=useState('EUR'),[amountMinor,setAmountMinor]=useState(''),[busy,setBusy]=useState(false);
  const save=async(value:number|null)=>{
   if(busy)return;
   setBusy(true);
   try{
    await api('/customers/'+encodeURIComponent(cid)+'/360/finance/credit-limit','PUT',{currency:code,limit_minor:value,revision:policy.revision});
-   toast.success(tr('Credit limit saved','Το όριο αποθηκεύτηκε'));setAmount('');refresh();
+   toast.success(tr('Credit limit saved','Το όριο αποθηκεύτηκε'));setAmountMinor('');refresh();
   }catch(e){error(e);}finally{setBusy(false);}
  };
  return <section className="c360-record" data-testid="credit-policy">
@@ -39,13 +40,12 @@ function CreditLimit({cid,policy,totals,refresh}:{cid:string;policy:any;totals:a
   })}
   {user.permissions.includes('finance.write')&&<form className="c360-actions" onSubmit={event=>{
    event.preventDefault();
-   if(/^\d{1,9}([.,]\d{1,2})?$/.test(amount))void save(Math.round(Number(amount.replace(',','.'))*100));
+   if(amountMinor!==''&&Number.isSafeInteger(Number(amountMinor)))void save(Number(amountMinor));
   }}>
-   <select aria-label={tr('Currency','Νόμισμα')} value={code} disabled={busy} onChange={event=>{setCode(event.target.value);setAmount('');}}>
+   <select aria-label={tr('Currency','Νόμισμα')} value={code} disabled={busy} onChange={event=>{setCode(event.target.value);setAmountMinor('');}}>
     {currencies.map(key=><option key={key}>{key}</option>)}
    </select>
-   <input aria-label={tr('New limit','Νέο όριο')} required inputMode="decimal" pattern="[0-9]{1,9}([.,][0-9]{1,2})?" placeholder="0.00"
-    disabled={busy} value={amount} onChange={event=>setAmount(event.target.value)}/>
+   <EuroInput aria-label={tr('New limit','Νέο όριο')} required currency={code} disabled={busy} value={amountMinor} onMinor={setAmountMinor}/>
    <Button type="submit" disabled={busy}>{tr('Save limit','Αποθήκευση ορίου')}</Button>
    {policy.limits[code]!=null&&<Button type="button" disabled={busy} variant="secondary small" onClick={()=>void save(null)}>{tr('Remove limit','Κατάργηση ορίου')}</Button>}
   </form>}
