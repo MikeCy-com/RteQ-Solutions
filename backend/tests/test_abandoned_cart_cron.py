@@ -42,11 +42,11 @@ def test_abandoned_cart_cron_returns_service_unavailable_without_secret(monkeypa
             )
         assert error.value.status_code == 503
         assert error.value.detail['code'] == 'SCHEDULER_NOT_CONFIGURED'
+    asyncio.run(run())
 
 
 def test_abandoned_cart_cron_rejects_invalid_bearer_secret(monkeypatch):
     async def run():
-        async def run():
         monkeypatch.setenv('WEBHOOK_CRON_SECRET', 'configured-secret')
         with pytest.raises(HTTPException) as error:
             await shop_assistance.abandoned_cart_cron(
@@ -55,11 +55,11 @@ def test_abandoned_cart_cron_rejects_invalid_bearer_secret(monkeypatch):
             )
         assert error.value.status_code == 401
         assert error.value.detail['code'] == 'AUTH_REQUIRED'
+    asyncio.run(run())
 
 
 def test_abandoned_cart_cron_queues_only_valid_signed_schedule_envelope(monkeypatch):
     async def run():
-        async def run():
         monkeypatch.setenv('WEBHOOK_CRON_SECRET', 'configured-secret')
         insert = AsyncMock()
         ensure_index = AsyncMock()
@@ -71,20 +71,18 @@ def test_abandoned_cart_cron_queues_only_valid_signed_schedule_envelope(monkeypa
             {'event': 'schedule.triggered', 'run_id': 'payload-run-123'},
         )
         background = FakeBackground()
-
         result = await shop_assistance.abandoned_cart_cron(request, background)
-
         assert result == {'accepted': True}
         ensure_index.assert_awaited_once()
         insert.assert_awaited_once_with({
             'id': 'run-123', 'kind': 'abandoned_cart_notifications', 'state': 'queued',
         })
         assert background.tasks == [(shop_assistance.generate_abandoned_cart_notices, ('run-123',))]
+    asyncio.run(run())
 
 
 def test_abandoned_cart_cron_rejects_wrong_event_envelope_before_queueing(monkeypatch):
     async def run():
-        async def run():
         monkeypatch.setenv('WEBHOOK_CRON_SECRET', 'configured-secret')
         insert = AsyncMock()
         monkeypatch.setattr(shop_assistance, 'db', SimpleNamespace(cron_runs=SimpleNamespace(insert_one=insert)))
@@ -97,14 +95,12 @@ def test_abandoned_cart_cron_rejects_wrong_event_envelope_before_queueing(monkey
         assert error.value.status_code == 400
         assert error.value.detail['code'] == 'INVALID_BODY'
         insert.assert_not_awaited()
-
+    asyncio.run(run())
 
 
 def test_abandoned_cart_cron_is_idempotent_for_duplicate_run_id(monkeypatch):
     async def run():
-        async def run():
         from pymongo.errors import DuplicateKeyError
-
         monkeypatch.setenv('WEBHOOK_CRON_SECRET', 'configured-secret')
 
         async def duplicate(*args, **kwargs):
@@ -123,5 +119,4 @@ def test_abandoned_cart_cron_is_idempotent_for_duplicate_run_id(monkeypatch):
         )
         assert result == {'accepted': True, 'duplicate': True}
         assert background.tasks == []
-
     asyncio.run(run())
