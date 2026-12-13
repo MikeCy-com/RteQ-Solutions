@@ -24,3 +24,17 @@ def notification_email_eligible(user, customer_id, accessible_customer_ids=(), c
         and contact_email_allowed
         and notification_preferences(user)["email"]
     )
+
+
+PORTAL_NOTICE_PERMISSIONS = {
+    'file_order_status': 'file.read',
+    'file_order_question': 'file.read',
+    'license_expiry': 'licenses.read',
+    'shop_shipment_update': 'shop.orders.view',
+    'support_ticket_reply': 'support.read',
+}
+
+
+def portal_notice_permission(kind):
+    """Return the live account permission required to receive a notice category."""
+    return PORTAL_NOTICE_PERMISSIONS.get(kind)
