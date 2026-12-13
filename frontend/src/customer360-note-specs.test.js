@@ -14,4 +14,5 @@ test('new contact editor defaults to customer read only',()=>{
  const specs=recordSpecs('contacts');
  expect(specs.find(spec=>spec.key==='portal_enabled')?.value).toBe(false);
  expect(specs.find(spec=>spec.key==='portal_permissions')?.value).toEqual(['customer.read']);
+ expect(specs.find(spec=>spec.key==='portal_permissions')?.options).toContain('customer.activity.read');
 });
