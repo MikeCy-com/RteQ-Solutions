@@ -178,8 +178,9 @@ async def generate_abandoned_cart_notices(run_id):
             orders=await db.checkout_orders.find({'created_by':owner_id,'created_at':{'$gte':cart['updated']},
                 'payment_status':{'$in':['pending','paid']}},{'_id':0,'items':1}).sort('created_at',-1).limit(20).to_list(20)
             signature=lambda lines:{(line.get('product_id'),line.get('variant_id'),line.get('quantity')) for line in lines if line.get('product_id')}
-            cart_signature=signature(visible_items)
-            if not cart_signature or any(signature(order.get('items',[]))==cart_signature for order in orders):
+            cart_signature=signature(cart.get('items',[]))
+            visible_signature=signature(visible_items)
+            if not visible_signature or any(signature(order.get('items',[])) in (cart_signature,visible_signature) for order in orders):
                 continue
             scope=await customer_scope(owner,'message.read')
             customer_ids=list(dict.fromkeys(owner.get('customer_ids') or []))
