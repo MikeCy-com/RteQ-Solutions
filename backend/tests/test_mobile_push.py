@@ -325,3 +325,55 @@ def test_abandoned_cart_notification_scope_remains_message_access_and_owner_only
 
     assert calls == [("portal-user-1", "message.read")]
     assert scope == {"id": {"$in": ["customer-1"]}}
+
+
+
+def test_push_worker_cancels_queued_shop_notice_after_order_permission_revocation(monkeypatch):
+    user = active_user()
+    user.update({"grants": [], "denials": [], "notification_preferences": {"in_app": True, "push": True}})
+    device = {"id": "device-1", "user_id": user["id"], "token_ciphertext": "not-used"}
+    notice = {"id": "notice-1", "customer_id": "customer-1",
+              "kind": "shop_shipment_update", "order_id": "order-1"}
+    updates = []
+    customer_lookups = []
+
+    class Customers:
+        async def find_one(self, query, projection):
+            customer_lookups.append(query)
+            # The broad message capability still grants account access; the
+            # Shop-specific capability is revoked and must stop delivery.
+            return {"id": "customer-1"} if len(customer_lookups) == 1 else None
+
+    class Jobs:
+        async def update_one(self, query, update):
+            updates.append((query, update))
+
+    async def claim():
+        return {"id": "job-1", "device_id": "device-1", "user_id": user["id"],
+                "notice_id": notice["id"], "lease_id": "lease-1"}
+
+    async def customer_access(_user, _permission):
+        return {"id": "customer-1"}
+
+    async def revoked_scope(_user, kind):
+        assert kind == "shop_shipment_update"
+        return None
+
+    async def must_not_send(_payload):
+        raise AssertionError("Push must not be sent after permission revocation")
+
+    monkeypatch.setattr(mobile_push, "claim_job", claim)
+    monkeypatch.setattr(mobile_push, "customer_scope", customer_access)
+    monkeypatch.setattr(mobile_push, "portal_notice_customer_scope", revoked_scope)
+    monkeypatch.setattr(mobile_push, "send_expo_payload", must_not_send)
+    monkeypatch.setattr(mobile_push, "db", SimpleNamespace(
+        mobile_push_devices=SimpleNamespace(find_one=lambda *_args, **_kwargs: asyncio.sleep(0, result=device)),
+        users=SimpleNamespace(find_one=lambda *_args, **_kwargs: asyncio.sleep(0, result=user)),
+        notifications=SimpleNamespace(find_one=lambda *_args, **_kwargs: asyncio.sleep(0, result=notice)),
+        customers=Customers(),
+        mobile_push_jobs=Jobs(),
+    ))
+
+    assert asyncio.run(mobile_push.process_one()) is True
+    assert len(customer_lookups) == 1
+    assert updates[0][1]["$set"]["state"] == "cancelled"
