@@ -2,6 +2,7 @@ import pytest
 from pydantic import ValidationError
 
 from shop_inventory import InventoryAdjustment, InventoryLocationCreate, InventoryReceipt, InventoryTransfer, _stock_status, _tracked_product_query, stock_items_pipeline, stock_key
+from shop_policy import product_projection
 
 
 def test_stock_key_separates_product_and_variant_counts():
@@ -72,3 +73,31 @@ def test_inventory_receipt_requires_positive_quantity_and_normalizes_reference()
         InventoryReceipt(product_id='product-1', quantity=0, revision=0, reason='Supplier delivery')
     with pytest.raises(ValidationError):
         InventoryReceipt(product_id='product-1', quantity=1, revision=0, reason='No')
+
+
+def test_product_projection_hides_selling_prices_without_pricing_view_permission():
+    row = {
+        'id': 'product-1',
+        'price_minor': 15900,
+        'list_price_minor': 17900,
+        'variants': [{'id': 'variant-1', 'price_minor': 12900, 'list_price_minor': 13900}],
+        'publication': {
+            'price_minor': 15900,
+            'list_price_minor': 17900,
+            'variants': [{'id': 'published-variant', 'price_minor': 12900}],
+        },
+    }
+    catalogue_user = {'roles': ['super_admin'], '_role_capability_overrides': {'super_admin': {'shop.products.view'}}}
+    projection = product_projection(row, catalogue_user)
+    assert 'price_minor' not in projection
+    assert 'list_price_minor' not in projection
+    assert 'price_minor' not in projection['variants'][0]
+    assert 'list_price_minor' not in projection['variants'][0]
+    assert 'price_minor' not in projection['publication']
+    assert 'list_price_minor' not in projection['publication']
+    assert 'price_minor' not in projection['publication']['variants'][0]
+
+    pricing_user = {'roles': ['super_admin'], 'grants': ['shop.pricing.view']}
+    pricing_projection = product_projection(row, pricing_user)
+    assert pricing_projection['price_minor'] == 15900
+    assert pricing_projection['variants'][0]['price_minor'] == 12900
