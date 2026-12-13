@@ -94,7 +94,7 @@ def test_business_team_role_change_replaces_old_permissions_and_checks_revision(
         assert result['portal_permissions'] == ['customer.read']
         query, change = updates[0]
         assert query == {'id': 'contact-1', 'customer_id': 'company-1', 'record_version': 4}
-        assert change['$set']['portal_permissions'] == ['self.read', 'customer.read']
+        assert change['$set']['portal_permissions'] == ['customer.read']
         assert change['$inc'] == {'record_version': 1}
         assert 'tools.write' not in result['portal_permissions']
         assert 'finance.read' not in result['portal_permissions']
