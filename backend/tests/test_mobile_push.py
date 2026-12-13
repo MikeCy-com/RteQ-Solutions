@@ -204,7 +204,7 @@ def test_push_payload_contains_only_generic_lock_screen_copy_and_notice_id():
     assert payload["body"] == "Sign in to view your update."
     assert payload["data"] == {
         "screen": "notifications", "notice_id": "private-notice-id",
-        "kind": "", "order_id": "", "ticket_id": "", "license_domain": "",
+        "kind": "", "order_id": "", "ticket_id": "", "license_domain": "", "cart_count": 0, "shop_path": "",
     }
     assert "customer_message" not in payload and "customer_id" not in payload
     routed = mobile_push.expo_payload(
@@ -216,6 +216,7 @@ def test_push_payload_contains_only_generic_lock_screen_copy_and_notice_id():
         "screen": "notifications", "notice_id": "notice-2",
         "kind": "file_order_status", "order_id": "order-2",
         "ticket_id": "secret-ticket", "license_domain": "entitlements",
+        "cart_count": 3, "shop_path": "/portal/shop/cart",
     }
     assert "private message" not in str(routed)
 
