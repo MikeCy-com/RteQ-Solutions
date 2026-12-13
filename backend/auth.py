@@ -393,7 +393,7 @@ async def _set_sales_quote_delivery(job,state,**fields):
 async def notification_email_context(job):
     user=await db.users.find_one({'id':job['user_id'],'status':'active','email_verified':True},
         {'_id':0,'id':1,'name':1,'email':1,'language':1,'roles':1,'customer_ids':1,'organization_id':1,
-         'grants':1,'denials':1,'notification_preferences':1})
+         'grants':1,'denials':1,'_role_capability_overrides':1,'notification_preferences':1})
     if not user:return None
     roles=set(user.get('roles') or [])
     if not roles or not roles.issubset({'customer','dealer'}) or 'message.read' in user.get('denials',[]):return None
