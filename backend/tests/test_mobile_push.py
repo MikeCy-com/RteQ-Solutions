@@ -13,6 +13,7 @@ import pytest
 from fastapi import HTTPException
 
 import mobile_push
+import notification_policy
 import profile
 from auth import crypto
 
@@ -236,6 +237,7 @@ def test_notice_push_jobs_are_durable_idempotent_and_content_free(monkeypatch):
 
     customers.find_one = accessible
     monkeypatch.setattr(mobile_push, "customer_scope", allowed_scope)
+    monkeypatch.setattr(notification_policy, "customer_scope", allowed_scope)
     count = asyncio.run(mobile_push.queue_notice_push(
         {"id": "notice-1", "kind": "abandoned_cart", "recipient_user_id": "portal-user-1",
          "customer_message": "Private work details"}, "customer-1"
@@ -291,3 +293,35 @@ def test_push_payload_routes_only_with_opaque_scoped_record_ids():
     assert support["data"]["target_id"] == "ticket-3"
     assert "customer_message" not in str(order["data"])
     assert "customer_id" not in order["data"]
+
+
+
+def test_shop_shipment_notification_uses_shop_order_scope(monkeypatch):
+    import shop_policy
+
+    calls = []
+
+    async def scoped_order_access(user, permission):
+        calls.append((user["id"], permission))
+        return {"customer_id": {"$in": ["customer-1"]}}
+
+    monkeypatch.setattr(shop_policy, "order_scope", scoped_order_access)
+    user = active_user()
+    scope = asyncio.run(notification_policy.portal_notice_customer_scope(user, "shop_shipment_update"))
+
+    assert calls == [("portal-user-1", "shop.orders.view")]
+    assert scope == {"customer_id": {"$in": ["customer-1"]}}
+
+
+def test_abandoned_cart_notification_scope_remains_message_access_and_owner_only(monkeypatch):
+    calls = []
+
+    async def scoped_message_access(user, permission):
+        calls.append((user["id"], permission))
+        return {"id": {"$in": ["customer-1"]}}
+
+    monkeypatch.setattr(notification_policy, "customer_scope", scoped_message_access)
+    scope = asyncio.run(notification_policy.portal_notice_customer_scope(active_user(), "abandoned_cart"))
+
+    assert calls == [("portal-user-1", "message.read")]
+    assert scope == {"id": {"$in": ["customer-1"]}}
