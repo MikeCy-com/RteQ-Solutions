@@ -1,11 +1,11 @@
 import React,{useState} from 'react';
-import {Plus,Search,ArrowUpRight,Archive} from 'lucide-react';
+import {Plus,Search,ArrowUpRight,Archive,ShieldCheck} from 'lucide-react';
 import {Button,Badge,Empty} from './Elements';
 
-type Props={services:any[];language:string;canManage:boolean;portal:boolean;
- onCreate:()=>void;onEdit:(service:any)=>void;onRequest:(service:any)=>void;onDeactivate:(service:any)=>void};
+type Props={services:any[];language:string;canManage:boolean;canApprove?:boolean;portal:boolean;
+ onCreate:()=>void;onEdit:(service:any)=>void;onRequest:(service:any)=>void;onDeactivate:(service:any)=>void;onApprove?:(service:any)=>void};
 
-export default function FileServicePriceList({services,language,canManage,portal,onCreate,onEdit,onRequest,onDeactivate}:Props){
+export default function FileServicePriceList({services,language,canManage,canApprove=false,portal,onCreate,onEdit,onRequest,onDeactivate,onApprove}:Props){
  const greek=language==='el';const[search,setSearch]=useState(''),[category,setCategory]=useState('');
  const localized=(v:any)=>typeof v==='string'?v:(v?.[language]||v?.en||v?.el||'');
  const visibleServices=portal?services.filter(service=>service.status==='active'):services;
@@ -20,9 +20,9 @@ export default function FileServicePriceList({services,language,canManage,portal
    <select aria-label={greek?'Κατηγορία':'Category'} value={category} onChange={e=>setCategory(e.target.value)}><option value="">{greek?'Όλες οι κατηγορίες':'All categories'}</option>{categories.map(value=><option key={value} value={value}>{value}</option>)}</select>
   </div>
   {rows.length?<div className="table-wrap"><table className="file-price-table">
-   <thead><tr><th>{greek?'Υπηρεσία':'Service'}</th><th>{greek?'Κατηγορία':'Category'}</th><th>{greek?'Μονάδες':'Tokens'}</th>{canManage&&<th>{greek?'Κατάσταση':'Status'}</th>}<th>{greek?'Ενέργειες':'Actions'}</th></tr></thead>
-   <tbody>{rows.map(s=><tr key={s.id} data-testid={`service-definition-${s.id}`}><td><strong>{localized(s.name)}</strong><small>{localized(s.description)}</small>{s.turnaround_target_hours&&<small>{greek?'Εκτιμώμενος χρόνος':'Estimated target'}: {s.turnaround_target_hours}h</small>}</td><td>{s.category}</td><td className="file-price-value">{s.token_price} <small>{greek?'μονάδες':'tokens'}</small></td>{canManage&&<td><Badge value={s.status}/></td>}<td>
-   {canManage?<div className="file-row-actions"><Button variant="secondary small" data-testid={`edit-service-${s.id}`} onClick={()=>onEdit(s)}>{greek?'Επεξεργασία':'Edit'}<ArrowUpRight size={14}/></Button>{s.status!=='inactive'&&<Button variant="secondary small" data-testid={`remove-service-${s.id}`} onClick={()=>onDeactivate(s)}><Archive size={14}/>{greek?'Αφαίρεση':'Remove'}</Button>}</div>:portal&&s.status==='active'?<Button variant="secondary small" data-testid={`request-service-${s.id}`} onClick={()=>onRequest(s)}>{greek?'Επιλογή':'Select'}<ArrowUpRight size={14}/></Button>:null}
+   <thead><tr><th>{greek?'Υπηρεσία':'Service'}</th><th>{greek?'Κατηγορία':'Category'}</th><th>{greek?'Πιστώσεις':'Credits'}</th>{canManage&&<th>{greek?'Κατάσταση':'Status'}</th>}<th>{greek?'Ενέργειες':'Actions'}</th></tr></thead>
+   <tbody>{rows.map(s=><tr key={s.id} data-testid={`service-definition-${s.id}`}><td><strong>{localized(s.name)}</strong><small>{localized(s.description)}</small>{s.turnaround_target_hours&&<small>{greek?'Εκτιμώμενος χρόνος':'Estimated target'}: {s.turnaround_target_hours}h</small>}</td><td>{s.category}</td><td className="file-price-value">{s.token_price} <small>{greek?'πιστώσεις':'credits'}</small></td>{canManage&&<td><Badge value={s.status}/></td>}<td>
+   {canManage?<div className="file-row-actions"><Button variant="secondary small" data-testid={`edit-service-${s.id}`} onClick={()=>onEdit(s)}>{greek?'Επεξεργασία':'Edit'}<ArrowUpRight size={14}/></Button>{canApprove&&s.approval_state==='pending_approval'&&<Button variant="secondary small" data-testid={`approve-service-${s.id}`} onClick={()=>onApprove?.(s)}><ShieldCheck size={14}/>{greek?'Έγκριση':'Approve'}</Button>}{s.status!=='inactive'&&<Button variant="secondary small" data-testid={`remove-service-${s.id}`} onClick={()=>onDeactivate(s)}><Archive size={14}/>{greek?'Αφαίρεση':'Remove'}</Button>}</div>:portal&&s.status==='active'?<Button variant="secondary small" data-testid={`request-service-${s.id}`} onClick={()=>onRequest(s)}>{greek?'Επιλογή':'Select'}<ArrowUpRight size={14}/></Button>:null}
    </td></tr>)}</tbody>
   </table></div>:<Empty title={greek?'Δεν βρέθηκαν υπηρεσίες':'No services match your search'}/>}
  </section>;
