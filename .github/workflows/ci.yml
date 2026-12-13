@@ -56,6 +56,9 @@ jobs:
         working-directory: mobile
       - run: npm run export:android
         working-directory: mobile
+      - name: Verify iOS production bundle
+        run: npx --no-install expo export --platform ios
+        working-directory: mobile
 
   frontend:
     runs-on: ubuntu-latest
