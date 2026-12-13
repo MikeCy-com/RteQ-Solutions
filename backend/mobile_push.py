@@ -17,7 +17,7 @@ from pymongo.errors import DuplicateKeyError
 
 from auth import current_user, crypto
 from core import Input, Result, audit, customer_scope, db, digest, document, fail, now, rate_limit
-from notification_policy import notification_preferences,portal_notice_permission
+from notification_policy import notification_preferences,portal_notice_permission,portal_notice_customer_scope
 
 router = APIRouter()
 EXPO_PUSH_URL = "https://exp.host/--/api/v2/push/send"
@@ -176,17 +176,15 @@ async def queue_notice_push(notice, customer_id, session=None):
         )
         if not accessible:
             continue
-        permission = portal_notice_permission(notice.get('kind'))
-        if permission:
-            if permission in recipient.get('denials', []):
-                continue
-            permission_scope = await customer_scope(recipient, permission)
-            permitted = await db.customers.find_one(
-                {"$and": [permission_scope, {"id": customer_id, "status": "active"}]},
-                {"_id": 0, "id": 1}, session=session,
-            )
-            if not permitted:
-                continue
+        permission_scope = await portal_notice_customer_scope(recipient, notice.get("kind"))
+        if permission_scope is None:
+            continue
+        permitted = await db.customers.find_one(
+            {"$and": [permission_scope, {"id": customer_id, "status": "active"}]},
+            {"_id": 0, "id": 1}, session=session,
+        )
+        if not permitted:
+            continue
         devices = await db.mobile_push_devices.find(
             {"user_id": recipient["id"], "active": True},
             {"_id": 0, "id": 1}, session=session,
@@ -325,7 +323,7 @@ async def process_one():
     )
     user = await db.users.find_one({"id": job["user_id"], "status": "active"}, {"_id": 0, "id": 1,
         "language": 1, "roles": 1, "customer_ids": 1, "organization_id": 1, "grants": 1, "denials": 1,
-        "notification_preferences": 1})
+        "notification_preferences": 1, "_role_capability_overrides": 1})
     notice = await db.notifications.find_one({"id": job["notice_id"], "channel": "in_app", "$or": [{"recipient_user_id": {"$exists": False}}, {"recipient_user_id": job["user_id"]}]}, {"_id": 0, "id": 1, "customer_id": 1, "kind": 1, "order_id": 1, "ticket_id": 1, "recipient_user_id": 1})
     preferences = notification_preferences(user or {})
     roles = set((user or {}).get("roles") or [])
@@ -338,6 +336,17 @@ async def process_one():
         {"_id": 0, "id": 1},
     )
     if not accessible:
+        await db.mobile_push_jobs.update_one(lease, {"$set": {"state": "cancelled", "completed_at": now(), "updated_at": now()}, "$unset": {"lease_id": "", "lease_until": ""}})
+        return True
+    # Re-check the category-specific live capability immediately before delivery.
+    if notice.get("recipient_user_id") and notice["recipient_user_id"] != user["id"]:
+        await db.mobile_push_jobs.update_one(lease, {"$set": {"state": "cancelled", "completed_at": now(), "updated_at": now()}, "$unset": {"lease_id": "", "lease_until": ""}})
+        return True
+    permission_scope = await portal_notice_customer_scope(user, notice.get("kind"))
+    if permission_scope is None or not await db.customers.find_one(
+        {"$and": [permission_scope, {"id": notice.get("customer_id"), "status": "active", "portal_enabled": {"$ne": False}}]},
+        {"_id": 0, "id": 1},
+    ):
         await db.mobile_push_jobs.update_one(lease, {"$set": {"state": "cancelled", "completed_at": now(), "updated_at": now()}, "$unset": {"lease_id": "", "lease_until": ""}})
         return True
     try:
