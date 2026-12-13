@@ -138,7 +138,8 @@ def test_portal_notification_email_rechecks_live_category_permission_and_cart_ow
 
     user['denials']=[]
     calls.clear()
-    assert asyncio.run(auth.notification_email_context(job)) is user
+    result=asyncio.run(auth.notification_email_context(job))
+    assert result is user and result['_notification_kind']=='shop_shipment_update'
     assert 'finance.read' in calls
 
     monkeypatch.setattr(auth,'db',SimpleNamespace(users=PortalUsers(),customers=PortalCustomers(),
