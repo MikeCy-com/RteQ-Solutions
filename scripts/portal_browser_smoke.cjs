@@ -271,7 +271,9 @@ async function smoke(browser,width,staff,launch='',account=null) {
       }
       const filter=test('ticket-device-search');
       await filter.fill('example 8472');
-      assert.equal(await tool.locator('option').count(),2);
+      assert.match(await test('device-match-count').innerText(),/Matches · 1 \/ 3/);
+      assert.equal(await tool.inputValue(),'expired');
+      assert.deepEqual(await tool.evaluate(select=>Array.from(select.options,option=>option.value)),['','expired','active']);
       await tool.selectOption('active');
       assert.equal(await filter.inputValue(),'');
       await subject.fill('Synthetic request');
