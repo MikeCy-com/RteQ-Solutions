@@ -30,7 +30,7 @@ PORTAL_NOTICE_PERMISSIONS = {
     'file_order_status': 'file.read',
     'file_order_question': 'file.read',
     'license_expiry': 'licenses.read',
-    'shop_shipment_update': 'finance.read',
+    'shop_shipment_update': 'shop.orders.view',
     'support_ticket_reply': 'support.read',
 }
 
@@ -38,3 +38,15 @@ PORTAL_NOTICE_PERMISSIONS = {
 def portal_notice_permission(kind):
     """Return the live account permission required to receive a notice category."""
     return PORTAL_NOTICE_PERMISSIONS.get(kind)
+
+
+async def portal_notice_customer_scope(user, kind):
+    """Build the same live customer scope used by the underlying business feature."""
+    permission = portal_notice_permission(kind)
+    if not permission or permission in user.get("denials", []):
+        return None
+    if permission == "shop.orders.view":
+        from shop_policy import order_scope
+        return await order_scope(user, permission)
+    from core import customer_scope
+    return await customer_scope(user, permission)
