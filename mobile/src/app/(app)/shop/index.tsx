@@ -9,10 +9,10 @@ import {
   type MobileSavedCart,
   type MobileShopOrder,
   type MobileShopShipment,
-} from '../../auth/api';
-import { useAuth } from '../../auth/AuthProvider';
-import { text, type Locale } from '../../i18n/strings';
-import { AppScreen, BrandHeader, Card, colors, ErrorMessage, PrimaryButton } from '../../ui/brand';
+} from '../../../auth/api';
+import { useAuth } from '../../../auth/AuthProvider';
+import { text, type Locale } from '../../../i18n/strings';
+import { AppScreen, BrandHeader, Card, colors, ErrorMessage, PrimaryButton } from '../../../ui/brand';
 
 function money(value: number | undefined, currency: string | undefined, locale: Locale) {
   if (!Number.isInteger(value) || !currency || !/^[A-Z]{3}$/.test(currency)) return '—';
