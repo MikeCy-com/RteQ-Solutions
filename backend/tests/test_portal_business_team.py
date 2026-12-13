@@ -46,8 +46,12 @@ def test_business_team_management_is_restricted_to_verified_owner(monkeypatch):
 
 def test_business_team_role_presets_are_least_privilege():
     presets = portal_business.TEAM_ROLE_PERMISSIONS
+    assert all('self.read' in permissions for permissions in presets.values())
     assert 'finance.read' in presets['financial_advisor']
     assert 'finance.write' not in presets['financial_advisor']
     assert 'tools.write' in presets['technician']
     assert 'finance.read' not in presets['technician']
+    assert 'finance.write' not in presets['financial_advisor']
+    assert 'tools.write' not in presets['financial_advisor']
+    assert 'finance.read' not in presets['operations']
     assert presets['viewer'] == ['customer.read']
