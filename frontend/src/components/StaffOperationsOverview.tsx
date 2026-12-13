@@ -1,5 +1,4 @@
 import React from 'react';
-import SuperAdminOverview from './SuperAdminOverview';
 import {Link} from 'react-router-dom';
 import {AlertCircle,ArrowUpRight,CalendarDays,CheckCircle2,Clock3,FileText,
  Headphones,MessageCircle,Monitor,RefreshCw,Users,Wallet,Inbox,ShoppingBag,UserCheck,
@@ -168,7 +167,6 @@ export default function StaffOperationsOverview({
     <p>{tr('Your operations at a glance.','Όλη η εικόνα των εργασιών σου, με μια ματιά.')}</p>
    </div><div className="banner-mark" aria-hidden="true">RTEQ<span>OS</span></div>
   </section>
-  {user.roles?.includes('super_admin')&&has('operations.alerts.read')&&<SuperAdminOverview el={el} key={user.id}/>}
   {stale&&<div role="alert" className="staff-overview-warning" data-testid="dashboard-stale">
    <AlertCircle size={17}/>{tr('Live update failed. Showing the last received snapshot; counts may have changed.',
     'Απέτυχε η ενημέρωση. Προβάλλεται η τελευταία εικόνα· οι αριθμοί ίσως έχουν αλλάξει.')}</div>}
