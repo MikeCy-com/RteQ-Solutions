@@ -19,7 +19,15 @@ export default function RootLayout() {
   useEffect(() => {
     const openNotifications = (response: Notifications.NotificationResponse) => {
       const data = response.notification.request.content.data;
-      if (data?.screen === 'notifications') {
+      if (data?.target_screen === 'file_order' && typeof data.target_id === 'string') {
+        router.push({ pathname: '/files/[orderId]', params: { orderId: data.target_id } });
+      } else if (data?.target_screen === 'support_ticket' && typeof data.target_id === 'string') {
+        router.push({ pathname: '/support/[ticketId]', params: { ticketId: data.target_id } });
+      } else if (data?.target_screen === 'shop_order' && typeof data.target_id === 'string') {
+        router.push({ pathname: '/shop', params: { orderId: data.target_id } });
+      } else if (data?.target_screen === 'shop_cart') {
+        router.push({ pathname: '/shop', params: { cart: '1' } });
+      } else if (data?.screen === 'notifications') {
         const params = typeof data.notice_id === 'string' ? { noticeId: data.notice_id } : undefined;
         router.push(params ? { pathname: '/notifications', params } : '/notifications');
       }
