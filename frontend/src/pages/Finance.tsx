@@ -6,31 +6,46 @@ import {toast} from 'sonner';
 import {api} from '../api';
 import {useApp} from '../context';
 import {PageHeading,Button,Field,FormActions,Modal,Notice,Empty,Badge,DateText,Stat,Tabs} from '../components/Elements';
+import '../portal-commerce.css';
 import LoyaltyPoints from '../components/LoyaltyPoints';
 
 export default function WalletPage(){
  const{t,user,error,language}=useApp(),el=language==='el';
  const[d,setD]=useState<any>(null),[open,setOpen]=useState(false),[busy,setBusy]=useState(false);
  const[f,setF]=useState({amount_tokens:100,method:'bank',reference:''});
- const cid=user.customer_ids?.[0];
- const load=()=>cid&&api(`/wallet/${encodeURIComponent(cid)}`).then(setD).catch(error);
- useResourceEffect(()=>{load();},[cid]);
+ const ids:string[]=user.customer_ids||[];
+ const [selected,select]=useState(''),[search,setSearch]=useState(''),[type,filter]=useState(''),[failed,fail]=useState(false),[retry,reload]=useState(0);
+ const cid=ids.length===1?ids[0]:ids.includes(selected)?selected:'';
+ useResourceEffect(()=>{
+  let live=true;setD(null);fail(false);
+  if(cid)api('/wallet/'+encodeURIComponent(cid)).then(data=>{if(live)setD(data);}).catch(()=>{if(live)fail(true);});
+  return()=>{live=false;};
+ },[cid,retry,user.id]);
+ const entries:any[]=d?.entries||[];
+ const ledger=entries.filter(row=>(!type||type===row.type)&&[row.reference_id,row.type,row.created_at,row.amount_tokens].join(' ').toLowerCase().includes(search.trim().toLowerCase()));
+ const pending=(d?.funding_requests||[]).filter((r:any)=>r.status==='pending');
+ const pendingAmount=pending.reduce((sum:number,r:any)=>sum+Number(r.amount_tokens),0);
  const request=async(e:React.FormEvent)=>{
-  e.preventDefault();setBusy(true);
+  e.preventDefault();if(!cid||busy||!d)return;setBusy(true);
   try{
-   await api('/funding','POST',f);
+   await api('/funding','POST',{...f,customer_id:cid});
    setOpen(false);setF({amount_tokens:100,method:'bank',reference:''});
-   await load();
+   reload(x=>x+1);
    toast.success(el?'Το αίτημα καταχωρήθηκε για έλεγχο.':'Token funding request submitted for verification.');
   }catch(e){error(e);}
   finally{setBusy(false);}
  };
  return <>
-  <PageHeading title={t('wallet')} subtitle={t('wallet_subtitle')} action={cid&&<Button data-testid="request-funding" onClick={()=>setOpen(true)}><Plus size={17}/>{el?'Αίτημα φόρτισης μονάδων':'Request token funding'}</Button>}/>
+  <PageHeading title={t('wallet')} subtitle={t('wallet_subtitle')} action={cid&&d&&<Button data-testid="request-funding" onClick={()=>setOpen(true)}><Plus size={17}/>{el?'Αίτημα φόρτισης μονάδων':'Request token funding'}</Button>}/>
+  {ids.length>1&&<Field label={el?'Λογαριασμός':'Account'}><select value={selected} disabled={busy||open} onChange={e=>{select(e.target.value);setD(null);setSearch('');filter('');setF({amount_tokens:100,method:'bank',reference:''});}}>
+   <option value="">{el?'Επιλογή λογαριασμού':'Choose an account'}</option>{ids.map(id=><option key={id} value={id}>{id}</option>)}
+  </select></Field>}
+  {!cid?<p>{el?'Επιλέξτε συνδεδεμένο λογαριασμό.':'Select a linked account to view its wallet.'}</p>:failed?<Button onClick={()=>reload(v=>v+1)}>{el?'Επανάληψη':'Retry wallet'}</Button>:!d?<p role="status">{t('loading')}</p>:<>
   <Notice>{el?'Οι μονάδες RTEQ δεν είναι μετρητά. Η φόρτιση παραμένει σε εκκρεμότητα μέχρι έλεγχο πληρωμής από το οικονομικό τμήμα. Δεν γίνεται αυτόματη αγορά ή χρέωση κάρτας από αυτή τη σελίδα.':'RTEQ tokens are service credits, not cash. Funding is pending until Finance verifies payment. This page does not charge a card or instantly purchase tokens.'}</Notice>
-  <div className="wallet-overview">
+  <div className="wallet-overview rq-balances">
    <div className="wallet-balance"><div><WalletIcon size={25}/><span>{t('available')}</span></div><strong data-testid="wallet-available">{d?.available??0}<small>{t('tokens')}</small></strong><span className="wallet-brand">RTEQ</span></div>
    <Stat label={t('reserved')} value={d?.reserved??0} icon="files" detail={t('tokens')}/>
+   <Stat label={el?'Φόρτιση σε αναμονή':'Funding pending'} value={pendingAmount} icon="wallet" detail={pending.length+' · '+(el?'Για έλεγχο':'Awaiting verification')}/>
   </div>
   <div className="wallet-token-explainer" role="note">
    <span><ShieldCheck size={18}/>{el?'Διαθέσιμες μονάδες για νέα αιτήματα':'Available tokens can be used for new orders'}</span>
@@ -38,9 +53,15 @@ export default function WalletPage(){
   </div>
   <section className="workspace-section">
    <div className="section-header"><h2>{t('ledger')}</h2><ShieldCheck size={19}/></div>
-   {d?.entries?.length?<div className="table-wrap"><table><thead><tr>{['date','category','amount','reference'].map(k=><th key={k}>{t(k)}</th>)}</tr></thead><tbody>
-    {d.entries.map((e:any)=><tr key={e.id} data-testid={`ledger-entry-${e.id}`}>
-     <td><DateText value={e.created_at}/></td><td>{e.type}</td><td>{e.amount_tokens} {t('tokens')}</td>
+   <div className="rq-fields rq-filter">
+    <input type="search" aria-label={el?'Αναζήτηση κινήσεων':'Search ledger'} placeholder={el?'Αναφορά, ποσό ή ημερομηνία':'Reference, amount or date'} value={search} onChange={e=>setSearch(e.target.value)}/>
+    <select aria-label={t('category')} value={type} onChange={e=>filter(e.target.value)}><option value="">{el?'Όλες οι κατηγορίες':'All categories'}</option>
+     {Array.from(new Set(entries.map(row=>String(row.type)))).map(value=><option key={value} value={value}>{value.replaceAll('_',' ')}</option>)}
+    </select>
+   </div>
+   {ledger.length?<div className="table-wrap"><table><thead><tr>{['date','category','amount','reference'].map(k=><th key={k}>{t(k)}</th>)}</tr></thead><tbody>
+    {ledger.map((e:any)=><tr key={e.id} data-testid={`ledger-entry-${e.id}`}>
+     <td><DateText value={e.created_at}/></td><td>{String(e.type).replaceAll('_',' ')}</td><td>{e.amount_tokens} {t('tokens')}</td>
      <td>{e.reference_id||'—'}</td>
     </tr>)}
    </tbody></table></div>:<Empty/>}
@@ -71,6 +92,7 @@ export default function WalletPage(){
     <FormActions busy={busy} onClose={()=>setOpen(false)}/>
    </form>
   </Modal>
+  </>}
  </>;
 }
 export const Accounting=({portal=false}:{portal?:boolean})=>{const{t,error}=useApp();const[tab,setTab]=useState('invoices'),[rows,setRows]=useState<any[]>([]);useResourceEffect(()=>{api(tab==='invoices'?'/finance/invoices':'/finance/funding').then(setRows).catch(error);},[tab]);return <><PageHeading title={t(portal?'invoices':'accounting')} subtitle={t('accounting_subtitle')}/>{!portal&&<><div className="stats-grid"><Stat label={t('invoices')} value={tab==='invoices'?rows.length:'—'} icon="receipt"/><Stat label={t('funding_requests')} value={tab==='funding_requests'?rows.filter(r=>r.status==='pending').length:'—'} icon="wallet"/></div><Tabs items={['invoices','funding_requests'].map(k=>({id:k,label:t(k)}))} value={tab} onChange={setTab}/></>}<Notice>{t('financial_gate')}</Notice>{rows.length?<div className="table-wrap"><table><thead><tr>{['reference','customer','amount','status','date'].map(k=><th key={k}>{t(k)}</th>)}</tr></thead><tbody>{rows.map(r=><tr key={r.id} data-testid={`accounting-row-${r.id}`}><td>{r.invoice_no||r.reference}</td><td>{r.customer_name||r.customer_id}</td><td>{r.amount_tokens||r.total_minor||0}</td><td><Badge value={r.status}/></td><td><DateText value={r.created_at}/></td></tr>)}</tbody></table></div>:<Empty/>}</>;};

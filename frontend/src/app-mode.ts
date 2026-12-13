@@ -4,8 +4,7 @@ export function staffAccount(user:Account){
  return Boolean(user.roles?.some(role=>!['customer','dealer'].includes(role)));
 }
 export function portalHome(user:Account){
- if(user.account_type==='individual')return '/portal/shop/orders';
- if(user.account_type==='business'&&user.business_approval_state!=='approved')return '/portal/business/pending';
+ // Every customer opens Overview. Management access remains gated separately.
  return '/portal';
 }
 export function accountHome(user?:Account|null){

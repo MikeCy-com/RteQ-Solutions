@@ -9,6 +9,7 @@ jest.mock('../context',()=>({useApp:()=>({
 })}));
 jest.mock('../hooks',()=>({useResourceEffect:(effect)=>require('react').useEffect(effect,[])}));
 jest.mock('react-router-dom',()=>({
+ Link:({children,to})=>require('react').createElement('a',{href:to},children),
  Navigate:()=>null,
  useSearchParams:()=>[new URLSearchParams(),jest.fn()],
 }));

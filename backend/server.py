@@ -36,7 +36,7 @@ import file_scan_admin
 import file_retention_admin
 import loyalty
 import partner_locations
-import operational_alerts,editor_workspace,workshop,shop_assistance
+import operational_alerts,editor_workspace,workshop,shop_assistance,portal_business,portal_shop
 import inbound_support
 import mobile_push
 import website_chat,notification_center,event_registration,event_automations,event_rescheduling,event_schedule_acceptance,delivery_settings,marketing_consent,marketing_readiness
@@ -119,6 +119,8 @@ api.include_router(quality_router)
 api.include_router(editor_workspace.router)
 api.include_router(workshop.router)
 api.include_router(shop_assistance.router)
+api.include_router(portal_business.router)
+api.include_router(portal_shop.router)
 api.include_router(event_registration.router)
 api.include_router(customer_invites.router)
 api.include_router(registration_review.router)

@@ -31,7 +31,7 @@ def customer_view(row,user):
     if 'customer.write' in grants:
         return {k:v for k,v in row.items() if k not in (
             'phone_normalized','secondary_phone_normalized',
-            'creation_request_key','creation_request_hash')}
+            'creation_request_key','creation_request_hash','business_application')}
     fields=('id','business_name','legal_name','name','email','phone',
         'secondary_phone','country_code','city','address','postal_code',
         'vat_number','vat_validation','customer_type','status','owner_org_id',

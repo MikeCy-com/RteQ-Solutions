@@ -16,6 +16,7 @@ import '../crm.css';
 export {CustomerForm} from '../components/CustomerOnboarding';
 export {default as CustomerDetail} from './Customer360';
 
+import {BusinessQueue} from '../components/BusinessDetails';
 export default function Customers(){
  const{t,error,user,language}=useApp();
  const location=useLocation();
@@ -55,6 +56,7 @@ export default function Customers(){
   api('/crm/search-options').then(setOptions).catch(error);
  };
  return <><PageHeading title={t('crm')} subtitle={t('crm_subtitle')} action={user.permissions.includes('customer.write')&&<Button data-testid="new-customer-button" onClick={()=>setOpen(true)}><Plus size={17}/>{t('new_customer')}</Button>}/>
+ {['customer.read','customer.write','customer.settings.write'].every(p=>user.permissions?.includes(p))&&<BusinessQueue changed={()=>load()}/>}
  {user.roles?.some((r:string)=>['admin','super_admin'].includes(r))&&['customer.read','customer.write','customer.settings.write'].every(p=>user.permissions?.includes(p))&&<p><Link className="btn secondary" to="/workspace/registrations">{language==='el'?'Αιτήσεις εγγραφής':'Registration requests'}</Link></p>}
  <div className="table-toolbar crm-search-toolbar"><SearchInput value={search} onChange={setSearch} placeholder={t('crm_search')}/><span data-testid="customer-count">{rows.length} {t('crm').toLowerCase()}</span></div>
  <div className="crm-search-filters">

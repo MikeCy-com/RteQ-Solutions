@@ -8,11 +8,11 @@ test('mixed roles and portal switching keep distinct account homes',()=>{
  expect(accountHome(mixed)).toBe('/workspace');
  expect(portalHome(mixed)).toBe('/portal');
 });
-test.each(['customer','dealer'])('%s keeps personal and pending business limits',role=>{
+test.each(['customer','dealer'])('%s opens Overview for personal and business accounts',role=>{
  const user={roles:[role]};
  expect(accountHome(user)).toBe('/portal');
- expect(accountHome({...user,account_type:'individual'})).toBe('/portal/shop/orders');
- expect(accountHome({...user,account_type:'business'})).toBe('/portal/business/pending');
+ expect(accountHome({...user,account_type:'individual'})).toBe('/portal');
+ expect(accountHome({...user,account_type:'business'})).toBe('/portal');
  expect(accountHome({...user,account_type:'business',business_approval_state:'approved'})).toBe('/portal');
 });
 test('a guest must log in',()=>expect(accountHome(null)).toBe('/login'));

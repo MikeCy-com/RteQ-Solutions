@@ -1,5 +1,6 @@
 import React,{useState} from 'react';
-import {Navigate,useSearchParams} from 'react-router-dom';
+import '../portal-commerce.css';
+import {Link,Navigate,useSearchParams} from 'react-router-dom';
 import {RotateCcw} from 'lucide-react';
 import {toast} from 'sonner';
 import {useApp} from '../context';
@@ -20,9 +21,13 @@ export default function ShopCustomerOrders(){
  const[params,setParams]=useSearchParams();
  const[orders,setOrders]=useState<any[]>([]),[returns,setReturns]=useState<any[]>([]),[selected,setSelected]=useState<any>(null),[detail,setDetail]=useState<any>(null),[reason,setReason]=useState(''),[quantities,setQuantities]=useState<Record<string,number>>({}),[busy,setBusy]=useState(false);
  const L=(en:string,el:string)=>language==='el'?el:en;
- const load=async()=>{try{const[orderRows,returnRows]=await Promise.all([api('/shop/customer/orders'),api('/shop/customer/returns')]);setOrders(orderRows);setReturns(returnRows);const requestedOrderId=params.get('order_id');if(requestedOrderId)setDetail(orderRows.find((order:any)=>order.id===requestedOrderId)||null);}catch(e){error(e);}};
+ const [query,search]=useState(''),[filter,choose]=useState(''),[status,setStatus]=useState('loading');
+ const load=async()=>{setStatus('loading');try{const[orderRows,returnRows]=await Promise.all([api('/shop/customer/orders'),api('/shop/customer/returns')]);setOrders(orderRows);setReturns(returnRows);setStatus('ready');const requestedOrderId=params.get('order_id');if(requestedOrderId)setDetail(orderRows.find((order:any)=>order.id===requestedOrderId)||null);}catch(e){setStatus('failed');error(e);}};
  useResourceEffect(()=>{void load();},[user.id,params.get('order_id')]);
  const activeOrders=new Set(returns.filter(row=>ACTIVE_RETURN_STATES.has(row.status)).map(row=>row.order_id));
+ const filters=[['',L('All','Όλες')],['paid',L('Paid','Πληρωμένες')],['pending',L('Payment pending','Σε αναμονή πληρωμής')],['return',L('Open returns','Ανοιχτές επιστροφές')]];
+ const matches=(order:any,key:string)=>!key||(key==='return'?activeOrders.has(order.id):(order.payment_status||'pending')===key);
+ const visible=orders.filter(order=>matches(order,filter)&&[order.id,order.order_no,order.fulfilment_status,order.created_at,...(order.items||[]).map((i:any)=>[i.title,i.sku,i.variant_sku].join(' '))].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
  const openReturn=(order:any)=>{setSelected(order);setReason('');setQuantities({});};
  const closeReturn=()=>{if(busy)return;setSelected(null);setReason('');setQuantities({});};
  const closeDetails=()=>{setDetail(null);if(params.has('order_id'))setParams(previous=>{const next=new URLSearchParams(previous);next.delete('order_id');return next;},{replace:true});};
@@ -32,12 +37,16 @@ export default function ShopCustomerOrders(){
  return <>
   <PageHeading title={L('Shop orders','Παραγγελίες καταστήματος')} subtitle={L('Review your shop purchases and request a return for eligible orders. Every request is reviewed by RTEQ staff.','Δείτε τις αγορές σας και ζητήστε επιστροφή για επιλέξιμες παραγγελίες. Κάθε αίτημα ελέγχεται από το προσωπικό της RTEQ.')}/>
   <section className="shop-customer-orders" data-testid="shop-customer-orders">
-   <h2>{L('Orders','Παραγγελίες')}</h2>
-   {orders.length?<div className="table-wrap"><table><thead><tr><th>{L('Order','Παραγγελία')}</th><th>{L('Date','Ημερομηνία')}</th><th>{L('Items','Είδη')}</th><th>{L('Payment','Πληρωμή')}</th><th>{L('Status','Κατάσταση')}</th><th>{L('Actions','Ενέργειες')}</th></tr></thead><tbody>{orders.map(order=>{const canRequest=order.return_request_eligible&&!activeOrders.has(order.id)&&eligibleItems(order).length>0;return <tr key={order.id} data-testid={`shop-customer-order-${order.id}`}><td><strong>{order.order_no||order.id}</strong></td><td><DateText value={order.created_at}/></td><td>{(order.items||[]).reduce((sum:number,item:any)=>sum+Number(item.quantity||0),0)}</td><td><Badge value={order.payment_status||'pending'}/>
+   <div className="rq-heading"><h2>{L('Orders','Παραγγελίες')}</h2><Link className="btn secondary small" to="/portal/shop">{L('My shop','Το κατάστημά μου')}</Link></div>
+   <div className="rq-actions rq-filter">{filters.map(([id,label])=><button type="button" className={'btn small '+(filter===id?'primary':'secondary')} key={id} aria-pressed={filter===id} onClick={()=>choose(id)}>{label} · {orders.filter(order=>matches(order,id)).length}</button>)}
+   <input type="search" aria-label={L('Search orders','Αναζήτηση παραγγελιών')} placeholder={L('Order, product or SKU','Παραγγελία, προϊόν ή SKU')} value={query} onChange={e=>search(e.target.value)}/></div>
+   {status==='loading'?<p role="status">{L('Loading orders…','Φόρτωση…')}</p>:status==='failed'?<Button onClick={load}>{L('Retry orders','Επανάληψη')}</Button>:visible.length?<div className="table-wrap"><table><thead><tr><th>{L('Order','Παραγγελία')}</th><th>{L('Date','Ημερομηνία')}</th><th>{L('Items','Είδη')}</th><th>{L('Payment','Πληρωμή')}</th><th>{L('Status','Κατάσταση')}</th><th>{L('Actions','Ενέργειες')}</th></tr></thead><tbody>{visible.map(order=>{const canRequest=order.return_request_eligible&&!activeOrders.has(order.id)&&eligibleItems(order).length>0;return <tr key={order.id} data-testid={`shop-customer-order-${order.id}`}><td><strong>{order.order_no||order.id}</strong>
+      <small className="rq-line">{order.items?.[0]?.title}{order.items?.length>1?' +'+(order.items.length-1):''}</small>
+      {Number.isInteger(order.amount_total_minor)&&/^[A-Z]{3}$/.test(order.currency||'')&&<strong>{(order.amount_total_minor/100).toLocaleString(language==='el'?'el-GR':'en-IE',{style:'currency',currency:order.currency})}</strong>}</td><td><DateText value={order.created_at}/></td><td>{(order.items||[]).reduce((sum:number,item:any)=>sum+Number(item.quantity||0),0)} {L('items','είδη')}</td><td><Badge value={order.payment_status||'pending'}/>
      {['revolut','stripe'].includes(order.provider)&&<small data-testid={'customer-order-provider-'+order.id} style={{display:'block'}}>
       {order.payment_status==='paid'?(L('Paid via','Πληρώθηκε μέσω')):(L('Provider','Πάροχος'))}
       {' '}{order.provider==='revolut'?'Revolut Business':'Stripe'}
-     </small>}</td><td><Badge value={order.is_sales_order?L('Pending tax review','Εκκρεμεί φορολογικός έλεγχος'):order.fulfilment_status||'not_started'}/><OrderProgress order={order} language={language}/></td><td><div className="shop-customer-order-actions"><Button variant="secondary small" data-testid={`shop-customer-order-details-${order.id}`} onClick={()=>setDetail(order)}>{L('Details','Λεπτομέρειες')}</Button>{canRequest?<Button variant="secondary small" data-testid={`request-shop-return-${order.id}`} onClick={()=>openReturn(order)}><RotateCcw size={14}/>{L('Request return','Αίτημα επιστροφής')}</Button>:activeOrders.has(order.id)?<Badge value={returns.find(row=>row.order_id===order.id&&ACTIVE_RETURN_STATES.has(row.status))?.status||'requested'}/>:null}</div></td></tr>;})}</tbody></table></div>:<Empty title={L('No shop orders yet','Δεν υπάρχουν ακόμη παραγγελίες καταστήματος')}/>}
+     </small>}</td><td><Badge value={order.is_sales_order?L('Pending tax review','Εκκρεμεί φορολογικός έλεγχος'):order.fulfilment_status||'not_started'}/><OrderProgress order={order} language={language}/></td><td><div className="shop-customer-order-actions"><Button variant="secondary small" data-testid={`shop-customer-order-details-${order.id}`} onClick={()=>setDetail(order)}>{L('Details','Λεπτομέρειες')}</Button>{canRequest?<Button variant="secondary small" data-testid={`request-shop-return-${order.id}`} onClick={()=>openReturn(order)}><RotateCcw size={14}/>{L('Request return','Αίτημα επιστροφής')}</Button>:activeOrders.has(order.id)?<Badge value={returns.find(row=>row.order_id===order.id&&ACTIVE_RETURN_STATES.has(row.status))?.status||'requested'}/>:null}</div></td></tr>;})}</tbody></table></div>:<Empty title={orders.length?L('No matching orders','Δεν βρέθηκαν παραγγελίες'):L('No shop orders yet','Δεν υπάρχουν ακόμη παραγγελίες καταστήματος')}/>}
   </section>
   <section className="shop-customer-returns" data-testid="shop-customer-returns">
    <h2>{L('Return requests','Αιτήματα επιστροφής')}</h2>

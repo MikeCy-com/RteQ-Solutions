@@ -406,6 +406,8 @@ async def business_approval(customer_id: str, body: BusinessAccountDecision, use
     row = await customer_record(user, customer_id)
     if row.get('onboarding_state') not in (None, 'ready'):
         fail(409, 'ONBOARDING_PENDING', 'Customer onboarding is not complete.')
+    if (row.get('business_application') or {}).get('state') == 'pending':
+        fail(409, 'APPLICATION_PENDING', 'Review the pending business application in Customers first.')
     new_type = row.get('customer_type', 'individual')
     new_state = row.get('business_approval_state','not_required')
     details = {}
