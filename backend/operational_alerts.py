@@ -283,6 +283,27 @@ async def _reconcile_alert(definition, detected_at):
     await _notify_admins(incident)
 
 
+async def monitor_stock():
+    """Evaluate the same all-location availability and thresholds as Shop."""
+    from shop_inventory import inventory_status_counts
+    counts=await inventory_status_counts()
+    stamp=now()
+    for key in ('low_stock','out_of_stock'):
+        alert_key='inventory_'+key
+        count=counts[key]
+        if count:
+            await _reconcile_alert({
+                'alert_key':alert_key,
+                'title':'Stock below threshold' if key=='low_stock' else 'Items out of stock',
+                'summary':f'{count} tracked item(s) across all locations. Review inventory before reordering.',
+                'observed_value':count,'threshold':1,'window_minutes':10,
+                'action_path':'/workspace/shop/inventory?status='+key,
+            },stamp)
+        else:
+            await db.operational_alerts.update_one({'alert_key':alert_key,'status':{'$in':['open','acknowledged']}},
+                {'$set':{'status':'resolved','resolution_at':stamp,'updated_at':stamp}})
+
+
 async def monitor_once(moment=None):
     moment = moment or _now_dt()
     detected_at = moment.isoformat()
@@ -290,6 +311,8 @@ async def monitor_once(moment=None):
     definitions = active_alerts(metrics, moment)
     active_keys = {definition['alert_key'] for definition in definitions}
     async for current in db.operational_alerts.find({'status': {'$in': ['open', 'acknowledged']}}, {'_id': 0, 'alert_key': 1}):
+        if current.get('alert_key') in ('inventory_low_stock','inventory_out_of_stock'):
+            continue
         if current.get('alert_key') not in active_keys:
             await db.operational_alerts.update_one(
                 {'alert_key': current['alert_key'], 'status': {'$in': ['open', 'acknowledged']}},
@@ -301,6 +324,8 @@ async def monitor_once(moment=None):
 
 
 async def run_monitor_worker():
+    loop=asyncio.get_running_loop()
+    next_stock=0
     while True:
         try:
             await monitor_once()
@@ -308,6 +333,12 @@ async def run_monitor_worker():
             raise
         except Exception as exc:
             logging.warning('operational_alert_monitor_failed error_type=%s', type(exc).__name__)
+        if loop.time()>=next_stock:
+            next_stock=loop.time()+600
+            try:
+                await asyncio.wait_for(monitor_stock(),timeout=15)
+            except Exception as exc:
+                logging.warning('inventory_monitor_failed error_type=%s',type(exc).__name__)
         await asyncio.sleep(POLL_SECONDS)
 
 

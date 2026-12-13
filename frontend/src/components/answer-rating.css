@@ -1,0 +1,4 @@
+.answer-rating{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:.6rem;font-size:.82rem}
+.answer-rating button{border:1px solid currentColor;border-radius:8px;min-height:34px;background:transparent;color:inherit;padding:.3rem .6rem;cursor:pointer}
+.answer-rating button[aria-pressed=true]{background:#185da0;color:#fff}
+.answer-rating button:disabled{opacity:.6}
