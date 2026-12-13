@@ -308,3 +308,114 @@ def test_shop_account_selection_and_paid_device_registration(monkeypatch):
             await client.drop_database(db.name)
             client.close()
     asyncio.run(run())
+
+
+def test_business_review_and_personal_shop(monkeypatch):
+    uri = os.environ.get('RTEQ_TEST_MONGO_URI', '')
+    if not uri:
+        pytest.skip('Requires disposable CI MongoDB')
+    assert uri.startswith(('mongodb://127.0.0.1:', 'mongodb://localhost:')) and '@' not in uri
+
+    async def run():
+        from unittest.mock import AsyncMock
+        import core
+        import editorial
+        import portal_business as business
+        import portal_shop as shop
+        import shop_assistance
+        from customer360_policy import customer_view
+
+        client = AsyncIOMotorClient(uri)
+        db = client['rteq_portal_shop_' + uuid4().hex]
+        for module in (core, business, shop, editorial, shop_assistance):
+            monkeypatch.setattr(module, 'db', db)
+        monkeypatch.setattr(business, 'client', client)
+        monkeypatch.setattr(shop_assistance, 'ensure_available', lambda key: None)
+        monkeypatch.setenv('VIES_API_URL', 'https://test.invalid')
+        provider = AsyncMock(return_value={'state': 'unavailable'})
+        monkeypatch.setattr(business.vies, 'check_provider', provider)
+        buyer = dict(id='buyer', name='Alex', roles=['customer'], customer_ids=['one'],
+                     account_type='individual', status='active', email_verified=False)
+        admin = dict(id='admin', roles=['admin'])
+        marketing = dict(id='marketing', roles=['marketing'])
+        try:
+            await db.users.insert_one(buyer.copy())
+            await db.customers.insert_one(dict(id='one', customer_type='individual', name='Alex',
+                                               status='active', record_version=1))
+            app = business.Application(business_name='Demo Ltd', country_code='CY', vat_number='CY99999999X')
+            with pytest.raises(HTTPException):
+                await business.apply_business('unlinked', app, buyer)
+            await business.apply_business('one', app, buyer)
+            with pytest.raises(HTTPException):
+                await business.apply_business('one', app, buyer)
+            row = await db.customers.find_one({'id':'one'})
+            assert row['customer_type'] == 'individual' and 'vat_number' not in row
+            assert 'business_application' not in customer_view(row, admin)
+            profile = (await business.profile_business(buyer))['accounts'][0]
+            assert profile['state'] == 'pending' and not profile['can_apply']
+            for actor in (buyer, marketing):
+                with pytest.raises(HTTPException):
+                    await business.queue(actor)
+            first = (await business.queue(admin))[0]
+            decision = business.Decision(application_id=first['id'], action='reject', reason='Check details again')
+            await business.decide('one', decision, admin)
+            assert (await business.profile_business(buyer))['accounts'][0]['can_apply']
+            await business.apply_business('one', app, buyer)
+            with pytest.raises(HTTPException):
+                await business.decide('one', decision, admin)
+            decision = business.Decision(application_id=(await business.queue(admin))[0]['id'],
+                                         action='approve', reason='Checked company record')
+            with pytest.raises(HTTPException) as exc:
+                await business.decide('one', decision, admin)
+            assert exc.value.detail['code'] == 'VIES_REQUIRED'
+            provider.return_value = {'state': 'valid'}
+            with pytest.raises(HTTPException) as exc:
+                await business.decide('one', decision, admin)
+            assert exc.value.detail['code'] == 'APPLICANT_REQUIRED'
+            await db.users.update_one({'id':'buyer'}, {'$set':{'email_verified':True}})
+            await business.decide('one', decision, admin)
+            assert not await business.queue(admin)
+            profile = (await business.profile_business(buyer))['accounts'][0]
+            assert profile['business_name'] == 'Demo Ltd' and profile['state'] == 'approved'
+            fresh = await db.users.find_one({'id':'buyer'})
+            assert fresh['name'] == 'Alex' and fresh['account_type'] == 'business'
+            with pytest.raises(HTTPException):
+                await business.apply_business('one', app, buyer)
+
+            def product(pid, **fields):
+                return dict(id=pid, publication=dict(kind='products', slug=pid, title={'en':pid},
+                    channels=['website'], purchase_mode='purchase', price_minor=1400, currency='EUR', **fields))
+            await db.products.insert_many([product('pick'), product('match', product_type='accessory',
+                eligible_tool_ids=['tool']), product('favourite', category_ids=['electronics']),
+                product('related', category_ids=['electronics']), {'id':'hidden','publication':None}])
+            await db.customer_tools.insert_one(dict(id='reader', customer_id='one', product_id='tool', status='active'))
+            cfg = shop.Display(mode='combined', products=['pick'], revision=0)
+            for actor in [buyer, dict(marketing, denials=['marketing.write'])]:
+                with pytest.raises(HTTPException):
+                    await shop.update(cfg, actor)
+            with pytest.raises(HTTPException):
+                await shop.update(shop.Display(mode='manual', products=['hidden'], revision=0), marketing)
+            await shop.update(cfg, marketing)
+            with pytest.raises(HTTPException):
+                await shop.update(cfg, admin)
+            buyer['favorite_product_ids'] = ['favourite']
+            feed = (await shop.overview(buyer))['products']
+            reasons = {p['id']:p['reason'] for p in feed}
+            assert reasons == {'pick':'team','match':'device','favourite':'saved','related':'similar'}
+            assert [r['id'] for r in (await shop.catalogue('pick', 0, buyer))['products']] == ['pick']
+            await db.customer_contacts.insert_one(dict(customer_id='one', portal_user_id='buyer',
+                                                        portal_enabled=True, portal_permissions=['customer.read']))
+            assert 'device' not in [p['reason'] for p in (await shop.overview(buyer))['products']]
+            await shop.preference(shop.Preference(personalized=False), buyer)
+            fresh = await db.users.find_one({'id':'buyer'})
+            assert {r['reason'] for r in (await shop.overview(fresh))['products']} <= {'catalogue','team'}
+            await shop.update(shop.Display(mode='manual', products=['pick'], revision=1), admin)
+            assert [r['id'] for r in (await shop.overview(buyer))['products']] == ['pick']
+            await db.products.update_one({'id':'pick'}, {'$set':{'publication':None}})
+            assert not (await shop.overview(buyer))['products']
+            await shop.update(shop.Display(mode='off', products=[], revision=2), admin)
+            assert not (await shop.overview(buyer))['products']
+        finally:
+            await client.drop_database(db.name)
+            client.close()
+    asyncio.run(run())

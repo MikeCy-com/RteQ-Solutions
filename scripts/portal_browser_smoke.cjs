@@ -159,7 +159,7 @@ async function workerSmoke(browser,manifest){
 }
 
 async function smoke(browser,width,staff,launch='',account=null,shopCase='') {
-  const product={id:'reader',path:'/products/reader',sku:'RQ-1234',title:{en:'Phoenix 4 Channel Oscilloscope'},
+  const product={id:'reader',slug:'reader',path:'/products/reader',sku:'RQ-1234',title:{en:'Phoenix 4 Channel Oscilloscope'},
     brand:'Example',description:{en:'Workshop diagnostic tool with four channels and recording.'},price_minor:14000,
     purchase_mode:'purchase',currency:'EUR',product_type:'physical',availability:{tracked:true,status:'in_stock'}};
   const requests=[];
@@ -175,7 +175,13 @@ async function smoke(browser,width,staff,launch='',account=null,shopCase='') {
     if(shopCase&&url.pathname.startsWith('/api/v1/')){
       const path=url.pathname.slice('/api/v1'.length);
       const data={
-        '/auth/session':{user:shopCase==='guest'?null:{...customer,customer_ids:['a','b']},csrf:'synthetic'},
+        '/auth/session':{user:shopCase==='guest'?null:shopCase==='individual'?{...customer,account_type:'individual',business_approval_state:'not_required'}:{...customer,customer_ids:['a','b']},csrf:'synthetic'},
+        '/shop/portal/overview':{mode:'combined',personalized:true,products:[{...product,reason:'team'}]},
+        '/shop/portal/catalogue':{products:[product],more:false},
+        '/profile/business':{countries:['CY'],accounts:[{id:'shop',state:'not_required',can_apply:true}]},
+        '/auth/profile':{details:{name:'Example',country_code:'CY'}},
+        '/auth/profile/options':{countries:[],timezones:[],languages:['en','el']},
+        '/public/content/products/reader':product,
         '/public/content/products':[product],'/public/shop-presentation':{columns:3},'/public/chat/config':{enabled:false},
         '/payments/checkout-options':{enabled:true,shipping_countries:['CY']},
         '/shop/saved-cart':{items:[{product_id:'reader',quantity:1}],tag:'example'},
@@ -213,7 +219,30 @@ async function smoke(browser,width,staff,launch='',account=null,shopCase='') {
   };
   try {
     if(shopCase){
-      if(shopCase==='guest'){
+      if(shopCase==='individual'){
+        await visit('/portal');
+        await test('portal-recommendations').waitFor();
+        await test('portal-product-reader').waitFor();
+        assert.equal(await test('workspace-view-website').count(),0);
+        assert.equal(await test('portal-shop-link').getAttribute('href'),'/portal/shop');
+        assert.equal(await test('portal-product-reader').locator('h3 a').getAttribute('href'),'/portal/shop/products/reader');
+        await visit('/portal/shop');
+        await test('portal-product-reader').waitFor();
+        assert.ok(await test('portal-product-reader').evaluate(el=>el.getBoundingClientRect().right<=innerWidth+1));
+        await test('portal-product-reader').locator('h3 a').click();
+        await test('public-detail-back').waitFor();
+        assert.equal(await test('public-detail-back').getAttribute('href'),'/portal/shop');
+        await visit('/portal/shop/cart');
+        await test('cart-account').waitFor();
+        await visit('/portal/profile');
+        await page.getByText('Business Details',{exact:true}).click();
+        await test('business-details').waitFor();
+        assert.ok(await test('business-details').locator('form input[autocomplete="organization"]').isVisible());
+        await visit('/portal/tools');
+        await test('portal-recommendations').waitFor();
+        assert.equal(new URL(page.url()).pathname,'/portal');
+        console.log('Individual portal shop, cart, business application and restricted tool access passed',width);
+      }else if(shopCase==='guest'){
         await visit('/shop');
         const card=test('product-reader');
         await card.waitFor();
@@ -505,6 +534,7 @@ async function smoke(browser,width,staff,launch='',account=null,shopCase='') {
     await workerSmoke(browser,manifest);
     for(const width of [1280,390])await smoke(browser,width,false,'',null,'guest');
     await smoke(browser,1280,false,'',null,'member');
+    await smoke(browser,390,false,'',null,'individual');
     await smoke(browser,390,true,'app');
     await smoke(browser,390,false,'ios');
     await smoke(browser,390,false,'guest');

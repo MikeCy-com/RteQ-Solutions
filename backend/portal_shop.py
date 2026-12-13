@@ -2,7 +2,7 @@
 import re
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response, HTTPException
 from pydantic import Field
 from pymongo.errors import DuplicateKeyError
 
@@ -10,7 +10,6 @@ from auth import current_user
 from core import Input, Result, audit, customer_scope, db, fail, now, permissions, require, staff
 from editorial import public_product_entries
 from shop_assistance import read_cart, suggestions
-from fastapi import Response
 
 router = APIRouter(prefix='/shop/portal')
 LIVE = {'publication.channels': 'website', 'publication.slug': {'$type': 'string', '$ne': ''}}
@@ -116,9 +115,14 @@ async def related(user):
         tools = await db.customer_tools.distinct('product_id', {'customer_id': {'$in': permitted},
             'status': 'active', 'product_id': {'$type':'string', '$ne':''}})
         matches = [item['id'] for item in await suggestions(tools[:200])]
-    saved = user.get('favorite_product_ids', [])[:50]
-    cart = await read_cart(Response(), user)
-    basket = [line['product_id'] for line in cart['items']]
+    saved = (user.get('favorite_product_ids') or [])[:50]
+    try:
+        cart = await read_cart(Response(), user)
+        basket = [line['product_id'] for line in cart['items']]
+    except HTTPException as exc:
+        if exc.status_code != 503:
+            raise
+        basket = []
     interests = await db.products.find({**LIVE, 'id': {'$in': saved + basket}},
         {'_id': 0, 'id': 1, 'publication.category_ids': 1}).to_list(80)
     categories = list({c for row in interests for c in row['publication'].get('category_ids', [])})

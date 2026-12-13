@@ -1,3 +1,4 @@
+import PersonalShop from './PersonalShop';
 import React,{useCallback,useEffect,useRef,useState} from 'react';
 import {useResourceEffect} from '../hooks';
 import {Link,useLocation} from 'react-router-dom';
@@ -31,7 +32,6 @@ function zonedLocalToIso(value:string,zone:string){
  return `${value}:00${offsetSign}${String(Math.floor(offset/60)).padStart(2,'0')}:${String(offset%60).padStart(2,'0')}`;
 }
 
-import PersonalShop from './PersonalShop';
 
 export default function Dashboard(){
  const {user}=useApp();

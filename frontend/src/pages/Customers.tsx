@@ -1,3 +1,4 @@
+import {BusinessQueue} from '../components/BusinessDetails';
 import Garage from '../components/Garage';
 import PortalDevices from '../components/PortalDevices';
 import React,{useRef,useState} from 'react';
@@ -16,7 +17,6 @@ import '../crm.css';
 export {CustomerForm} from '../components/CustomerOnboarding';
 export {default as CustomerDetail} from './Customer360';
 
-import {BusinessQueue} from '../components/BusinessDetails';
 export default function Customers(){
  const{t,error,user,language}=useApp();
  const location=useLocation();
