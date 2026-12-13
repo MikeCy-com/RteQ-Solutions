@@ -7,7 +7,6 @@ from pymongo.errors import DuplicateKeyError
 from auth import current_user
 from core import Input, Result, customer_record, db, digest, fail, rate_limit, staff, uid, document, customer_scope, now
 from feature_storage import ensure_available
-from id_index_migration import ensure_unique_sparse_id_index
 
 router=APIRouter(prefix='/shop')
 
@@ -227,7 +226,6 @@ async def abandoned_cart_cron(request:Request,background:BackgroundTasks):
     run_id=request.headers.get('x-webhook-id') or body['run_id']
     if len(run_id)>200:
         fail(400,'INVALID_BODY','Invalid run identifier.')
-    await ensure_unique_sparse_id_index(db.cron_runs)
     try:
         await db.cron_runs.insert_one(document(id=run_id,kind='abandoned_cart_notifications',state='queued'))
     except DuplicateKeyError:
