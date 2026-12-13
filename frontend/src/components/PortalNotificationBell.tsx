@@ -8,7 +8,7 @@ import './StaffEventBell.css';
 
 type PortalNotice={id:string;customer_id:string;kind:string;created_at?:string;
  title?:string;order_no?:string;ticket_no?:string;order_id?:string;ticket_id?:string;
- days_remaining?:number;license_domain?:string;license_id?:string;subject?:string;to_status?:string;shipment_status?:string;read_by?:string[]};
+ days_remaining?:number;license_domain?:string;license_id?:string;subject?:string;to_status?:string;shipment_status?:string;cart_item_count?:number;read_by?:string[]};
 
 function destination(row:PortalNotice){
  if(row.kind==='support_ticket_reply')return '/portal/support/'+encodeURIComponent(row.ticket_id||'');
@@ -17,6 +17,7 @@ function destination(row:PortalNotice){
  if(row.kind==='shop_shipment_update')
   return '/portal/shop/orders?order_id='+encodeURIComponent(row.order_id||'');
  if(row.kind==='license_expiry')return '/portal/tools';
+ if(row.kind==='abandoned_cart')return '/portal/shop/cart';
  return '/portal';
 }
 
@@ -25,10 +26,10 @@ export default function PortalNotificationBell(){
  const [limit,setLimit]=useState(25);
  const labels:Record<string,string>=el?{
   file_order_status:'Κατάσταση παραγγελίας αρχείου',file_order_question:'Ερώτηση για παραγγελία αρχείου',
-  support_ticket_reply:'Απάντηση υποστήριξης',shop_shipment_update:'Ενημέρωση αποστολής',license_expiry:'Λήξη άδειας'
+  support_ticket_reply:'Απάντηση υποστήριξης',shop_shipment_update:'Ενημέρωση αποστολής',license_expiry:'Λήξη άδειας',abandoned_cart:'Το καλάθι αγορών σας περιμένει'
  }:{
   file_order_status:'File order status',file_order_question:'File order question',
-  support_ticket_reply:'Support reply',shop_shipment_update:'Shipment update',license_expiry:'Licence expiry'
+  support_ticket_reply:'Support reply',shop_shipment_update:'Shipment update',license_expiry:'Licence expiry',abandoned_cart:'Your shopping cart is waiting'
  };
  const[rows,setRows]=useState<PortalNotice[]>([]),[open,setOpen]=useState(false),[busy,setBusy]=useState(false);
  useEffect(()=>{
@@ -93,6 +94,7 @@ export default function PortalNotificationBell(){
      <div><strong>{row.order_no||row.ticket_no||row.title||labels[row.kind]}</strong>
       <small>{(row.order_no||row.ticket_no||row.title)?labels[row.kind]:null}
        {row.to_status?' · '+row.to_status.replaceAll('_',' '):''}
+       {row.kind==='abandoned_cart'&&typeof row.cart_item_count==='number'?' · '+row.cart_item_count+' '+(el?'προϊόντα':'items'):''}
        {row.kind==='license_expiry'&&typeof row.days_remaining==='number'&&
         (' · '+new Intl.RelativeTimeFormat(el?'el':'en',{numeric:'auto'}).format(row.days_remaining,'day'))}
        {row.created_at?' · '+new Date(row.created_at).toLocaleString(el?'el-CY':'en-GB'):''}</small></div>

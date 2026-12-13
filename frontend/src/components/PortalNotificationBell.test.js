@@ -82,3 +82,27 @@ test('Greek customers can reach notices beyond the first 25',async()=>{
  expect(node.querySelector('[data-testid="more-notices"]')).toBeNull();
  await act(async()=>root.unmount());
 });
+
+
+test('abandoned cart reminders show a translated label and open the existing Shop cart',async()=>{
+ api.mockImplementation((path,method)=>{
+  if(path==='/portal/notifications')return Promise.resolve([
+   {id:'cart-reminder',kind:'abandoned_cart',customer_id:'customer-1',
+    title:'Your RTEQ Shop cart is waiting',cart_item_count:2,read_by:[]},
+  ]);
+  if(path==='/customers/customer-1/360/notifications/cart-reminder/read'&&method==='POST')
+   return Promise.resolve({ok:true});
+  return Promise.reject(new Error('Unexpected '+path));
+ });
+ const node=document.createElement('div'),root=createRoot(node);
+ await act(async()=>{root.render(<PortalNotificationBell/>);await Promise.resolve();});
+ await act(async()=>node.querySelector('[data-testid="portal-notification-bell"]').click());
+ expect(node.textContent).toContain('Your shopping cart is waiting');
+ expect(node.textContent).toContain('2 items');
+ await act(async()=>{
+  node.querySelector('[data-testid="portal-notification-cart-reminder"]').click();
+  await Promise.resolve();
+ });
+ expect(mockNavigate).toHaveBeenCalledWith('/portal/shop/cart');
+ await act(async()=>root.unmount());
+});

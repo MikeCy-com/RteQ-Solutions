@@ -200,6 +200,7 @@ jobs:
           tests/test_shop_inventory.py
           tests/test_shop_promotions.py
           tests/test_shop_account_types.py
+          tests/test_abandoned_cart_notifications.py
           tests/test_shop_catalogue_import.py
           tests/test_business_team.py
           tests/test_shop_hierarchy_specs.py

@@ -5,6 +5,7 @@ from pymongo.errors import PyMongoError, OperationFailure
 INDEXES = {
     'shop_saved_carts': (
         ([('expires_at', 1)], {'expireAfterSeconds': 0, 'name': 'saved_cart_expiry'}),
+        ([('owner_user_id', 1), ('updated', 1)], {'name': 'saved_cart_owner_idle'}),
     ),
     'workshop_jobs': (
         ([('id', 1)], {'unique': True}),

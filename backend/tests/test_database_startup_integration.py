@@ -338,14 +338,22 @@ def test_cart_recovery_recommendations_and_wholesale(monkeypatch):
                 tag=saved.json()
                 loaded=await browser.get(url)
                 assert loaded.headers['cache-control']=='private, no-store'
-                assert loaded.json()['items']==[line] and loaded.json()['tag']==tag['tag']
+                assert loaded.json()['tag']==tag['tag']
+                assert loaded.json()['items'][0]['product_id']=='adapter'
+                assert loaded.json()['items'][0]['quantity']==3
+                assert loaded.json()['items'][0]['title']=={'en':'adapter'}
+                assert 'price_minor' not in loaded.json()['items'][0]
                 assert (await browser.put(url,json=body.model_dump())).status_code==409
             with pytest.raises(HTTPException):
                 await shop.save_cart(body,owner)
             assert not (await shop.read_cart(res,dict(owner,id='other')))['items']
             await db.shop_saved_carts.update_one({}, {'$set':{'updated':(datetime.now(timezone.utc)-timedelta(hours=1)).isoformat()}})
             recovered=await shop.read_cart(res,owner)
-            assert recovered['items']==[line] and recovered['idle']
+            assert recovered['idle']
+            assert recovered['items'][0]['product_id']=='adapter'
+            assert recovered['items'][0]['quantity']==3
+            assert recovered['items'][0]['title']=={'en':'adapter'}
+            assert 'price_minor' not in recovered['items'][0]
             await db.shop_settings.insert_one({'id':'shop','currency':'EUR','price_precedence':['customer','dealer','tier','quantity','promotion']})
             await db.dealer_price_tiers.insert_one({'id':'trade','status':'active','member_org_ids':['dealer']})
             await db.price_rules.insert_one({'id':'tier-price','scope':'tier','status':'active','approved_by':'manager','currency':'EUR',

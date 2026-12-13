@@ -107,6 +107,15 @@ export default function HomeScreen() {
             <Text style={styles.arrow}>›</Text>
           </Pressable>
         </Link>
+        <Link href="/shop" asChild>
+          <Pressable accessibilityRole="button" style={styles.securityButton}>
+            <View>
+              <Text style={styles.securityTitle}>{locale === 'el' ? 'Το κατάστημά μου' : 'My Shop'}</Text>
+              <Text style={styles.securityHint}>{locale === 'el' ? 'Παραγγελίες και αποστολές' : 'Orders and shipment updates'}</Text>
+            </View>
+            <Text style={styles.arrow}>›</Text>
+          </Pressable>
+        </Link>
         <Link href="/notifications" asChild>
           <Pressable accessibilityRole="button" style={styles.securityButton}>
             <View>

@@ -141,7 +141,7 @@ export type MobileNotificationPreferences = { in_app: boolean; email: boolean; p
 export type MobilePortalNotification = {
   id: string;
   customer_id: string;
-  kind: 'file_order_status' | 'file_order_question' | 'license_expiry' | 'shop_shipment_update' | 'support_ticket_reply';
+  kind: 'file_order_status' | 'file_order_question' | 'license_expiry' | 'shop_shipment_update' | 'support_ticket_reply' | 'abandoned_cart';
   title?: string;
   created_at: string;
   read: boolean;
@@ -160,9 +160,38 @@ export type MobilePortalNotification = {
   carrier?: string;
   tracking_number?: string;
   tracking_url?: string;
+  cart_item_count?: number;
+  cart_url?: string;
   ticket_id?: string;
   ticket_no?: string;
   subject?: string;
+};
+
+
+export type MobileShopOrder = {
+  id: string;
+  order_no?: string;
+  payment_status?: string;
+  fulfilment_status?: string;
+  created_at: string;
+  currency?: string;
+  amount_total_minor?: number;
+  items?: { product_id?: string; title?: string; sku?: string; quantity?: number; total_minor?: number }[];
+};
+
+export type MobileShopShipment = {
+  id: string;
+  shipment_no?: string;
+  status: string;
+  carrier?: string;
+  tracking_number?: string;
+  tracking_url?: string;
+  customer_message?: string;
+};
+
+export type MobileSavedCart = {
+  items: { product_id: string; variant_id?: string; quantity: number; title?: Record<string, string>; sku?: string; variant_name?: Record<string, string> }[];
+  idle: boolean;
 };
 
 export type MobileWalletAccount = {
@@ -651,6 +680,19 @@ export function updateMobileNotificationPreferences(token: string, preferences: 
   return requestJson<{ notification_preferences: MobileNotificationPreferences }>('/profile/notifications', {
     method: 'PATCH', body: preferences, token,
   });
+}
+
+
+export function listMobileShopOrders(token: string) {
+  return requestJson<MobileShopOrder[]>('/shop/customer/orders', { token });
+}
+
+export function listMobileShopShipments(token: string, orderId: string) {
+  return requestJson<MobileShopShipment[]>(`/shop/customer/orders/${encodeURIComponent(orderId)}/shipments`, { token });
+}
+
+export function getMobileSavedCart(token: string) {
+  return requestJson<MobileSavedCart>('/shop/saved-cart', { token });
 }
 
 export function listMobileNotifications(token: string) {

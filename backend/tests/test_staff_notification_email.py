@@ -106,3 +106,48 @@ def test_staff_email_templates_have_no_resource_payload_and_use_workspace_link()
         assert 'customer' not in subject.lower()
         assert 'private invoice content' not in text
         assert '\\n' not in text
+
+
+def test_portal_notification_email_rechecks_live_category_permission_and_cart_owner(monkeypatch):
+    user={'id':'portal-user-1','roles':['customer'],'status':'active','email_verified':True,
+          'email':'portal@example.test','name':'Portal user','customer_ids':['customer-1'],
+          'notification_preferences':{'email':True,'in_app':True},'denials':['shop.orders.view']}
+    calls=[]
+    class PortalUsers:
+        async def find_one(self,query,projection): return user
+    class PortalCustomers:
+        async def find_one(self,query,projection):
+            calls.append(query)
+            return {'id':'customer-1'}
+    class PortalContacts:
+        async def find_one(self,query,projection): return None
+    class PortalNotices:
+        def __init__(self,kind,recipient='portal-user-1'):
+            self.kind=kind;self.recipient=recipient
+        async def find_one(self,query,projection):
+            return {'id':'notice-1','kind':self.kind,'recipient_user_id':self.recipient,'read_by':[]}
+    async def scope(_user,permission):
+        calls.append(permission)
+        return {'permission':permission}
+    monkeypatch.setattr(auth,'customer_scope',scope)
+    async def notice_scope(principal,kind):
+        permission={'shop_shipment_update':'shop.orders.view'}.get(kind)
+        if permission in principal.get('denials',[]):return None
+        if permission:calls.append(permission)
+        return {'permission':permission} if permission else None
+    monkeypatch.setattr(auth,'portal_notice_customer_scope',notice_scope)
+    monkeypatch.setattr(auth,'db',SimpleNamespace(users=PortalUsers(),customers=PortalCustomers(),
+        customer_contacts=PortalContacts(),notifications=PortalNotices('shop_shipment_update')))
+    job={'user_id':'portal-user-1','customer_id':'customer-1','notification_id':'notice-1'}
+    assert asyncio.run(auth.notification_email_context(job)) is None
+    assert 'shop.orders.view' not in calls
+
+    user['denials']=[]
+    calls.clear()
+    result=asyncio.run(auth.notification_email_context(job))
+    assert result is user and result['_notification_kind']=='shop_shipment_update'
+    assert 'shop.orders.view' in calls
+
+    monkeypatch.setattr(auth,'db',SimpleNamespace(users=PortalUsers(),customers=PortalCustomers(),
+        customer_contacts=PortalContacts(),notifications=PortalNotices('abandoned_cart','another-user')))
+    assert asyncio.run(auth.notification_email_context(job)) is None
