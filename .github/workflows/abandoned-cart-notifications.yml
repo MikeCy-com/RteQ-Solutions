@@ -1,0 +1,41 @@
+name: Abandoned cart notifications
+
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rteq-abandoned-cart-notifications
+  cancel-in-progress: false
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate scheduler configuration
+        env:
+          APP_ORIGIN: ${{ vars.RTEQ_APP_ORIGIN }}
+          CRON_SECRET: ${{ secrets.WEBHOOK_CRON_SECRET }}
+        run: |
+          test -n "$APP_ORIGIN" || { echo "RTEQ_APP_ORIGIN repository variable is required"; exit 1; }
+          test -n "$CRON_SECRET" || { echo "WEBHOOK_CRON_SECRET repository secret is required"; exit 1; }
+          case "$APP_ORIGIN" in https://*) ;; *) echo "RTEQ_APP_ORIGIN must use HTTPS"; exit 1;; esac
+      - name: Trigger the idempotent abandoned-cart job
+        env:
+          APP_ORIGIN: ${{ vars.RTEQ_APP_ORIGIN }}
+          CRON_SECRET: ${{ secrets.WEBHOOK_CRON_SECRET }}
+          RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          payload=$(printf '{"event":"schedule.triggered","run_id":"%s"}' "$RUN_ID")
+          curl --fail-with-body --silent --show-error \
+            --retry 3 --retry-all-errors --retry-delay 5 \
+            --connect-timeout 10 --max-time 45 \
+            -X POST "$APP_ORIGIN/shop/cron/abandoned-carts" \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            -H "Content-Type: application/json" \
+            -H "X-Webhook-Id: $RUN_ID" \
+            --data "$payload"
