@@ -72,6 +72,8 @@ jobs:
           CI: true
       - run: yarn build
         working-directory: frontend
+      - name: Verify the production web server and reject incomplete builds
+        run: node --test scripts/test_website_server.cjs
       - name: Check the built portal and catalogue in Chrome with isolated fixtures
         timeout-minutes: 4
         run: |
@@ -193,12 +195,14 @@ jobs:
           tests/test_tuning_sla.py
           tests/test_id_index_migration.py
           tests/test_inventory_location_migration.py
+          tests/test_shop_licenses.py tests/test_device_licences.py
           tests/test_shop_inventory.py
           tests/test_shop_promotions.py
           tests/test_shop_account_types.py
           tests/test_shop_hierarchy_specs.py
           tests/test_shop_pricing_targets.py
           tests/test_shop_returns.py
+          tests/test_order_licence_progress.py
           tests/test_online_quote_pricing.py
           tests/test_customer_data_isolation.py
           tests/test_pos_models.py

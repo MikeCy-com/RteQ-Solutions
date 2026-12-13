@@ -6,6 +6,7 @@ from core import db,Result,document,now,uid,digest,fail,audit,event,permissions,
 from customer360_models import Tool,License,LicenseAction,Contact,Vehicle,Note,Settings,ConsentRecord
 from customer360_policy import authorize,technical_view,allowed
 from sensitive_data import SensitiveDataError,decrypt_identifier,protect_vehicle_identifiers
+from device_coverage import add_device_coverage
 from customer360_notifications import create_staff_note_notification
 
 router=APIRouter(prefix='/customers/{cid}/360')
@@ -138,30 +139,29 @@ async def save_record(cid,kind,body,user,record_id=None):
     return technical_view(row,user)
 
 @router.get('/records/{kind}',response_model=list[Result])
-async def list_records(cid:str,kind:str,skip:int=Query(0,ge=0),limit:int=Query(200,ge=1,le=500),user=Depends(current_user)):
+async def list_records(cid:str,kind:str,skip:int=Query(0,ge=0),limit:int=Query(200,ge=1,le=500),user=Depends(current_user),tool_id:str|None=None):
     if kind not in KINDS:fail(404,'NOT_FOUND','Record type not found.')
     collection,_,domain=KINDS[kind];c=await authorize(user,cid,domain+'.read')
-    rows=await db[collection].find(query_for(cid,kind),{'_id':0}).sort([('pinned',-1),('created_at',-1)]).skip(skip).limit(limit).to_list(limit)
+    query=query_for(cid,kind)
+    if tool_id:
+        if domain!='licenses':fail(422,'INVALID_FILTER','Choose a licence record type.')
+        query['tool_id']={'$in':[tool_id,None]} if kind=='support-licenses' else tool_id
+    rows=await db[collection].find(query,{'_id':0}).sort([('pinned',-1),('created_at',-1),('id',-1)]).skip(skip).limit(limit).to_list(limit)
     if kind=='tools' and rows:
         by_id={row['id']:row for row in rows}
         for row in rows:
             row['warranty_status']='unknown' if not row.get('warranty_end') else 'expired' if row['warranty_end']<now()[:10] else 'active'
         if await allowed(user,cid,'licenses.read'):
-            for col,key,extra in [('update_licenses','update_license_status',{}),
-                    ('entitlements','support_license_status',{'type':{'$in':['support','Support']},'migrated_to':{'$exists':False}})]:
-                ids=list(by_id)
-                if col=='entitlements':
-                    ids.append(None)
-                grouped={}
-                async for license_row in db[col].find({'customer_id':cid,'tool_id':{'$in':ids},**extra},
-                        {'_id':0,'tool_id':1,'status':1,'starts_at':1,'ends_at':1}):
-                    tid=license_row.get('tool_id')
-                    state=effective_status(license_row)
-                    if state=='active' or tid not in grouped:
-                        grouped[tid]=state
-                for tid, row in by_id.items():
-                    state=grouped.get(tid,grouped.get(None,'none'))
-                    row[key]='active' if grouped.get(None)=='active' else state
+            await add_device_coverage(db,cid,rows,now())
+            states={}
+            async for licence in db.update_licenses.find({'customer_id':cid,'tool_id':{'$in':list(by_id)}},
+                    {'_id':0,'tool_id':1,'status':1,'starts_at':1,'ends_at':1}):
+                tid=licence.get('tool_id')
+                state=effective_status(licence)
+                if state=='active' or tid not in states:
+                    states[tid]=state
+            for tid,row in by_id.items():
+                row['update_license_status']=states.get(tid,'none')
         if await allowed(user,cid,'remote.read'):
             remote_query={'customer_id':cid,'tool_id':{'$in':list(by_id)},'started_at':{'$exists':True}}
             if 'technician' in user['roles'] and not set(user['roles'])&{'admin','super_admin'}:
@@ -174,7 +174,39 @@ async def list_records(cid:str,kind:str,skip:int=Query(0,ge=0),limit:int=Query(2
     for r in rows:
         if kind=='contacts':r['primary']=c.get('primary_contact_id')==r['id']
         if kind in ('updates','support-licenses','subscriptions'):r['effective_status']=effective_status(r)
-    return [technical_view(r,user) for r in rows]
+    views=[technical_view(r,user) for r in rows]
+    if kind in ('updates','support-licenses','subscriptions'):
+        # Resolve names by customer and tool together. Never include remote identifiers.
+        ids=list({r['tool_id'] for r in rows if r.get('tool_id')})
+        tools=await db.customer_tools.find({'customer_id':cid,'id':{'$in':ids}},
+            {'_id':0,'id':1,'name':1}).to_list(len(ids)) if ids else []
+        names={tool['id']:tool.get('name') for tool in tools}
+        for row,view in zip(rows,views):
+            view['tool_name']=names.get(row.get('tool_id'))
+            if not staff(user):
+                view.pop('cancellation_details',None)
+                view['licence_events']=public_licence_events(row)
+    return views
+
+
+def public_licence_events(row):
+    # A separate allowlist keeps staff identities, explanations and activation keys private.
+    events=[]
+    for item in (row.get('history') or [])[-50:]:
+        if not isinstance(item,dict) or item.get('action') not in (
+                'registered','details_updated','renew','suspend','reactivate','cancel'):
+            continue
+        event={'action':item['action']}
+        for key in ('at','old_expiration','new_expiration'):
+            if not isinstance(item.get(key),str):
+                continue
+            try:
+                event[key]=datetime.fromisoformat(item[key].replace('Z','+00:00')).isoformat()
+            except ValueError:
+                continue
+        if 'at' in event:
+            events.append(event)
+    return events
 
 
 @router.get('/records/vehicles/{record_id}/identifiers',response_model=Result)

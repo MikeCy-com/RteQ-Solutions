@@ -1,0 +1,8 @@
+.rteq-role-preview{background:#f6f8fa;color:#192838;border:1px solid var(--line);border-radius:12px;padding:14px;margin:12px 0}
+.rteq-role-preview summary{font-weight:650;cursor:pointer;padding:7px 0}
+.rteq-role-preview p{font-size:13px;margin:12px 0;overflow-wrap:anywhere}
+.rteq-role-selectors{display:flex;flex-wrap:wrap;gap:12px;margin:10px 0}
+.rteq-role-selectors label{display:grid;min-width:0;gap:6px;flex:1 1 190px}
+.rteq-role-selectors select{width:100%;min-height:42px;border:1px solid #aeb8bf;border-radius:8px;background:white;padding:6px}
+.rteq-role-items{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.rteq-role-items>*{padding:5px 8px;border:1px solid var(--line);background:#fff;font-size:13px;overflow-wrap:anywhere;border-radius:6px}

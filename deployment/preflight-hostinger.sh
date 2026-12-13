@@ -11,6 +11,19 @@ command -v timeout >/dev/null
 command -v flock >/dev/null
 exec 9<docker-compose.hostinger.yml
 flock -n 9 || { echo "Another preflight is running." >&2; exit 1; }
+# A separate checkout must coordinate with the actual VPS project. Never
+# create the live lock or run shell commands from its environment file.
+if [[ -n ${RTEQ_PROJECT_DIR:-} ]]; then
+  project=$RTEQ_PROJECT_DIR
+  [[ $project = /* && -f $project/.env && -f $project/.deployment.lock ]] || {
+    echo "Expected absolute project path with .env and .deployment.lock" >&2
+    exit 2
+  }
+  exec 8<"$project/.deployment.lock"
+  flock -n 8 || { echo "A project update is in progress." >&2; exit 1; }
+  compose+=(--env-file "$project/.env")
+fi
+export RTEQ_SOURCE_REF="$candidate"
 echo "Checking required settings and Docker access"
 timeout 30 "${compose[@]}" config --quiet
 timeout 30 docker info --format '{{.ServerVersion}}'
@@ -27,4 +40,4 @@ result=$(timeout -k 10 180 "${compose[@]}" run --rm --no-deps -T --name "$probe"
 grep -Fxq "RTEQ candidate $candidate" <<<"$result" || { echo "The source check did not confirm the requested SHA." >&2; exit 1; }
 trap - EXIT
 echo "Preflight passed for $candidate. No release started."
-echo "Set RTEQ_SOURCE_REF=$candidate in Docker Manager before the approved update."
+echo "Pin RTEQ_SOURCE_REF=$candidate in the approved release profile. Preserve deployment-specific overrides."

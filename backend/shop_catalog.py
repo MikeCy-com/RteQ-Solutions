@@ -360,6 +360,24 @@ async def prepare(data,user,old=None):
     else:data['category']=''
     return data
 
+async def validate_licence_targets(product, definitions):
+    """Repeat the compatibility check on publish, even if a definition changed after saving."""
+    targets = set(product.get('eligible_tool_ids') or [])
+    required = [d for d in definitions if d.get('requires_tool')]
+    if required or product['product_type'] == 'update_license' or (
+            product['product_type'] == 'support_license' and product.get('support_scope') in ('tool','both')):
+        if not targets:
+            fail(422,'LICENSE_TARGET_REQUIRED','Choose compatible products under Eligible customer tools before publishing.')
+    for definition in required:
+        if not targets.issubset(set(definition.get('eligible_product_ids') or [])):
+            fail(422,'LICENSE_TARGET_MISMATCH','Review eligible products in Shop → Licences → Licence definitions.')
+    if targets:
+        count = await db.products.count_documents({'id':{'$in':list(targets),'$ne':product['id']},
+            'product_type':{'$in':['physical','accessory','software']},'status':{'$nin':['archived','discontinued']}})
+        if count != len(targets):
+            fail(422,'LICENSE_TARGET_UNAVAILABLE','Replace missing or archived tools before publishing.')
+
+
 @router.get('/products',response_model=Result)
 async def products(q:str=Query('',max_length=100),status:str='',product_type:str='',brand_id:str=Query('',max_length=100),category_id:str=Query('',max_length=100),channel:Literal['','website','dealer','staff']='',currency:str=Query('',pattern=r'^(|[A-Z]{3})$'),price_min_minor:int|None=Query(None,ge=0,le=10000000000),price_max_minor:int|None=Query(None,ge=0,le=10000000000),stock_status:Literal['','in_stock','low_stock','out_of_stock']='',page:int=Query(1,ge=1),page_size:int=Query(25,ge=1,le=100),sort:Literal['updated','name','sku']='updated',user=Depends(current_user)):
     await action(user,'shop.products.view')
@@ -381,9 +399,15 @@ async def products(q:str=Query('',max_length=100),status:str='',product_type:str
     return {'items':[product_projection(r,user) for r in rows],'total':total,'page':page,'page_size':page_size}
 
 @router.get('/products/select',response_model=list[Result])
-async def selectors(user=Depends(current_user)):
+async def selectors(user=Depends(current_user),after:str|None=None):
     if not {'shop.products.view','shop.presentation.edit','customer.write'}&permissions(user):await action(user,'shop.products.view')
-    return await db.products.find({'status':{'$nin':['archived','discontinued']}},{'_id':0,'id':1,'title':1,'sku':1,'brand_id':1,'brand':1,'image':1,'status':1,'product_type':1,'support_scope':1,'variants':1,'publication.title':1}).limit(500).to_list(500)
+    query={'status':{'$nin':['archived','discontinued']}}
+    fields={'_id':0,'id':1,'title':1,'sku':1,'product_type':1}
+    if after:
+        query.update({'id':{'$gt':after},'product_type':{'$in':['physical','software','accessory']}})
+    else:
+        fields.update({'brand_id':1,'brand':1,'image':1,'status':1,'support_scope':1,'variants':1,'publication.title':1})
+    return await db.products.find(query,fields).sort('id',1).limit(500).to_list(500)
 
 @router.get('/products/{id}',response_model=Result)
 async def product(id:str,user=Depends(current_user)):
@@ -459,9 +483,8 @@ async def product_action(id:str,body:ProductAction,user=Depends(current_user)):
             if not old.get('license_definition_ids'):fail(422,'LICENSE_DEFINITION_REQUIRED','Select what this license/subscription product grants before publication.')
             definitions=await db.license_definitions.find({'id':{'$in':old['license_definition_ids']},'status':'active'},{'_id':0,'requires_tool':1,'eligible_product_ids':1,'entitlement_kind':1,'support_scope':1}).to_list(15)
             if len(definitions)!=len(old['license_definition_ids']):fail(422,'LICENSE_DEFINITION_REQUIRED','Select active license definitions.')
+            await validate_licence_targets(old, definitions)
             for definition in definitions:
-                if definition.get('requires_tool') and not definition.get('eligible_product_ids'):
-                    fail(422,'LICENSE_TARGET_REQUIRED','Attach this update to at least one compatible tool before publication.')
                 if old['product_type']=='support_license' and definition.get('entitlement_kind')=='support' and definition.get('support_scope','customer')!=old.get('support_scope'):
                     fail(422,'SUPPORT_SCOPE_MISMATCH','The support definition and product must have matching coverage.')
         published={k:v for k,v in old.items() if k not in ('_id','publication','sku_keys','barcode_keys','cost_price_minor','internal_supplier_notes','created_by','updated_by','inventory_revision')}

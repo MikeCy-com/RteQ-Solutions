@@ -16,7 +16,7 @@ import {categoryRows} from '../../shop-category-tree';
 
 export const ProductsPanel=()=>{
  const edit=useEditConfirmation();
- const{language,local,user,error}=useApp();const L=(k:string)=>shopLabel(k,language);const can=(p:string)=>user.permissions.includes(p);const[params]=useSearchParams();const[filters,setFilters]=useState({q:'',status:params.get('status')||'',product_type:params.get('type')||'',brand_id:'',category_id:'',channel:'',currency:'',price_min:'',price_max:'',stock_status:'',sort:'updated',page:1});const[directories,setDirectories]=useState<any>({brands:[],categories:[]});
+ const{language,local,user,error}=useApp();const L=(k:string)=>shopLabel(k,language);const can=(p:string)=>user.permissions.includes(p);const[params]=useSearchParams();const[filters,setFilters]=useState({q:(params.get('q')||'').slice(0,100),status:params.get('status')||'',product_type:params.get('type')||'',brand_id:'',category_id:'',channel:'',currency:'',price_min:'',price_max:'',stock_status:'',sort:'updated',page:1});const[directories,setDirectories]=useState<any>({brands:[],categories:[]});
  const[d,setD]=useState<any>(null),[editing,setEditing]=useState<any>(false),[version,setVersion]=useState(0),[selected,setSelected]=useState<string[]>([]),[action,setAction]=useState<any>(null),[form,setForm]=useState({reason:'',sku:'',slug:''}),[busy,setBusy]=useState(false),[failure,setFailure]=useState<any>(null),[history,setHistory]=useState<{current:any;rows:any[]}|null>(null),[batch,setBatch]=useState<any>(null);
  const[loading,setLoading]=useState(true),[loadFailed,setLoadFailed]=useState(false);
  const refresh=()=>{setVersion(v=>v+1);setSelected([]);};
