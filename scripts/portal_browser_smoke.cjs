@@ -51,8 +51,15 @@ function respond(url,staff,account) {
     case '/shop/saved-cart': return {tag:'test',items:[{product_id:'adapter',quantity:1}],idle:true};
     case '/shop/device-matches/shop': return [{id:'adapter',title:{en:'Workshop adapter'},slug:'adapter',tools:['Tool active']}];
     case '/support/request-accounts': return [{id:'shop',name:'Test Workshop'}];
-    case '/support/ticket-options': return {vehicles:[car],tools:['missing','expired','active'].map(id=>({id,name:'Tool '+id}))};
-    case '/support/tool-coverage': return {state:url.searchParams.get('tool_id'),ends_at:'2032-05-01'};
+    case '/support/tickets': return [{id:'existing',ticket_no:'RT-EXAMPLE',subject:'Connection help',
+      customer_name:'Test Workshop',status:'working',priority:'normal',created_at:'2026-03-01'}];
+    case '/support/ticket-options': return {vehicles:[car],tools:['missing','expired','active'].map(id=>({
+      id,name:'Tool '+id,brand:'Example',sku:'SKU-'+id,serial_hint:id==='active'?'••••8472':'••••1234'}))};
+    case '/support/tool-coverage': {
+      const state=url.searchParams.get('tool_id');
+      return {state,ends_at:'2032-05-01',open_requests:state==='active'?
+        [{id:'existing',ticket_no:'RT-EXAMPLE',subject:'Connection help',status:'working'}]:[]};
+    }
     case '/customers/shop/360/records/tools': return [{id:'expired',name:'Tool expired',status:'active',support_license_status:'expired'}];
     case '/customers/shop/360/records/vehicles': return [car];
     case '/garage/shop/overview': {
@@ -246,6 +253,15 @@ async function smoke(browser,width,staff,launch='',account=null) {
       assert.equal(await reminder.getByRole('link').getAttribute('href'),'/cart');
       await reminder.getByRole('button',{name:'Later'}).click();
       assert.equal(await reminder.count(),0);
+      await test('ticket-status-filter').selectOption('closed');
+      await page.getByText('No requests match these filters.').waitFor();
+      await test('reset-ticket-filters').click();
+      await test('open-ticket-existing').waitFor();
+      const queueSearch=page.locator('.support-ticket-filters input');
+      await queueSearch.fill('unmatched');
+      await page.getByText('No requests match these filters.').waitFor();
+      await queueSearch.fill('workshop CONNECTION');
+      await test('open-ticket-existing').waitFor();
       await test('new-ticket-button').click();
       const tool=test('ticket-tool'), subject=test('ticket-subject');
       for(const [state,message] of [['missing',/do not have a support licence/],['expired',/has expired/]]){
@@ -253,10 +269,24 @@ async function smoke(browser,width,staff,launch='',account=null) {
         await page.getByText(message).first().waitFor();
         assert.equal(await subject.count(),0);
       }
+      const filter=test('ticket-device-search');
+      await filter.fill('example 8472');
+      assert.match(await test('device-match-count').innerText(),/Matches · 1 \/ 3/);
+      assert.equal(await tool.inputValue(),'expired');
+      assert.deepEqual(await tool.evaluate(select=>Array.from(select.options,option=>option.value)),['','expired','active']);
       await tool.selectOption('active');
+      assert.equal(await filter.inputValue(),'');
       await subject.fill('Synthetic request');
+      const related=test('device-open-requests');
+      assert.equal(await related.getByRole('link').getAttribute('href'),'/portal/support/existing');
+      await filter.fill('unmatched');
+      assert.match(await test('device-match-count').innerText(),/No devices match/);
+      assert.equal(await tool.inputValue(),'active');
+      assert.equal(await subject.inputValue(),'Synthetic request');
+      await filter.fill('SKU-expired');
       await tool.selectOption('expired');
       await page.getByText(/has expired/).first().waitFor();
+      assert.equal(await related.count(),0);
       assert.equal(await subject.count(),0);
       await tool.selectOption('active');
       await subject.waitFor();

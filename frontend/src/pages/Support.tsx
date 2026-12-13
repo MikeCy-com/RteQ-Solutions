@@ -6,6 +6,7 @@ import {api,uploadFile} from '../api';
 import {SUPPORT_EXTENSIONS,privateFileIssue,uploadPrivateBatch} from '../private-file-upload';
 import {useApp} from '../context';
 import {useResourceEffect} from '../hooks';
+import {DeviceRequests,SupportDevicePicker} from '../components/support/SupportDevicePicker';
 import './SupportRequest.css';
 import {canRequestSupport} from '../support-access';
 import SupportRoutingRules from '../components/SupportRoutingRules';
@@ -43,8 +44,17 @@ function SupportPage(){
  const[busy,setBusy]=useState(false),[optionsBusy,setOptionsBusy]=useState(false),[search,setSearch]=useState(''),[f,setF]=useState<any>(newForm()),[files,setFiles]=useState<File[]>([]);
  const[createdTicketId,setCreatedTicketId]=useState(''),[attachmentProgress,setAttachmentProgress]=useState('');
  const submitLock=useRef(false);
- const load=()=>api('/support/tickets').then(setRows).catch(error);
- useResourceEffect(()=>{if(!creating)void load();},[creating,user.id]);
+ const [status,setStatus]=useState('');
+ const [queueState,setQueueState]=useState<'loading'|'ready'|'failed'>('loading');
+ const [reload,setReload]=useState(0);
+ useResourceEffect(()=>{
+  if(creating)return;
+  let live=true;
+  setQueueState('loading');
+  api<any[]>('/support/tickets').then(data=>{if(live){setRows(data);setQueueState('ready');}})
+   .catch(reason=>{if(live){setQueueState('failed');error(reason);}});
+  return()=>{live=false;};
+ },[creating,user.id,reload]);
  useResourceEffect(()=>{
   if(!creating||!canRequest)return;
   let live=true;
@@ -101,7 +111,12 @@ function SupportPage(){
  const cancel=()=>origin?.fromDevices?navigate(returnPath,{state:returnState}):navigate(returnPath);
  const ready=!!cid&&!!accounts&&!failed&&!optionsBusy&&(f.category==='sales'||(!!f.tool_id&&coverage?.state==='active'));
  const changeTool=(id:string)=>{setF((current:any)=>({...newForm(),tool_id:id,vehicle_id:current.vehicle_id}));setCoverage(null);setFiles([]);requestKey.current='';};
- const visible=rows.filter(x=>(x.subject+x.ticket_no+x.customer_name+(x.suggested_topic?.topic||'')).toLowerCase().includes(search.toLowerCase()));
+ const terms=search.toLowerCase().trim().split(/\s+/).filter(Boolean);
+ const visible=rows.filter(row=>{
+  if(status&&row.status!==status)return false;
+  const text=[row.subject,row.ticket_no,row.customer_name,row.suggested_topic?.topic].filter(Boolean).join(' ').toLowerCase();
+  return terms.every(term=>text.includes(term));
+ });
  const attachmentStatus=(count:number)=>language==='el'?count+' συνημμένα μεταφορτώθηκαν':count+' attachment'+(count===1?'':'s')+' uploaded';
  const submitTicket=async()=>{
   if(submitLock.current||!ready||!canRequest)return;
@@ -139,7 +154,22 @@ function SupportPage(){
  return <>
   {!creating&&<><PageHeading title={t('support')} subtitle={t('support_subtitle')} action={canRequest&&<Button data-testid="new-ticket-button" onClick={()=>navigate('/portal/support/new')}><Plus size={17}/>{tr('Request support','Αίτημα υποστήριξης')}</Button>}/>
   {portal&&(user?.roles||[]).some((r:string)=>['customer','dealer'].includes(r))&&<SupportTicketNotifications/>}
-  {visible.length?<><div className="table-toolbar"><SearchInput value={search} onChange={setSearch} placeholder={t('search')}/><span data-testid="ticket-count">{rows.length} {t('support')}</span></div><div className="table-wrap"><table><thead><tr>{['reference','subject','customer','priority','status','sla','date','actions'].map(key=><th key={key}>{key==='sla'?'SLA':t(key)}</th>)}</tr></thead><tbody>{visible.map(row=><tr key={row.id} data-testid={'ticket-row-'+row.id}><td><span className="mono">{row.ticket_no}</span></td><td><Link data-testid={'open-ticket-'+row.id} className="text-link" to={(portal?'/portal':'/workspace')+'/support/'+row.id}>{row.subject}</Link>{!portal&&row.suggested_topic&&<small> · {row.suggested_topic.topic}</small>}</td><td>{row.customer_name}</td><td><span className={'priority priority-'+row.priority}>{t(row.priority)}</span></td><td><Badge value={row.status}/></td><td>{row.sla?.configured?<span className={'support-sla-state support-sla-'+row.sla.first_response_state} data-testid={'ticket-sla-'+row.id}>{slaLabel(row.sla.first_response_state)} · {slaLabel(row.sla.resolution_state)}</span>:'—'}</td><td><DateText value={row.created_at}/></td><td><ArrowUpRight size={16}/></td></tr>)}</tbody></table></div></>:<Empty/>}
+  {queueState==='loading'?<p role="status">{t('loading')}</p>:queueState==='failed'?
+   <Notice>{tr('Could not load requests.','Δεν φορτώθηκαν τα αιτήματα.')}
+    <Button type="button" onClick={()=>setReload(n=>n+1)}>{tr('Retry','Επανάληψη')}</Button></Notice>:
+   rows.length?<><div className="table-toolbar support-ticket-filters">
+    <SearchInput value={search} onChange={setSearch} placeholder={t('search')}/>
+    <select aria-label={t('status')} data-testid="ticket-status-filter" value={status} onChange={event=>setStatus(event.target.value)}>
+     <option value="">{tr('All statuses','Όλες οι καταστάσεις')}</option>
+     {[['open',tr('Open','Ανοιχτό')],['working',tr('In progress','Σε εξέλιξη')],['waiting',tr('Waiting','Σε αναμονή')],
+       ['resolved',tr('Resolved','Επιλύθηκε')],['closed',tr('Closed','Κλειστό')]].map(([key,title])=><option key={key} value={key}>{title}</option>)}
+    </select>
+    <span role="status" data-testid="ticket-count">{visible.length} / {rows.length} {t('support')}</span>
+    {(search||status)&&<Button type="button" data-testid="reset-ticket-filters" variant="secondary small"
+     onClick={()=>{setSearch('');setStatus('');}}>{tr('Clear filters','Καθαρισμός φίλτρων')}</Button>}
+   </div>
+   {!visible.length?<Notice>{tr('No requests match these filters.','Δεν υπάρχουν αιτήματα με αυτά τα φίλτρα.')}</Notice>:
+   <div className="table-wrap"><table><thead><tr>{['reference','subject','customer','priority','status','sla','date','actions'].map(key=><th key={key}>{key==='sla'?'SLA':t(key)}</th>)}</tr></thead><tbody>{visible.map(row=><tr key={row.id} data-testid={'ticket-row-'+row.id}><td><span className="mono">{row.ticket_no}</span></td><td><Link data-testid={'open-ticket-'+row.id} className="text-link" to={(portal?'/portal':'/workspace')+'/support/'+row.id}>{row.subject}</Link>{!portal&&row.suggested_topic&&<small> · {row.suggested_topic.topic}</small>}</td><td>{row.customer_name}</td><td><span className={'priority priority-'+row.priority}>{t(row.priority)}</span></td><td><Badge value={row.status}/></td><td>{row.sla?.configured?<span className={'support-sla-state support-sla-'+row.sla.first_response_state} data-testid={'ticket-sla-'+row.id}>{slaLabel(row.sla.first_response_state)} · {slaLabel(row.sla.resolution_state)}</span>:'—'}</td><td><DateText value={row.created_at}/></td><td><ArrowUpRight size={16}/></td></tr>)}</tbody></table></div>}</>:<Empty/>}
   {!portal&&user.permissions?.includes('support.assign')&&<><InboundSupportInbox/><SupportSLAReport/><SupportRoutingRules/><SupportSLAPolicy/></>}
   </>}
   {creating&&<section className="support-request-page">
@@ -156,10 +186,7 @@ function SupportPage(){
      {accounts.map(a=><option key={a.id} value={a.id}>{a.business_name||a.name||a.id}</option>)}
     </select></Field>:<strong>{accounts[0].business_name||accounts[0].name||accounts[0].id}</strong>}
     <Field label={t('category')}><select data-testid="ticket-category" disabled={!cid||optionsBusy} value={f.category} onChange={event=>{changeTool('');setF({...newForm(),category:event.target.value});}}>{['technical','sales'].map(value=><option value={value} key={value}>{t(value)}</option>)}</select></Field>
-    {f.category==='technical'&&<Field label={tr('1. Select your tool','1. Επιλέξτε εργαλείο')}><select data-testid="ticket-tool" disabled={optionsBusy||!tools.length} value={f.tool_id} onChange={event=>changeTool(event.target.value)}>
-     <option value="">{optionsBusy?t('loading'):tr('Choose a device','Επιλέξτε συσκευή')}</option>
-     {tools.map(tool=><option key={tool.id} value={tool.id}>{[tool.name,tool.brand,tool.sku,tool.serial_hint].filter(Boolean).join(' · ')}</option>)}
-    </select></Field>}
+    {f.category==='technical'&&<SupportDevicePicker key={cid} tools={tools} value={f.tool_id} busy={optionsBusy} onChange={changeTool}/>}
    </fieldset>
    {cid&&f.category==='technical'&&<div role="status" aria-live="polite">
     {!optionsBusy&&!tools.length&&<Notice>{tr('No eligible tools are registered. Ask our team to link your device.','Δεν υπάρχουν διαθέσιμα εργαλεία. Ζητήστε σύνδεση συσκευής.')}</Notice>}
@@ -182,6 +209,8 @@ function SupportPage(){
     </Notice>)}
     {!ready&&<Link className="text-link" to="/portal/assistant">{coverage?.state==='expired'?tr('Ask about renewal','Ζητήστε ανανέωση'):tr('Talk to the RTEQ team','Μιλήστε με την ομάδα RTEQ')}</Link>}
    </div>}
+   {f.category==='technical'&&f.tool_id&&!createdTicketId&&coverage?.open_requests?.length>0&&
+    <DeviceRequests rows={coverage.open_requests} more={coverage.more_open_requests}/>}
    {ready&&<form onSubmit={event=>{event.preventDefault();void submitTicket();}}>
     <h2>{f.category==='sales'?t('sales'):tr('2. Describe the issue','2. Περιγράψτε το πρόβλημα')}</h2>
     {createdTicketId&&<Notice><span data-testid="support-ticket-created-note">{language==='el'?'Το αίτημα έχει δημιουργηθεί. Ελέγξτε πρώτα τα συνημμένα στο αίτημα πριν ξαναδοκιμάσετε, για να αποφύγετε διπλά αρχεία.':'The request has been created. Check its attachment list before retrying: a network error may occur after the server saves a file.'}</span> <Link className="text-link" to={'/portal/support/'+createdTicketId}>{language==='el'?'Άνοιγμα αιτήματος':'Open saved request'}</Link></Notice>}

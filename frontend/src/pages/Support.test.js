@@ -175,3 +175,53 @@ test('changing accounts drops device eligibility and ignores late coverage resul
  expect(node.querySelector('form')).toBeNull();
  await act(async()=>root.unmount());
 });
+
+test('an empty queue filter can be cleared without fetching the queue again',async()=>{
+ mockRoutePath='/workspace/support';
+ api.mockReset().mockImplementation(async path=>path==='/support/tickets'?
+  [{id:'open',status:'open',subject:'New request',customer_name:'Alex'}]:[]);
+ const node=document.createElement('div'),root=createRoot(node);
+ await act(async()=>root.render(<Support/>));
+ const status=node.querySelector('[data-testid="ticket-status-filter"]');
+ await act(async()=>{status.value='closed';status.dispatchEvent(new Event('change',{bubbles:true}));});
+ expect(node.textContent).toContain('No requests match');
+ expect(node.querySelector('[data-testid="ticket-status-filter"]')).toBe(status);
+ await act(async()=>node.querySelector('[data-testid="reset-ticket-filters"]').click());
+ expect(node.textContent).toContain('New request');
+ expect(api.mock.calls.filter(([path])=>path==='/support/tickets')).toHaveLength(1);
+ await act(async()=>root.unmount());
+});
+
+test('queue load errors offer a retry instead of displaying an empty inbox',async()=>{
+ mockRoutePath='/portal/support';
+ api.mockReset().mockRejectedValueOnce(Error('offline')).mockResolvedValueOnce([]);
+ const node=document.createElement('div'),root=createRoot(node);
+ await act(async()=>root.render(<Support/>));
+ expect(node.textContent).toContain('Could not load requests');
+ await act(async()=>node.querySelector('aside button').click());
+ expect(node.textContent).toContain('empty');
+ expect(api).toHaveBeenCalledTimes(2);
+ await act(async()=>root.unmount());
+});
+
+test('an expired device can display an existing request without enabling technical submission',async()=>{
+ mockRoutePath='/portal/support/new';
+ mockState={cid:'a',toolId:'reader'};
+ api.mockReset().mockImplementation(async path=>{
+  if(path==='/support/request-accounts')return [{id:'a'},{id:'b'}];
+  if(path.startsWith('/support/ticket-options'))return {tools:[{id:'reader',name:'Reader'},{id:'other',name:'Other'}]};
+  if(path.startsWith('/support/tool-coverage?'))return {state:'expired',more_open_requests:true,
+   open_requests:[{id:'one',status:'waiting',subject:'Earlier request',ticket_no:'RT-ONE'}]};
+  throw Error(path);
+ });
+ const node=document.createElement('div'),root=createRoot(node);
+ await act(async()=>root.render(<Support/>));
+ expect(node.querySelector('a[href="/portal/support/one"]').textContent).toContain('Earlier request');
+ expect(node.textContent).toContain('View more requests');
+ expect(node.querySelector('form')).toBeNull();
+ const account=node.querySelector('[data-testid="ticket-account"]');
+ await act(async()=>{account.value='b';account.dispatchEvent(new Event('change',{bubbles:true}));});
+ expect(node.querySelector('[data-testid="device-open-requests"]')).toBeNull();
+ expect(node.querySelector('form')).toBeNull();
+ await act(async()=>root.unmount());
+});
