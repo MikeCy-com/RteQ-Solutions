@@ -69,7 +69,17 @@ async def read_cart(response:Response,user=Depends(current_user)):
             checked_out=True
             items=[]
     visible=await published_lines(items)
-    return {'tag':row['tag'],'items':visible,'checked_out':checked_out,'removed':len(items)-len(visible),
+    catalogue=await db.products.find({'id':{'$in':[line['product_id'] for line in visible]}},
+        {'_id':0,'id':1,'publication.title':1,'publication.sku':1,
+         'publication.variants.id':1,'publication.variants.name':1}).to_list(30) if visible else []
+    display={product['id']:product.get('publication',{}) for product in catalogue}
+    enriched=[]
+    for line in visible:
+        product=display.get(line['product_id'],{})
+        variant=next((v for v in product.get('variants',[]) if v.get('id')==line.get('variant_id')),None)
+        enriched.append({**line,'title':product.get('title',{}),'sku':product.get('sku',''),
+                         'variant_name':(variant or {}).get('name',{})})
+    return {'tag':row['tag'],'items':enriched,'checked_out':checked_out,'removed':len(items)-len(visible),
             'idle':bool(visible) and row['updated']<=(stamp-timedelta(minutes=30)).isoformat()}
 
 
