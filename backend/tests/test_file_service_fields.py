@@ -161,3 +161,39 @@ def test_newer_original_must_be_scanned_even_when_previous_original_is_clean():
     assert has_clean_original_upload(assets) is True
     assets[0]['is_deleted']=True
     assert has_clean_original_upload(assets) is False
+
+
+
+def test_seeded_file_service_catalogue_has_expected_counts_safe_activation_and_valid_prices():
+    import ast
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[1].joinpath('initialize.py').read_text()
+    tree = ast.parse(source)
+    assignments = {}
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            value = node.value
+            for target in targets:
+                if isinstance(target, ast.Name) and target.id in {'starter_file_services', 'price_list_services'}:
+                    assignments[target.id] = ast.literal_eval(value)
+
+    assert set(assignments) == {'starter_file_services', 'price_list_services'}
+    starter = assignments['starter_file_services']
+    supplied = assignments['price_list_services']
+    assert len(starter) == 59
+    assert len(supplied) == 16
+    catalogue = starter + supplied
+    assert len(catalogue) == 75
+
+    ids = [row['id'] for row in catalogue]
+    assert len(ids) == len(set(ids))
+    assert len({row['catalogue_source_order'] for row in catalogue}) == 75
+    assert all(isinstance(row.get('token_price'), int) and row['token_price'] >= 0 for row in catalogue)
+    assert all(row.get('status') == 'inactive' for row in catalogue)
+    assert all(row.get('approval_state') == 'pending_approval' for row in catalogue)
+    assert all(row.get('approved_by') is None and row.get('approved_at') is None for row in catalogue)
+    assert all(row.get('catalogue_source') for row in catalogue)
+    # Emissions-related entries remain blocked for explicit legal review before activation.
+    assert all(row.get('legal_review_required') is True for row in catalogue if row.get('category') == 'emissions')
