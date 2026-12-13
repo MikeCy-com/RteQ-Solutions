@@ -2,6 +2,7 @@ import React,{useState} from 'react';
 import {api} from '../api';
 import {useApp} from '../context';
 import {Button,Field,Notice,Modal} from './Elements';
+import EuroInput from './EuroInput';
 
 export default function ProviderPayouts(){
  const {language,user,error}=useApp(),el=language==='el',t=(en:string,gr:string)=>el?gr:en;
