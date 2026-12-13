@@ -137,7 +137,6 @@ async def create_staff_support_reply_notice(ticket,message):
 
 async def generate_expiry_alerts(run_id):
     try:
-        await db.notifications.create_index('dedupe_key',unique=True,sparse=True)
         today=datetime.now(timezone.utc).date()
         for collection in ('update_licenses','entitlements','subscriptions'):
             query={'status':'active','ends_at':{'$gt':now()},'migrated_to':{'$exists':False}}
