@@ -1,6 +1,6 @@
 """Default and validation helpers for self-managed portal notifications."""
 
-from core import customer_scope
+from core import customer_scope, permissions
 
 
 def notification_preferences(user):
@@ -50,6 +50,8 @@ async def portal_notice_customer_scope(user, kind):
     if not permission or permission in user.get("denials", []):
         return None
     if permission == "shop.orders.view":
+        if permission not in permissions(user):
+            return None
         from shop_policy import order_scope
         return await order_scope(user, permission)
     return await customer_scope(user, permission)
