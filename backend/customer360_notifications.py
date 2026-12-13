@@ -207,7 +207,8 @@ async def portal_notice_filter(user,customer_ids):
         licence_ids=await db.customers.distinct('id',{'$and':[scope,{'id':{'$in':customer_ids}}]})
     return {'customer_id':{'$in':customer_ids},'channel':'in_app',
             'kind':{'$in':MOBILE_PORTAL_NOTIFICATION_KINDS},
-            '$or':[{'kind':{'$ne':'license_expiry'}},{'customer_id':{'$in':licence_ids}}]}
+            '$or':[{'kind':{'$ne':'license_expiry'}},{'customer_id':{'$in':licence_ids}}],
+            '$and':[{'$or':[{'kind':{'$ne':'abandoned_cart'}},{'recipient_user_id':user['id']}]}]}
 
 
 async def portal_notice_rows(user,customer_ids,limit,mobile=False):
@@ -261,11 +262,11 @@ async def mark_read(cid:str,id:str,user=Depends(current_user)):
     return {'ok':True}
 
 
-MOBILE_PORTAL_NOTIFICATION_KINDS=['file_order_status','file_order_question','license_expiry','shop_shipment_update','support_ticket_reply']
+MOBILE_PORTAL_NOTIFICATION_KINDS=['file_order_status','file_order_question','license_expiry','shop_shipment_update','support_ticket_reply','abandoned_cart']
 MOBILE_PORTAL_NOTIFICATION_FIELDS=('id','customer_id','kind','title','created_at','order_id','order_no',
     'from_status','to_status','customer_message','days_remaining','license_id','license_domain','expires_at',
     'shipment_id','shipment_no','shipment_status','carrier','tracking_number','tracking_url',
-    'ticket_id','ticket_no','subject')
+    'ticket_id','ticket_no','subject','cart_count','shop_path')
 
 
 def mobile_portal_notification_view(row,user_id):
