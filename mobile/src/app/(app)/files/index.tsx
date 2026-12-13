@@ -102,7 +102,7 @@ export default function FileOrdersScreen() {
 
 const styles = StyleSheet.create({
   title: { color: colors.paper, ...typography.pageTitle, marginTop: 6 },
-  subtitle: { color: colors.muted, ...typography.pageSubtitle, marginTop: 7, marginBottom: 10 }
+  subtitle: { color: colors.muted, ...typography.pageSubtitle, marginTop: 7, marginBottom: 10 },
   refresh: { marginBottom: 18 },
   orderList: { gap: 11 },
   orderCard: { padding: 17 },
