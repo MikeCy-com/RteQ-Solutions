@@ -454,6 +454,7 @@ def test_service_status_capture_and_live_access(monkeypatch):
         admin = dict(id='admin',roles=['super_admin'],_session={'mfa_verified':True})
         try:
             await db.customers.insert_one({'id':'a','status':'active','wallet_enabled':False})
+            await db.ai_settings.insert_one({'id':'gateway','knowledge_only_enabled':True})
             buckets=db.operational_error_buckets
             await buckets.create_index('bucket_start',unique=True)
             await buckets.insert_one({'bucket_start':when.isoformat(),'count':4})
@@ -472,8 +473,18 @@ def test_service_status_capture_and_live_access(monkeypatch):
                                                    'portal_permissions':['tools.read']})
             restricted=(await status.current(user))['services']
             assert 'devices' in restricted and 'support' not in restricted and 'scanner' not in restricted
+            await db.website_chat_settings.insert_one({'id':'default','enabled':False})
+            assert (await status.probe('assistant'))['state']=='unavailable'
+            await db.dealer_contracts.insert_one({'id':'deal','dealer_org_id':'org','status':'active',
+                'starts_at':(when-timedelta(days=1)).isoformat(),'ends_at':(when+timedelta(days=1)).isoformat()})
+            await db.dealer_grants.insert_one({'customer_id':'a','dealer_org_id':'org','contract_id':'deal',
+                'permissions':['support.read'],'active':True,'ends_at':(when+timedelta(minutes=2)).isoformat()})
+            dealer=dict(id='d',roles=['dealer'],organization_id='org')
+            assert 'support' in await status.visible_services(dealer)
+            assert 'devices' not in await status.visible_services(dealer)
             later=when+timedelta(minutes=5)
             monkeypatch.setattr(status,'now',lambda:later)
+            assert 'support' not in await status.visible_services(dealer)
             stale=await status.current(user)
             assert stale['stale'] and stale['state']=='warning'
         finally:

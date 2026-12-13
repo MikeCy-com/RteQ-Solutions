@@ -10,7 +10,7 @@ export type Level='operational'|'warning'|'unavailable';
 export type Reading={state:Level;reason:string;ms:number|null};
 export type Snapshot={at:string|null;stale:boolean;state:Level;services:Record<string,Reading>;
  operations:boolean;security:{email:boolean;mfa:boolean;session:boolean;recovery:boolean}};
-type State={data?:Snapshot;level:Level;error:boolean;loading:boolean;refresh:()=>void};
+type State={data?:Snapshot;slow?:boolean;level:Level;error:boolean;loading:boolean;refresh:()=>void};
 const Context=createContext<State>({level:'warning',loading:true,error:false,refresh:()=>{}});
 export const useSystem=()=>useContext(Context);
 export const levels:Level[]=['operational','warning','unavailable'];
@@ -24,7 +24,7 @@ export const LevelIcon=({level,size=17}:{level:Level;size?:number})=>{
 
 export function StatusProvider({children}:{children:React.ReactNode}){
  const [data,save]=useState<Snapshot>(),[error,fail]=useState(false),[loading,busy]=useState(true);
- const [revision,setRevision]=useState(0);
+ const [revision,setRevision]=useState(0),[slow,setSlow]=useState(false);
  useResourceEffect(()=>{
   let alive=true,active:AbortController|undefined;
   const unavailable=()=>{active?.abort();save(undefined);fail(true);busy(false);};
@@ -32,14 +32,16 @@ export function StatusProvider({children}:{children:React.ReactNode}){
    if(!alive||document.hidden||active)return;
    if(!navigator.onLine){unavailable();return;}
    const req=new AbortController();active=req;
+   const start=performance.now();
+   const delayed=setTimeout(()=>{if(alive&&!req.signal.aborted)setSlow(true);},2500);
    const timeout=setTimeout(()=>req.abort(),10000);
    busy(true);
    try{
     const next=await api<Snapshot>('/system-status','GET',undefined,{},req.signal);
     if(!levels.includes(next?.state)||!next.services||!next.security)throw Error('Missing status');
-    if(alive&&!req.signal.aborted){save(next);fail(false);}
+    if(alive&&!req.signal.aborted){save(next);setSlow(performance.now()-start>=2500);fail(false);}
    }catch{if(alive)unavailable();}
-   finally{clearTimeout(timeout);active=undefined;if(alive)busy(false);}
+   finally{clearTimeout(delayed);clearTimeout(timeout);active=undefined;if(alive)busy(false);}
   };
   void read();
   const timer=setInterval(read,60000);
@@ -48,8 +50,8 @@ export function StatusProvider({children}:{children:React.ReactNode}){
   return()=>{alive=false;active?.abort();clearInterval(timer);document.removeEventListener('visibilitychange',read);
    window.removeEventListener('online',read);window.removeEventListener('offline',unavailable);};
  },[revision]);
- const level=error?'unavailable':data?.stale?'warning':data?.state||'warning';
- return <Context.Provider value={{data,error,loading,level,refresh:()=>setRevision(v=>v+1)}}>{children}</Context.Provider>;
+ const level=error||data?.state==='unavailable'?'unavailable':data?.stale||slow?'warning':data?.state||'warning';
+ return <Context.Provider value={{data,error,loading,level,slow,refresh:()=>setRevision(v=>v+1)}}>{children}</Context.Provider>;
 }
 
 export default function SystemIndicator({portal}:{portal:boolean}){

@@ -24,6 +24,8 @@ export function labels(el:boolean){
   queue:L('Processing is delayed. Wait for confirmation before submitting again.','Η επεξεργασία καθυστερεί. Περιμένετε επιβεβαίωση πριν από νέα υποβολή.'),
   review:L('Some work needs staff review. Processing may take longer.','Απαιτείται έλεγχος από το προσωπικό. Ενδέχεται να υπάρξουν καθυστερήσεις.'),
   errors:L('Recent server errors may interrupt requests. Check whether your last change was saved.','Πρόσφατα σφάλματα ενδέχεται να διακόψουν αιτήματα. Ελέγξτε αν αποθηκεύτηκαν οι αλλαγές.'),
+  handoff:L('Automatic replies are paused. You can still request a live agent.','Οι αυτόματες απαντήσεις έχουν διακοπεί. Μπορείτε να ζητήσετε εκπρόσωπο.'),
+  chat_disabled:L('Chat is temporarily disabled. Use another contact method.','Η συνομιλία έχει απενεργοποιηθεί προσωρινά. Χρησιμοποιήστε άλλο τρόπο επικοινωνίας.'),
   disabled:L('The storefront is currently disabled.','Το κατάστημα είναι απενεργοποιημένο.'),
   noindex:L('Search indexing is disabled. Review this setting before publishing.','Η ευρετηρίαση είναι απενεργοποιημένη. Ελέγξτε τη ρύθμιση πριν από τη δημοσίευση.'),
   not_configured:L('Configuration is missing. Ask an administrator to review the integration.','Λείπουν ρυθμίσεις. Ζητήστε από διαχειριστή να ελέγξει τη σύνδεση.'),

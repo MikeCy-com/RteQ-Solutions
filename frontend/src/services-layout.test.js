@@ -13,8 +13,9 @@ test('specialist RTEQ services appear before vehicle type cards',()=>{
 test('service and event breadcrumbs never invert their text',()=>{
  const rule=css.match(/\.expansion-breadcrumb\{([^}]+)\}/)?.[1]||'';
  expect(rule).not.toMatch(/transform:\s*rotate\s*\(\s*180deg\s*\)/);
- expect(css).toMatch(/\.expansion-breadcrumb svg\{[^}]*transform:rotate\(180deg\)/);
- expect(component).toContain('className="expansion-breadcrumb"');
+ expect(css).not.toMatch(/\.expansion-breadcrumb svg\s*\{[^}]*transform:\s*rotate/);
+ const links=component.match(/className="expansion-breadcrumb"[^>]*><ArrowLeft\b/g)||[];
+ expect(links).toHaveLength(2);
 });
 test('five vehicle categories fit one desktop row, with responsive columns',()=>{
  expect(css).toContain('.service-category-section .service-category-grid{grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}');

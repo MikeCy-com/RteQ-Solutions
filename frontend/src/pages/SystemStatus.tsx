@@ -110,10 +110,11 @@ function History({el,version}:{el:boolean;version:number}){
 
 export default function SystemStatus(){
  const {language}=useApp(),el=language==='el',{L}=labels(el);
- const {data,level,refresh,loading,error}=useSystem();
+ const {data,level,refresh,loading,error,slow}=useSystem();
  const [history,show]=useState(false),[version,bump]=useState(0);
  const headline=error?L('Cannot reach system status','Αδυναμία σύνδεσης'):!data?L('Checking services…','Έλεγχος υπηρεσιών…'):
   data.stale?L('Waiting for a fresh reading','Αναμονή νέας μέτρησης'):level==='operational'?L('All monitored services are operational','Όλες οι ελεγχόμενες υπηρεσίες λειτουργούν'):
+  slow&&data.state==='operational'?L('The connection to the portal is slow','Η σύνδεση με την πύλη είναι αργή'):
   level==='warning'?L('Some services need attention','Ορισμένες υπηρεσίες χρειάζονται προσοχή'):L('Some services are unavailable','Ορισμένες υπηρεσίες δεν είναι διαθέσιμες');
  return <div className="ss-page" data-testid="system-status">
   <div className="ss-row">

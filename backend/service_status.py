@@ -19,11 +19,11 @@ STALE_SECONDS = 150
 # Use a separate key range in the existing indexed, expiring monitoring collection.
 # Plain ISO minute keys and their eight-day API error counters remain untouched.
 READS = {
-    'platform': 'users', 'support': 'tickets', 'remote': 'remote_sessions',
+    'platform': 'users', 'support': 'tickets', 'remote': 'remote_authorizations',
     'devices': 'customer_tools', 'licences': 'entitlements', 'wallet': 'wallets',
     'orders': 'checkout_orders', 'messages': 'conversations', 'files': 'file_orders',
-    'sales': 'sales_orders', 'customers': 'customers', 'events': 'events',
-    'assistant': 'ai_conversations', 'payments': 'payment_events', 'reports': 'report_exports',
+    'sales': 'sales_order_attributions', 'customers': 'customers', 'events': 'events',
+    'assistant': 'website_chats', 'payments': 'payment_events', 'reports': 'report_exports',
     'inventory': 'inventory_accounts', 'pos': 'products',
 }
 OPERATIONS = {'backups', 'authentication', 'database'}
@@ -47,7 +47,7 @@ PORTAL = {'wallet': 'finance.read', 'orders': 'finance.read', 'payments': 'finan
           'files': 'file.read', 'remote': 'remote.read', 'support': 'support.read'}
 REASONS = {'ok','slow','offline','timeout','queue','errors','review','unknown','disabled',
            'not_configured','stale','failed','stalled','invalid','missing','running','noindex',
-           'configured','ready','not_checked','partial'}
+           'configured','ready','not_checked','partial','chat_disabled','handoff'}
 VIES = 'https://ec.europa.eu/taxation_customs/vies/rest-api/'
 _vat_check = None
 
@@ -81,17 +81,29 @@ async def visible_services(user):
             visible.add('assistant')
         limited = user.get('account_type') == 'individual' or (
             user.get('account_type') == 'business' and user.get('business_approval_state') != 'approved')
-        ids = user.get('customer_ids') or []
-        if ids:
-            accounts = await db.customers.find({'id': {'$in': ids}, 'status':'active',
+        ids = set(user.get('customer_ids') or [])
+        delegated = {}
+        if 'dealer' in user.get('roles',[]) and 'dealer.read' in grants and user.get('organization_id'):
+            # Check live contract dates and delegated permissions, including dealer-only accounts.
+            stamp = now().isoformat()
+            org = user['organization_id']
+            contracts = await db.dealer_contracts.distinct('id',{'dealer_org_id':org,'status':'active',
+                'starts_at':{'$lte':stamp},'ends_at':{'$gt':stamp}})
+            async for grant in db.dealer_grants.find({'dealer_org_id':org,'active':True,
+                    'contract_id':{'$in':contracts},'ends_at':{'$gt':stamp}},
+                    {'customer_id':1,'permissions':1}):
+                delegated.setdefault(grant['customer_id'],set()).update(grant.get('permissions') or [])
+        linked = ids | set(delegated)
+        if linked:
+            accounts = await db.customers.find({'id': {'$in': list(linked)}, 'status':{'$nin':['blocked','suspended','archived']},
                 'onboarding_state':{'$ne':'pending'}, 'portal_enabled':{'$ne':False}},
-                {'_id':0,'id':1,'wallet_enabled':1,'support_enabled':1,'file_services_enabled':1}).to_list(len(ids))
-            access = {a['id']: set(PORTAL.values()) for a in accounts}
+                {'_id':0,'id':1,'wallet_enabled':1,'support_enabled':1,'file_services_enabled':1}).to_list(len(linked))
+            access = {a['id']: set(PORTAL.values()) if a['id'] in ids else set() for a in accounts}
             async for c in db.customer_contacts.find({'customer_id':{'$in':list(access)}, 'portal_user_id':user['id']},
                     {'_id':0,'customer_id':1,'portal_enabled':1,'portal_permissions':1}):
                 access[c['customer_id']].intersection_update((c.get('portal_permissions') or []) if c.get('portal_enabled') else [])
             for account in accounts:
-                allowed = access[account['id']].difference(user.get('denials', []))
+                allowed = access[account['id']].union(delegated.get(account['id'],())).difference(user.get('denials', []))
                 for key, perm in PORTAL.items():
                     if perm not in allowed or (limited and key not in ('orders','payments')):
                         continue
@@ -128,6 +140,13 @@ async def probe(key):
         if cfg and cfg.get('storefront_enabled') is False:
             return result('unavailable','disabled')
         await db.products.find_one({'publication.channels':'website'}, {'_id':1})
+    elif key == 'assistant':
+        if await db.website_chat_settings.find_one({'id':'default','enabled':False},{'_id':1}):
+            return result('unavailable','chat_disabled')
+        await db.website_chats.find_one({}, {'_id':1})
+        policy = await db.ai_settings.find_one({'id':'gateway'}, {'enabled':1,'knowledge_only_enabled':1})
+        if not policy or not (policy.get('enabled') or policy.get('knowledge_only_enabled',True)):
+            return result('warning','handoff')
     elif key == 'seo':
         site = await db.settings.find_one({'id':'site'}, {'composition.seo.index_enabled':1})
         enabled = ((site or {}).get('composition') or {}).get('seo',{}).get('index_enabled')
