@@ -94,7 +94,7 @@ class Contact(Versioned):
     transactional_email:bool=True
     portal_user_id:str|None=None
     portal_enabled:bool=False
-    portal_permissions:list[Literal['customer.read','tools.read','tools.write','licenses.read','support.read','support.write','file.read','file.write','finance.read','finance.write','message.read','message.write','remote.read','remote.write','customer.documents.read']]=Field(default_factory=lambda:['customer.read'],max_length=16)
+    portal_permissions:list[Literal['customer.read','tools.read','tools.write','licenses.read','support.read','support.write','file.read','file.write','finance.read','finance.write','message.read','message.write','remote.read','remote.write','customer.documents.read','customer.activity.read']]=Field(default_factory=lambda:['customer.read'],max_length=16)
 
 class CustomerVehicleControlUnit(Input):
     unit_type:Literal['ecu','tcu','other']='ecu'
