@@ -50,7 +50,7 @@ def renewal_pipeline(cid,kind,start,stamp,end,record):
     if record:
         query['id']=record
     return [{'$match':query},{'$project':{'_id':0,'id':1,'name':1,'ends_at':1,'tool_id':1,
-            'kind':{'$literal':kind},'expired':{'$lte':['$ends_at',stamp]}}}]
+            'renewal_price_minor':1,'currency':1,'kind':{'$literal':kind},'expired':{'$lte':['$ends_at',stamp]}}}]
 
 
 @router.get('/licence-renewals',response_model=Result)
@@ -87,6 +87,11 @@ async def licence_renewals(customer_id:str,response:Response,days:int=Query(30,g
             devices={row['id']:row for row in tools}
     for item in items:
         item.pop('upcoming',None)
+        amount=item.pop('renewal_price_minor',None)
+        currency=item.pop('currency',None)
+        if (type(amount) is int and 0<amount<=100000000 and isinstance(currency,str)
+                and len(currency)==3 and currency.isascii() and currency.isalpha() and currency.isupper()):
+            item['estimate']={'amount_minor':amount,'currency':currency}
         item['state']='expired' if item.pop('expired') else 'active'
         tid=item.pop('tool_id',None)
         item['device_bound']=bool(tid)

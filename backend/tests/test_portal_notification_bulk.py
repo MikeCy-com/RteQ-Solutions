@@ -21,19 +21,22 @@ def test_portal_read_all_only_marks_accessible_active_customers(monkeypatch):
         async def update_many(self,query,update):
             calls.append(('update',query,update))
             return SimpleNamespace(modified_count=3)
-    async def scope(*args):return {'owner_org_id':'organization-1'}
+    async def scope(_user,permission):return {'owner_org_id':'organization-1','scope':permission}
     monkeypatch.setattr(customer360_notifications,'db',
         SimpleNamespace(customers=Customers(),notifications=Notices()))
     monkeypatch.setattr(customer360_notifications,'customer_scope',scope)
     user={'id':'portal-user-1','roles':['customer'],'status':'active'}
     response=asyncio.run(customer360_notifications.portal_mark_all_notifications_read(user))
     assert response=={'ok':True,'marked':3}
-    predicate=calls[1][1]
+    assert calls[0][2]['$and'][0]['scope']=='message.read'
+    assert calls[1][2]['$and'][0]['scope']=='licenses.read'
+    predicate=calls[2][1]
+    assert predicate['$or']==[{'kind':{'$ne':'license_expiry'}},{'customer_id':{'$in':['customer-owned']}}]
     assert predicate['customer_id']=={'$in':['customer-owned']}
     assert predicate['channel']=='in_app'
     assert predicate['read_by']=={'$ne':'portal-user-1'}
     assert 'support_ticket_reply' in predicate['kind']['$in']
-    assert calls[1][2]=={'$addToSet':{'read_by':'portal-user-1'}}
+    assert calls[2][2]=={'$addToSet':{'read_by':'portal-user-1'}}
 
 
 def test_portal_read_all_cannot_mark_staff_notifications(monkeypatch):

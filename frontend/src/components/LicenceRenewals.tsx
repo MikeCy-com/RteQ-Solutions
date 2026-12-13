@@ -27,7 +27,9 @@ export function Renewals({cid,canRequest,deviceTab}:{cid:string;canRequest:boole
    <Button variant="secondary small" onClick={()=>setRetry(value=>value+1)}>{el?'Επανάληψη':'Retry'}</Button></Notice>:
    !list?<p role="status">…</p>:list.items.length?list.items.map((row:any)=><article key={row.kind+':'+row.id}>
     <div><strong>{row.name}</strong><small>{cLabel(row.kind,language)} · {row.device_bound?
-     [row.tool_name,row.serial_hint].filter(Boolean).join(' · ')||(el?'Άδεια συσκευής':'Device licence'):(el?'Λογαριασμός':'Account licence')}</small></div>
+     [row.tool_name,row.serial_hint].filter(Boolean).join(' · ')||(el?'Άδεια συσκευής':'Device licence'):(el?'Λογαριασμός':'Account licence')}</small>
+     {row.estimate&&<small data-testid="renewal-estimate">{el?'Εκτίμηση ανανέωσης':'Estimated renewal'} · {new Intl.NumberFormat(el?'el-GR':'en-GB',{style:'currency',currency:row.estimate.currency}).format(row.estimate.amount_minor/100)}
+      {el?' · Αναμένεται επιβεβαίωση':' · Subject to confirmation'}</small>}</div>
     <span className={row.state}>{row.state==='expired'?(el?'Έληξε':'Expired'):(el?'Λήγει':'Expires')} <time dateTime={row.ends_at}>{row.ends_at.slice(0,10)}</time></span>
     {canRequest&&<Link className="text-link" to="/portal/support/new" state={{cid,fromDevices:true,deviceTab,renewal:{id:row.id,kind:row.kind}}}>
       {el?'Αίτηση ανανέωσης':'Request renewal'} →</Link>}

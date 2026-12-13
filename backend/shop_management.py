@@ -200,6 +200,8 @@ def _order_query(scope,q='',customer_id='',dealer_org_id='',product_id='',assign
 
 async def _order_view(row,user):
     result=order_projection(row,user)
+    if 'super_admin' in user.get('roles',[]):
+        result.update(download_page=row.get('download_page',''),download_revision=row.get('download_revision',0))
     if 'customer.read' in permissions(user):
         customer_id=row.get('buyer_customer_id') or row.get('customer_id')
         if customer_id:

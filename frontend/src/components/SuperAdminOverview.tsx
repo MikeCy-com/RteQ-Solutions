@@ -2,6 +2,7 @@ import React,{useEffect,useState} from 'react';
 import {Link} from 'react-router-dom';
 import {ArrowUpRight,RefreshCw} from 'lucide-react';
 import {api} from '../api';
+import QualityReport from './QualityReport';
 import OperationalHealth from './OperationalHealth';
 import './editor-tools.css';
 
@@ -46,6 +47,7 @@ export default function SuperAdminOverview({el}:{el:boolean}){
      <strong>{report.counts[key]??(el?'Μη διαθέσιμο':'Unavailable')}</strong>
     </Link>)}
   </nav><small>{el?'Έλεγχος':'Checked'} · {new Date(report.checked).toLocaleTimeString(el?'el-GR':'en-GB')}</small></>}
+  <QualityReport el={el}/>
   <StorageReadiness el={el}/>
   <OperationalHealth compact/>
   <Link className="text-link" to="/workspace/settings?tab=operations_alerts">{el?'Διαχείριση ειδοποιήσεων':'Review operational alerts'} ↗</Link>

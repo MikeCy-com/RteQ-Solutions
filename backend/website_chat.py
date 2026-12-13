@@ -275,9 +275,9 @@ async def start_chat(body:StartChat,request:Request):
     return {'chat':session_view(row),'token':token,'messages':[safe_message(greeting)]}
 
 def safe_message(row):
-    return {k:row.get(k) for k in ('id','role','body','created_at','mode','language','links','agent_name') if k in row}
+    return {k:row.get(k) for k in ('id','role','body','created_at','mode','language','links','agent_name','feedback') if k in row}
 
-async def transcript(id,before=None):
+async def transcript(id,before=None,*,review=False):
     query={'chat_id':id}
     if before:
         anchor=await db.website_chat_messages.find_one({'chat_id':id,'id':before},{'_id':0,'created_at':1})
@@ -286,7 +286,14 @@ async def transcript(id,before=None):
                       {'created_at':anchor['created_at'],'id':{'$lt':before}}]
     rows=await db.website_chat_messages.find(query,{'_id':0,'source_ids':0}).sort(
         [('created_at',-1),('id',-1)]).limit(181).to_list(181)
-    return {'messages':[safe_message(m) for m in reversed(rows[:180])],'has_earlier':len(rows)>180}
+    messages=[]
+    for row in reversed(rows[:180]):
+        item=safe_message(row)
+        if review and row.get('role')=='assistant':
+            for key in ('accuracy','escalation'):
+                if row.get(key):item[key]=row[key]
+        messages.append(item)
+    return {'messages':messages,'has_earlier':len(rows)>180}
 
 
 @router.post('/public/chat/{id}/history')
@@ -542,7 +549,9 @@ async def start_account_chat(body:AccountChatStart,request:Request,user=Depends(
     linked_customers=list(dict.fromkeys(user.get('customer_ids') or []))
     # Match only a known single authenticated customer; never infer identity from email.
     customer_id=linked_customers[0] if len(linked_customers)==1 else None
-    row=document(user_id=user['id'],customer_id=customer_id,name=contact_name,email=email,phone=phone,language=body.language,
+    # The shared collection has a unique token_hash index. Use a unique value
+    # outside the guest SHA-256 namespace, with no corresponding guest token.
+    row=document(token_hash='account:'+secrets.token_hex(32),user_id=user['id'],customer_id=customer_id,name=contact_name,email=email,phone=phone,language=body.language,
         status='bot',category='general',subject='Website chat',assigned_user_id=None,
         recipient_roles=recipient_roles('general'),privacy_accepted_at=now(),message_count=0)
     await db.website_chats.insert_one(row.copy())
@@ -609,7 +618,7 @@ async def update_chat_settings(body:ChatSettings,user=Depends(current_user)):
 @router.get('/staff/website-chats/{id}')
 async def staff_chat_detail(id:str,user=Depends(current_user),before:str|None=None):
     chat=await staff_chat(id,user)
-    page=await transcript(id,before)
+    page=await transcript(id,before,review='ai.verify' in permissions(user))
     if before:return page
     quote=await db.website_key_quotes.find_one({'chat_id':id},{'_id':0,'storage_path':0,'image_sha256':0})
     return {'chat':staff_view(chat),**page,'key_quote':quote}
@@ -715,3 +724,37 @@ async def staff_key_image(id:str,user=Depends(current_user)):
     if (quote.get('image_sha256') and hashlib.sha256(data).hexdigest()!=quote['image_sha256']) or (quote.get('image_size') is not None and len(data)!=quote['image_size']):
         fail(503,'INTEGRITY_FAILED','Key photo integrity check failed.')
     return Response(content=data,media_type='image/jpeg',headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'})
+
+
+class AnswerFeedback(Input):
+    value:Literal['helpful','unhelpful']
+
+
+class AnswerReview(Input):
+    value:Literal['correct','incorrect']
+
+
+@router.put('/account/website-chats/{id}/messages/{message_id}/feedback')
+async def rate_answer(id:str,message_id:str,body:AnswerFeedback,user=Depends(current_user)):
+    await account_owned_chat(id,user)
+    await rate_limit('chat-feedback:'+user['id'],60,60)
+    query={'id':message_id,'chat_id':id,'$or':[
+        {'role':'assistant','mode':{'$in':['knowledge','guided']}},
+        {'role':'agent','mode':'human'}]}
+    result=await db.website_chat_messages.update_one(query,{'$set':{'feedback':body.value,'feedback_at':now()}})
+    if not result.matched_count:
+        fail(404,'MESSAGE_NOT_FOUND','Answer not found.')
+    return {'value':body.value}
+
+
+@router.put('/staff/website-chats/{id}/messages/{message_id}/accuracy')
+async def review_answer(id:str,message_id:str,body:AnswerReview,user=Depends(current_user)):
+    await require(user,'ai.verify')
+    await staff_chat(id,user,True)
+    result=await db.website_chat_messages.update_one({'id':message_id,'chat_id':id,'role':'assistant',
+        'mode':{'$in':['knowledge','guided']}},{'$set':{'accuracy':body.value,'reviewed_at':now(),
+        'reviewer_id':user['id']}})
+    if not result.matched_count:
+        fail(404,'MESSAGE_NOT_FOUND','Answer not found.')
+    await audit(user,'website_chat.accuracy_review','website_chat_message',message_id,after={'accuracy':body.value})
+    return {'value':body.value}

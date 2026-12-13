@@ -112,6 +112,10 @@ async def unexpected_error(request,exc):
 
 api=APIRouter(prefix='/api/v1')
 for module in (auth,cms,crm,support,inbound_support,support_attachments,finance_files,accounting,storage,admin,editorial,seo,payments,remote_workflow,file_workflow,vies,profile,ai_data,ai_settings,ai_knowledge,ai_gateway,tuning_catalog,email_outbox_ops,ai_outbox_admin,file_scan_admin,file_retention_admin,loyalty,operational_alerts):api.include_router(module.router)
+from account_activity import router as account_activity_router
+api.include_router(account_activity_router)
+from quality_report import router as quality_router
+api.include_router(quality_router)
 api.include_router(editor_workspace.router)
 api.include_router(workshop.router)
 api.include_router(shop_assistance.router)

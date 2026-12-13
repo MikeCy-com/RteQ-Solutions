@@ -127,6 +127,8 @@ export default function Customer360(){
   <RecordsPanel cid={cid!} kind="contacts" version={version} canWrite={can('customer.write')} onEdit={onEdit} refresh={refresh}/>
  </>}
  {active==='business'&&<><div className="c360-section-top"><h2>{L('business')}</h2>{can('customer.write')&&<Button variant="secondary small" data-testid="c360-edit-business" onClick={()=>setEdit(true)}><Pencil size={15}/>{L('edit')}</Button>}</div><dl className="c360-business-grid">{['legal_name','name','email','phone','secondary_phone','vat_number','tax_identification','country_code','region','city','postal_code','address','billing_address','shipping_address','website','internal_reference','internal_description'].map(k=><div key={k}><dt>{L(k)}</dt><dd data-testid={`c360-business-${k}`}>{c[k]||'—'}</dd></div>)}</dl>{can('customer.settings.write')&&<BusinessApprovalPanel key={c.id+':'+version} customer={c} onSaved={refresh}/>}<RecordsPanel cid={cid!} kind="contacts" version={version} canWrite={can('customer.write')} onEdit={onEdit} refresh={refresh}/>{can('customer.settings.write')&&<CustomerInvitePanel key={cid+':'+version} cid={cid!} customer={c} onAddContact={can('customer.write')?()=>onEdit('contacts'):undefined}/>}</>}
+ {active==='tools'&&can('tools.write')&&params.get('registration')&&
+  <RegistrationCheck key={cid+':'+params.get('registration')} cid={cid!} ticket={params.get('registration')!} options={options} refresh={refresh}/>}
  {['tools','vehicles','notes'].includes(active)&&<RecordsPanel cid={cid!} kind={active} version={version} canWrite={can(active==='notes'?'customer.notes.write':'tools.write')} onEdit={onEdit} refresh={refresh} options={options} onAssign={active==='tools'&&can('licenses.write')?tool=>goLicenses('updates',tool.id):undefined}/>}
  {active==='licenses'&&<section className="c360-licence-hub" data-testid="c360-licence-hub">
  <div className="c360-section-top"><div><h2>{L('licenses')}</h2><p className="c360-muted">{language==='el'?'Όλες οι άδειες του πελάτη διαχειρίζονται εδώ. Κάθε τύπος έχει διαφορετικό σκοπό και ημερομηνία λήξης.':'Manage this customer’s licences in one place. Each coverage type has its own expiry and actions.'}</p></div></div>
@@ -151,7 +153,7 @@ export default function Customer360(){
  </section>}
  {['support','remote','files'].includes(active)&&<LinkedPanel key={active} cid={cid!} domain={active} version={version} options={options} refresh={refresh}/>}
  {active==='communications'&&<CommunicationsPanel cid={cid!} version={version} options={options} refresh={refresh}/>}
- {active==='accounting'&&<FinancePanel cid={cid!} version={version} refresh={refresh}/>}
+ {active==='accounting'&&<FinancePanel key={cid} cid={cid!} version={version} refresh={refresh}/>}
  {active==='loyalty'&&<LoyaltyPoints customerId={cid!} staffView/>}
  {active==='documents'&&<DocumentsPanel cid={cid!} version={version} refresh={refresh} canWrite={can('customer.documents.write')} vehicles={options.vehicles||[]}/>}
  {active==='consent'&&<ConsentPanel cid={cid!} version={version} options={options} refresh={refresh} canWrite={can('customer.consent.write')}/>}
@@ -164,3 +166,23 @@ export default function Customer360(){
 }
 
 export const ActivityList=({rows}:{rows:any[]})=>{const{language}=useApp();return <div className="c360-timeline">{rows.length?rows.map(r=><div data-testid={`c360-activity-${r.id}`} key={r.id}><span className="c360-event-dot"/><div><strong>{r.action.replaceAll('.',' · ').replaceAll('_',' ')}</strong><small>{r.actor_name} · {r.entity_type} · {r.entity_id?.slice(0,8)}</small></div><time>{new Date(r.created_at).toLocaleString(language==='el'?'el-GR':'en-GB')}</time></div>):<p data-testid="c360-activity-empty">{cLabel('no_records',language)}</p>}</div>;};
+
+function RegistrationCheck({cid,ticket,options,refresh}:any){
+ const {language,error}=useApp(),el=language==='el';
+ const [device,setDevice]=useState<any>(),[open,setOpen]=useState(false),[saved,setSaved]=useState(false);
+ if(saved)return <p role="status">{el?'Η συσκευή καταχωρίστηκε.':'Device registered.'}</p>;
+ return <section className="c360-record">
+  {!device?<Button type="button" onClick={async()=>{
+   try{
+    const item=await api('/support/tickets/'+encodeURIComponent(ticket)+'/registration');
+    if(item.customer_id!==cid)throw Error(el?'Λάθος πελάτης':'Account mismatch');
+    setDevice(item);
+   }catch(e){error(e);}
+  }}>{el?'Έλεγχος αιτήματος και σειριακού':'Review request and serial'}</Button>:<>
+   <p>{device.brand} · {device.name} · {device.serial_number}</p>
+   {device.possible_duplicate?<p role="alert">{el?'Πιθανή διπλή εγγραφή. Ελέγξτε την ιδιοκτησία.':'Possible duplicate. Check ownership before proceeding.'}</p>:
+    <Button type="button" onClick={()=>setOpen(true)}>{el?'Επιβεβαίωσα την ιδιοκτησία · Άνοιγμα φόρμας':'Ownership verified · Open device form'}</Button>}
+   {open&&<RecordForm kind="tools" cid={cid} initial={null} options={{...options,registration:device}} onClose={()=>setOpen(false)} onSaved={()=>{setSaved(true);refresh();}}/>}
+  </>}
+ </section>;
+}

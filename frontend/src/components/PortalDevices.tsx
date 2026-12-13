@@ -9,6 +9,7 @@ import {Button,Notice,PageHeading} from './Elements';
 import {RecordsPanel} from './customer360/RecordsPanel';
 import DeviceMatches from './DeviceMatches';
 import {Renewals} from './LicenceRenewals';
+import {AccountActivity} from './AccountActivity';
 import './portal-devices.css';
 
 type Account={id:string;name:string;tools:boolean;licences:boolean;support:boolean};
@@ -25,7 +26,7 @@ export default function PortalDevices(){
    .catch(()=>{if(live)setFailed(true);});
   return()=>{live=false;};
  },[user.id,retry]);
- const account=list?.find(row=>row.id===preference?.deviceAccount)||
+ const account=preference?.deviceAccount?list?.find(row=>row.id===preference.deviceAccount):
   list?.find(row=>row.id===user.customer_ids?.[0])||list?.[0];
  const tabs=[...(account?.tools?['tools']:[]),...(account?.licences?['updates','support-licenses','subscriptions']:[])];
  const tab=tabs.find(key=>key===preference?.deviceTab)||tabs[0];
@@ -36,7 +37,11 @@ export default function PortalDevices(){
   <PageHeading title={el?'Οι συσκευές και οι άδειές μου':'My devices and licences'}/>
   {failed?<Notice>{el?'Δεν φορτώθηκαν οι λογαριασμοί.':'Could not load your accounts.'}
     <Button variant="secondary small" onClick={()=>setRetry(value=>value+1)}>{el?'Επανάληψη':'Retry'}</Button></Notice>:
-   !list?<p role="status">{t('loading')}</p>:!account?<Notice>{el?'Δεν υπάρχει πρόσβαση σε συσκευές ή άδειες.':'You do not have device or licence access on any account.'}</Notice>:<>
+   !list?<p role="status">{t('loading')}</p>:!account&&list.length>0?<Notice>
+    {el?'Ο επιλεγμένος λογαριασμός δεν είναι διαθέσιμος.':'The selected account is no longer available.'}
+    <Button variant="secondary small" onClick={()=>navigate(location.pathname,{replace:true,state:null})}>
+     {el?'Οι λογαριασμοί μου':'View my accounts'}</Button>
+   </Notice>:!account?<Notice>{el?'Δεν υπάρχει πρόσβαση σε συσκευές ή άδειες.':'You do not have device or licence access on any account.'}</Notice>:<>
     <div className="device-account">
      {list.length>1?<label>{el?'Λογαριασμός':'Account'}
       <select data-testid="device-account" value={account.id} onChange={event=>choose(event.target.value)}>
@@ -46,6 +51,7 @@ export default function PortalDevices(){
      {canRequest&&<Link className="btn secondary small" data-testid="account-support" to="/portal/support/new"
       state={{cid:account.id,fromDevices:true,deviceTab:tab}}>{el?'Αίτημα υποστήριξης':'Request support'} <ArrowUpRight size={14}/></Link>}
     </div>
+    <AccountActivity key={account.id} cid={account.id} register={account.tools&&canRequest}/>
     {account.licences&&<Renewals key={'renew-'+account.id} cid={account.id} canRequest={canRequest} deviceTab={tab}/>}
     {account.tools&&user.customer_ids?.includes(account.id)&&<DeviceMatches key={'matches-'+account.id} cid={account.id}/>}
     <div className="c360-subnav">{tabs.map(key=><button type="button" data-testid={'portal-asset-tab-'+key} aria-pressed={tab===key}

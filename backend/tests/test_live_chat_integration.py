@@ -87,3 +87,51 @@ def test_chat_contention_and_private_history(operation,monkeypatch):
             await client.drop_database(db.name)
             client.close()
     asyncio.run(verify())
+
+
+def test_account_chat_unique_index_and_private_reviews(monkeypatch):
+    import core
+    import website_chat as chat
+    uri=os.environ.get('RTEQ_TEST_MONGO_URI')
+    if not uri:
+        pytest.skip('Requires the disposable CI replica set')
+    assert uri.startswith(('mongodb://127.0.0.1:', 'mongodb://localhost:')) and '@' not in uri
+
+    async def verify():
+        client=AsyncIOMotorClient(uri)
+        db=client['rteq_feedback_test_'+uuid4().hex]
+        monkeypatch.setattr(core,'db',db)
+        monkeypatch.setattr(chat,'db',db)
+        monkeypatch.setattr(chat,'rate_limit',AsyncMock())
+        monkeypatch.setattr(chat,'settings_view',AsyncMock(return_value={'enabled':True,'greeting':'Hello'}))
+        user={'id':'buyer','roles':['customer'],'email':'buyer@example.test'}
+        admin={'id':'reviewer','roles':['super_admin']}
+        try:
+            await db.website_chats.create_index('token_hash',unique=True)
+            body=chat.AccountChatStart(privacy_accepted=True,language='en')
+            first=await chat.start_account_chat(body,None,user)
+            other=await chat.start_account_chat(body,None,dict(user,id='other'))
+            assert first['chat']['id']!=other['chat']['id']
+            assert 'token' not in str(first)
+            cid=first['chat']['id']
+            await db.website_chat_messages.insert_one(core.document(id='answer',chat_id=cid,role='assistant',
+                mode='knowledge',body='Reply',source_ids=['private']))
+            feedback=chat.AnswerFeedback(value='unhelpful')
+            with pytest.raises(HTTPException):
+                await chat.rate_answer(cid,'answer',feedback,dict(user,id='other'))
+            with pytest.raises(HTTPException):
+                await chat.rate_answer(cid,first['messages'][0]['id'],feedback,user)
+            await chat.rate_answer(cid,'answer',feedback,user)
+            review=chat.AnswerReview(value='incorrect')
+            with pytest.raises(HTTPException):
+                await chat.review_answer(cid,'answer',review,user)
+            await chat.review_answer(cid,'answer',review,admin)
+            portal=await chat.account_chat_detail(cid,user)
+            assert 'unhelpful' in str(portal)
+            assert all(key not in str(portal) for key in ('accuracy','reviewer_id','source_ids','private'))
+            staff=await chat.staff_chat_detail(cid,admin)
+            assert any(row.get('accuracy')=='incorrect' for row in staff['messages'])
+        finally:
+            await client.drop_database(db.name)
+            client.close()
+    asyncio.run(verify())

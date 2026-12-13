@@ -34,3 +34,12 @@
  .device-renewals article a {padding:.45rem 0}
  .device-account select,.device-renewals select {width:100%}
 }
+
+.account-activity details{margin:.65rem 0;border:1px solid #8794a54d;border-radius:12px;padding:0 1rem;overflow-wrap:anywhere}
+.account-activity summary{padding:1rem 0;cursor:pointer;font-weight:600}
+.account-activity fieldset{margin:0;padding:0 0 1rem;display:grid;gap:.8rem;border:0;min-width:0;max-width:34rem}
+.account-activity input{max-width:100%;min-width:0}
+.account-activity .text-link{display:block;padding:.6rem 0;white-space:normal;text-align:start}
+.account-activity li{display:flex;flex-wrap:wrap;align-items:center;gap:.75rem;padding:.45rem 0;border-top:1px solid #8794a54d}
+.account-activity ol{padding:0;max-height:24rem;overflow:auto}
+.account-activity time{font-variant-numeric:tabular-nums}

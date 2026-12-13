@@ -64,7 +64,7 @@ def test_mobile_portal_notifications_are_scoped_and_project_read_as_a_boolean(mo
     rows = [{
         'id': 'notice-1', 'customer_id': 'customer-1', 'kind': 'file_order_status', 'title': 'FS-1',
         'order_id': 'order-1', 'to_status': 'working', 'customer_message': 'Work started.',
-        'created_at': '2026-10-24T10:00:00+00:00', 'read_by': ['customer-user-1'],
+        'created_at': '2026-10-24T10:00:00+00:00', 'read_by': ['customer-user-1', 'another-person'],
         'dedupe_key': 'private-dedupe', 'internal_note': 'must not be returned', 'other_user_ids': ['staff-1'],
     }]
     customers = CustomerCollection()
@@ -78,7 +78,7 @@ def test_mobile_portal_notifications_are_scoped_and_project_read_as_a_boolean(mo
         return {'portal_user_id': 'customer-user-1'}
 
     monkeypatch.setattr(notifications, 'customer_scope', scope)
-    user = {'id': 'customer-user-1', 'roles': ['customer']}
+    user = {'id': 'customer-user-1', 'roles': ['customer'], 'denials': ['licenses.read']}
     result = asyncio.run(notifications.mobile_portal_notifications(user))
 
     assert customers.query == ('id', {'$and': [{'portal_user_id': 'customer-user-1'}, {'status': 'active'}]})
@@ -91,6 +91,12 @@ def test_mobile_portal_notifications_are_scoped_and_project_read_as_a_boolean(mo
     }]
     assert 'read_by' not in result[0] and 'dedupe_key' not in result[0]
     assert 'internal_note' not in notices.projection
+    assert notices.list_query['$or'] == [{'kind': {'$ne': 'license_expiry'}}, {'customer_id': {'$in': []}}]
+    web = asyncio.run(notifications.portal_notifications(user))
+    expected = dict(result[0])
+    del expected['read']
+    assert web == [{**expected, 'read_by': ['customer-user-1']}]
+    assert notices.list_query['$or'][1]['customer_id']['$in'] == []
 
 
 def test_mobile_mark_read_rejects_out_of_scope_ids_and_only_updates_scoped_notice(monkeypatch):

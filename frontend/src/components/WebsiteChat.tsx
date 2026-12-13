@@ -6,6 +6,7 @@ import {useApp} from '../context';
 import {PublicLink} from '../public-links';
 import {footerSafeChatBottom} from '../chat-footer-position';
 import {chatGuides,guideCode} from '../chat-guides';
+import AnswerRating from './AnswerRating';
 import ChatTranscript from './ChatTranscript';
 import './WebsiteChat.css';
 
@@ -154,12 +155,13 @@ export default function WebsiteChat({portalMode=false,inline=false}:{portalMode?
   }
   catch(e:any){setPendingAgent(false);setFailure(e.message||l.error);}finally{setBusy(false);}
  };
- const sendQuestion=async(text:string,agent=false,current:Session|null=session)=>{const q=text.trim();if(!q||busy)return;setFailure('');
+ const sendQuestion=async(text:string,agent=false,current:Session|null=session,preserveDraft=false)=>{const q=text.trim();if(!q||busy)return;setFailure('');
   if(!current){setPendingAgent(agent);setPendingQuestion(q);setNeedsContact(true);return;}
   setBusy(true);try{const response=isAccount?await api<any>(`/account/website-chats/${encodeURIComponent(current.id)}/messages`,'POST',{text:q,language:lang,...(guide?{guide_language:guide}:{}),request_agent:agent})
    :await publicApi<any>('/public/chat/'+current.id+'/messages','POST',{token:current.token,text:q,language:lang,...(guide?{guide_language:guide}:{}),request_agent:agent});
     setMessages(old=>{const ids=new Set(old.map(m=>m.id));return [...old,...(response.messages||[]).filter((m:Turn)=>!ids.has(m.id))];});
-    setDraft('');setStatus(response.chat.status);setQuoteMode(false);setPendingAgent(false);if(response.key_quote_requested)setQuoteMode(true);
+    if(!preserveDraft)setDraft('');
+    setStatus(response.chat.status);setQuoteMode(false);setPendingAgent(false);if(response.key_quote_requested)setQuoteMode(true);
   }catch(e:any){setFailure(e.message||l.error);}finally{setBusy(false);}
  };
  const send=(e:React.FormEvent)=>{e.preventDefault();void sendQuestion(draft);};
@@ -214,7 +216,7 @@ export default function WebsiteChat({portalMode=false,inline=false}:{portalMode?
     </div>}
    </div>:<><div className="rteq-chat-body" aria-live="polite"><div className="rteq-chat-day">RTEQ SOLUTIONS</div>
    {messages.length===0&&<div className="rteq-chat-message assistant">{config?.greeting||l.greeting}</div>}
-   {session&&<ChatTranscript key={session.id} chatId={session.id} language={lang} audience={isAccount?'account':'guest'} token={session.token} messages={messages} hasEarlier={earlier} renderTurn={(msg:Turn)=><div className={'rteq-chat-message '+(msg.role==='user'?'visitor':'assistant')} key={msg.id} data-testid={'chat-turn-'+msg.role}><div>{msg.body}</div>{(msg.links||[]).map(link=><PublicLink key={link.path} className="rteq-chat-link" to={link.path} onClick={()=>{if(!inline)setOpen(false);}}>{link.title}<ArrowRight size={14}/></PublicLink>)}{msg.role==='agent'&&<small>{msg.agent_name||'RTEQ team'}</small>}</div>}/>}
+   {session&&<ChatTranscript key={session.id} chatId={session.id} language={lang} audience={isAccount?'account':'guest'} token={session.token} messages={messages} hasEarlier={earlier} renderTurn={(msg:Turn)=><div className={'rteq-chat-message '+(msg.role==='user'?'visitor':'assistant')} key={msg.id} data-testid={'chat-turn-'+msg.role}><div>{msg.body}</div>{(msg.links||[]).map(link=><PublicLink key={link.path} className="rteq-chat-link" to={link.path} onClick={()=>{if(!inline)setOpen(false);}}>{link.title}<ArrowRight size={14}/></PublicLink>)}{msg.role==='agent'&&<small>{msg.agent_name||'RTEQ team'}</small>}{isAccount&&<AnswerRating chatId={session.id} turn={msg} el={lang==='el'} handoff={!waiting&&!human&&!closed&&!busy?()=>void sendQuestion(requestLabel,true,session,true):undefined}/>}</div>}/>}
    {config?.guides_enabled&&!needsContact&&!waiting&&!human&&!closed&&<label className="rteq-chat-guide">
     {language==='el'?'Γλώσσα οδηγού':'Help language'}
     <select value={guide} disabled={busy} onChange={event=>setGuide(event.target.value)} aria-label="Help language">

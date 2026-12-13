@@ -31,11 +31,18 @@ const config = {
 const customer = {id:'sample',name:'Test Workshop',roles:['customer'],account_type:'business',
   business_approval_state:'approved', customer_ids:['shop'],permissions:['self.read','self.write']};
 const admin = {id:'reviewer', name:'Test Reviewer',roles:['super_admin'],
-  permissions:['tuning.catalog.read','tuning.catalog.manage']};
+  permissions:['tuning.catalog.read','tuning.catalog.manage','operations.alerts.read']};
 function respond(url,staff,account) {
   const endpoint=url.pathname.slice('/api/v1'.length);
   switch(endpoint) {
     case '/public/config': return config;
+    case '/admin/operational-health': return {services:{},counters:{},queues:{},generated_at:'2026-03-01'};
+    case '/admin/editor-overview': return {counts:{products:1},checked:'2026-03-01'};
+    case '/admin/quality-report': return {checked_at:'2026-03-01',sections:{
+      lookup:{ms:1,value:true},devices:{ms:5,value:{groups:0,examples:[]}},
+      answers:{ms:3,value:{scores:{assistant:{correct:2,incorrect:1,unanswered:1}},
+        gaps:[{topic:'general',reason:'unanswered',chat:'sample-chat',at:'2026-03-01'}]}}
+    }};
     case '/auth/session': return {user:account || (staff?admin:customer)};
     case '/account/website-chats':return {conversations:[{id:'sample-chat',status:'human'}]};
     case '/staff/website-chats':return [{id:'sample-chat',name:'Sample visitor',status:'waiting_agent'}];
@@ -68,12 +75,14 @@ function respond(url,staff,account) {
         [{id:'one',title:'Inspection due',status:'working',branch:'East',due:'2020-03-10'}]:[]};
     }
     case '/garage/shop/vehicles/truck': return {jobs:[],tickets:[],orders:[]};
+    case '/portal/account-activity':return {events:[{kind:'order',id:'purchase',at:'2026-03-01',name:'Order 42'}],
+      downloads:[{kind:'document',id:'manual',title:'Reader manual.pdf'}]};
     case '/portal/device-accounts':return [
       {id:'shop',name:'Test Workshop',tools:true,licences:true,support:true},
       {id:'second',name:'Second account',tools:false,licences:true,support:false}];
     case '/portal/licence-renewals':return {items:url.searchParams.get('customer_id')==='shop'?
       [{id:'lic',name:'Workshop cover',kind:'support-licenses',state:'active',ends_at:'2032-05-01',
-        device_bound:true,tool_id:'active',tool_name:'Tool active'}]:[]};
+        device_bound:true,tool_id:'active',tool_name:'Tool active',estimate:{amount_minor:12500,currency:'EUR'}}]:[]};
     case '/tuning-catalog/browse/makes': return {items:[make],total:1,page_size:50,related:{}};
     case '/tuning-catalog/browse/models': return {items:[{id:'xf',name:'XF',slug:'xf',status:'active',make_id:'daf',vehicle_types:['truck']}],total:1,page_size:50,related:{makes:[make]}};
     default: return [];
@@ -190,6 +199,13 @@ async function smoke(browser,width,staff,launch='',account=null) {
       }else{
         const home=staff?'/workspace':'/portal';
         await test('dashboard-greeting').waitFor();
+        if(staff&&!account){
+          await test('quality-run').click();
+          await page.getByText('67% (2/3)',{exact:false}).first().waitFor();
+          await page.locator('.quality-report article summary').first().click();
+          assert.equal(await page.locator('.quality-report a[href*="sample-chat"]').getAttribute('href'),
+            '/workspace/messages?tab=live&chat=sample-chat');
+        }else assert.equal(await test('quality-run').count(),0);
         assert.equal(new URL(page.url()).pathname,home);
         assert.equal(await test('workspace-view-website').count(),0);
         assert.equal(await test('install-rteq').count(),0);
@@ -305,8 +321,17 @@ async function smoke(browser,width,staff,launch='',account=null) {
       assert.equal(await test('ticket-vehicle').inputValue(),'truck');
       await visit('/portal/tools');
       assert.equal(await test('device-matches').getByRole('link').getAttribute('href'),'/products/adapter');
+      await test('account-history').click();
+      await page.getByText('Reader manual.pdf',{exact:false}).first().waitFor();
+      assert.equal(await page.locator('.account-activity a').getAttribute('href'),'/portal/shop/orders?order_id=purchase');
+      await test('register-device').click();
+      assert.ok(await page.locator('.account-activity').evaluate(section=>section.scrollWidth<=section.clientWidth+1));
+      await page.getByLabel('Serial number',{exact:true}).fill('DEVICE-1234');
+      assert.match(await test('renewal-estimate').innerText(),/125/);
       await test('device-account').selectOption('second');
       await test('portal-asset-tab-updates').waitFor();
+      assert.equal(await test('register-device').count(),0);
+      assert.equal(await page.getByText('Reader manual.pdf',{exact:false}).count(),0);
       await test('renewals').getByText('No renewals in this period.').waitFor();
       for(const id of ['portal-asset-tab-tools','account-support','device-support-expired','device-matches']){
         assert.equal(await test(id).count(),0);
@@ -319,6 +344,8 @@ async function smoke(browser,width,staff,launch='',account=null) {
       assert.equal(await test('ticket-category').inputValue(),'sales');
       assert.match(await subject.inputValue(),/Workshop cover/);
       assert.match(await test('ticket-description').inputValue(),/Tool active/);
+      assert.match(await test('ticket-description').inputValue(),/125.00 EUR/);
+      console.log(width,'Account activity, download, registration and renewal estimate passed');
       await page.getByRole('link',{name:/← My devices and licences/}).click();
       await test('device-account').waitFor();
       assert.equal(await test('device-account').inputValue(),'shop');

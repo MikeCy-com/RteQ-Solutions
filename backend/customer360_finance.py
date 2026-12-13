@@ -2,13 +2,54 @@ import csv,io,hashlib,json
 from datetime import datetime
 from fastapi import APIRouter,Depends,Header,Response
 from auth import current_user
-from core import db,Result,document,now,fail,audit,digest,staff
+from core import db,Result,document,now,fail,audit,digest,staff,Input,permissions
+from pydantic import Field
+from pymongo.errors import DuplicateKeyError
 from customer360_policy import authorize
 from business_notification_events import emit_business_notice
 from customer360_models import InvoiceDraft,WalletRequest,PaymentRequest
 from shop_invoice_pdf import invoice_pdf_response, credit_note_pdf_response
 
 router=APIRouter(prefix='/customers/{cid}/360/finance')
+
+class CreditPolicy(Input):
+    currency:str=Field(pattern=r'^[A-Z]{3}$')
+    limit_minor:int|None=Field(ge=0,le=99999999999,strict=True)
+    revision:int=Field(ge=0,strict=True)
+
+
+def credit_key(cid):
+    return 'credit-'+digest(cid)
+
+
+@router.put('/credit-limit',response_model=Result)
+async def set_credit(cid:str,body:CreditPolicy,user=Depends(current_user)):
+    if not staff(user) or 'finance.write' not in permissions(user):
+        fail(403,'FINANCE_REQUIRED','Finance access required.')
+    await authorize(user,cid,'finance.read')
+    await authorize(user,cid,'finance.write')
+    key=credit_key(cid)
+    previous=await db.shop_settings.find_one({'id':key},{'_id':0,'revision':1,'limits':1}) or {}
+    if body.revision!=previous.get('revision',0):
+        fail(409,'VERSION_CONFLICT','Credit settings changed. Refresh and try again.')
+    limits=dict(previous.get('limits',{}))
+    if body.limit_minor is None:
+        limits.pop(body.currency,None)
+    else:
+        limits[body.currency]=body.limit_minor
+    try:
+        if not body.revision:
+            await db.shop_settings.insert_one(document(id=key,revision=1,limits=limits))
+        else:
+            result=await db.shop_settings.update_one({'id':key,'revision':body.revision},
+                {'$set':{'limits':limits,'updated_at':now()},'$inc':{'revision':1}})
+            if not result.matched_count:
+                fail(409,'VERSION_CONFLICT','Credit settings changed. Refresh and try again.')
+    except DuplicateKeyError:
+        fail(409,'VERSION_CONFLICT','Credit settings changed. Refresh and try again.')
+    await audit(user,'customer.credit_limit','customer',cid,before=previous.get('limits',{}),after=limits)
+    return {'limits':limits,'revision':body.revision+1}
+
 
 async def wallet_totals(cid):
     grouped=await db.wallet_entries.aggregate([{'$match':{'customer_id':cid}},{'$group':{'_id':'$type','amount':{'$sum':'$amount_tokens'}}},{'$project':{'_id':0,'type':'$_id','amount':1}}]).to_list(20)
@@ -23,18 +64,37 @@ async def wallet_totals(cid):
         'conversion_rate':1,'currency':'EUR','posting_enabled':False}
 
 async def accounting_totals(cid):
-    invoices=await db.invoices.find({'customer_id':cid,'status':{'$in':['issued','paid','partially_paid','overdue']}},{'_id':0}).to_list(None)
+    """Three account-scoped reads regardless of the number of invoices."""
+    projection={'_id':0,'id':1,'currency':1,'amount_total_minor':1,'total_minor':1,'paid_minor':1,'due_date':1}
+    invoices=await db.invoices.find({'customer_id':cid,'status':{'$in':['issued','paid','partially_paid','overdue']}},
+                                    projection).to_list(None)
+    if not invoices:return {}
+
+    async def grouped(collection,status,field):
+        rows=await collection.aggregate([
+            {'$match':{'customer_id':cid,'status':status}},
+            {'$group':{'_id':'$invoice_id','total':{'$sum':'$'+field}}}
+        ]).to_list(None)
+        return {row['_id']:row['total'] for row in rows}
+
+    allocated=await grouped(db.payment_allocations,{'$in':['posted','confirmed']},'amount_minor')
+    credits=await grouped(db.credit_notes,'issued','amount_total_minor')
     totals={}
+    today=now()[:10]
     for i in invoices:
-        currency=i.get('currency','EUR');v=totals.setdefault(currency,{'invoiced_minor':0,'paid_minor':0,'outstanding_minor':0,'overdue_minor':0,'credit_notes_minor':0})
-        amount=i.get('amount_total_minor',i.get('total_minor',0));v['invoiced_minor']+=amount
-        allocated=await db.payment_allocations.aggregate([{'$match':{'customer_id':cid,'invoice_id':i['id'],'status':{'$in':['posted','confirmed']}}},{'$group':{'_id':None,'total':{'$sum':'$amount_minor'}}},{'$project':{'_id':0,'total':1}}]).to_list(1)
-        paid=max(allocated[0]['total'] if allocated else 0,i.get('paid_minor',0) or 0)
-        credits=await db.credit_notes.aggregate([{'$match':{'customer_id':cid,'invoice_id':i['id'],'status':'issued'}},{'$group':{'_id':None,'total':{'$sum':'$amount_total_minor'}}},{'$project':{'_id':0,'total':1}}]).to_list(1)
-        credit=credits[0]['total'] if credits else 0;due=max(0,amount-paid-credit)
-        v['paid_minor']+=paid;v['credit_notes_minor']+=credit;v['outstanding_minor']+=due
-        if i.get('due_date') and i['due_date']<now()[:10]:v['overdue_minor']+=due
+        currency=i.get('currency','EUR')
+        v=totals.setdefault(currency,{'invoiced_minor':0,'paid_minor':0,'outstanding_minor':0,'overdue_minor':0,'credit_notes_minor':0})
+        amount=i.get('amount_total_minor',i.get('total_minor',0))
+        v['invoiced_minor']+=amount
+        paid=max(allocated.get(i['id'],0),i.get('paid_minor',0) or 0)
+        credit=credits.get(i['id'],0)
+        due=max(0,amount-paid-credit)
+        v['paid_minor']+=paid
+        v['credit_notes_minor']+=credit
+        v['outstanding_minor']+=due
+        if i.get('due_date') and i['due_date']<today:v['overdue_minor']+=due
     return totals
+
 
 async def prior_request(collection,cid,user,key,body):
     if not key or not 8<=len(key)<=120:fail(422,'IDEMPOTENCY_REQUIRED','A valid request identifier is required.')
@@ -109,6 +169,9 @@ async def finance(cid:str,user=Depends(current_user)):
             })
         for invoice in rows['invoices']:
             invoice['payment_methods']=by_invoice.get(invoice['id'],[])
+    if staff(user):
+        rows['credit_policy']=await db.shop_settings.find_one({'id':credit_key(cid)},
+            {'_id':0,'limits':1,'revision':1}) or {'limits':{},'revision':0}
     return {**rows,'wallet':await wallet_totals(cid),'totals_by_currency':await accounting_totals(cid),'posting_enabled':False,'gate':'Financial posting and invoice issue require approved tax/wallet rules and transaction-capable infrastructure.'}
 
 async def draft_invoice(cid,body,user,key):

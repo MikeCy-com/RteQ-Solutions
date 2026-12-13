@@ -11,7 +11,7 @@ from private_file_storage import save_private_file,PrivateFileStorageUnavailable
 router=APIRouter(prefix='/customers/{cid}/360/documents')
 FINANCIAL_CATEGORIES=('invoice','credit_note','agreement','payment')
 VEHICLE_CATEGORIES=('vehicle_photo','diagnostic_report')
-DOCUMENT_CATEGORIES=(*FINANCIAL_CATEGORIES,'purchase','warranty','support','other',*VEHICLE_CATEGORIES)
+DOCUMENT_CATEGORIES=(*FINANCIAL_CATEGORIES,'purchase','warranty','manual','software','support','other',*VEHICLE_CATEGORIES)
 
 def validate_document_link(category,visibility,vehicle_id,extension):
     if category not in DOCUMENT_CATEGORIES or visibility not in ('staff','customer'):

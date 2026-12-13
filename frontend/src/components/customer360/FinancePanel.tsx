@@ -15,6 +15,43 @@ const lineSpecs:Spec[]=[{key:'description',required:true},{key:'quantity',type:'
 const newLine=()=>({description:'',quantity:1,unit_price_minor:0,discount_minor:0,tax_treatment:'pending_review'});
 export const money=(value:number,currency='EUR',language='en')=>(value/100).toLocaleString(language==='el'?'el-GR':'en-IE',{style:'currency',currency});
 
+function CreditLimit({cid,policy,totals,refresh}:{cid:string;policy:any;totals:any;refresh:()=>void}){
+ const {language,user,error}=useApp();
+ const tr=(en:string,gr:string)=>language==='el'?gr:en;
+ const currencies=Array.from(new Set(['EUR',...Object.keys(totals),...Object.keys(policy.limits)])).filter(key=>/^[A-Z]{3}$/.test(key));
+ const [code,setCode]=useState('EUR'),[amount,setAmount]=useState(''),[busy,setBusy]=useState(false);
+ const save=async(value:number|null)=>{
+  if(busy)return;
+  setBusy(true);
+  try{
+   await api('/customers/'+encodeURIComponent(cid)+'/360/finance/credit-limit','PUT',{currency:code,limit_minor:value,revision:policy.revision});
+   toast.success(tr('Credit limit saved','Το όριο αποθηκεύτηκε'));setAmount('');refresh();
+  }catch(e){error(e);}finally{setBusy(false);}
+ };
+ return <section className="c360-record" data-testid="credit-policy">
+  <h3>{tr('Dealer and customer credit limits','Πιστωτικά όρια εμπόρων και πελατών')}</h3>
+  <p>{tr('Internal monitoring per account. Limits do not grant credit or change checkout.','Εσωτερική παρακολούθηση ανά λογαριασμό. Δεν χορηγείται πίστωση και δεν αλλάζουν οι πληρωμές.')}</p>
+  {currencies.map(currency=>{
+   const limit=policy.limits[currency],used=totals[currency]?.outstanding_minor||0;
+   return <p key={currency}><strong>{currency}</strong> · {tr('Outstanding','Υπόλοιπο')} {money(used,currency,language)} · {limit==null?tr('No limit set','Χωρίς όριο'):
+    <><span>{tr('Limit','Όριο')} {money(limit,currency,language)}</span> · <strong role={used>limit?'alert':undefined}>
+     {used>limit?tr('Over limit','Υπέρβαση'):tr('Remaining','Διαθέσιμο')} {money(Math.abs(limit-used),currency,language)}</strong></>}</p>;
+  })}
+  {user.permissions.includes('finance.write')&&<form className="c360-actions" onSubmit={event=>{
+   event.preventDefault();
+   if(/^\d{1,9}([.,]\d{1,2})?$/.test(amount))void save(Math.round(Number(amount.replace(',','.'))*100));
+  }}>
+   <select aria-label={tr('Currency','Νόμισμα')} value={code} disabled={busy} onChange={event=>{setCode(event.target.value);setAmount('');}}>
+    {currencies.map(key=><option key={key}>{key}</option>)}
+   </select>
+   <input aria-label={tr('New limit','Νέο όριο')} required inputMode="decimal" pattern="[0-9]{1,9}([.,][0-9]{1,2})?" placeholder="0.00"
+    disabled={busy} value={amount} onChange={event=>setAmount(event.target.value)}/>
+   <Button type="submit" disabled={busy}>{tr('Save limit','Αποθήκευση ορίου')}</Button>
+   {policy.limits[code]!=null&&<Button type="button" disabled={busy} variant="secondary small" onClick={()=>void save(null)}>{tr('Remove limit','Κατάργηση ορίου')}</Button>}
+  </form>}
+ </section>;
+}
+
 export const FinancePanel=({cid,version,refresh,request}:{cid:string;version:number;refresh:()=>void;request?:string})=>{
  const{language,user,error}=useApp();const L=(k:string)=>cLabel(k,language);const[d,setD]=useState<any>(null),[mode,setMode]=useState(''),[tab,setTab]=useState('invoices'),[selected,setSelected]=useState<any>(null);
  useResourceEffect(()=>{api(`/customers/${cid}/360/finance`).then(setD).catch(error);},[cid,version]);
@@ -25,6 +62,7 @@ export const FinancePanel=({cid,version,refresh,request}:{cid:string;version:num
  <div className="c360-metrics">{['available','reserved','credited','spent','refunded','current_balance'].map(k=><div key={k}><span>{L(k)}</span><strong data-testid={`c360-wallet-${k}`}>{d.wallet[k]??'—'}</strong></div>)}</div>
  {d.wallet.reconciliation_required&&<p className="c360-error" data-testid="c360-wallet-reconciliation">{language==='el'?'Απαιτείται συμφωνία καθολικού.':'Ledger reconciliation required.'}</p>}
  <p className="c360-muted" data-testid="c360-token-conversion">1 EUR = 1 token · {language==='el'?'Εμπορική προεπιλογή, όχι φορολογική έγκριση.':'Commercial default, not tax approval.'}</p>
+ {d.credit_policy&&<CreditLimit key={cid+':'+d.credit_policy.revision} cid={cid} policy={d.credit_policy} totals={d.totals_by_currency} refresh={refresh}/>}
  {Object.entries(d.totals_by_currency).map(([currency,v]:any)=><div className="c360-metrics" key={currency}>{Object.entries(v).map(([k,amount]:any)=><div key={k}><span>{L(k)}</span><strong data-testid={`c360-finance-${currency}-${k}`}>{money(amount,currency,language)}</strong></div>)}</div>)}
  {(d.pos_receipts||[]).length>0&&<details className="c360-record-list" data-testid="c360-pos-receipts"><summary>{language==='el'?'Αποδείξεις φυσικού καταστήματος':'In-store receipts'}</summary>{d.pos_receipts.map((r:any)=><article key={r.id} className="c360-record"><strong>{r.receipt_no}</strong><p>{money(r.amount_total_minor,r.currency,language)} · {r.payment_method} · <DateText value={r.issued_at}/></p>{(r.lines||[]).map((line:any,i:number)=><small key={i} style={{display:'block'}}>{line.name} × {line.quantity} · {money(line.total_minor,r.currency,language)}</small>)}</article>)}</details>}
  <div className="c360-subnav">{['invoices','payments','credit_notes','funding_requests','wallet_entries'].map(k=><button data-testid={`c360-finance-tab-${k}`} className={tab===k?'active':''} key={k} onClick={()=>setTab(k)}>{L(k)}</button>)}</div>

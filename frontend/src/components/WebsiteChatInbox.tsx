@@ -4,6 +4,7 @@ import {useLocation} from 'react-router-dom';
 import {useApp} from '../context';
 import {api} from '../api';
 import {chatGuides,guideCode} from '../chat-guides';
+import AnswerRating from './AnswerRating';
 import ChatTranscript from './ChatTranscript';
 import './WebsiteChatInbox.css';
 
@@ -138,7 +139,7 @@ export default function WebsiteChatInbox(){
    </div>
    <div className="rteq-inbox-thread" ref={thread}>
     <ChatTranscript key={chat.id} chatId={chat.id} audience="staff" language={language} messages={selected.messages||[]} hasEarlier={selected.has_earlier}
-     renderTurn={(msg:any)=><div className={'rteq-inbox-turn '+(msg.role==='user'?'visitor':'staff')} key={msg.id}><small>{msg.role==='user'?selected.chat.name:msg.role==='agent'?msg.agent_name:'RTEQ AI'}</small><p>{msg.body}</p>{(msg.links||[]).map((l:any)=><a key={l.path} href={l.path}>{l.title}</a>)}</div>}/>
+     renderTurn={(msg:any)=><div className={'rteq-inbox-turn '+(msg.role==='user'?'visitor':'staff')} key={msg.id}><small>{msg.role==='user'?selected.chat.name:msg.role==='agent'?msg.agent_name:'RTEQ AI'}</small><p>{msg.body}</p>{canWrite&&user.permissions?.includes('ai.verify')&&<AnswerRating staff chatId={chat.id} turn={msg} el={greek}/>}{(msg.links||[]).map((l:any)=><a key={l.path} href={l.path}>{l.title}</a>)}</div>}/>
    </div>
    {canReply&&<form onSubmit={send} className="rteq-inbox-reply">
     <textarea required maxLength={3000} disabled={busy} value={reply} onChange={e=>updateReply(e.target.value)} rows={3}
