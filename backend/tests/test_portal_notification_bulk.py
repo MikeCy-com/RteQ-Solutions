@@ -29,7 +29,7 @@ def test_portal_read_all_only_marks_notifications_for_each_live_permission(monke
     response=asyncio.run(customer360_notifications.portal_mark_all_notifications_read(user))
     assert response=={'ok':True,'marked':3}
     permissions=[call[2]['$and'][0]['scope'] for call in calls if call[0]=='customer_scope']
-    assert permissions==['message.read','file.read','file.read','licenses.read','shop.orders.view','support.read']
+    assert permissions==['message.read','file.read','file.read','licenses.read','finance.read','support.read']
     predicate=calls[-1][1]
     assert predicate['customer_id']=={'$in':['customer-owned']}
     assert predicate['channel']=='in_app'
