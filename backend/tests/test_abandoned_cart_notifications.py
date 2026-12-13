@@ -102,8 +102,6 @@ def test_abandoned_cart_cron_acknowledges_duplicate_run_without_scheduling(monke
     monkeypatch.setenv('WEBHOOK_CRON_SECRET','test-cron-secret')
     cron=CronCollection(duplicate=True)
     monkeypatch.setattr(shop,'db',SimpleNamespace(cron_runs=cron))
-    async def ensure(_collection): return None
-    monkeypatch.setattr(shop,'ensure_unique_sparse_id_index',ensure)
     background=BackgroundTasks()
     result=asyncio.run(shop.abandoned_cart_cron(Request(),background))
     assert result=={'accepted':True,'duplicate':True}
