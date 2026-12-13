@@ -132,8 +132,8 @@ def test_portal_notification_email_rechecks_live_category_permission_and_cart_ow
     monkeypatch.setattr(auth,'customer_scope',scope)
     async def notice_scope(principal,kind):
         permission={'shop_shipment_update':'shop.orders.view'}.get(kind)
-        if permission:calls.append(permission)
         if permission in principal.get('denials',[]):return None
+        if permission:calls.append(permission)
         return {'permission':permission} if permission else None
     monkeypatch.setattr(auth,'portal_notice_customer_scope',notice_scope)
     monkeypatch.setattr(auth,'db',SimpleNamespace(users=PortalUsers(),customers=PortalCustomers(),
