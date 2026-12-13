@@ -32,6 +32,8 @@ async def queue_customer_notice_email(notice,customer,session=None):
     contact_ids=await db.customer_contacts.distinct('portal_user_id',{'customer_id':customer['id'],'portal_enabled':True,
         'transactional_email':{'$ne':False}},session=session)
     query={'status':'active','email_verified':True,'$or':[{'customer_ids':customer['id']},{'id':{'$in':contact_ids}}]}
+    if notice.get('recipient_user_id'):
+        query['id']=notice['recipient_user_id']
     users=await db.users.find(query,{'_id':0,'id':1,'roles':1,'email':1,'notification_preferences':1},session=session).limit(500).to_list(500)
     for recipient in users:
         if not recipient.get('roles') or not set(recipient['roles']).issubset({'customer','dealer'}):continue
@@ -200,14 +202,28 @@ async def note_reminder_cron(request:Request,background:BackgroundTasks):
     return {'accepted':True}
 
 async def portal_notice_filter(user,customer_ids):
-    # A contact can have message access and licence access on different accounts.
-    licence_ids=[]
-    if customer_ids and 'licenses.read' not in user.get('denials',[]):
-        scope=await customer_scope(user,'licenses.read')
-        licence_ids=await db.customers.distinct('id',{'$and':[scope,{'id':{'$in':customer_ids}}]})
+    # Every notification category is filtered by the matching live account permission.
+    # Abandoned-cart reminders are private to the user who owns the saved cart.
+    clauses=[]
+    category_permissions={
+        'file_order_status':'file.read',
+        'file_order_question':'file.read',
+        'license_expiry':'licenses.read',
+        'shop_shipment_update':'shop.orders.view',
+        'support_ticket_reply':'support.read',
+    }
+    for kind,permission in category_permissions.items():
+        if permission in user.get('denials',[]):
+            continue
+        scope=await customer_scope(user,permission)
+        visible_ids=await db.customers.distinct('id',{'$and':[scope,{'id':{'$in':customer_ids},'status':'active'}]})
+        if visible_ids:
+            clauses.append({'kind':kind,'customer_id':{'$in':visible_ids}})
+    if customer_ids:
+        clauses.append({'kind':'abandoned_cart','customer_id':{'$in':customer_ids},
+                        'recipient_user_id':user['id']})
     return {'customer_id':{'$in':customer_ids},'channel':'in_app',
-            'kind':{'$in':MOBILE_PORTAL_NOTIFICATION_KINDS},
-            '$or':[{'kind':{'$ne':'license_expiry'}},{'customer_id':{'$in':licence_ids}}]}
+            'kind':{'$in':MOBILE_PORTAL_NOTIFICATION_KINDS},'$or':clauses}
 
 
 async def portal_notice_rows(user,customer_ids,limit,mobile=False):
