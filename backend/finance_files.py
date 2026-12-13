@@ -149,7 +149,7 @@ class Service(Input):
     description:dict
     token_price:int=Field(ge=0,le=100000)
     category:str=Field(min_length=1,max_length=80)
-    status:Literal['draft','active','inactive']='draft'
+    status:Literal['draft','pending_approval','active','inactive']='draft'
     requires_file:bool=True
     fields:list[dict]=Field(default_factory=list,max_length=30)
     turnaround_target_hours:int|None=Field(default=None,ge=1,le=8760)
@@ -516,8 +516,13 @@ async def services(user=Depends(current_user)):
 @router.post('/file-services',response_model=Result)
 async def create_service(body:Service,user=Depends(current_user)):
     await require(user,'catalog.write');validate_fields(body.fields)
-    row=document(**body.model_dump(),created_by=user['id']);await db.file_services.insert_one(row.copy())
-    await audit(user,'file_service.created','file_service',row['id']);return row
+    # Catalogue authors can prepare entries, but only an MFA-verified admin can approve them.
+    data=body.model_dump()
+    data.update(status='inactive',approval_state='pending_approval',approved_by=None,approved_at=None)
+    row=document(**data,created_by=user['id'])
+    await db.file_services.insert_one(row.copy())
+    await audit(user,'file_service.created_pending_approval','file_service',row['id'])
+    return row
 
 @router.put('/file-services/{service_id}',response_model=Result)
 async def update_service(service_id:str,body:Service,user=Depends(current_user)):
@@ -525,10 +530,43 @@ async def update_service(service_id:str,body:Service,user=Depends(current_user))
     old=await db.file_services.find_one({'id':service_id},{'_id':0})
     if not old:fail(404,'NOT_FOUND','Service not found.')
     data=body.model_dump()
+    if data.get('status')=='active' and old.get('status')!='active':
+        fail(409,'APPROVAL_REQUIRED','Use the administrator approval action to activate a file service.')
     if 'turnaround_target_hours' not in body.model_fields_set:data['turnaround_target_hours']=old.get('turnaround_target_hours')
+    data['approval_state']=old.get('approval_state','approved' if old.get('status')=='active' else 'pending_approval')
+    data['approved_by']=old.get('approved_by')
+    data['approved_at']=old.get('approved_at')
     result=await db.file_services.update_one({'id':service_id},{'$set':{**data,'updated_at':now()},'$inc':{'record_version':1}})
     if not result.matched_count:fail(404,'NOT_FOUND','Service not found.')
     await audit(user,'file_service.updated','file_service',service_id)
+    return await db.file_services.find_one({'id':service_id},{'_id':0})
+
+@router.post('/file-services/{service_id}/approve',response_model=Result)
+async def approve_file_service(service_id:str,user=Depends(current_user)):
+    await require(user,'catalog.write')
+    if not set(user.get('roles',[])).intersection({'admin','super_admin'}):
+        fail(403,'ADMIN_APPROVAL_REQUIRED','Only an administrator can approve file services.')
+    if not user.get('_session',{}).get('mfa_verified'):
+        fail(403,'MFA_REQUIRED','Multi-factor authentication is required to approve a service.')
+    row=await db.file_services.find_one({'id':service_id},{'_id':0})
+    if not row:fail(404,'NOT_FOUND','Service not found.')
+    if row.get('status')=='active' and row.get('approval_state')=='approved':
+        return row
+    if row.get('approval_state')!='pending_approval':
+        fail(409,'NOT_PENDING_APPROVAL','This service is not awaiting approval.')
+    if row.get('legal_review_required'):
+        lawful=await db.launch_approvals.find_one({'gate':'lawful_catalog','status':'approved',
+            'evidence_reference':{'$type':'string','$ne':''}},{'_id':1})
+        if not lawful:
+            fail(409,'LAWFUL_CATALOG_APPROVAL_REQUIRED',
+                'This service also requires documented lawful-catalogue approval before activation.')
+    result=await db.file_services.update_one({'id':service_id,'approval_state':'pending_approval'},
+        {'$set':{'status':'active','approval_state':'approved','approved_by':user['id'],
+                 'approved_at':now(),'updated_at':now()},'$inc':{'record_version':1}})
+    if not result.matched_count:
+        fail(409,'APPROVAL_STATE_CHANGED','The service changed while it was being approved. Refresh and review it again.')
+    await audit(user,'file_service.approved','file_service',service_id,
+        after={'status':'active','approval_state':'approved','legal_review_required':bool(row.get('legal_review_required'))})
     return await db.file_services.find_one({'id':service_id},{'_id':0})
 
 def customer_vehicle_technical_snapshot(vehicle):
