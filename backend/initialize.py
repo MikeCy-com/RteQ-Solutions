@@ -16,6 +16,8 @@ async def initialize():
             raise RuntimeError('Restricted database mode requires the exclusive reviewed runtime role.')
         validate_audit_indexes(await db.audit_events.index_information())
     existing=await db.list_collection_names()
+    # This is the single owner of document-ID index setup. Domain migrations below
+    # create only their collection-specific indexes and data transformations.
     for name in DOMAIN_COLLECTIONS:
         if restricted and name=='audit_events':continue
         if name not in existing:await db.create_collection(name)
