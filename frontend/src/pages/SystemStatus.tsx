@@ -7,6 +7,7 @@ import {useResourceEffect} from '../hooks';
 import {Level,LevelIcon,levelLabel,levels,Snapshot,useSystem} from '../components/SystemIndicator';
 import {labels} from '../components/statusLabels';
 import OperationalHealth from '../components/OperationalHealth';
+import SuperAdminOverview from '../components/SuperAdminOverview';
 import '../system-status.css';
 
 const utcDay=(offset=0)=>new Date(Date.now()+offset*86400000).toISOString().slice(0,10);
@@ -109,7 +110,8 @@ function History({el,version}:{el:boolean;version:number}){
 }
 
 export default function SystemStatus(){
- const {language}=useApp(),el=language==='el',{L}=labels(el);
+ const {language,user}=useApp(),el=language==='el',{L}=labels(el);
+ const showGovernance=user.roles?.includes('super_admin')&&user.permissions?.includes('operations.alerts.read');
  const {data,level,refresh,loading,error,slow}=useSystem();
  const [history,show]=useState(false),[version,bump]=useState(0);
  const headline=error?L('Cannot reach system status','Αδυναμία σύνδεσης'):!data?L('Checking services…','Έλεγχος υπηρεσιών…'):
@@ -117,6 +119,7 @@ export default function SystemStatus(){
   slow&&data.state==='operational'?L('The connection to the portal is slow','Η σύνδεση με την πύλη είναι αργή'):
   level==='warning'?L('Some services need attention','Ορισμένες υπηρεσίες χρειάζονται προσοχή'):L('Some services are unavailable','Ορισμένες υπηρεσίες δεν είναι διαθέσιμες');
  return <div className="ss-page" data-testid="system-status">
+  {showGovernance&&<SuperAdminOverview el={el} key={user.id}/>}
   <div className="ss-row">
    <h1>{L('System status','Κατάσταση συστήματος')}</h1>
    <button className="btn secondary small" disabled={loading} onClick={()=>{refresh();bump(v=>v+1);}}><RefreshCw size={15}/>{L('Refresh','Ανανέωση')}</button>
