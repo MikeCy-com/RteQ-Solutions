@@ -214,7 +214,11 @@ def test_notice_push_jobs_are_durable_idempotent_and_content_free(monkeypatch):
     jobs = JobCollection()
     customers = SimpleNamespace(find_one=lambda *_args, **_kwargs: asyncio.sleep(0, result={"id": "customer-1"}))
     contacts = SimpleNamespace(distinct=lambda *_args, **_kwargs: asyncio.sleep(0, result=[]))
-    users = SimpleNamespace(find=lambda *_args, **_kwargs: Cursor([user]))
+    user_queries = []
+    def find_users(query, *_args, **_kwargs):
+        user_queries.append(query)
+        return Cursor([user])
+    users = SimpleNamespace(find=find_users)
     db = SimpleNamespace(
         customers=customers,
         customer_contacts=contacts,
@@ -233,8 +237,10 @@ def test_notice_push_jobs_are_durable_idempotent_and_content_free(monkeypatch):
     customers.find_one = accessible
     monkeypatch.setattr(mobile_push, "customer_scope", allowed_scope)
     count = asyncio.run(mobile_push.queue_notice_push(
-        {"id": "notice-1", "customer_message": "Private work details"}, "customer-1"
+        {"id": "notice-1", "kind": "abandoned_cart", "recipient_user_id": "portal-user-1",
+         "customer_message": "Private work details"}, "customer-1"
     ))
+    assert user_queries[0]["id"] == "portal-user-1"
     query, update, options = jobs.upsert
     job = update["$setOnInsert"]
     assert count == 1
