@@ -8,7 +8,7 @@ from auth import current_user,queue_notification_email
 from email_delivery import smtp_configured
 from core import db,Result,document,now,fail,audit,customer_scope,staff,permissions,require
 from customer360_policy import authorize
-from notification_policy import notification_preferences,portal_notice_permission
+from notification_policy import notification_preferences,portal_notice_permission,portal_notice_customer_scope
 
 router=APIRouter()
 
@@ -208,10 +208,9 @@ async def portal_notice_filter(user,customer_ids):
     # Abandoned-cart reminders are private to the user who owns the saved cart.
     clauses=[]
     for kind in MOBILE_PORTAL_NOTIFICATION_KINDS:
-        permission=portal_notice_permission(kind)
-        if not permission or permission in user.get('denials',[]):
+        scope=await portal_notice_customer_scope(user,kind)
+        if scope is None:
             continue
-        scope=await customer_scope(user,permission)
         visible_ids=await db.customers.distinct('id',{'$and':[scope,{'id':{'$in':customer_ids},'status':'active'}]})
         if visible_ids:
             clauses.append({'kind':kind,'customer_id':{'$in':visible_ids}})
