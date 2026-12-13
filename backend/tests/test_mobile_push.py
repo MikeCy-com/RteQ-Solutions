@@ -306,7 +306,7 @@ def test_shop_shipment_notification_uses_shop_order_scope(monkeypatch):
         return {"customer_id": {"$in": ["customer-1"]}}
 
     monkeypatch.setattr(shop_policy, "order_scope", scoped_order_access)
-    user = active_user()
+    user = {**active_user(), "grants": ["shop.orders.view"]}
     scope = asyncio.run(notification_policy.portal_notice_customer_scope(user, "shop_shipment_update"))
 
     assert calls == [("portal-user-1", "shop.orders.view")]
