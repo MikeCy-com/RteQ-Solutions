@@ -167,6 +167,33 @@ export type MobilePortalNotification = {
   subject?: string;
 };
 
+
+export type MobileShopOrder = {
+  id: string;
+  order_no?: string;
+  payment_status?: string;
+  fulfilment_status?: string;
+  created_at: string;
+  currency?: string;
+  amount_total_minor?: number;
+  items?: Array<{ product_id?: string; title?: string; sku?: string; quantity?: number; total_minor?: number }>;
+};
+
+export type MobileShopShipment = {
+  id: string;
+  shipment_no?: string;
+  status: string;
+  carrier?: string;
+  tracking_number?: string;
+  tracking_url?: string;
+  customer_message?: string;
+};
+
+export type MobileSavedCart = {
+  items: Array<{ product_id: string; variant_id?: string; quantity: number }>;
+  idle: boolean;
+};
+
 export type MobileWalletAccount = {
   id: string;
   business_name?: string;
@@ -653,6 +680,19 @@ export function updateMobileNotificationPreferences(token: string, preferences: 
   return requestJson<{ notification_preferences: MobileNotificationPreferences }>('/profile/notifications', {
     method: 'PATCH', body: preferences, token,
   });
+}
+
+
+export function listMobileShopOrders(token: string) {
+  return requestJson<MobileShopOrder[]>('/shop/customer/orders', { token });
+}
+
+export function listMobileShopShipments(token: string, orderId: string) {
+  return requestJson<MobileShopShipment[]>(`/shop/customer/orders/${encodeURIComponent(orderId)}/shipments`, { token });
+}
+
+export function getMobileSavedCart(token: string) {
+  return requestJson<MobileSavedCart>('/shop/saved-cart', { token });
 }
 
 export function listMobileNotifications(token: string) {
