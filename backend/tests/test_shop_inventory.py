@@ -97,7 +97,7 @@ def test_product_projection_hides_selling_prices_without_pricing_view_permission
     assert 'list_price_minor' not in projection['publication']
     assert 'price_minor' not in projection['publication']['variants'][0]
 
-    pricing_user = {'roles': ['super_admin']}
+    pricing_user = {'roles': ['super_admin'], 'grants': ['shop.pricing.view']}
     pricing_projection = product_projection(row, pricing_user)
     assert pricing_projection['price_minor'] == 15900
     assert pricing_projection['variants'][0]['price_minor'] == 12900
