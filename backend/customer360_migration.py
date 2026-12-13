@@ -1,7 +1,6 @@
 """Additive, repeatable migration: retain legacy records and IDs, never guess tool ownership."""
 from core import db,now,document,digest
 from sensitive_data import migrate_vehicle_identifiers
-from id_index_migration import ensure_unique_sparse_id_index
 
 async def migrate_customer360():
     key='customer360-v1'
@@ -23,8 +22,6 @@ async def migrate_customer360():
             {'_id':1,'id':1,'vin':1,'license_plate':1,'vin_encrypted':1,'license_plate_encrypted':1}):
         update=migrate_vehicle_identifiers(vehicle)
         if update:await db.vehicles.update_one({'_id':vehicle['_id']},update)
-    for name in ('update_licenses','subscriptions','customer_notes','customer_documents','customer_migration_review'):
-        await ensure_unique_sparse_id_index(db[name])
         await db[name].create_index([('customer_id',1),('created_at',-1)])
     for name in ('update_licenses','entitlements','subscriptions'):
         await db[name].create_index([('customer_id',1),('status',1),('ends_at',1)])
