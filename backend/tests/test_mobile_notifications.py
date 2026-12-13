@@ -157,3 +157,7 @@ def test_notification_filter_respects_each_team_role_permission(monkeypatch):
     assert kinds == {'file_order_status', 'file_order_question', 'support_ticket_reply', 'abandoned_cart'}
     cart_clause = next(clause for clause in clauses if clause['kind'] == 'abandoned_cart')
     assert cart_clause['recipient_user_id'] == 'technician-1'
+
+
+def test_shop_shipment_notice_uses_the_same_finance_scope_as_order_access():
+    assert notifications.portal_notice_permission('shop_shipment_update') == 'finance.read'
