@@ -6,6 +6,7 @@ import {api,download} from '../../api';
 import {useResourceEffect} from '../../hooks';
 import {Button, Field, DateText} from '../Elements';
 import {money} from '../customer360/FinancePanel';
+import EuroInput from '../EuroInput';
 import {salesTargetExportFilename,salesTargetExportUrl} from './salesTargetExport';
 import {salesTargetHistoryUrl} from './salesTargetHistory';
 
@@ -49,7 +50,7 @@ export default function SalesTargetsPanel({canView, canManage, canAssign, refres
   const targetOwnerId=data?.owner_user_id||ownerUserId||'';
   const save=async(e:React.FormEvent<HTMLFormElement>)=>{
     e.preventDefault();
-    const target_minor=Math.round(Number(targetAmount)*100);
+    const target_minor=Number(targetAmount);
     if(!Number.isFinite(target_minor)||target_minor<1)return;
     const current=(data?.targets||[]).find((row:any)=>row.currency===targetCurrency&&(row.owner_user_id||'')===targetOwnerId);
     setBusy(true);
@@ -94,7 +95,7 @@ export default function SalesTargetsPanel({canView, canManage, canAssign, refres
     </section>
     {canManage&&<form className="sales-target-form" onSubmit={save}>
       <Field label={t('Currency','Νόμισμα')}><select value={targetCurrency} onChange={e=>setTargetCurrency(e.target.value)} data-testid="sales-target-currency">{currencies.map((currency:any)=><option key={currency} value={currency}>{currency}</option>)}</select></Field>
-      <Field label={t('Target amount','Ποσό στόχου')}><input type="number" required min="0.01" step="0.01" value={targetAmount} onChange={e=>setTargetAmount(e.target.value)} data-testid="sales-target-amount"/></Field>
+      <Field label={t('Target amount (€)','Ποσό στόχου (€)')}><EuroInput required currency={targetCurrency} value={targetAmount} onMinor={digits=>setTargetAmount(digits)} data-testid="sales-target-amount"/></Field>
       <Button disabled={busy||!data} data-testid="sales-target-save">{busy?t('Saving…','Αποθήκευση…'):t('Save monthly target','Αποθήκευση μηνιαίου στόχου')}</Button>
     </form>}
   </section>;
