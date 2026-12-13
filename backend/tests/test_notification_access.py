@@ -116,3 +116,22 @@ def test_tuning_wallet_manager_can_see_funding_but_not_finance_payments():
     assert 'finance' in available_staff_categories(authorized)
     assert not can_receive_staff_event(principal('tuning_manager',grants=['tuning.wallet.read'],
         denials=['tuning.wallet.read']),'wallet.credit_requested',('tuning_manager',))
+
+
+def test_business_event_notification_routes_cover_commerce_finance_tuning_and_operations():
+    # Keep recipient role routing and category-level permission checks aligned
+    # as new event producers are added to the shared outbox.
+    cases = {
+        'shop.order_paid': ('shop_manager', 'commerce', 'pos.read'),
+        'payments.provider_failed': ('finance_manager', 'finance', 'finance.read'),
+        'invoice.issued': ('finance_manager', 'finance', 'finance.read'),
+        'file_order.assigned': ('tuning_manager', 'tuning', ('file.read', 'tuning.orders.read')),
+        'support.ticket_assigned': ('customer_support', 'support', 'support.read'),
+        'remote_session.requested': ('customer_support', 'remote', ('remote.manage', 'support.read')),
+        'cms.published': ('marketing', 'content', 'cms.write'),
+        'operations.alert': ('admin', 'critical', 'operations.alerts.read'),
+    }
+    for kind, (role, category, permission) in cases.items():
+        assert role in roles_for_event(kind)
+        assert category_for_event(kind) == category
+        assert permission_for_event(kind) == permission
