@@ -79,6 +79,7 @@ def test_saved_cart_cannot_be_written_for_another_portal_user(monkeypatch):
 
 
 def test_abandoned_cart_cron_requires_secret_and_schedule_envelope(monkeypatch):
+    monkeypatch.setenv('WEBHOOK_CRON_SECRET','test-cron-secret')
     cron=CronCollection()
     monkeypatch.setattr(shop,'db',SimpleNamespace(cron_runs=cron))
     async def ensure(_collection): return None
@@ -100,6 +101,7 @@ def test_abandoned_cart_cron_requires_secret_and_schedule_envelope(monkeypatch):
 
 
 def test_abandoned_cart_cron_acknowledges_duplicate_run_without_scheduling(monkeypatch):
+    monkeypatch.setenv('WEBHOOK_CRON_SECRET','test-cron-secret')
     cron=CronCollection(duplicate=True)
     monkeypatch.setattr(shop,'db',SimpleNamespace(cron_runs=cron))
     async def ensure(_collection): return None
