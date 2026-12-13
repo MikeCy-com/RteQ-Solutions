@@ -29,7 +29,7 @@ const config = {
   portal_nav:['vehicles','tools','support','profile','remote'].map(id=>({id,label_key:id,icon:'car',path:'/portal/'+id,visible:true})),
 };
 const customer = {id:'sample',name:'Test Workshop',roles:['customer'],account_type:'business',
-  business_approval_state:'approved', customer_ids:['shop'],permissions:['self.read','self.write','remote.read','remote.write']};
+  business_approval_state:'approved', customer_ids:['shop'],permissions:['self.read','self.write']};
 const admin = {id:'reviewer', name:'Test Reviewer',roles:['super_admin'],
   permissions:['tuning.catalog.read','tuning.catalog.manage','operations.alerts.read']};
 function respond(url,staff,account) {
@@ -60,7 +60,8 @@ function respond(url,staff,account) {
     case '/support/request-accounts': return [{id:'shop',name:'Test Workshop'}];
     case '/support/tickets': return [{id:'existing',customer_id:'shop',tool_id:'active',ticket_no:'RT-EXAMPLE',subject:'Connection help',
       customer_name:'Test Workshop',status:'working',priority:'normal',created_at:'2026-03-01'}];
-    case '/remote/requests': return [{id:'review',ticket_no:'RT-EXAMPLE',ticket_id:'existing',device_name:'Workshop PC',
+    case '/remote/access': return {request:['shop'],consent:['shop']};
+    case '/remote/requests': return [{id:'review',customer_id:'shop',ticket_no:'RT-EXAMPLE',ticket_id:'existing',device_name:'Workshop PC',
       state:'awaiting_consent',mode:'attended',purpose:'Check connection'}];
     case '/customers/shop/360/endpoints': return [{id:'pc',name:'Workshop PC',tool_id:'active'},{id:'other',name:'Other device',tool_id:'expired'}];
     case '/support/ticket-options': return {vehicles:[car],tools:['missing','expired','active'].map(id=>({

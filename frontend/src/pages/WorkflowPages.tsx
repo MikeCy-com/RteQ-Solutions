@@ -35,7 +35,10 @@ export const RemoteRequests=()=>{
  const{t,error,user,language}=useApp();const location=useLocation(),portal=location.pathname.startsWith('/portal');
  const canAdminAssign=!portal&&user.permissions?.includes('remote.manage')&&user.permissions?.includes('support.assign')&&user.roles?.some((role:string)=>['admin','super_admin'].includes(role));
  const tr=(en:string,el:string)=>language==='el'?el:en;
- const canWrite=!!user.permissions?.includes(portal?'remote.write':'remote.manage');
+ const [access,setAccess]=useState<{request:string[];consent:string[]}|null>(null);
+ const [accessFailed,setAccessFailed]=useState(false),[retry,setRetry]=useState(0);
+ const canWrite=portal?!!access?.request?.length:!!user.permissions?.includes('remote.manage');
+ const canConsent=(row:any)=>portal&&!!access?.consent?.includes(row.customer_id);
  const [loading,setLoading]=useState(true),[failed,setFailed]=useState(false);
  const [ticketsReady,setTicketsReady]=useState(false),[loadingDevices,setLoadingDevices]=useState(false);
  const focusRemoteId=new URLSearchParams(location.search).get('request');
@@ -45,11 +48,25 @@ export const RemoteRequests=()=>{
  const load=()=>{setLoading(true);setFailed(false);return api('/remote/requests').then(setRows)
   .catch(e=>{setFailed(true);error(e);}).finally(()=>setLoading(false));};
  useResourceEffect(()=>{
+  let active=true;
   load();
-  if(canWrite)api('/support/tickets').then(data=>{setTickets(data);setTicketsReady(true);}).catch(error);
-  if(canAdminAssign)api('/support/technicians').then((data:any)=>setTechnicians(data.technicians||[])).catch(error);
- },[portal,canAdminAssign,canWrite,user.id]);
- const available=tickets.filter(x=>!['resolved','closed'].includes(x.status));
+  setTicketsReady(false);setAccessFailed(false);setAccess(null);setTickets([]);
+  const fetchOptions=async()=>{
+   const rights=portal?await api<{request:string[];consent:string[]}>('/remote/access'):null;
+   if(!active)return;
+   setAccess(rights);
+   if(portal?!rights?.request?.length:!canWrite)return;
+   const list=await api<any[]>('/support/tickets');
+   if(active){
+    setTickets(list.filter(row=>!['resolved','closed'].includes(row.status)&&(!portal||rights?.request.includes(row.customer_id))));
+    setTicketsReady(true);
+   }
+  };
+  fetchOptions().catch(e=>{if(active){setAccessFailed(true);error(e);}});
+  if(canAdminAssign)api('/support/technicians').then((data:any)=>{if(active)setTechnicians(data.technicians||[]);}).catch(error);
+  return()=>{active=false;};
+ },[portal,canAdminAssign,user.id,retry]);
+ const available=tickets;
  useResourceEffect(()=>{
   const ticket=available.find(x=>x.id===f.ticket_id);
   setDevices([]);setLoadingDevices(!!ticket);
@@ -67,12 +84,16 @@ export const RemoteRequests=()=>{
   {canRequestSupport(user)?tr('Create a support ticket first','Δημιουργήστε πρώτα αίτημα υποστήριξης'):t('support')} →
  </Link>;
  return <><PageHeading title={t('remote_sessions')} subtitle={portal?undefined:t('support_subtitle')}
-  action={canWrite&&!needsTicket?<Button data-testid="new-remote-request" onClick={()=>setOpen(true)}>
+  action={canWrite&&ticketsReady&&!needsTicket?<Button data-testid="new-remote-request" onClick={()=>setOpen(true)}>
    <Plus size={17}/>{tr('Request remote assistance','Νέο αίτημα απομακρυσμένης υποστήριξης')}</Button>:undefined}/>
   <div className={portal?'customer-sessions':undefined}>
    {portal?<ServiceOverview language={language} kind="remote" canCreate={canWrite}>
     {needsTicket&&supportLink}
+    {access&&!canWrite&&<p>{tr('Your account can’t create remote requests. Contact the account owner to check access.',
+     'Δεν έχετε πρόσβαση για νέα αιτήματα. Επικοινωνήστε με τον κάτοχο του λογαριασμού.')}</p>}
    </ServiceOverview>:<Notice>{language==='el'?'Η απομακρυσμένη πρόσβαση TeamViewer δεν είναι ακόμη ενεργή. Μπορείτε να υποβάλετε αίτημα, να δώσετε συναίνεση και να παρακολουθείτε την ανάθεση, αλλά κανείς δεν μπορεί να συνδεθεί από εδώ.':'Live TeamViewer access is not enabled yet. You can request assistance, grant consent and follow assignment, but nobody can connect through this page.'}</Notice>}
+   {accessFailed&&<Notice>{tr('Could not load request options.','Δεν φορτώθηκαν οι επιλογές αιτήματος.')}
+    <Button onClick={()=>setRetry(n=>n+1)}>{tr('Retry','Επανάληψη')}</Button></Notice>}
    {portal&&focusRemoteId&&<Link className="text-link" to="/portal/remote">← {tr('All requests','Όλα τα αιτήματα')}</Link>}
    {loading?<p role="status">{t('loading')}</p>:failed?<Notice>
     {tr('Could not load requests.','Δεν φορτώθηκαν τα αιτήματα.')} <Button onClick={load}>{tr('Retry','Επανάληψη')}</Button>
@@ -84,19 +105,19 @@ export const RemoteRequests=()=>{
      <p>{r.purpose}</p>
      <RemoteJourney state={r.state} language={language}/>
      <div className="remote-facts">{portal&&r.ticket_id?<Link className="text-link" to={'/portal/support/'+encodeURIComponent(r.ticket_id)}>{r.ticket_no}</Link>:<span>{r.ticket_no}</span>}<span>{r.mode==='attended'?(language==='el'?'Με παρουσία πελάτη':'Attended support'):tr('Unattended','Χωρίς παρουσία πελάτη')}</span><span>{r.technician_name||t('pending')}</span>{r.consented_at&&<span><ShieldCheck size={13}/> <DateText value={r.consented_at}/></span>}</div>
-     <footer>{portal&&canWrite&&r.state==='awaiting_consent'&&<Button data-testid={`remote-consent-${r.id}`} onClick={()=>{setConsenting(r);setAgree(false);}}>{language==='el'?'Ελέγξτε & συναινέστε':'Review & consent'}<ShieldCheck size={16}/></Button>}
+     <footer>{canConsent(r)&&r.state==='awaiting_consent'&&<Button data-testid={`remote-consent-${r.id}`} onClick={()=>{setConsenting(r);setAgree(false);}}>{language==='el'?'Ελέγξτε & συναινέστε':'Review & consent'}<ShieldCheck size={16}/></Button>}
       {canAdminAssign&&['ready','assigned'].includes(r.state)&&<Button data-testid={`remote-assign-${r.id}`} variant="secondary" disabled={busy} onClick={()=>{setAssigning(r);setAssignee(r.technician_id||'');setAssignmentReason('');}}>{language==='el'?'Ανάθεση τεχνικού':'Assign technician'}</Button>}
       {!portal&&['ready','assigned'].includes(r.state)&&(!r.technician_id||r.technician_id===user.id)&&user.permissions?.includes('remote.manage')&&<Button variant="secondary" data-testid={`remote-claim-${r.id}`} disabled={busy} onClick={()=>command(r.id,'claim')}>{language==='el'?'Ανάληψη εργασίας':'Claim request'}</Button>}
       {!portal&&r.state==='assigned'&&r.technician_id===user.id&&user.permissions?.includes('remote.start')&&<Button data-testid={`remote-authorize-${r.id}`} disabled={busy} onClick={()=>command(r.id,'authorize')}>{language==='el'?'Εξουσιοδότηση':'Authorize session'}<Check size={15}/></Button>}
       {!portal&&r.state==='authorized'&&r.technician_id===user.id&&<span className="remote-provider-gate" role="status">{language==='el'?'TeamViewer: εκκρεμεί ρύθμιση παρόχου':'TeamViewer: provider setup pending'}</span>}
-      {!['revoked','completed'].includes(r.state)&&(portal?user.permissions?.includes('remote.write'):user.permissions?.includes('remote.manage'))&&<Button variant="secondary" data-testid={`remote-revoke-${r.id}`} disabled={busy} onClick={()=>command(r.id,'revoke')}>{t('revoke')}</Button>}
+      {!['revoked','completed'].includes(r.state)&&(portal?canConsent(r):canWrite)&&<Button variant="secondary" data-testid={`remote-revoke-${r.id}`} disabled={busy} onClick={()=>command(r.id,'revoke')}>{t('revoke')}</Button>}
      </footer>
      </article>
     )}</div>:portal?<Notice>{tr('No remote requests yet. You can review consent and track the technician assigned to each request here.',
      'Δεν υπάρχουν αιτήματα ακόμη. Εδώ θα δείτε τη συναίνεση και τον τεχνικό για κάθε αίτημα.')}</Notice>:<Empty/>}
   </div>
- <Modal open={open&&canWrite} onClose={()=>setOpen(false)} title={t('remote_support')}>{needsTicket?supportLink:<form onSubmit={async e=>{e.preventDefault();setBusy(true);try{await api('/remote/requests','POST',f);setOpen(false);load();toast.success(t('created'));}catch(e){error(e);}finally{setBusy(false);}}}><Field label={t('support')}><select data-testid="remote-ticket" required value={f.ticket_id} onChange={e=>setF({...f,ticket_id:e.target.value,device_id:''})}><option value="">—</option>{available.map(x=><option key={x.id} value={x.id}>{x.ticket_no} · {x.subject}</option>)}</select></Field><Field label={language==='el'?'Συσκευή':'Device'}><select data-testid="remote-device" required value={f.device_id} onChange={e=>setF({...f,device_id:e.target.value})}><option value="">{loadingDevices?t('loading'):!f.ticket_id?tr('Choose a ticket first','Επιλέξτε πρώτα αίτημα'):devices.length?(language==='el'?'Επιλέξτε συμβατό σημείο πρόσβασης':'Select a registered remote endpoint'):(language==='el'?'Δεν έχει καταχωρηθεί σημείο πρόσβασης':'No remote endpoints registered')}</option>{devices.map(x=><option key={x.id} value={x.id}>{x.name} · {x.platform||'TeamViewer'}</option>)}</select></Field><Field label={language==='el'?'Τρόπος πρόσβασης':'Access mode'}><select data-testid="remote-mode" value={f.mode} onChange={e=>setF({...f,mode:e.target.value})}><option value="attended">{language==='el'?'Με παρουσία πελάτη':'Attended support'}</option><option value="unattended">{language==='el'?'Χωρίς παρουσία — απαιτείται εγγραφή':'Unattended — verified enrollment required'}</option></select></Field><Notice>{language==='el'?'Επιλέξτε το σημείο TeamViewer που είναι συνδεδεμένο με το εργαλείο σας. Η υποβολή δεν ξεκινά απομακρυσμένη πρόσβαση.':'Select the TeamViewer endpoint linked to your registered tool. Submitting does not open remote access.'}</Notice><Field label={t('description')}><textarea data-testid="remote-purpose" required minLength={5} value={f.purpose} onChange={e=>setF({...f,purpose:e.target.value})}/></Field><FormActions busy={busy} onClose={()=>setOpen(false)}/></form>}</Modal>
- <Modal open={!!consenting&&canWrite} onClose={()=>setConsenting(null)} title={language==='el'?'Συγκατάθεση απομακρυσμένης υποστήριξης':'Remote support consent'}><p data-testid="remote-consent-context">{consenting?.ticket_no} · {consenting?.device_name} · {consenting?.purpose} · {consenting?.mode==='attended'?tr('Attended','Με παρουσία'):tr('Unattended','Χωρίς παρουσία')}</p><Notice>{language==='el'?'Επιτρέπετε τεχνική βοήθεια στη συγκεκριμένη συσκευή για το συγκεκριμένο αίτημα. Μπορείτε να ανακαλέσετε τη συγκατάθεση οποτεδήποτε. Αυτό δεν ξεκινά ακόμη σύνδεση TeamViewer.':'You permit technical assistance on this device for this specific request. You may revoke consent at any time. This does not start a TeamViewer connection.'}</Notice><label className="checkbox-label"><input data-testid="remote-consent-checkbox" type="checkbox" checked={agree} onChange={e=>setAgree(e.target.checked)}/>{language==='el'?'Κατανοώ και συμφωνώ με το παραπάνω πεδίο πρόσβασης.':'I understand and agree to the access scope above.'}</label><div className="form-actions"><Button variant="secondary" data-testid="remote-consent-cancel" onClick={()=>setConsenting(null)}>{t('cancel')}</Button><Button data-testid="remote-consent-confirm" disabled={!agree||busy} onClick={async()=>{setBusy(true);try{await api(`/remote/requests/${consenting.id}/consent`,'POST',{consent:true,version:'remote-consent-v1'});setConsenting(null);load();toast.success(t('saved'));}catch(e){error(e);}finally{setBusy(false);}}}>{t('continue')}<Check size={16}/></Button></div></Modal>
+ <Modal open={open&&canWrite&&ticketsReady} onClose={()=>setOpen(false)} title={t('remote_support')}>{needsTicket?supportLink:<form onSubmit={async e=>{e.preventDefault();setBusy(true);try{await api('/remote/requests','POST',f);setOpen(false);setF({ticket_id:'',device_id:'',mode:'attended',purpose:''});load();toast.success(t('created'));}catch(e){error(e);}finally{setBusy(false);}}}><Field label={t('support')}><select data-testid="remote-ticket" required value={f.ticket_id} onChange={e=>setF({...f,ticket_id:e.target.value,device_id:''})}><option value="">—</option>{available.map(x=><option key={x.id} value={x.id}>{x.ticket_no} · {x.subject}</option>)}</select></Field><Field label={language==='el'?'Συσκευή':'Device'}><select data-testid="remote-device" required value={f.device_id} onChange={e=>setF({...f,device_id:e.target.value})}><option value="">{loadingDevices?t('loading'):!f.ticket_id?tr('Choose a ticket first','Επιλέξτε πρώτα αίτημα'):devices.length?(language==='el'?'Επιλέξτε συμβατό σημείο πρόσβασης':'Select a registered remote endpoint'):(language==='el'?'Δεν έχει καταχωρηθεί σημείο πρόσβασης':'No remote endpoints registered')}</option>{devices.map(x=><option key={x.id} value={x.id}>{x.name} · {x.platform||'TeamViewer'}</option>)}</select></Field><Field label={language==='el'?'Τρόπος πρόσβασης':'Access mode'}><select data-testid="remote-mode" value={f.mode} onChange={e=>setF({...f,mode:e.target.value})}><option value="attended">{language==='el'?'Με παρουσία πελάτη':'Attended support'}</option><option value="unattended">{language==='el'?'Χωρίς παρουσία — απαιτείται εγγραφή':'Unattended — verified enrollment required'}</option></select></Field><Notice>{language==='el'?'Επιλέξτε το σημείο TeamViewer που είναι συνδεδεμένο με το εργαλείο σας. Η υποβολή δεν ξεκινά απομακρυσμένη πρόσβαση.':'Select the TeamViewer endpoint linked to your registered tool. Submitting does not open remote access.'}</Notice><Field label={t('description')}><textarea data-testid="remote-purpose" required minLength={5} maxLength={1000} value={f.purpose} onChange={e=>setF({...f,purpose:e.target.value})}/></Field><FormActions busy={busy} onClose={()=>setOpen(false)}/></form>}</Modal>
+ <Modal open={!!consenting&&canConsent(consenting)} onClose={()=>setConsenting(null)} title={language==='el'?'Συγκατάθεση απομακρυσμένης υποστήριξης':'Remote support consent'}><p data-testid="remote-consent-context">{consenting?.ticket_no} · {consenting?.device_name} · {consenting?.purpose} · {consenting?.mode==='attended'?tr('Attended','Με παρουσία'):tr('Unattended','Χωρίς παρουσία')}</p><Notice>{language==='el'?'Επιτρέπετε τεχνική βοήθεια στη συγκεκριμένη συσκευή για το συγκεκριμένο αίτημα. Μπορείτε να ανακαλέσετε τη συγκατάθεση οποτεδήποτε. Αυτό δεν ξεκινά ακόμη σύνδεση TeamViewer.':'You permit technical assistance on this device for this specific request. You may revoke consent at any time. This does not start a TeamViewer connection.'}</Notice><label className="checkbox-label"><input data-testid="remote-consent-checkbox" type="checkbox" checked={agree} onChange={e=>setAgree(e.target.checked)}/>{language==='el'?'Κατανοώ και συμφωνώ με το παραπάνω πεδίο πρόσβασης.':'I understand and agree to the access scope above.'}</label><div className="form-actions"><Button variant="secondary" data-testid="remote-consent-cancel" onClick={()=>setConsenting(null)}>{t('cancel')}</Button><Button data-testid="remote-consent-confirm" disabled={!agree||busy} onClick={async()=>{setBusy(true);try{await api(`/remote/requests/${consenting.id}/consent`,'POST',{consent:true,version:'remote-consent-v1'});setConsenting(null);load();toast.success(t('saved'));}catch(e){error(e);}finally{setBusy(false);}}}>{t('continue')}<Check size={16}/></Button></div></Modal>
  <Modal open={!!assigning} onClose={()=>setAssigning(null)} title={language==='el'?'Ανάθεση απομακρυσμένης υποστήριξης':'Assign remote-support request'}>
   <form onSubmit={async e=>{e.preventDefault();if(!assigning)return;setBusy(true);try{await api(`/remote/requests/${assigning.id}/assign`,'POST',{technician_user_id:assignee,reason:assignmentReason});setAssigning(null);await load();toast.success(t('saved'));}catch(e){error(e);}finally{setBusy(false);}}}>
    <Notice>{language==='el'?'Η ανάθεση απαιτεί εξουσιοδοτημένο διαχειριστή με MFA. Η συγκατάθεση παραμένει συνδεδεμένη με το ίδιο αίτημα και συσκευή.':'Administrator MFA is required. Consent stays bound to the same request and device.'}</Notice>

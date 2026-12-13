@@ -3,7 +3,7 @@ from typing import Literal
 from fastapi import APIRouter,Depends
 from pydantic import Field
 from auth import current_user
-from core import db,Input,Result,document,now,fail,audit,require,staff,scoped_rows,customer_record,permissions
+from core import db,Input,Result,document,now,fail,audit,require,staff,scoped_rows,customer_record,customer_scope,permissions
 from support import get_ticket
 from crm import entitlement
 
@@ -22,6 +22,30 @@ async def get_remote(user,id):
     if staff(user) and 'technician' in user['roles'] and not set(user['roles'])&{'admin','super_admin'} and r.get('technician_id')!=user['id']:
         fail(404,'NOT_FOUND','Remote request not found.')
     return r
+
+@router.get('/remote/access')
+async def remote_access(user=Depends(current_user)):
+    """Mirror customer scope for the UI. Each mutation rechecks its own rules."""
+    empty={'request':[],'consent':[]}
+    if staff(user) or not user.get('roles'):
+        return empty
+    denied=set(user.get('denials',[]))
+    if denied.intersection({'remote.read','remote.write'}):
+        return empty
+    remote=[await customer_scope(user,p) for p in ('remote.read','remote.write')]
+    active={'onboarding_state':{'$ne':'pending'},'status':{'$nin':['blocked','suspended','archived']},
+            'portal_enabled':{'$ne':False}}
+    allowed=await db.customers.distinct('id',{'$and':remote+[active]})
+    if not allowed:
+        return empty
+    membership=set(user.get('customer_ids') or [])
+    consent=[cid for cid in allowed if cid in membership]
+    request=[]
+    if not denied.intersection({'support.read','support.write'}):
+        support=[await customer_scope(user,p) for p in ('support.read','support.write')]
+        request=await db.customers.distinct('id',{'$and':support+[{'id':{'$in':allowed}}]})
+    return {'request':request,'consent':consent}
+
 
 @router.get('/remote/requests',response_model=list[Result])
 async def remote_requests(user=Depends(current_user)):

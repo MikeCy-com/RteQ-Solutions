@@ -148,3 +148,22 @@ def test_admin_remote_assignment_race_and_nonmanager_denied(monkeypatch):
         asyncio.run(remote_workflow.remote_assign('remote-1',body,user))
     assert err.value.status_code==409
     assert col.calls==1
+
+
+def test_remote_controls_respect_scope_and_direct_membership(monkeypatch):
+    from unittest.mock import AsyncMock
+    customers=SimpleNamespace(distinct=AsyncMock(side_effect=[['own','shared','dealer'],['own','dealer']]))
+    monkeypatch.setattr(remote_workflow,'db',SimpleNamespace(customers=customers))
+    async def scope(user,permission):
+        return {'scope':permission}
+    monkeypatch.setattr(remote_workflow,'customer_scope',scope)
+    user={'id':'member','roles':['dealer'],'customer_ids':['own','shared']}
+    assert asyncio.run(remote_workflow.remote_access(user))=={
+        'request':['own','dealer'],'consent':['own','shared']}
+    first,second=[call.args[1]['$and'] for call in customers.distinct.call_args_list]
+    assert first[:2]==[{'scope':'remote.read'},{'scope':'remote.write'}]
+    assert second==[{'scope':'support.read'},{'scope':'support.write'},
+                    {'id':{'$in':['own','shared','dealer']}}]
+    for denied in (dict(user,denials=['remote.write']),dict(user,roles=['technician'])):
+        assert asyncio.run(remote_workflow.remote_access(denied))=={'request':[],'consent':[]}
+    assert customers.distinct.await_count==2
