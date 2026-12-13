@@ -397,7 +397,25 @@ async def products(q:str=Query('',max_length=100),status:str='',product_type:str
     field,direction={'updated':('updated_at',-1),'name':('title.en',1),'sku':('sku',1)}[sort]
     total=await db.products.count_documents(query)
     rows=await db.products.find(query,{'_id':0}).sort(field,direction).skip((page-1)*page_size).limit(page_size).to_list(page_size)
-    return {'items':[product_projection(r,user) for r in rows],'total':total,'page':page,'page_size':page_size}
+    items=[product_projection(r,user) for r in rows]
+    if rows and 'shop.inventory.view' in permissions(user):
+        # Aggregate stock only for the current page and across active inventory
+        # locations. The pipeline emits one row per tracked base product/variant.
+        from shop_inventory import stock_items_pipeline
+        summaries=await db.products.aggregate([
+            *stock_items_pipeline({'id':{'$in':[row['id'] for row in rows]}},location_id=None),
+            {'$group':{
+                '_id':'$product_id',
+                'on_hand':{'$sum':'$on_hand'},
+                'reserved':{'$sum':'$reserved'},
+                'available':{'$sum':'$available'},
+                'tracked_items':{'$sum':1},
+            }},
+        ],allowDiskUse=True).to_list(len(rows))
+        by_product={row['_id']:{key:row[key] for key in ('on_hand','reserved','available','tracked_items')} for row in summaries}
+        for item in items:
+            item['inventory_summary']=by_product.get(item['id'])
+    return {'items':items,'total':total,'page':page,'page_size':page_size}
 
 @router.get('/products/select',response_model=list[Result])
 async def selectors(user=Depends(current_user),after:str|None=None):
