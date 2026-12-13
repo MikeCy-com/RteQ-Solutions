@@ -190,7 +190,7 @@ export type MobileShopShipment = {
 };
 
 export type MobileSavedCart = {
-  items: { product_id: string; variant_id?: string; quantity: number }[];
+  items: { product_id: string; variant_id?: string; quantity: number; title?: Record<string, string>; sku?: string; variant_name?: Record<string, string> }[];
   idle: boolean;
 };
 
