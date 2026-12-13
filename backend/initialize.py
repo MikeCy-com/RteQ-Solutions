@@ -255,7 +255,7 @@ async def initialize():
     await db.partner_locations.create_index('slug',unique=True,name='partner_location_slug_unique')
     from blog_foundation import initialize_blog
     await initialize_blog()
-    for name in ('site_drafts','media_assets','payment_settings','checkout_orders','remote_authorizations','refund_requests'):
+    for name in ('site_drafts','media_assets','payment_settings','checkout_orders','remote_authorizations'):
         await ensure_document_id_index(db[name])
     await db.payment_events.create_index([('provider',1),('event_id',1)],unique=True)
     await db.payment_events.create_index([('provider',1),('status',1),('next_attempt_at',1),('created_at',1)],name='payment_event_worker_queue')
