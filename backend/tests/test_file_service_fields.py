@@ -189,7 +189,9 @@ def test_seeded_file_service_catalogue_has_expected_counts_safe_activation_and_v
 
     ids = [row['id'] for row in catalogue]
     assert len(ids) == len(set(ids))
-    assert len({row['catalogue_source_order'] for row in catalogue}) == 75
+    for source_name, rows in (('starter', starter), ('supplied', supplied)):
+        orders = [row['catalogue_source_order'] for row in rows]
+        assert sorted(orders) == list(range(1, len(rows) + 1))
     assert all(isinstance(row.get('token_price'), int) and row['token_price'] >= 0 for row in catalogue)
     assert all(row.get('status') == 'inactive' for row in catalogue)
     assert all(row.get('approval_state') == 'pending_approval' for row in catalogue)
