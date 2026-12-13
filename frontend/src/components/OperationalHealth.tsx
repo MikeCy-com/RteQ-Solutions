@@ -97,7 +97,7 @@ export default function OperationalHealth({compact=false}:{compact?:boolean}={})
   <>
    <div className="operational-health-services">
     {values.map(item=>{
-     const value=status.services[item.key]||{status:'unavailable'};
+     const value=status.services?.[item.key]||{status:'unavailable'};
      return <article key={item.key} data-testid={'operational-health-service-'+item.key}>
       <strong>{el?item.el:item.en}</strong>
       <span className={'operational-health-state operational-health-state-'+value.status}>{stateLabel(value.status)}</span>
@@ -107,17 +107,17 @@ export default function OperationalHealth({compact=false}:{compact?:boolean}={})
    </div>
    <div className="operational-health-counters">
     {counters.map(item=><div key={item.key} data-testid={'operational-health-counter-'+item.key}>
-     <strong>{el?item.el:item.en}</strong><span>{status.counters[item.key]??'—'}</span>
+     <strong>{el?item.el:item.en}</strong><span>{status.counters?.[item.key]??'—'}</span>
     </div>)}
    </div>
-   <details open={!compact}><summary>{label('Background processing queues','Ουρές εργασιών')} · {QUEUES.filter(q=>status.queues[q.key]?.status==='attention').length} {label('need attention','χρειάζονται προσοχή')}</summary>
+   <details open={!compact}><summary>{label('Background processing queues','Ουρές εργασιών')} · {QUEUES.filter(q=>status.queues?.[q.key]?.status==='attention').length} {label('need attention','χρειάζονται προσοχή')}</summary>
    <div className="table-wrap"><table><thead><tr><th>{label('Queue','Ουρά')}</th><th>{label('Waiting / active','Σε αναμονή / ενεργά')}</th><th>{label('Oldest job','Παλαιότερη εργασία')}</th></tr></thead>
     <tbody>{QUEUES.map(q=><tr key={q.key} data-testid={'operational-health-queue-'+q.key}>
      <td><Link to={q.path} className="text-link">{el?q.el:q.en}</Link></td>
-     <td className="mono">{status.queues[q.key]?.count??'—'}
+     <td className="mono">{status.queues?.[q.key]?.count??'—'}
       {status.queues[q.key]?.status==='attention'&&<span className="operational-health-queue-attention" data-testid={'operational-health-attention-'+q.key}>{label('Needs review','Χρειάζεται έλεγχο')}</span>}
      </td>
-     <td>{formatTime(status.queues[q.key]?.oldest_at,language)}</td>
+     <td>{formatTime(status.queues?.[q.key]?.oldest_at,language)}</td>
     </tr>)}</tbody></table></div></details>
    <p className="operational-health-updated">
     {label('Last checked','Τελευταίος έλεγχος')}: {formatTime(status.generated_at,language)} · {label('Updates every 30 seconds while this tab is visible. A configured provider does not guarantee successful delivery.',
