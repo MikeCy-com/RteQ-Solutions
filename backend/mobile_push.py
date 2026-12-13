@@ -159,6 +159,8 @@ async def queue_notice_push(notice, customer_id, session=None):
         "status": "active",
         "$or": [{"customer_ids": customer_id}, {"id": {"$in": contact_ids}}],
     }
+    if notice.get("recipient_user_id"):
+        user_query["id"] = notice["recipient_user_id"]
     users = await db.users.find(user_query, {"_id": 0, "id": 1, "roles": 1, "customer_ids": 1,
         "organization_id": 1, "grants": 1, "denials": 1, "notification_preferences": 1}, session=session).limit(500).to_list(500)
     queued = 0
@@ -313,7 +315,7 @@ async def process_one():
     user = await db.users.find_one({"id": job["user_id"], "status": "active"}, {"_id": 0, "id": 1,
         "language": 1, "roles": 1, "customer_ids": 1, "organization_id": 1, "grants": 1, "denials": 1,
         "notification_preferences": 1})
-    notice = await db.notifications.find_one({"id": job["notice_id"], "channel": "in_app"}, {"_id": 0, "id": 1, "customer_id": 1, "kind": 1, "order_id": 1, "ticket_id": 1})
+    notice = await db.notifications.find_one({"id": job["notice_id"], "channel": "in_app", "$or": [{"recipient_user_id": {"$exists": False}}, {"recipient_user_id": job["user_id"]}]}, {"_id": 0, "id": 1, "customer_id": 1, "kind": 1, "order_id": 1, "ticket_id": 1, "recipient_user_id": 1})
     preferences = notification_preferences(user or {})
     roles = set((user or {}).get("roles") or [])
     if not device or not user or not notice or not roles.issubset({"customer", "dealer"}) or not roles or not preferences["in_app"] or not preferences["push"]:
