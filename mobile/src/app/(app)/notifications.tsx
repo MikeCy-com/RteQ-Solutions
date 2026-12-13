@@ -313,7 +313,7 @@ function PreferenceSwitch({
 
 const styles = StyleSheet.create({
   title: { color: colors.paper, ...typography.pageTitle, marginTop: 6 },
-  subtitle: { color: colors.muted, ...typography.pageSubtitle, marginTop: 7, marginBottom: 4 }
+  subtitle: { color: colors.muted, ...typography.pageSubtitle, marginTop: 7, marginBottom: 4 },
   sectionHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 23, marginBottom: 10 },
   sectionTitle: { color: colors.paper, fontSize: 15, fontWeight: '800' },
   preferencesCard: { paddingVertical: 8, paddingHorizontal: 16 },
