@@ -418,6 +418,7 @@ async def notification_email_context(job):
         permitted=await db.customers.find_one({'$and':[permission_scope,{'id':job['customer_id'],'status':'active',
             'portal_enabled':{'$ne':False},'notification_email':{'$ne':False}}]},{'_id':0,'id':1})
         if not permitted:return None
+    user['_notification_kind']=notice.get('kind')
     return user
 
 async def account_email_worker():
@@ -504,7 +505,9 @@ async def account_email_worker():
                 await _set_notification_delivery(job,'cancelled')
                 await _set_sales_quote_delivery(job,'cancelled')
                 continue
-            if job['kind']=='notification':link=public_app_url()+'/portal'
+            if job['kind']=='notification':
+                destination='/portal/shop/cart' if user.get('_notification_kind')=='abandoned_cart' else '/portal'
+                link=public_app_url()+destination
             elif job['kind']=='staff_event':link=public_app_url()+'/workspace'
             elif job['kind']=='customer_invite':link=account_action_link('/customer-invitation',token)
             elif job['kind']=='sales_quote':link=account_action_link('/quote-response',token)
