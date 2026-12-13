@@ -193,3 +193,20 @@ def test_seeded_file_service_catalogue_has_expected_counts_safe_activation_and_v
     # Prices belong to each File Service record; no separate price-list model is seeded.
     assert all('token_price' in row for row in catalogue)
     assert all(row.get('legal_review_required') is True for row in catalogue if row.get('category') == 'emissions')
+
+
+
+def test_catalogue_population_is_single_migration_and_never_overwrites_existing_services():
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[1].joinpath('initialize.py').read_text()
+    assert source.count("file-service-catalogue-population-20261213") == 2
+    assert "price_list_services" not in source
+    assert "file-service-price-list-image-20261213" not in source
+    migration_start = source.index("if not await db.schema_versions.find_one({'id':'file-service-catalogue-population-20261213'}):")
+    migration_end = source.index("from knowledge_migration import unify_knowledge", migration_start)
+    migration = source[migration_start:migration_end]
+    assert "for service in file_service_catalogue:" in migration
+    assert "db.file_services.update_one({'id':service['id']}" in migration
+    assert "'$setOnInsert':document(**service,created_by='catalogue_seed')" in migration
+    assert "'$set':document(**service" not in migration
