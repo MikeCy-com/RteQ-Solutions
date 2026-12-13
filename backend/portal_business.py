@@ -7,7 +7,7 @@ from pydantic import Field
 
 import vies
 from auth import current_user
-from core import (Input, Result, audit, client, customer_record, customer_scope, db,
+from core import (Input, Result, audit, client, customer_record, customer_scope, db, permissions,
                   event, fail, now, rate_limit, require, staff, uid)
 
 router = APIRouter()
@@ -36,7 +36,10 @@ def member(user):
 
 def describe(row, user, writable):
     app = row.get('business_application') or {}
-    state = 'approved' if approved(row) else app.get('state') or row.get('business_approval_state', 'not_required')
+    # Staff can later suspend a business. An old application cannot override the live decision.
+    state = row.get('business_approval_state') or 'not_required'
+    if not approved(row) and app.get('state') in ('pending', 'rejected'):
+        state = app['state']
     result = dict(id=row['id'], name=row.get('business_name') or row.get('name') or row['id'],
                   state=state, can_apply=writable and state != 'approved' and app.get('state') != 'pending')
     if approved(row):
@@ -55,12 +58,14 @@ async def profile_business(user=Depends(current_user)):
     member(user)
     own = {'id': {'$in': user.get('customer_ids', [])}, 'status': 'active', 'portal_enabled': {'$ne': False},
            'onboarding_state': {'$in': [None, 'ready']}}
-    read = await customer_scope(user, 'finance.read')
-    write = await customer_scope(user, 'finance.write')
-    writable = set(await db.customers.distinct('id', {'$and': [own, write]}))
-    rows = await db.customers.find({'$and': [own, read]}, {'_id': 0}).sort('id', 1).to_list(500)
+    read = await customer_scope(user, 'customer.read')
+    writable = 'self.write' in permissions(user)
+    fields = {k: 1 for k in ('id', 'name', 'business_name', 'legal_name', 'country_code', 'vat_number',
+              'address', 'city', 'postal_code', 'vat_validation.state', 'business_application',
+              'business_approval_state', 'customer_type')}
+    rows = await db.customers.find({'$and': [own, read]}, {'_id': 0, **fields}).sort('id', 1).to_list(500)
     return {'countries': ['GR' if c == 'EL' else c for c in vies.VIES_COUNTRIES],
-            'accounts': [describe(row, user, row['id'] in writable) for row in rows]}
+            'accounts': [describe(row, user, writable) for row in rows]}
 
 
 @router.post('/profile/business/{cid}', response_model=Result)
@@ -68,8 +73,9 @@ async def apply_business(cid: str, body: Application, user=Depends(current_user)
     member(user)
     if cid not in user.get('customer_ids', []):
         fail(403, 'ACCOUNT_REQUIRED', 'Select your own customer account.')
-    await customer_record(user, cid, 'finance.read')
-    row = await customer_record(user, cid, 'finance.write')
+    # Submitting a proposal never grants billing privileges or changes invoicing.
+    await require(user, 'self.write')
+    row = await customer_record(user, cid, 'customer.read')
     if approved(row) or row.get('status') != 'active' or row.get('onboarding_state') not in (None, 'ready'):
         fail(409, 'APPLICATION_UNAVAILABLE', 'This account cannot request business approval.')
     country, vat = vies.normalize_vat(body.country_code, body.vat_number)
@@ -77,7 +83,7 @@ async def apply_business(cid: str, body: Application, user=Depends(current_user)
     app = dict(id=uid(), user_id=user['id'], state='pending', submitted_at=now(),
                business_name=body.business_name, country_code='GR' if country == 'EL' else country, vat_number=country+vat)
     saved = await db.customers.update_one(
-        {'id': cid, 'record_version': row.get('record_version'), 'status': 'active',
+        {'id': cid, 'record_version': row.get('record_version'), 'status': 'active', 'portal_enabled': {'$ne': False},
          'business_application.state': {'$ne': 'pending'}, 'business_approval_state': {'$ne': 'approved'}},
         {'$set': {'business_application': app, 'updated_at': now()}, '$inc': {'record_version': 1}})
     if not saved.matched_count:
@@ -87,8 +93,8 @@ async def apply_business(cid: str, body: Application, user=Depends(current_user)
 
 
 async def review_scope(user):
-    if not staff(user):
-        fail(403, 'STAFF_ONLY', 'Business approval requires staff access.')
+    if not set(user.get('roles', [])) & {'admin', 'super_admin'}:
+        fail(403, 'STAFF_ONLY', 'Business approval requires administrator access.')
     await require(user, 'customer.settings.write')
     await require(user, 'customer.write')
     return await customer_scope(user, 'customer.read')
@@ -100,7 +106,11 @@ async def queue(user=Depends(current_user)):
     rows = await db.customers.find({'$and': [scope, {'business_application.state': 'pending'}]},
         {'_id': 0, 'id': 1, 'name': 1, 'business_name': 1, 'business_application': 1}).sort(
             'business_application.submitted_at', 1).limit(100).to_list(100)
+    applicants = await db.users.find({'id': {'$in': [r['business_application']['user_id'] for r in rows]}},
+        {'_id': 0, 'id': 1, 'name': 1, 'email_verified': 1, 'email': 1}).to_list(100)
+    by_id = {u['id']: u for u in applicants}
     return [dict(customer_id=r['id'], customer_name=r.get('business_name') or r.get('name'),
+                 applicant=by_id.get(r['business_application']['user_id']),
                  **r['business_application']) for r in rows]
 
 
@@ -131,12 +141,13 @@ async def decide(cid: str, body: Decision, user=Depends(current_user)):
     async def commit(session):
         if state == 'approved':
             denied = await db.customer_contacts.find_one({'customer_id': cid, 'portal_user_id': app['user_id'],
-                '$or': [{'portal_enabled': {'$ne': True}}, {'portal_permissions': {'$not': {'$all': ['finance.read','finance.write']}}}]},
+                '$or': [{'portal_enabled': {'$ne': True}}, {'portal_permissions': {'$ne': 'customer.read'}}]},
                 {'_id': 1}, session=session)
             if denied:
                 fail(409, 'ACCESS_CHANGED', 'The applicant no longer has the required access.')
             result = await db.users.update_one({'id': app['user_id'], 'customer_ids': cid, 'email_verified': True,
-                'status': 'active', 'roles': {'$in': ['customer','dealer'], '$not': {'$elemMatch': {'$nin': ['customer','dealer']}}}},
+                'status': 'active', 'denials': {'$nin': ['self.read','self.write','customer.read']},
+                'roles': {'$in': ['customer','dealer'], '$not': {'$elemMatch': {'$nin': ['customer','dealer']}}}},
                 {'$set': {'account_type': 'business', 'business_approval_state': state}}, session=session)
             if not result.matched_count:
                 fail(409, 'APPLICANT_REQUIRED', 'The applicant must be linked, active and have a verified email.')

@@ -178,6 +178,11 @@ async function smoke(browser,width,staff,launch='',account=null,shopCase='') {
         '/auth/session':{user:shopCase==='guest'?null:shopCase==='individual'?{...customer,account_type:'individual',business_approval_state:'not_required'}:{...customer,customer_ids:['a','b']},csrf:'synthetic'},
         '/shop/portal/overview':{mode:'combined',personalized:true,products:[{...product,reason:'team'}]},
         '/shop/portal/catalogue':{products:[product],more:false},
+        '/portal/wallet-accounts':[{id:'a',name:'Example A',can_fund:false},{id:'b',name:'Example B',can_fund:true}],
+        '/wallet/a':{available:93,reserved:7,entries:[{id:'one',type:'credit',amount_tokens:100,reference_id:'fund-01'}]},
+        '/wallet/b':{available:25,reserved:0,entries:[],funding_requests:[{id:'two',amount_tokens:10,status:'pending'}]},
+        '/shop/customer/orders':[{id:'test',payment_status:'paid',items:[{title:'Reader',sku:'RQ-1234',quantity:1}]}],
+        '/shop/customer/returns':[],
         '/profile/business':{countries:['CY'],accounts:[{id:'shop',state:'not_required',can_apply:true}]},
         '/auth/profile':{details:{name:'Example',country_code:'CY'}},
         '/auth/profile/options':{countries:[],timezones:[],languages:['en','el']},
@@ -282,6 +287,22 @@ async function smoke(browser,width,staff,launch='',account=null,shopCase='') {
         assert.equal(await test('cart-delivery-method').inputValue(),'');
         assert.ok(await test('cart-checkout').isDisabled());
         console.log('Selected purchasing account used for pricing and shipping, delivery reset after switch');
+        await visit('/portal/wallet');
+        await test('wallet-selector').selectOption('a');
+        await test('ledger-entry-one').waitFor();
+        assert.equal(await test('request-funding').count(),0);
+        await page.getByLabel('Search ledger').fill('other');
+        assert.equal(await test('ledger-entry-one').count(),0);
+        await test('wallet-selector').selectOption('b');
+        await test('request-funding').waitFor();
+        assert.match(await test('wallet-available').innerText(),/25/);
+        await visit('/portal/shop/orders');
+        await test('shop-customer-order-test').waitFor();
+        await page.getByLabel('Search orders').fill('missing');
+        assert.equal(await test('shop-customer-order-test').count(),0);
+        await page.getByLabel('Search orders').fill('RQ-1234');
+        await test('shop-customer-order-test').waitFor();
+        console.log('Wallet access, ledger and order filters passed');
       }
       assert.deepEqual(faults,[]);assert.deepEqual(writes,[]);
       return;

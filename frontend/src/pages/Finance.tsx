@@ -13,7 +13,13 @@ export default function WalletPage(){
  const{t,user,error,language}=useApp(),el=language==='el';
  const[d,setD]=useState<any>(null),[open,setOpen]=useState(false),[busy,setBusy]=useState(false);
  const[f,setF]=useState({amount_tokens:100,method:'bank',reference:''});
- const ids:string[]=user.customer_ids||[];
+ const [accounts,setAccounts]=useState<any[]|null>(null),[accountError,accountFail]=useState(false),[reloadKey,reloadAccounts]=useState(0);
+ useResourceEffect(()=>{
+  let live=true;accountFail(false);setAccounts(null);
+  api('/portal/wallet-accounts').then(rows=>{if(live)setAccounts(rows);}).catch(()=>{if(live)accountFail(true);});
+  return()=>{live=false;};
+ },[user.id,reloadKey]);
+ const ids:string[]=(accounts||[]).map(row=>row.id);
  const [selected,select]=useState(''),[search,setSearch]=useState(''),[type,filter]=useState(''),[failed,fail]=useState(false),[retry,reload]=useState(0);
  const cid=ids.length===1?ids[0]:ids.includes(selected)?selected:'';
  useResourceEffect(()=>{
@@ -21,12 +27,13 @@ export default function WalletPage(){
   if(cid)api('/wallet/'+encodeURIComponent(cid)).then(data=>{if(live)setD(data);}).catch(()=>{if(live)fail(true);});
   return()=>{live=false;};
  },[cid,retry,user.id]);
+ const account=accounts?.find(row=>row.id===cid);
  const entries:any[]=d?.entries||[];
  const ledger=entries.filter(row=>(!type||type===row.type)&&[row.reference_id,row.type,row.created_at,row.amount_tokens].join(' ').toLowerCase().includes(search.trim().toLowerCase()));
  const pending=(d?.funding_requests||[]).filter((r:any)=>r.status==='pending');
  const pendingAmount=pending.reduce((sum:number,r:any)=>sum+Number(r.amount_tokens),0);
  const request=async(e:React.FormEvent)=>{
-  e.preventDefault();if(!cid||busy||!d)return;setBusy(true);
+  e.preventDefault();if(!cid||busy||!d||!account?.can_fund)return;setBusy(true);
   try{
    await api('/funding','POST',{...f,customer_id:cid});
    setOpen(false);setF({amount_tokens:100,method:'bank',reference:''});
@@ -36,11 +43,13 @@ export default function WalletPage(){
   finally{setBusy(false);}
  };
  return <>
-  <PageHeading title={t('wallet')} subtitle={t('wallet_subtitle')} action={cid&&d&&<Button data-testid="request-funding" onClick={()=>setOpen(true)}><Plus size={17}/>{el?'Αίτημα φόρτισης μονάδων':'Request token funding'}</Button>}/>
-  {ids.length>1&&<Field label={el?'Λογαριασμός':'Account'}><select value={selected} disabled={busy||open} onChange={e=>{select(e.target.value);setD(null);setSearch('');filter('');setF({amount_tokens:100,method:'bank',reference:''});}}>
-   <option value="">{el?'Επιλογή λογαριασμού':'Choose an account'}</option>{ids.map(id=><option key={id} value={id}>{id}</option>)}
+  <PageHeading title={t('wallet')} subtitle={t('wallet_subtitle')} action={cid&&d&&account?.can_fund&&<Button data-testid="request-funding" onClick={()=>setOpen(true)}><Plus size={17}/>{el?'Αίτημα φόρτισης μονάδων':'Request token funding'}</Button>}/>
+  {accountError?<Button onClick={()=>reloadAccounts(n=>n+1)}>{el?'Επανάληψη':'Retry accounts'}</Button>:accounts===null?<p role="status">{t('loading')}</p>:!ids.length?<Notice>{el?'Δεν υπάρχει διαθέσιμο πορτοφόλι.':'No accessible wallet for this account.'}</Notice>:null}
+  {ids.length===1&&<h3>{account?.name}</h3>}
+  {ids.length>1&&<Field label={el?'Λογαριασμός':'Account'}><select data-testid="wallet-selector" value={selected} disabled={busy||open} onChange={e=>{select(e.target.value);setD(null);setSearch('');filter('');setF({amount_tokens:100,method:'bank',reference:''});}}>
+   <option value="">{el?'Επιλογή λογαριασμού':'Choose an account'}</option>{accounts?.map(r=><option key={r.id} value={r.id}>{r.name} · {r.id.slice(-6)}</option>)}
   </select></Field>}
-  {!cid?<p>{el?'Επιλέξτε συνδεδεμένο λογαριασμό.':'Select a linked account to view its wallet.'}</p>:failed?<Button onClick={()=>reload(v=>v+1)}>{el?'Επανάληψη':'Retry wallet'}</Button>:!d?<p role="status">{t('loading')}</p>:<>
+  {!ids.length?null:!cid?<p>{el?'Επιλέξτε συνδεδεμένο λογαριασμό.':'Select a linked account to view its wallet.'}</p>:failed?<Button onClick={()=>reload(v=>v+1)}>{el?'Επανάληψη':'Retry wallet'}</Button>:!d?<p role="status">{t('loading')}</p>:<>
   <Notice>{el?'Οι μονάδες RTEQ δεν είναι μετρητά. Η φόρτιση παραμένει σε εκκρεμότητα μέχρι έλεγχο πληρωμής από το οικονομικό τμήμα. Δεν γίνεται αυτόματη αγορά ή χρέωση κάρτας από αυτή τη σελίδα.':'RTEQ tokens are service credits, not cash. Funding is pending until Finance verifies payment. This page does not charge a card or instantly purchase tokens.'}</Notice>
   <div className="wallet-overview rq-balances">
    <div className="wallet-balance"><div><WalletIcon size={25}/><span>{t('available')}</span></div><strong data-testid="wallet-available">{d?.available??0}<small>{t('tokens')}</small></strong><span className="wallet-brand">RTEQ</span></div>

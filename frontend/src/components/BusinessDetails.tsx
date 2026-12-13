@@ -20,7 +20,7 @@ export default function BusinessDetails(){
  if(failed)return <Button onClick={()=>reload(v=>v+1)}>{L('Retry business details','Νέα προσπάθεια')}</Button>;
  if(!data)return <p role="status">{L('Loading accounts…','Φόρτωση…')}</p>;
  const rows=data.accounts||[],account=rows.find((r:any)=>r.id===choice)||(rows.length===1?rows[0]:null);
- if(!rows.length)return <Notice>{L('No linked account with billing access. Contact RteQ for help.','Δεν υπάρχει συνδεδεμένος λογαριασμός με πρόσβαση χρέωσης. Επικοινωνήστε με τη RteQ.')}</Notice>;
+ if(!rows.length)return <Notice>{L('No linked customer account. Contact RteQ for help.','Δεν υπάρχει συνδεδεμένος λογαριασμός. Επικοινωνήστε με τη RteQ.')}</Notice>;
  return <section className="rq-panel" data-testid="business-details">
   <h2><Building2 size={21}/>{L('Business details','Στοιχεία επιχείρησης')}</h2>
   {rows.length>1&&<Field label={L('Customer account','Λογαριασμός πελάτη')}><select value={choice} onChange={e=>choose(e.target.value)}>
@@ -61,7 +61,7 @@ function Application({row,countries,refresh,onError}:any){
    </div>
    {!user.email_verified&&<p>{L('Verify your email in Sign-in and security before approval.','Επαληθεύστε το email σας πριν την έγκριση.')}</p>}
    <Button type="submit" disabled={busy||name.trim().length<2||vat.trim().length<2}>{L('Send for approval','Αποστολή για έγκριση')}</Button>
-  </form>:!pending&&<Notice>{L('An account holder with billing access can apply.','Η αίτηση απαιτεί δικαιώματα χρέωσης.')}</Notice>}
+  </form>:!pending&&<Notice>{L('Contact RteQ to request business access.','Επικοινωνήστε με τη RteQ για πρόσβαση.')}</Notice>}
  </>;
 }
 
@@ -80,6 +80,7 @@ export function BusinessQueue({changed}:{changed:()=>void}){
    }catch(err){error(err);}finally{setBusy(false);}
   }}>
    <div><Link className="text-link" to={'/workspace/customers/'+encodeURIComponent(r.customer_id)}>{r.customer_name||r.customer_id}</Link>
+    <p>{L('Applicant','Αιτών')} · {r.applicant?.name} · {r.applicant?.email} · {r.applicant?.email_verified?L('Verified email','Επαληθευμένο email'):L('Email verification required','Απαιτείται επαλήθευση email')}</p>
     <h3>{r.business_name}</h3>{r.country_code} · {r.vat_number} · {r.submitted_at.slice(0,10)} <Badge value="pending"/></div>
    <div className="rq-fields">
     <Field label={L('Decision','Απόφαση')}><select name="action" defaultValue="" required><option value="">{L('Select','Επιλέξτε')}</option>

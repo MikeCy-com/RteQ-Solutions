@@ -320,6 +320,7 @@ def test_business_review_and_personal_shop(monkeypatch):
         from unittest.mock import AsyncMock
         import core
         import editorial
+        import finance_files
         import portal_business as business
         import portal_shop as shop
         import shop_assistance
@@ -327,7 +328,7 @@ def test_business_review_and_personal_shop(monkeypatch):
 
         client = AsyncIOMotorClient(uri)
         db = client['rteq_portal_shop_' + uuid4().hex]
-        for module in (core, business, shop, editorial, shop_assistance):
+        for module in (core, business, shop, editorial, shop_assistance, finance_files):
             monkeypatch.setattr(module, 'db', db)
         monkeypatch.setattr(business, 'client', client)
         monkeypatch.setattr(shop_assistance, 'ensure_available', lambda key: None)
@@ -342,6 +343,10 @@ def test_business_review_and_personal_shop(monkeypatch):
             await db.users.insert_one(buyer.copy())
             await db.customers.insert_one(dict(id='one', customer_type='individual', name='Alex',
                                                status='active', record_version=1))
+            assert (await finance_files.portal_wallet_accounts(buyer))[0]['can_fund']
+            await db.customer_contacts.insert_one(dict(customer_id='one', portal_user_id='buyer',
+                                                        portal_enabled=True, portal_permissions=['customer.read']))
+            assert not await finance_files.portal_wallet_accounts(buyer)
             app = business.Application(business_name='Demo Ltd', country_code='CY', vat_number='CY99999999X')
             with pytest.raises(HTTPException):
                 await business.apply_business('unlinked', app, buyer)
@@ -385,6 +390,9 @@ def test_business_review_and_personal_shop(monkeypatch):
             def product(pid, **fields):
                 return dict(id=pid, publication=dict(kind='products', slug=pid, title={'en':pid},
                     channels=['website'], purchase_mode='purchase', price_minor=1400, currency='EUR', **fields))
+            assert not await finance_files.portal_wallet_accounts(buyer)
+            await db.customer_contacts.update_one({'customer_id':'one'}, {'$set':{'portal_permissions':['customer.read','finance.read','tools.read']}})
+            assert not (await finance_files.portal_wallet_accounts(buyer))[0]['can_fund']
             await db.products.insert_many([product('pick'), product('match', product_type='accessory',
                 eligible_tool_ids=['tool']), product('favourite', category_ids=['electronics']),
                 product('related', category_ids=['electronics']), {'id':'hidden','publication':None}])
