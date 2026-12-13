@@ -109,7 +109,7 @@ export default function WebsiteChat({portalMode=false,inline=false}:{portalMode?
  };
  const viewConversation=async(id:string)=>{
   if(busy)return;setBusy(true);setSelectedPast(id);setPastMessages([]);setHistoryError(false);
-  try{const r=await api<{messages:Turn[];chat?:{status:string}}>(`/account/website-chats/${encodeURIComponent(id)}`);
+  try{const r=await api<{messages:Turn[];has_earlier?:boolean;chat?:{status:string}}>(`/account/website-chats/${encodeURIComponent(id)}`);
    setPastEarlier(Boolean(r.has_earlier));setPastMessages(r.messages||[]);
    if(r.chat&&r.chat.status!=='closed'){
     setSession({id});setEarlier(Boolean(r.has_earlier));setStatus(r.chat.status);setMessages(r.messages||[]);setHistoryOpen(false);setQuoteMode(false);setNeedsContact(false);setDraft('');setPendingQuestion('');setPendingAgent(false);
