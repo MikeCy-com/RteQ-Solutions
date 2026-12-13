@@ -14,6 +14,9 @@ import { useAuth } from '../../../auth/AuthProvider';
 import { text, type Locale } from '../../../i18n/strings';
 import { AppScreen, BrandHeader, Card, colors, ErrorMessage, PrimaryButton } from '../../../ui/brand';
 
+const webOrigin = (process.env.EXPO_PUBLIC_WEB_ORIGIN || '').replace(/\\/+$/, '');
+const shopCartUrl = /^https:\\/\\/[a-z0-9.-]+(?::\\d+)?$/i.test(webOrigin) ? webOrigin + '/portal/shop/cart' : '';
+
 function money(value: number | undefined, currency: string | undefined, locale: Locale) {
   if (!Number.isInteger(value) || !currency || !/^[A-Z]{3}$/.test(currency)) return '—';
   return new Intl.NumberFormat(locale === 'el' ? 'el-CY' : 'en-GB', {
@@ -87,9 +90,9 @@ export default function ShopScreen() {
               {item.product_id}{item.variant_id ? ' · ' + item.variant_id : ''} × {item.quantity}
             </Text>
           ))}
-          <Pressable accessibilityRole="button" style={styles.action} onPress={() => Linking.openURL('https://rteqsolutions.com/portal/shop/cart')}>
+          {shopCartUrl ? <Pressable accessibilityRole="button" style={styles.action} onPress={() => Linking.openURL(shopCartUrl)}>
             <Text style={styles.actionText}>{locale === 'el' ? 'Συνέχεια στο κατάστημα' : 'Continue in Shop'}</Text>
-          </Pressable>
+          </Pressable> : <Text style={styles.detail}>{locale === 'el' ? 'Ανοίξτε το κατάστημα RTEQ στον ιστότοπό σας για επεξεργασία του καλαθιού.' : 'Open the RTEQ Shop on your configured website to edit the cart.'}</Text>}
         </Card>
       ) : null}
       {selectedOrder ? (
