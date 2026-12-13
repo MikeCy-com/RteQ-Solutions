@@ -63,7 +63,7 @@ class IdIndexMigrationTests(unittest.TestCase):
             'shop_presentation_history', 'shop_settings', 'shop_promotions',
             'shop_promotion_claims', 'product_revisions', 'shop_shipments',
             'shop_supplier_invoices', 'shop_purchase_orders',
-            'file_scan_jobs', 'ticket_attachments', 'cron_runs',
+            'file_scan_jobs', 'ticket_attachments', 'cron_runs', 'payment_events',
         }
         self.assertTrue(required.issubset(registered), sorted(required - registered))
 
