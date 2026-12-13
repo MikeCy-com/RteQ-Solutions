@@ -176,7 +176,7 @@ export type MobileShopOrder = {
   created_at: string;
   currency?: string;
   amount_total_minor?: number;
-  items?: Array<{ product_id?: string; title?: string; sku?: string; quantity?: number; total_minor?: number }>;
+  items?: { product_id?: string; title?: string; sku?: string; quantity?: number; total_minor?: number }[];
 };
 
 export type MobileShopShipment = {
@@ -190,7 +190,7 @@ export type MobileShopShipment = {
 };
 
 export type MobileSavedCart = {
-  items: Array<{ product_id: string; variant_id?: string; quantity: number }>;
+  items: { product_id: string; variant_id?: string; quantity: number }[];
   idle: boolean;
 };
 
