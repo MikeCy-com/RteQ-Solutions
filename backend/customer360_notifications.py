@@ -208,6 +208,8 @@ async def portal_notice_filter(user,customer_ids):
     # Abandoned-cart reminders are private to the user who owns the saved cart.
     clauses=[]
     for kind in MOBILE_PORTAL_NOTIFICATION_KINDS:
+        if kind == 'abandoned_cart':
+            continue
         scope=await portal_notice_customer_scope(user,kind)
         if scope is None:
             continue
