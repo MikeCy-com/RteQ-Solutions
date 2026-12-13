@@ -55,12 +55,13 @@ async function expoPushToken(requestPermission: boolean) {
   return (await Notifications.getExpoPushTokenAsync({ projectId })).data;
 }
 
-const notificationKindKeys: Record<MobilePortalNotification['kind'], 'notificationOrderUpdate' | 'notificationOrderQuestion' | 'notificationShipmentUpdate' | 'notificationSupportReply' | 'notificationLicenseExpiry'> = {
+const notificationKindKeys: Record<MobilePortalNotification['kind'], 'notificationOrderUpdate' | 'notificationOrderQuestion' | 'notificationShipmentUpdate' | 'notificationSupportReply' | 'notificationLicenseExpiry' | 'notificationAbandonedCart'> = {
   file_order_status: 'notificationOrderUpdate',
   file_order_question: 'notificationOrderQuestion',
   shop_shipment_update: 'notificationShipmentUpdate',
   support_ticket_reply: 'notificationSupportReply',
   license_expiry: 'notificationLicenseExpiry',
+  abandoned_cart: 'notificationAbandonedCart',
 };
 
 export default function NotificationsScreen() {
@@ -255,6 +256,7 @@ export default function NotificationsScreen() {
             row.shipment_status ? `${row.carrier ? `${row.carrier} · ` : ''}${row.shipment_status.replaceAll('_', ' ')}${row.tracking_number ? ` · ${row.tracking_number}` : ''}` : '',
             row.days_remaining !== undefined ? `${row.days_remaining} ${locale === 'el' ? 'ημέρες' : 'days'} · ${row.expires_at ? new Date(row.expires_at).toLocaleDateString(locale === 'el' ? 'el-CY' : 'en-GB') : ''}` : '',
             row.to_status ? row.to_status.replaceAll('_', ' ') : '',
+            row.kind === 'abandoned_cart' && row.cart_item_count ? `${row.cart_item_count} ${locale === 'el' ? 'προϊόντα στο καλάθι' : 'items in your cart'}` : '',
           ].filter(Boolean);
           const title = row.order_no || row.ticket_no || row.title || text(locale, notificationKindKeys[row.kind]);
           const card = (
