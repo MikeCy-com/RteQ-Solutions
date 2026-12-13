@@ -17,7 +17,7 @@ from pymongo.errors import DuplicateKeyError
 
 from auth import current_user, crypto
 from core import Input, Result, audit, customer_scope, db, digest, document, fail, now, rate_limit
-from notification_policy import notification_preferences
+from notification_policy import notification_preferences,portal_notice_permission
 
 router = APIRouter()
 EXPO_PUSH_URL = "https://exp.host/--/api/v2/push/send"
@@ -162,7 +162,7 @@ async def queue_notice_push(notice, customer_id, session=None):
     if notice.get("recipient_user_id"):
         user_query["id"] = notice["recipient_user_id"]
     users = await db.users.find(user_query, {"_id": 0, "id": 1, "roles": 1, "customer_ids": 1,
-        "organization_id": 1, "grants": 1, "denials": 1, "notification_preferences": 1}, session=session).limit(500).to_list(500)
+        "organization_id": 1, "grants": 1, "denials": 1, "_role_capability_overrides": 1, "notification_preferences": 1}, session=session).limit(500).to_list(500)
     queued = 0
     for recipient in users:
         roles = set(recipient.get("roles") or [])
@@ -176,6 +176,17 @@ async def queue_notice_push(notice, customer_id, session=None):
         )
         if not accessible:
             continue
+        permission = portal_notice_permission(notice.get('kind'))
+        if permission:
+            if permission in recipient.get('denials', []):
+                continue
+            permission_scope = await customer_scope(recipient, permission)
+            permitted = await db.customers.find_one(
+                {"$and": [permission_scope, {"id": customer_id, "status": "active"}]},
+                {"_id": 0, "id": 1}, session=session,
+            )
+            if not permitted:
+                continue
         devices = await db.mobile_push_devices.find(
             {"user_id": recipient["id"], "active": True},
             {"_id": 0, "id": 1}, session=session,
