@@ -192,6 +192,18 @@ async def business_owner_customer(user,cid):
         'customer_type':'business','business_approval_state':'approved',
         'business_application.user_id':user['id']},{'_id':0})
     if not row:
+        # Legacy approved accounts may predate the self-service application.
+        # Their owner can be designated by an administrator as the primary
+        # linked customer contact in Customer 360.
+        legacy=await db.customers.find_one({'id':cid,'status':'active','portal_enabled':{'$ne':False},
+            'customer_type':'business','business_approval_state':'approved',
+            'primary_contact_id':{'$type':'string'}},{'_id':0})
+        if legacy:
+            primary=await db.customer_contacts.find_one({'id':legacy['primary_contact_id'],
+                'customer_id':cid,'portal_user_id':user['id'],'portal_enabled':True},
+                {'_id':0,'id':1})
+            if primary:row=legacy
+    if not row:
         fail(403,'BUSINESS_OWNER_REQUIRED','Only the verified business owner can manage this team.')
     return row
 
