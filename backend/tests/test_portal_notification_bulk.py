@@ -25,11 +25,17 @@ def test_portal_read_all_only_marks_notifications_for_each_live_permission(monke
     monkeypatch.setattr(customer360_notifications,'db',
         SimpleNamespace(customers=Customers(),notifications=Notices()))
     monkeypatch.setattr(customer360_notifications,'customer_scope',scope)
+    async def notice_scope(_user,kind):
+        permission={'file_order_status':'file.read','file_order_question':'file.read',
+            'license_expiry':'licenses.read','shop_shipment_update':'shop.orders.view',
+            'support_ticket_reply':'support.read'}.get(kind)
+        return {'owner_org_id':'organization-1','scope':permission} if permission else None
+    monkeypatch.setattr(customer360_notifications,'portal_notice_customer_scope',notice_scope)
     user={'id':'portal-user-1','roles':['customer'],'status':'active'}
     response=asyncio.run(customer360_notifications.portal_mark_all_notifications_read(user))
     assert response=={'ok':True,'marked':3}
     permissions=[call[2]['$and'][0]['scope'] for call in calls if call[0]=='customer_scope']
-    assert permissions==['message.read','file.read','file.read','licenses.read','finance.read','support.read']
+    assert permissions==['message.read','file.read','file.read','licenses.read','shop.orders.view','support.read']
     predicate=calls[-1][1]
     assert predicate['customer_id']=={'$in':['customer-owned']}
     assert predicate['channel']=='in_app'
