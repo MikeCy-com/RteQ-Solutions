@@ -162,3 +162,105 @@ async def decide(cid: str, body: Decision, user=Depends(current_user)):
     async with await client.start_session() as session:
         await session.with_transaction(commit)
     return {'state': state}
+
+
+# Business-owner managed portal team. A member is scoped to one customer contact;
+# the role presets only grant permissions supported by the existing contact policy.
+from pydantic import EmailStr
+from core import document
+
+TEAM_ROLE_PERMISSIONS = {
+    'technician': ['customer.read','tools.read','tools.write','support.read','support.write',
+                   'file.read','file.write','remote.read','remote.write'],
+    'financial_advisor': ['customer.read','finance.read','customer.documents.read'],
+    'operations': ['customer.read','tools.read','support.read','file.read','remote.read'],
+    'viewer': ['customer.read'],
+}
+
+class TeamMemberCreate(Input):
+    name: str = Field(min_length=2,max_length=160)
+    email: EmailStr
+    role: Literal['technician','financial_advisor','operations','viewer']
+    phone: str = Field(default='',max_length=40)
+    language: Literal['en','el'] = 'en'
+
+async def business_owner_customer(user,cid):
+    member(user)
+    if cid not in user.get('customer_ids',[]):
+        fail(403,'ACCOUNT_REQUIRED','Select your own business account.')
+    row=await db.customers.find_one({'id':cid,'status':'active','portal_enabled':{'$ne':False},
+        'customer_type':'business','business_approval_state':'approved',
+        'business_application.user_id':user['id']},{'_id':0})
+    if not row:
+        fail(403,'BUSINESS_OWNER_REQUIRED','Only the verified business owner can manage this team.')
+    return row
+
+@router.get('/profile/business/{cid}/team',response_model=Result)
+async def business_team(cid:str,user=Depends(current_user)):
+    await business_owner_customer(user,cid)
+    rows=await db.customer_contacts.find({'customer_id':cid},{'_id':0,
+        'id':1,'name':1,'email':1,'position':1,'phone':1,'language':1,'portal_user_id':1,
+        'portal_enabled':1,'portal_access':1,'portal_permissions':1,'created_at':1,
+        'record_version':1}).sort('created_at',1).limit(200).to_list(200)
+    invites=await db.customer_portal_invites.find({'customer_id':cid},{'_id':0,
+        'id':1,'contact_id':1,'status':1,'delivery_status':1,'created_at':1,
+        'expires_at':1,'accepted_at':1,'revoked_at':1}).sort('created_at',-1).limit(300).to_list(300)
+    latest={}
+    for invite in invites:
+        latest.setdefault(invite['contact_id'],invite)
+    result=[]
+    for row in rows:
+        result.append({**row,'invitation':latest.get(row['id']),
+            'team_role':row.get('team_role','viewer')})
+    return {'members':result,'roles':sorted(TEAM_ROLE_PERMISSIONS)}
+
+@router.post('/profile/business/{cid}/team',response_model=Result)
+async def add_business_team_member(cid:str,body:TeamMemberCreate,user=Depends(current_user)):
+    await business_owner_customer(user,cid)
+    await rate_limit('business-team-add:'+user['id'],20,3600)
+    email=str(body.email).strip().lower()
+    if await db.customer_contacts.find_one({'customer_id':cid,'email':email},{'_id':0,'id':1}):
+        fail(409,'TEAM_EMAIL_EXISTS','A team contact already uses this email address.')
+    if await db.users.find_one({'email':email,'roles':{'$nin':['customer','dealer']}},{'_id':0,'id':1}):
+        fail(409,'TEAM_EMAIL_RESTRICTED','This email belongs to a staff account and cannot be added as a business member.')
+    permissions_for_role=TEAM_ROLE_PERMISSIONS[body.role]
+    contact=document(customer_id=cid,name=body.name.strip(),email=email,phone=body.phone,
+        language=body.language,position=body.role,team_role=body.role,
+        primary=False,billing=body.role=='financial_advisor',technical=body.role=='technician',
+        transactional_email=True,portal_user_id=None,portal_enabled=False,portal_access='not_linked',
+        portal_permissions=permissions_for_role,created_by=user['id'])
+    await db.customer_contacts.insert_one(contact.copy())
+    await audit(user,'business.team_member_added','customer_contact',contact['id'],
+        after={'customer_id':cid,'team_role':body.role,'permissions':permissions_for_role})
+    return {'member':{k:contact.get(k) for k in ('id','name','email','phone','language','team_role','portal_permissions','created_at')},
+            'invitation_ready':True}
+
+@router.post('/profile/business/{cid}/team/{contact_id}/invite',response_model=Result)
+async def invite_business_team_member(cid:str,contact_id:str,user=Depends(current_user)):
+    await business_owner_customer(user,cid)
+    contact=await db.customer_contacts.find_one({'id':contact_id,'customer_id':cid},{'_id':0})
+    if not contact:fail(404,'TEAM_MEMBER_NOT_FOUND','Team member not found.')
+    if contact.get('portal_user_id'):fail(409,'TEAM_MEMBER_ALREADY_ACTIVE','This team member already has portal access.')
+    from customer_invites import IssueCustomerInvite,_issue
+    result=await _issue(cid,IssueCustomerInvite(contact_id=contact_id),user,manual=False)
+    await audit(user,'business.team_invitation_sent','customer_contact',contact_id,
+        after={'customer_id':cid,'delivery_queued':bool(result.get('delivery_queued'))})
+    return result
+
+@router.post('/profile/business/{cid}/team/{contact_id}/disable',response_model=Result)
+async def disable_business_team_member(cid:str,contact_id:str,user=Depends(current_user)):
+    await business_owner_customer(user,cid)
+    contact=await db.customer_contacts.find_one({'id':contact_id,'customer_id':cid},{'_id':0})
+    if not contact:fail(404,'TEAM_MEMBER_NOT_FOUND','Team member not found.')
+    if contact.get('portal_user_id'):
+        await db.customer_contacts.update_one({'id':contact_id,'customer_id':cid,'record_version':contact.get('record_version',1)},
+            {'$set':{'portal_enabled':False,'portal_access':'disabled','updated_at':now()},'$inc':{'record_version':1}})
+        await db.sessions.update_many({'user_id':contact['portal_user_id'],'revoked':False},{'$set':{'revoked':True}})
+        await db.audit_events.insert_one(document(actor_id=user['id'],action='business.team_member_disabled',
+            entity_type='customer_contact',entity_id=contact_id,after={'customer_id':cid,'portal_user_id':contact['portal_user_id']}))
+    else:
+        await db.customer_portal_invites.update_many({'customer_id':cid,'contact_id':contact_id,'status':'pending'},
+            {'$set':{'status':'revoked','revoked_at':now(),'updated_at':now()},'$unset':{'token_hash':''}})
+    await audit(user,'business.team_member_access_disabled','customer_contact',contact_id,
+        after={'customer_id':cid,'portal_user_id':contact.get('portal_user_id')})
+    return {'ok':True}
