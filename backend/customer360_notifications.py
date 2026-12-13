@@ -261,10 +261,11 @@ async def mark_read(cid:str,id:str,user=Depends(current_user)):
     return {'ok':True}
 
 
-MOBILE_PORTAL_NOTIFICATION_KINDS=['file_order_status','file_order_question','license_expiry','shop_shipment_update','support_ticket_reply']
+MOBILE_PORTAL_NOTIFICATION_KINDS=['file_order_status','file_order_question','license_expiry','shop_shipment_update','support_ticket_reply','abandoned_cart']
 MOBILE_PORTAL_NOTIFICATION_FIELDS=('id','customer_id','kind','title','created_at','order_id','order_no',
     'from_status','to_status','customer_message','days_remaining','license_id','license_domain','expires_at',
     'shipment_id','shipment_no','shipment_status','carrier','tracking_number','tracking_url',
+    'cart_item_count','cart_url',
     'ticket_id','ticket_no','subject')
 
 
