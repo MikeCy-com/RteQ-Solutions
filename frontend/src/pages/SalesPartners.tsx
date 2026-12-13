@@ -1,3 +1,4 @@
+import EuroInput from '../components/EuroInput';
 import React,{useState} from 'react';
 import {ArrowLeft,Check,Plus,Save,Users} from 'lucide-react';
 import {Link} from 'react-router-dom';
@@ -49,7 +50,7 @@ export default function SalesPartners(){
    <Field label={t('Territories (comma separated)','Περιοχές (χωρισμένες με κόμμα)')}><input maxLength={500} value={editor.territory} onChange={e=>change('territory',e.target.value)}/></Field>
    <Field label={t('Commercial tier label','Ετικέτα εμπορικής βαθμίδας')}><input maxLength={80} value={editor.tier} onChange={e=>change('tier',e.target.value)}/></Field>
    <Field label={t('Price list reference','Αναφορά τιμοκαταλόγου')}><input maxLength={100} value={editor.price_list_id||''} onChange={e=>change('price_list_id',e.target.value||null)}/></Field>
-   <Field label={t('Target amount (minor units)','Στόχος (μικρότερες μονάδες)')}><input type="number" min={0} max={10000000000} value={editor.target_minor} onChange={e=>change('target_minor',e.target.value)}/></Field>
+   <Field label={t('Target amount (€)','Στόχος (€)')}><EuroInput maxMinor={10000000000} currency={editor.target_currency} value={editor.target_minor} onMinor={digits=>change('target_minor',digits)}/></Field>
    <Field label={t('Target currency','Νόμισμα στόχου')}><input required pattern="[A-Z]{3}" maxLength={3} value={editor.target_currency} onChange={e=>change('target_currency',e.target.value.toUpperCase())}/></Field>
    <Field label={t('Contract starts at (with timezone)','Έναρξη σύμβασης (με ζώνη ώρας)')}><input type="datetime-local" value={editor.contract_starts_at} onChange={e=>change('contract_starts_at',e.target.value)}/></Field>
    <Field label={t('Contract ends at (with timezone)','Λήξη σύμβασης (με ζώνη ώρας)')}><input type="datetime-local" value={editor.contract_ends_at} onChange={e=>change('contract_ends_at',e.target.value)}/></Field>
