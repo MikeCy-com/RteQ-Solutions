@@ -9,7 +9,8 @@ from auth import current_user
 from core import Result, customer_scope, db, now, rate_limit, fail
 from shop_policy import action, order_scope
 from customer360_policy import authorize
-from shop_license_fulfilment import LicenseFulfil, fulfil_paid_license
+from shop_license_fulfilment import LicenseFulfil, fulfil_paid_license, KINDS, _expiry
+from datetime import datetime, timezone
 from shop_license_refund import LicenceCorrection, correct_refunded_licence
 
 router = APIRouter(prefix='/shop/management')
@@ -141,13 +142,68 @@ async def order_license_grants(order_id:str,user=Depends(current_user)):
     scope=await order_scope(user,'shop.licenses.assign')
     order=await db.checkout_orders.find_one({'$and':[scope,{'id':order_id}]},{'_id':0,
         'customer_id':1,'license_grants':1,'license_fulfilments':1,'license_fulfilment_status':1,'payment_status':1,
-        'license_auto_review_required':1,'license_refund_corrections':1})
+        'license_auto_review_required':1,'license_refund_corrections':1,'fulfilment_status':1})
     if not order:
         fail(404,'NOT_FOUND','Order not found.')
     await authorize(user,order['customer_id'],'licenses.write')
-    tools=await db.customer_tools.find({'customer_id':order['customer_id'],'status':'active'},
-        {'_id':0,'id':1,'product_id':1,'name':1,'serial_number':1}).limit(250).to_list(250)
-    return {**order,'eligible_tools':tools}
+    order['license_fulfilments']=[_receipt_view(item) for item in order.get('license_fulfilments') or []]
+    return order
+
+
+def _receipt_view(item):
+    return {k:item[k] for k in ('grant_key','kind','license_id','tool_id','renew_license_id','ends_at','fulfilled_at')
+            if k in item}
+
+
+@router.get('/orders/{order_id}/license-grants/options',response_model=Result)
+async def grant_options(order_id:str,grant_key:str=Query(min_length=1,max_length=240),
+                        tool_id:str|None=Query(default=None,max_length=128),
+                        q:str=Query(default='',max_length=100),user=Depends(current_user)):
+    """Read-only suggestions. The activation transaction separately verifies the selection."""
+    scope=await order_scope(user,'shop.licenses.assign')
+    order=await db.checkout_orders.find_one({'$and':[scope,{'id':order_id}]},
+        {'_id':0,'customer_id':1,'payment_status':1,'license_grants':1,'license_fulfilments.grant_key':1})
+    if not order:
+        fail(404,'NOT_FOUND','Order not found.')
+    cid=order['customer_id']
+    await authorize(user,cid,'licenses.write')
+    grant=next((g for g in order.get('license_grants',[]) if g['key']==grant_key),None)
+    if not grant or grant.get('kind') not in KINDS:
+        fail(404,'LICENSE_GRANT_NOT_FOUND','Purchased entitlement not found.')
+    if order.get('payment_status')!='paid' or any(r.get('grant_key')==grant_key for r in order.get('license_fulfilments',[])):
+        fail(409,'LICENSE_ORDER_CHANGED','Refresh the order before reviewing activation.')
+    if grant['requires_tool']:
+        query={'customer_id':cid,'status':'active','product_id':{'$in':grant['eligible_product_ids']}}
+        if not tool_id:
+            if q.strip():
+                term=re.compile(re.escape(q.strip()),re.IGNORECASE)
+                query['$or']=[{'name':term},{'serial_number':term},{'id':term}]
+            tools=await db.customer_tools.find(query,{'_id':0,'id':1,'name':1,'serial_number':1}).sort(
+                [('name',1),('id',1)]).limit(51).to_list(51)
+            return {'tools':tools[:50],'more':len(tools)>50}
+        if not await db.customer_tools.find_one({**query,'id':tool_id},{'_id':0,'id':1}):
+            fail(404,'TOOL_NOT_ELIGIBLE','An active compatible purchased tool was not found.')
+    elif tool_id is not None:
+        fail(422,'TOOL_NOT_REQUIRED','This coverage is customer-wide.')
+    collection=db[KINDS[grant['kind']]]
+    definition=grant['definition_id']
+    target={'customer_id':cid,'tool_id':tool_id}
+    overlap=await collection.find_one({**target,'status':'active','ends_at':{'$gt':now()},
+        '$or':[{'license_definition_id':definition},{'name':grant['name']}]},{'_id':0,'id':1})
+    candidates=[]
+    if grant['renewal_behavior'] in ('extend','restart'):
+        match={**target,'license_definition_id':definition,'license_type':definition,
+               'name':grant['name'],'status':{'$in':['active','expired']}}
+        if overlap:
+            match['id']=overlap['id']
+        rows=await collection.find(match,{'_id':0,'id':1,'ends_at':1}).sort(
+            [('ends_at',-1),('id',1)]).limit(51).to_list(51)
+        for row in rows:
+            end=_expiry(row.get('ends_at'))
+            if grant['renewal_behavior']=='restart' and end>datetime.now(timezone.utc):
+                continue
+            candidates.append({'id':row['id'],'ends_at':end.isoformat()})
+    return {'renewals':candidates[:50],'more':len(candidates)>50,'requires_renewal':bool(overlap)}
 
 
 @router.post('/orders/{order_id}/license-grants/fulfil',response_model=Result)
@@ -160,7 +216,7 @@ async def fulfil_order_license(order_id:str,body:LicenseFulfil,user=Depends(curr
     if not user.get('_session',{}).get('mfa_verified'):
         fail(403,'MFA_REQUIRED','A verified MFA session is required.')
     await rate_limit('shop-license-fulfil:'+user['id'],20,60)
-    return await fulfil_paid_license(order_id,body,user,{'$and':[scope,{'customer_id':order['customer_id']}]})
+    return _receipt_view(await fulfil_paid_license(order_id,body,user,{'$and':[scope,{'customer_id':order['customer_id']}]}))
 
 
 @router.post('/orders/{order_id}/license-grants/refund-correction',response_model=Result)

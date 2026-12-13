@@ -1,0 +1,5 @@
+.order-activation-summary{display:block;margin-block:.4rem;line-height:1.45;white-space:normal;min-width:9rem}
+.order-activation{margin-block:1rem}
+.order-activation ul{list-style:none;padding:0;display:grid;gap:.65rem}
+.order-activation li{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(11rem,100%),1fr));align-items:center;gap:.6rem;padding:.8rem;border:1px solid currentColor;border-color:color-mix(in srgb,currentColor 18%,transparent);border-radius:.7rem;overflow-wrap:anywhere}
+.order-activation p{font-size:.875rem;line-height:1.45}

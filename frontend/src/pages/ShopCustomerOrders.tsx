@@ -7,6 +7,7 @@ import {api} from '../api';
 import {useResourceEffect} from '../hooks';
 import {Badge,Button,DateText,Empty,Field,FormActions,Modal,Notice,PageHeading} from '../components/Elements';
 import {money} from '../components/customer360/FinancePanel';
+import {OrderProgress} from '../components/shop/OrderProgress';
 import ShipmentPanel from '../components/shop/ShipmentPanel';
 import {shopOrderAddressLines,shopOrderLineTotalMinor} from '../shop-order-details';
 import '../components/shop/returns.css';
@@ -36,7 +37,7 @@ export default function ShopCustomerOrders(){
      {['revolut','stripe'].includes(order.provider)&&<small data-testid={'customer-order-provider-'+order.id} style={{display:'block'}}>
       {order.payment_status==='paid'?(L('Paid via','Πληρώθηκε μέσω')):(L('Provider','Πάροχος'))}
       {' '}{order.provider==='revolut'?'Revolut Business':'Stripe'}
-     </small>}</td><td><Badge value={order.is_sales_order?L('Pending tax review','Εκκρεμεί φορολογικός έλεγχος'):order.fulfilment_status||'not_started'}/></td><td><div className="shop-customer-order-actions"><Button variant="secondary small" data-testid={`shop-customer-order-details-${order.id}`} onClick={()=>setDetail(order)}>{L('Details','Λεπτομέρειες')}</Button>{canRequest?<Button variant="secondary small" data-testid={`request-shop-return-${order.id}`} onClick={()=>openReturn(order)}><RotateCcw size={14}/>{L('Request return','Αίτημα επιστροφής')}</Button>:activeOrders.has(order.id)?<Badge value={returns.find(row=>row.order_id===order.id&&ACTIVE_RETURN_STATES.has(row.status))?.status||'requested'}/>:null}</div></td></tr>;})}</tbody></table></div>:<Empty title={L('No shop orders yet','Δεν υπάρχουν ακόμη παραγγελίες καταστήματος')}/>}
+     </small>}</td><td><Badge value={order.is_sales_order?L('Pending tax review','Εκκρεμεί φορολογικός έλεγχος'):order.fulfilment_status||'not_started'}/><OrderProgress order={order} language={language}/></td><td><div className="shop-customer-order-actions"><Button variant="secondary small" data-testid={`shop-customer-order-details-${order.id}`} onClick={()=>setDetail(order)}>{L('Details','Λεπτομέρειες')}</Button>{canRequest?<Button variant="secondary small" data-testid={`request-shop-return-${order.id}`} onClick={()=>openReturn(order)}><RotateCcw size={14}/>{L('Request return','Αίτημα επιστροφής')}</Button>:activeOrders.has(order.id)?<Badge value={returns.find(row=>row.order_id===order.id&&ACTIVE_RETURN_STATES.has(row.status))?.status||'requested'}/>:null}</div></td></tr>;})}</tbody></table></div>:<Empty title={L('No shop orders yet','Δεν υπάρχουν ακόμη παραγγελίες καταστήματος')}/>}
   </section>
   <section className="shop-customer-returns" data-testid="shop-customer-returns">
    <h2>{L('Return requests','Αιτήματα επιστροφής')}</h2>
@@ -55,6 +56,7 @@ export default function ShopCustomerOrders(){
     <div className="shop-customer-order-status"><div><small>{L('Payment','Πληρωμή')}</small><Badge value={detail.payment_status||'pending'}/>
       {['revolut','stripe'].includes(detail.provider)&&<small>{detail.provider==='revolut'?'Revolut Business':'Stripe'}</small>}
      </div><div><small>{L('Fulfilment','Εκτέλεση')}</small><Badge value={detail.fulfilment_status||'not_started'}/></div></div>
+    <OrderProgress order={detail} language={language} detail/>
     {detail.is_sales_order&&<><Notice>{L('You accepted this direct-sales order. RTEQ is reviewing tax treatment. No payment has been requested, no invoice has been issued, and fulfillment has not started.','Αποδεχθήκατε αυτή την παραγγελία απευθείας πώλησης. Η RTEQ ελέγχει τη φορολογική μεταχείριση. Δεν ζητήθηκε πληρωμή, δεν εκδόθηκε τιμολόγιο και δεν ξεκίνησε η εκτέλεση.')}</Notice>{detail.sales_order_option_title&&<p><strong>{L('Selected package','Επιλεγμένο πακέτο')}:</strong> {detail.sales_order_option_title}</p>}</>}
     <h3>{L('Order items','Είδη παραγγελίας')}</h3>
     <div className="table-wrap"><table><thead><tr><th>{L('Item','Είδος')}</th><th>{L('SKU','SKU')}</th><th>{L('Quantity','Ποσότητα')}</th><th>{L('Line total','Σύνολο γραμμής')}</th></tr></thead><tbody>{(detail.items||[]).map((item:any,index:number)=><tr key={item.id||`${item.product_id}-${item.variant_id||''}-${index}`} data-testid={`shop-customer-order-detail-item-${index}`}><td>{item.title||item.name||item.product_id}</td><td>{item.variant_sku||item.sku||'—'}</td><td>{item.quantity}</td><td>{typeof shopOrderLineTotalMinor(item)==='number'?money(shopOrderLineTotalMinor(item),detail.currency||'EUR',language):'—'}</td></tr>)}</tbody></table></div>
