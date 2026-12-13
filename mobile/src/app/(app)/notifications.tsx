@@ -19,7 +19,7 @@ import {
 } from '../../auth/api';
 import { useAuth } from '../../auth/AuthProvider';
 import { text, type Locale } from '../../i18n/strings';
-import { AppScreen, BrandHeader, Card, colors, typography, ErrorMessage, PrimaryButton } from '../../ui/brand';
+import { AppScreen, BrandHeader, Card, colors, ErrorMessage, PrimaryButton } from '../../ui/brand';
 
 const PUSH_INSTALLATION_KEY = 'rteq.portal.mobile.push-installation.v1';
 
@@ -312,8 +312,8 @@ function PreferenceSwitch({
 }
 
 const styles = StyleSheet.create({
-  title: { color: colors.paper, ...typography.pageTitle, marginTop: 6 },
-  subtitle: { color: colors.muted, ...typography.pageSubtitle, marginTop: 7, marginBottom: 4 },
+  title: { color: colors.paper, fontSize: 25, fontWeight: '800', marginTop: 6 },
+  subtitle: { color: colors.muted, fontSize: 13, lineHeight: 20, marginTop: 7, marginBottom: 4 },
   sectionHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 23, marginBottom: 10 },
   sectionTitle: { color: colors.paper, fontSize: 15, fontWeight: '800' },
   preferencesCard: { paddingVertical: 8, paddingHorizontal: 16 },
