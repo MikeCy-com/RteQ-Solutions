@@ -200,7 +200,7 @@ def test_catalogue_population_is_single_migration_and_never_overwrites_existing_
     from pathlib import Path
 
     source = Path(__file__).resolve().parents[1].joinpath('initialize.py').read_text()
-    assert source.count("file-service-catalogue-population-20261213") == 2
+    assert source.count("file-service-catalogue-population-20261213") == 3
     assert "price_list_services" not in source
     assert "file-service-price-list-image-20261213" not in source
     migration_start = source.index("if not await db.schema_versions.find_one({'id':'file-service-catalogue-population-20261213'}):")
