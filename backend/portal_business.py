@@ -247,6 +247,29 @@ async def add_business_team_member(cid:str,body:TeamMemberCreate,user=Depends(cu
     return {'member':{k:contact.get(k) for k in ('id','name','email','phone','language','team_role','portal_permissions','created_at')},
             'invitation_ready':True}
 
+class TeamMemberUpdate(Input):
+    name: str = Field(min_length=2,max_length=160)
+    phone: str = Field(default='',max_length=40)
+    language: Literal['en','el'] = 'en'
+    record_version: int = Field(ge=1)
+
+@router.put('/profile/business/{cid}/team/{contact_id}',response_model=Result)
+async def update_business_team_member(cid:str,contact_id:str,body:TeamMemberUpdate,user=Depends(current_user)):
+    await business_owner_customer(user,cid)
+    contact=await db.customer_contacts.find_one({'id':contact_id,'customer_id':cid},{'_id':0})
+    if not contact:fail(404,'TEAM_MEMBER_NOT_FOUND','Team member not found.')
+    if contact.get('record_version',1)!=body.record_version:
+        fail(409,'VERSION_CONFLICT','This team member changed. Refresh and try again.')
+    changed=await db.customer_contacts.update_one(
+        {'id':contact_id,'customer_id':cid,'record_version':body.record_version},
+        {'$set':{'name':body.name.strip(),'phone':body.phone.strip(),'language':body.language,'updated_at':now()},
+         '$inc':{'record_version':1}})
+    if not changed.modified_count:fail(409,'VERSION_CONFLICT','This team member changed. Refresh and try again.')
+    await audit(user,'business.team_member_profile_updated','customer_contact',contact_id,
+        before={'name':contact.get('name'),'phone':contact.get('phone'),'language':contact.get('language')},
+        after={'customer_id':cid,'name':body.name.strip(),'phone':body.phone.strip(),'language':body.language})
+    return {'ok':True}
+
 class TeamRoleChange(Input):
     role: Literal['technician','financial_advisor','operations','viewer']
     record_version: int = Field(ge=1)
