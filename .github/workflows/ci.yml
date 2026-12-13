@@ -119,6 +119,8 @@ jobs:
       - name: Build unsigned Windows installer candidate
         run: npm run dist:win
         working-directory: desktop/pos-shell
+        env:
+          RTEQ_POS_ALLOW_UNSIGNED_CI: 'true'
       - name: Upload Windows installer candidate
         uses: actions/upload-artifact@v4
         with:
