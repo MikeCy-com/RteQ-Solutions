@@ -296,6 +296,7 @@ async function smoke(browser,width,staff,launch='',account=null,shopCase='') {
         await test('wallet-selector').selectOption('b');
         await test('request-funding').waitFor();
         assert.match(await test('wallet-available').innerText(),/25/);
+        assert.equal(await test('funding-two').locator('td').nth(2).innerText(),'—');
         await visit('/portal/shop/orders');
         await test('shop-customer-order-test').waitFor();
         await page.getByLabel('Search orders').fill('missing');

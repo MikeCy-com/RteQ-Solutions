@@ -78,7 +78,7 @@ export default function WalletPage(){
   <section className="workspace-section">
    <div className="section-header"><h2>{t('funding_requests')}</h2></div>
    {d?.funding_requests?.length?<div className="table-wrap"><table><thead><tr>{['date','amount','payment_method','reference','status'].map(k=><th key={k}>{t(k)}</th>)}</tr></thead><tbody>{d.funding_requests.map((r:any)=><tr key={r.id} data-testid={`funding-${r.id}`}>
-    <td><DateText value={r.created_at}/></td><td>{r.amount_tokens} {t('tokens')}</td><td>{t(r.method)}</td><td>{r.reference}</td><td><Badge value={r.status}/></td>
+    <td><DateText value={r.created_at}/></td><td>{r.amount_tokens} {t('tokens')}</td><td>{typeof r.method==='string'&&r.method?t(r.method):'—'}</td><td>{r.reference||'—'}</td><td><Badge value={r.status}/></td>
    </tr>)}</tbody></table></div>:<Empty/>}
   </section>
   <section className="workspace-section" data-testid="wallet-refund-history">
