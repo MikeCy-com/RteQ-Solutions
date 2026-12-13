@@ -17,7 +17,7 @@ from ai_knowledge import retrieve_public
 from ai_extractive import grounded_extractive_answer
 from ai_text import redact
 from customer_assistance import guide, GUIDES, asks_for_agent, is_hours_prompt
-from assistant_policy import learn_from_reply,rank_public,needs_specialist,wants_agent,website_faq
+from assistant_policy import normalized,learn_from_reply,rank_public,needs_specialist,wants_agent,website_faq
 from notification_center import notify
 
 router=APIRouter()
@@ -339,13 +339,40 @@ async def validated_public_ai_answer(question,language,sources):
     except Exception:
         return None
 
-async def auto_answer(question,lang,category=None):
+def workshop_guide(question,lang,user):
+    """Offer navigation only for an authenticated workshop account."""
+    if not user or not user.get('roles') or set(user['roles'])-{'customer','dealer'}:
+        return None
+    if user.get('account_type')=='individual' or (
+            user.get('account_type')=='business' and user.get('business_approval_state')!='approved'):
+        return None
+    query=' '.join(normalized(question).strip(' .?!;').split())
+    if not re.fullmatch(
+        r'(?:(?:how (?:do i|can i|to)|(?:can you|are you able to) (?:help me|show me how to)) '
+        r'(?:use|navigate|get started with) (?:this |the |my )?(?:rteq )?(?:customer )?(?:workshop|portal)(?: portal)?'
+        r'|how does (?:this |the |my )?(?:portal|workshop) work'
+        r'|πωσ (?:να |μπορω να )?(?:χρησιμοποιω|χρησιμοποιησω) (?:την πυλη|το portal|το συνεργειο)(?: μου)?'
+        r'|πωσ λειτουργει (?:η πυλη|το portal|το συνεργειο)(?: μου)?)',query):
+        return None
+    el=lang=='el'
+    answer=('Στις συσκευές και άδειες θα βρείτε τα εργαλεία και την κάλυψή σας. Στην υποστήριξη επιλέξτε το εργαλείο για να ελέγξετε την άδειά του. Στις υπηρεσίες αρχείων μπορείτε να παρακολουθείτε τις παραγγελίες σας. Πατήστε το όνομά σας για το προφίλ σας.'
+            if el else 'Start in Devices & licences to find your tools and coverage. In Support, choose Request support and select a tool to check its licence. Open File service to track orders and approved downloads. Select your name at the top of the menu to edit your profile.')
+    links=[{'title':'Συσκευές και άδειες' if el else 'Devices & licences','path':'/portal/tools'},
+           {'title':'Υποστήριξη' if el else 'Support','path':'/portal/support'},
+           {'title':'Υπηρεσίες αρχείων' if el else 'File service','path':'/portal/files'}]
+    return answer,False,links,[]
+
+
+async def auto_answer(question,lang,category=None,*,account=None):
     templates=PROMPTS[lang];cat=category or intent(question);config=await settings_view(lang)
     if wants_agent(question) or (needs_specialist(question) and not is_hours_prompt(question)):
         return templates['handoff'],True,[],[]
     policy=await db.ai_settings.find_one({'id':'gateway'},{'_id':0}) or {}
     if not policy or not (policy.get('enabled') or policy.get('knowledge_only_enabled',True)):
         return templates['handoff'],True,[],[]
+    if policy.get('multilingual_guides',True):
+        navigation=workshop_guide(question,lang,account)
+        if navigation:return navigation
     guided=guide(question,config)
     if guided:
         return guided if policy.get('multilingual_guides',True) else (templates['handoff'],True,[],[])
@@ -394,7 +421,7 @@ async def send_guest(id:str,body:PublicSend,request:Request):
     row=await own_session(id,body.token)
     return await send_website_message(id,body.text,body.language,row,request,body.request_agent,body.guide_language)
 
-async def send_website_message(id:str,text:str,language:str,row:dict,request:Request,request_agent=False,guide_language=''):
+async def send_website_message(id:str,text:str,language:str,row:dict,request:Request,request_agent=False,guide_language='',*,account=None):
     await rate_limit('website-chat-message:'+id,10,60)
     host=request.client.host if request.client else 'unknown'
     await rate_limit('website-chat-ip:'+host,15,60)
@@ -416,7 +443,7 @@ async def send_website_message(id:str,text:str,language:str,row:dict,request:Req
                 else 'Your request is in the RTEQ team’s queue. An agent will reply here.')
         needs_agent,links,sources=True,[],[]
     else:
-        try:answer,needs_agent,links,sources=await auto_answer(guided_question,language,category)
+        try:answer,needs_agent,links,sources=await auto_answer(guided_question,language,category,account=account)
         except Exception:
             answer,needs_agent,links,sources=PROMPTS[language]['handoff'],True,[],[]
     if needs_agent and guide_language in GUIDES:
@@ -564,7 +591,7 @@ async def start_account_chat(body:AccountChatStart,request:Request,user=Depends(
 async def send_account_chat(id:str,body:AccountSend,request:Request,user=Depends(current_user)):
     row=await account_owned_chat(id,user)
     if row.get('status')=='closed':fail(409,'CHAT_CLOSED','Start a new conversation.')
-    return await send_website_message(id,body.text,body.language,row,request,body.request_agent,body.guide_language)
+    return await send_website_message(id,body.text,body.language,row,request,body.request_agent,body.guide_language,account=user)
 
 @router.post('/account/website-chats/{id}/key-quote')
 async def account_key_quote(id:str,body:AccountKeyQuote,user=Depends(current_user)):

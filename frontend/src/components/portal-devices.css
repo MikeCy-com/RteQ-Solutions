@@ -35,8 +35,16 @@
  .device-account select,.device-renewals select {width:100%}
 }
 
-.account-activity details{margin:.65rem 0;border:1px solid #8794a54d;border-radius:12px;padding:0 1rem;overflow-wrap:anywhere}
-.account-activity summary{padding:1rem 0;cursor:pointer;font-weight:600}
+.device-utilities{margin-inline-start:auto;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px;max-width:100%}
+.device-utilities .device-utility{display:inline-flex;justify-content:center;align-items:center;gap:6px;min-height:36px;padding:6px 10px;border:1px solid transparent;border-radius:8px;color:#37485b;background:transparent;font:inherit;font-weight:600;font-size:.81rem;cursor:pointer;text-decoration:none}
+.device-utilities .device-utility:is(:hover,[aria-expanded=true]){background:#fff5e3;border-color:#ffc670;color:#593500}
+.device-utility:focus-visible{outline:2px solid #1667b5}
+.account-activity>div:not([hidden]){margin:.65rem 0;border:1px solid #8794a54d;border-radius:12px;padding:1rem;background:var(--surface,#fff);overflow-wrap:anywhere}
+.account-activity h3{margin:.4rem 0 .8rem;font-size:1rem}
+@media(max-width:680px){
+ .device-utilities{justify-content:flex-start;margin-inline-start:0}
+ .device-utilities .device-utility{min-height:44px;padding-inline:6px;font-size:.78rem}
+}
 .account-activity fieldset{margin:0;padding:0 0 1rem;display:grid;gap:.8rem;border:0;min-width:0;max-width:34rem}
 .account-activity input{max-width:100%;min-width:0}
 .account-activity .text-link{display:block;padding:.6rem 0;white-space:normal;text-align:start}

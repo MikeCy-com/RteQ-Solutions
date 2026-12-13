@@ -1,14 +1,19 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {Download,PlusCircle} from 'lucide-react';
 import {Link} from 'react-router-dom';
 import {api,download} from '../api';
 import {useApp} from '../context';
 import {cLabel} from '../customer360-labels';
 import {Button,Field,Notice} from './Elements';
 
-export function AccountActivity({cid,register}:{cid:string;register:boolean}){
+export function AccountActivity({cid,register,children,support}:{
+ cid:string;register:boolean;children:React.ReactNode;support:React.ReactNode;
+}){
  const {language,error}=useApp(),el=language==='el';
  const t=(en:string,gr:string)=>el?gr:en;
- const [open,setOpen]=useState(false),[data,setData]=useState<any>(),[retry,setRetry]=useState(0);
+ const [panel,setPanel]=useState<'register'|'history'|null>(null);
+ const open=panel==='history';
+ const [data,setData]=useState<any>(),[retry,setRetry]=useState(0);
  useEffect(()=>{
   if(!open)return;
   let live=true;setData(undefined);
@@ -16,10 +21,22 @@ export function AccountActivity({cid,register}:{cid:string;register:boolean}){
    .catch(()=>{if(live)setData({failed:true});});
   return()=>{live=false;};
  },[cid,open,retry]);
- return <section className="account-activity">
-  {register&&<RegisterDevice cid={cid}/>}
-  <details onToggle={event=>setOpen(event.currentTarget.open)}>
-   <summary data-testid="account-history">{t('Downloads and recent activity','Λήψεις και πρόσφατη δραστηριότητα')}</summary>
+ return <>
+  <div className="device-account">
+   {children}
+   <div className="device-utilities">
+    {register&&<button className="device-utility" type="button" data-testid="register-device" aria-controls="device-registration"
+     aria-expanded={panel==='register'} onClick={()=>setPanel(panel==='register'?null:'register')}>
+     <PlusCircle size={16}/>{t('Register a device','Καταχώριση συσκευής')}</button>}
+    <button className="device-utility" type="button" data-testid="account-history" aria-controls="device-history"
+     aria-expanded={open} onClick={()=>setPanel(open?null:'history')}>
+     <Download size={16}/>{t('Downloads & activity','Λήψεις και δραστηριότητα')}</button>
+    {support}
+   </div>
+  </div>
+  <div className="account-activity">
+   {register&&<div id="device-registration" hidden={panel!=='register'}><RegisterDevice cid={cid}/></div>}
+   <div id="device-history" hidden={!open}>
    {open&&(!data?<p role="status">…</p>:data.failed?<Notice>{t('Could not load activity.','Αδυναμία φόρτωσης.')}
     <Button onClick={()=>setRetry(x=>x+1)}>{t('Retry','Επανάληψη')}</Button></Notice>:<>
     <h3>{t('Software and documents','Λογισμικό και έγγραφα')}</h3>
@@ -33,8 +50,9 @@ export function AccountActivity({cid,register}:{cid:string;register:boolean}){
      {row.kind==='order'?<Link className="text-link" to={'/portal/shop/orders?order_id='+encodeURIComponent(row.id)}>{t('Order','Παραγγελία')} · {row.name}</Link>:
      <span>{cLabel(row.action,language)} · {row.name}</span>}</li>)}</ol>
    </>)}
-  </details>
- </section>;
+   </div>
+  </div>
+ </>;
 }
 
 function RegisterDevice({cid}:{cid:string}){
@@ -57,8 +75,8 @@ function RegisterDevice({cid}:{cid:string}){
    }finally{bitmap.close();}
   }catch{setFailed(true);}finally{setBusy(false);}
  };
- return <details>
-  <summary data-testid="register-device">{t('Register a device','Καταχώριση συσκευής')}</summary>
+ return <>
+  <h3>{t('Register a device','Καταχώριση συσκευής')}</h3>
   {ticket?<Link className="text-link" to={'/portal/support/'+encodeURIComponent(ticket.id)}>{t('Awaiting staff verification','Αναμονή ελέγχου από το προσωπικό')} · {ticket.ticket_no} →</Link>:
   <form onChange={()=>{key.current='';}} onSubmit={async event=>{
    event.preventDefault();if(locked.current||busy)return;
@@ -80,5 +98,5 @@ function RegisterDevice({cid}:{cid:string}){
     <Button type="submit">{t('Send for verification','Αποστολή για έλεγχο')}</Button>
    </fieldset>
   </form>}
- </details>;
+ </>;
 }

@@ -26,10 +26,10 @@ const car = {id:'truck', make:'DAF', model:'XF', year:2020};
 const make = {id:'daf', name:'DAF', slug:'daf', status:'active', vehicle_types:['truck']};
 const config = {
   brand:{name:'RTEQ',accent:'#108070'}, content:{en:{}},labels:{en:{}},admin_nav:[],
-  portal_nav:['vehicles','tools','support'].map(id=>({id,label_key:id,icon:'car',path:'/portal/'+id,visible:true})),
+  portal_nav:['vehicles','tools','support','profile','remote'].map(id=>({id,label_key:id,icon:'car',path:'/portal/'+id,visible:true})),
 };
 const customer = {id:'sample',name:'Test Workshop',roles:['customer'],account_type:'business',
-  business_approval_state:'approved', customer_ids:['shop'],permissions:['self.read','self.write']};
+  business_approval_state:'approved', customer_ids:['shop'],permissions:['self.read','self.write','remote.read','remote.write']};
 const admin = {id:'reviewer', name:'Test Reviewer',roles:['super_admin'],
   permissions:['tuning.catalog.read','tuning.catalog.manage','operations.alerts.read']};
 function respond(url,staff,account) {
@@ -52,14 +52,17 @@ function respond(url,staff,account) {
       if(url.searchParams.get('before')==='turn-1')
         return {chat,has_earlier:false,messages:[{id:'first',role:'user',body:'Earlier question'}]};
       return {chat,has_earlier:true,messages:Array.from({length:180},(_,i)=>({
-        id:'turn-'+(i+1),role:i===179?'agent':'user',body:i===179?'Latest reply':'Turn '+i
+        id:'turn-'+(i+1),created_at:'2026-03-01T10:00:00Z',role:i===179?'agent':'user',body:i===179?'Latest reply':'Turn '+i
       }))};
     }
     case '/shop/saved-cart': return {tag:'test',items:[{product_id:'adapter',quantity:1}],idle:true};
     case '/shop/device-matches/shop': return [{id:'adapter',title:{en:'Workshop adapter'},slug:'adapter',tools:['Tool active']}];
     case '/support/request-accounts': return [{id:'shop',name:'Test Workshop'}];
-    case '/support/tickets': return [{id:'existing',ticket_no:'RT-EXAMPLE',subject:'Connection help',
+    case '/support/tickets': return [{id:'existing',customer_id:'shop',tool_id:'active',ticket_no:'RT-EXAMPLE',subject:'Connection help',
       customer_name:'Test Workshop',status:'working',priority:'normal',created_at:'2026-03-01'}];
+    case '/remote/requests': return [{id:'review',ticket_no:'RT-EXAMPLE',ticket_id:'existing',device_name:'Workshop PC',
+      state:'awaiting_consent',mode:'attended',purpose:'Check connection'}];
+    case '/customers/shop/360/endpoints': return [{id:'pc',name:'Workshop PC',tool_id:'active'},{id:'other',name:'Other device',tool_id:'expired'}];
     case '/support/ticket-options': return {vehicles:[car],tools:['missing','expired','active'].map(id=>({
       id,name:'Tool '+id,brand:'Example',sku:'SKU-'+id,serial_hint:id==='active'?'••••8472':'••••1234'}))};
     case '/support/tool-coverage': {
@@ -210,18 +213,26 @@ async function smoke(browser,width,staff,launch='',account=null) {
         assert.equal(await test('workspace-view-website').count(),0);
         assert.equal(await test('install-rteq').count(),0);
         const canRequest=!staff && (!account || account.permissions.some(p=>['self.write','dealer.read'].includes(p)));
-        assert.equal(await test('dashboard-request-support').count(),canRequest?1:0);
-        assert.equal(await test('dashboard-assistant').count(),staff?0:1);
+        assert.equal(await test('dashboard-request-support').count(),0);
+        assert.equal(await test('dashboard-assistant').count(),0);
         if(!staff){
-          assert.equal(await test('dashboard-assistant').getAttribute('href'),'/portal/assistant');
-          if(canRequest)assert.equal(await test('dashboard-request-support').getAttribute('href'),'/portal/support/new');
+          assert.equal(await test('sidebar-profile').getAttribute('href'),'/portal/profile');
+          assert.equal(await test('workspace-nav-profile').count(),0);
+          assert.equal(await test('workspace-nav-customer_assistant').getAttribute('href'),'/portal/assistant');
+          assert.equal(await test('workspace-nav-support').getAttribute('href'),'/portal/support');
         }
         await test('workspace-mobile-menu').click();
         await test('brand-home-link').click();
         assert.equal(await test('workspace-mobile-menu').getAttribute('aria-expanded'),'false');
         assert.equal(new URL(page.url()).pathname,home);
+        if(!staff){
+          await test('workspace-mobile-menu').click();
+          await test('workspace-nav-support').click();
+          await test('support-overview').waitFor();
+          assert.equal(await test('new-ticket-button').count(),canRequest?1:0);
+        }
         if(canRequest){
-          await test('dashboard-request-support').click();
+          await test('new-ticket-button').click();
           await test('ticket-tool').waitFor();
           assert.equal(new URL(page.url()).pathname,'/portal/support/new');
           assert.equal(await test('ticket-subject').count(),0);
@@ -325,6 +336,8 @@ async function smoke(browser,width,staff,launch='',account=null) {
       await page.getByText('Reader manual.pdf',{exact:false}).first().waitFor();
       assert.equal(await page.locator('.account-activity a').getAttribute('href'),'/portal/shop/orders?order_id=purchase');
       await test('register-device').click();
+      assert.equal(await test('account-history').getAttribute('aria-expanded'),'false');
+      assert.equal(await test('register-device').getAttribute('aria-expanded'),'true');
       assert.ok(await page.locator('.account-activity').evaluate(section=>section.scrollWidth<=section.clientWidth+1));
       await page.getByLabel('Serial number',{exact:true}).fill('DEVICE-1234');
       assert.match(await test('renewal-estimate').innerText(),/125/);
@@ -358,6 +371,25 @@ async function smoke(browser,width,staff,launch='',account=null) {
       assert.equal(await test('ticket-category').inputValue(),'sales');
       assert.match(await subject.inputValue(),/Tool expired/);
       console.log(width,'Registered device to expired coverage and unsent quote passed');
+      await visit('/portal/remote');
+      await test('remote-consent-review').click();
+      assert.match(await test('remote-consent-context').innerText(),/RT-EXAMPLE.*Workshop PC.*Check connection.*Attended/);
+      assert.ok(await test('remote-consent-confirm').isDisabled());
+      await test('remote-consent-cancel').click();
+      await test('new-remote-request').click();
+      await test('remote-ticket').selectOption('existing');
+      await test('remote-device').selectOption('pc');
+      assert.equal(await test('remote-device').locator('option[value=other]').count(),0);
+      await visit('/portal/files');
+      const circuit=test('circuit-files');
+      await circuit.waitFor();
+      assert.ok(await circuit.evaluate(svg=>{
+        const bounds=svg.getBoundingClientRect(),box=svg.parentElement.getBoundingClientRect();
+        return bounds.width>150 && bounds.left>=box.left && bounds.right<=box.right && bounds.right<=window.innerWidth;
+      }));
+      await page.emulateMedia({reducedMotion:'reduce'});
+      assert.equal(await circuit.locator('.service-trace').evaluate(path=>getComputedStyle(path).animationName),'none');
+      console.log(width,'remote consent, endpoint matching and file illustration passed');
       console.log(width,'support coverage changes, read-only garage, vehicle context and renewal passed');
     }
     if(!launch){
@@ -365,7 +397,14 @@ async function smoke(browser,width,staff,launch='',account=null) {
       const area=test(staff?'website-chat-inbox':'chat-panel');
       await area.getByText('Latest reply',{exact:true}).waitFor();
       if(staff)await test('chat-ownership').waitFor();
-      else assert.equal(await test('request-live-agent').count(),0);
+      else {
+        assert.equal(await test('request-live-agent').count(),0);
+        await test('portal-chat-guide').click();
+        assert.equal(await area.locator('.portal-chat-help a').count(),3);
+        await test('portal-chat-guide').click();
+        assert.equal(await area.locator('.portal-chat-byline time').last().getAttribute('datetime'),'2026-03-01T10:00:00Z');
+        assert.ok(await area.evaluate(panel=>panel.scrollWidth<=panel.clientWidth+1));
+      }
       await area.getByTestId('earlier-chat-turns').click();
       await area.getByText('Earlier question',{exact:true}).waitFor();
       assert.equal(await area.getByText('Latest reply',{exact:true}).count(),1);

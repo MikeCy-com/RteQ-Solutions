@@ -10,7 +10,6 @@ import FileOrderNotifications from '../components/FileOrderNotifications';
 import StaffNoteNotifications from '../components/StaffNoteNotifications';
 import StaffSupportNotifications from '../components/StaffSupportNotifications';
 import StaffOperationsOverview,{type AwayBriefing} from '../components/StaffOperationsOverview';
-import {canRequestSupport,isPortalCustomer} from '../support-access';
 import '../dashboard.css';
 
 function zonedLocalToIso(value:string,zone:string){
@@ -107,14 +106,6 @@ export default function Dashboard(){
    updatedAt={updatedAt} stale={stale} briefing={briefing} briefingUnavailable={briefingUnavailable}
    chats={chats} chatsUnavailable={chatsUnavailable} has={has} onSchedule={openAppointment}/>:<>
   <section className="workspace-banner" style={{backgroundImage:`url(${config.brand.hero_image})`}}><div className="banner-shade"/><div><span className="eyebrow" data-testid="dashboard-date">{new Date().toLocaleDateString(language==='el'?'el-GR':'en-GB',{weekday:'long',day:'numeric',month:'long',year:'numeric'})}</span><h1 data-testid="dashboard-greeting">{t('welcome_back')}, {user.name.split(' ')[0]}.</h1><p data-testid="dashboard-subtitle">{t('operations_subtitle')}</p></div><div className="banner-mark" aria-hidden="true">RTEQ<span>OS</span></div></section>
-  {isPortalCustomer(user)&&<nav className="portal-support-links" aria-label={language==='el'?'Βοήθεια και υποστήριξη':'Help and support'}>
-   {canRequestSupport(user)&&<Link className="portal-support-request" data-testid="dashboard-request-support" to="/portal/support/new">
-    <Headset size={19} aria-hidden="true"/>{language==='el'?'Αίτημα υποστήριξης':'Request support'}
-   </Link>}
-   <Link data-testid="dashboard-assistant" to="/portal/assistant">
-    <Icon name="message" size={19} aria-hidden="true"/>{language==='el'?'Βοηθός AI RteQ':'RteQ AI Assistant'}
-   </Link>
-  </nav>}
   <div className="stats-grid">{portal?<><Stat label={t('available')} value={d?.wallet?.available??'—'} icon="wallet" detail={t('tokens')}/><Stat label={t('open_tickets')} value={d?.tickets??'—'} icon="headset"/><Stat label={t('tools')} value={d?.entitlements??'—'} icon="wrench"/><Stat label={t('file_queue')} value={d?.file_orders??'—'} icon="files"/></>:<><Stat label={t('open_tickets')} value={d?.tickets??'—'} icon="headset"/><Stat label={t('file_queue')} value={d?.file_orders??'—'} icon="files"/><Stat label={t('active_customers')} value={d?.customers??'—'} icon="users"/><Stat label={t('unread_messages')} value={d?.messages??'—'} icon="message"/></>}</div>
   {updatedAt&&<div className="operations-updated" data-testid="operations-updated-at" aria-live="polite">{t('last_updated')}: {new Date(updatedAt).toLocaleTimeString(language==='el'?'el-GR':'en-GB',{hour:'2-digit',minute:'2-digit',second:'2-digit'})}</div>}
   {portal&&(user?.roles||[]).some((r:string)=>['customer','dealer'].includes(r))&&<FileOrderNotifications/>}
