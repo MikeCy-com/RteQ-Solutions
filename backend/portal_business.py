@@ -247,6 +247,28 @@ async def add_business_team_member(cid:str,body:TeamMemberCreate,user=Depends(cu
     return {'member':{k:contact.get(k) for k in ('id','name','email','phone','language','team_role','portal_permissions','created_at')},
             'invitation_ready':True}
 
+class TeamRoleChange(Input):
+    role: Literal['technician','financial_advisor','operations','viewer']
+    record_version: int = Field(ge=1)
+
+@router.put('/profile/business/{cid}/team/{contact_id}/role',response_model=Result)
+async def change_business_team_role(cid:str,contact_id:str,body:TeamRoleChange,user=Depends(current_user)):
+    await business_owner_customer(user,cid)
+    contact=await db.customer_contacts.find_one({'id':contact_id,'customer_id':cid},{'_id':0})
+    if not contact:fail(404,'TEAM_MEMBER_NOT_FOUND','Team member not found.')
+    if contact.get('record_version',1)!=body.record_version:
+        fail(409,'VERSION_CONFLICT','This team member changed. Refresh and try again.')
+    role_permissions=TEAM_ROLE_PERMISSIONS[body.role]
+    changed=await db.customer_contacts.update_one(
+        {'id':contact_id,'customer_id':cid,'record_version':body.record_version},
+        {'$set':{'team_role':body.role,'position':body.role,'portal_permissions':role_permissions,'updated_at':now()},
+         '$inc':{'record_version':1}})
+    if not changed.modified_count:fail(409,'VERSION_CONFLICT','This team member changed. Refresh and try again.')
+    await audit(user,'business.team_member_role_changed','customer_contact',contact_id,
+        before={'team_role':contact.get('team_role','viewer')},
+        after={'customer_id':cid,'team_role':body.role,'permissions':role_permissions})
+    return {'ok':True,'team_role':body.role,'portal_permissions':role_permissions}
+
 @router.post('/profile/business/{cid}/team/{contact_id}/invite',response_model=Result)
 async def invite_business_team_member(cid:str,contact_id:str,user=Depends(current_user)):
     await business_owner_customer(user,cid)
