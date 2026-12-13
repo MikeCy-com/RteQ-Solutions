@@ -282,6 +282,26 @@ class OnlineQuotePricingTests(unittest.TestCase):
         self.assertEqual(address['country_code'], 'CY')
         self.assertEqual(address['line1'], '1 Example Street')
 
+    def test_quote_uses_published_tool_setting_even_when_draft_type_changes(self):
+        async def resolve(*args):
+            return dict(unit_price_minor=1000, currency='EUR', rule_id=None, price_source='retail')
+
+        for kind, flags, expected in [
+            ('physical', {}, True),
+            ('physical', {'requires_tool_registration': False}, False),
+            ('accessory', {'requires_tool_registration': True}, False),
+            ('support_license', {}, False),
+        ]:
+            with self.subTest(kind=kind, flags=flags):
+                published = dict(title={'en': 'Test item'}, purchase_mode='purchase',
+                                 price_minor=1000, product_type=kind, **flags)
+                row = dict(id='reader', product_type='digital', publication=published)
+                with patch.object(payments, 'db', SimpleNamespace(products=Products(row))), \
+                     patch.object(payments, 'resolve_price', resolve):
+                    lines = run_immediate_coroutine(quote_items([CartItem(product_id='reader', quantity=1)]))
+                self.assertEqual(lines[0]['product_type'], kind)
+                self.assertIs(lines[0]['requires_tool_registration'], expected)
+
     def test_quote_uses_shared_price_resolver_and_snapshots_applied_rule(self):
         row = {
             "id": "product-1",

@@ -225,8 +225,12 @@ async def register_order_tool(order_id: str, body: ToolRegistration, user=Depend
         if await db.customer_tools.find_one({'serial_number': serial, '$or': [
                 {'brand': brand}, {'product_id': body.product_id}]}, {'_id': 1}, session=session):
             fail(409, 'DUPLICATE_TOOL', 'This tool is already registered. Review the existing record.')
-        data = Tool(name=line['title'][:180], brand=body.brand, serial_number=body.serial_number,
-                    sku=line.get('variant_sku') or line.get('sku') or '', product_id=line['product_id'],
+        title = (line.get('title') or '').strip()
+        sku = line.get('variant_sku') or line.get('sku') or ''
+        # A published display name can be a single character. CRM names require two.
+        name = title if len(title) >= 2 else (sku if len(sku) >= 2 else 'Tool')
+        data = Tool(name=name[:180], brand=body.brand, serial_number=body.serial_number,
+                    sku=sku, product_id=line['product_id'],
                     purchase_reference=order_id, purchase_date=current['verified_at'][:10]).model_dump(exclude={'record_version'})
         identity = body.brand.casefold() + ':' + body.serial_number.casefold()
         tool = document(**data, customer_id=cid, created_by=user['id'], dedupe_key=digest(cid + ':' + identity),
