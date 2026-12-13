@@ -1,5 +1,6 @@
 import React,{useRef,useState} from 'react';
 import {Link,useLocation,useNavigate} from 'react-router-dom';
+import ServiceOverview from '../components/ServiceOverview';
 import {Plus,ArrowUpRight,Paperclip} from 'lucide-react';
 import {toast} from 'sonner';
 import {api,uploadFile} from '../api';
@@ -153,7 +154,8 @@ function SupportPage(){
  };
  const slaLabel=(state:string)=>language==='el'?({pending:'Σε αναμονή',met:'Εντός στόχου',breached:'Εκπρόθεσμη',paused:'Παύση'} as any)[state]||state:state;
  return <>
-  {!creating&&<><PageHeading title={t('support')} subtitle={t('support_subtitle')} action={canRequest&&<Button data-testid="new-ticket-button" onClick={()=>navigate('/portal/support/new')}><Plus size={17}/>{tr('Request support','Αίτημα υποστήριξης')}</Button>}/>
+  {!creating&&<><PageHeading title={t('support')} subtitle={portal?undefined:t('support_subtitle')} action={canRequest&&<Button data-testid="new-ticket-button" onClick={()=>navigate('/portal/support/new')}><Plus size={17}/>{tr('Request support','Αίτημα υποστήριξης')}</Button>}/>
+  {portal&&<ServiceOverview kind="support" language={language} canCreate={canRequest}/>}
   {portal&&(user?.roles||[]).some((r:string)=>['customer','dealer'].includes(r))&&<SupportTicketNotifications/>}
   {queueState==='loading'?<p role="status">{t('loading')}</p>:queueState==='failed'?
    <Notice>{tr('Could not load requests.','Δεν φορτώθηκαν τα αιτήματα.')}
@@ -170,7 +172,21 @@ function SupportPage(){
      onClick={()=>{setSearch('');setStatus('');}}>{tr('Clear filters','Καθαρισμός φίλτρων')}</Button>}
    </div>
    {!visible.length?<Notice>{tr('No requests match these filters.','Δεν υπάρχουν αιτήματα με αυτά τα φίλτρα.')}</Notice>:
-   <div className="table-wrap"><table><thead><tr>{['reference','subject','customer','priority','status','sla','date','actions'].map(key=><th key={key}>{key==='sla'?'SLA':t(key)}</th>)}</tr></thead><tbody>{visible.map(row=><tr key={row.id} data-testid={'ticket-row-'+row.id}><td><span className="mono">{row.ticket_no}</span></td><td><Link data-testid={'open-ticket-'+row.id} className="text-link" to={(portal?'/portal':'/workspace')+'/support/'+row.id}>{row.subject}</Link>{!portal&&row.suggested_topic&&<small> · {row.suggested_topic.topic}</small>}</td><td>{row.customer_name}</td><td><span className={'priority priority-'+row.priority}>{t(row.priority)}</span></td><td><Badge value={row.status}/></td><td>{row.sla?.configured?<span className={'support-sla-state support-sla-'+row.sla.first_response_state} data-testid={'ticket-sla-'+row.id}>{slaLabel(row.sla.first_response_state)} · {slaLabel(row.sla.resolution_state)}</span>:'—'}</td><td><DateText value={row.created_at}/></td><td><ArrowUpRight size={16}/></td></tr>)}</tbody></table></div>}</>:<Empty/>}
+   portal?<div className="service-list">{visible.map(row=>
+    <article key={row.id} className="service-ticket" data-testid={'ticket-row-'+row.id}>
+     <header><span className="mono">{row.ticket_no}</span><Badge value={row.status}/></header>
+     <h3><Link data-testid={'open-ticket-'+row.id} to={'/portal/support/'+row.id}>
+      {row.subject}<ArrowUpRight size={18} aria-hidden="true"/>
+     </Link></h3>
+     <p>{row.customer_name}</p>
+     {row.sla?.configured&&<p data-testid={'ticket-sla-'+row.id}>
+      {tr('First reply','Πρώτη απάντηση')} · {slaLabel(row.sla.first_response_state)}<br/>
+      {tr('Resolution','Επίλυση')} · {slaLabel(row.sla.resolution_state)}
+     </p>}
+     <footer><span className={'priority priority-'+row.priority}>{t(row.priority)}</span><DateText value={row.created_at}/></footer>
+    </article>
+   )}</div>:
+   <div className="table-wrap"><table><thead><tr>{['reference','subject','customer','priority','status','sla','date','actions'].map(key=><th key={key}>{key==='sla'?'SLA':t(key)}</th>)}</tr></thead><tbody>{visible.map(row=><tr key={row.id} data-testid={'ticket-row-'+row.id}><td><span className="mono">{row.ticket_no}</span></td><td><Link data-testid={'open-ticket-'+row.id} className="text-link" to={(portal?'/portal':'/workspace')+'/support/'+row.id}>{row.subject}</Link>{!portal&&row.suggested_topic&&<small> · {row.suggested_topic.topic}</small>}</td><td>{row.customer_name}</td><td><span className={'priority priority-'+row.priority}>{t(row.priority)}</span></td><td><Badge value={row.status}/></td><td>{row.sla?.configured?<span className={'support-sla-state support-sla-'+row.sla.first_response_state} data-testid={'ticket-sla-'+row.id}>{slaLabel(row.sla.first_response_state)} · {slaLabel(row.sla.resolution_state)}</span>:'—'}</td><td><DateText value={row.created_at}/></td><td><ArrowUpRight size={16}/></td></tr>)}</tbody></table></div>}</>:portal?<Notice>{tr('No support requests yet. Your requests and replies will appear here.','Δεν υπάρχουν αιτήματα ακόμη. Τα αιτήματα και οι απαντήσεις θα εμφανιστούν εδώ.')}</Notice>:<Empty/>}
   {!portal&&user.permissions?.includes('support.assign')&&<><InboundSupportInbox/><SupportSLAReport/><SupportRoutingRules/><SupportSLAPolicy/></>}
   </>}
   {creating&&<section className="support-request-page">

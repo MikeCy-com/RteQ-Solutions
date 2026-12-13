@@ -1,0 +1,8 @@
+.service-circuit{display:block;width:100%;height:auto;max-width:400px;justify-self:center;min-width:0;color:#8291a3}
+.service-trace{stroke:#df8100}
+@media (prefers-reduced-motion:no-preference){
+ .service-trace{stroke-dasharray:12 88;animation:service-transfer 2.2s ease-in-out 2 forwards}
+ .service-arrival{animation:service-arrive 2.2s ease-in-out 2}
+ @keyframes service-transfer{0%{stroke-dashoffset:12}70%,100%{stroke-dashoffset:-88}}
+ @keyframes service-arrive{0%,55%{opacity:0}70%,100%{opacity:1}}
+}

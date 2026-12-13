@@ -1,7 +1,8 @@
 import React from 'react';
-import {ArrowUpRight,Cpu,FileCheck2,FileDown,FileUp,ShieldCheck} from 'lucide-react';
+import {ArrowUpRight,Cpu,FileDown,FileUp,ShieldCheck} from 'lucide-react';
 import {Link} from 'react-router-dom';
 import {Badge,DateText} from './Elements';
+import ServiceIllustration from './ServiceIllustration';
 import './CustomerFileService.css';
 
 export function CustomerFileServiceIntro({language}:{language:string}){
@@ -17,13 +18,9 @@ export function CustomerFileServiceIntro({language}:{language:string}){
    <p className="customer-file-eyebrow">RTEQ / FILE SERVICES</p>
    <h2>{el?'Το αρχικό σας αρχείο. Στα σωστά χέρια.':'Your original file. In the right hands.'}</h2>
    <p>{el?'Μία παραγγελία για το αρχικό αρχείο, τις επεξεργασμένες εκδόσεις και την τελική παράδοση. Ξεκινήστε από το «Αίτημα υπηρεσίας».':'One order connects your original ECU / TCU read, our technical work, every revision and your approved download. Start with Request file service.'}</p>
-   <div className="customer-file-intro-tags"><span>{el?'Κρυπτογραφικά ελεγχόμενη ακεραιότητα':'File integrity checked'}</span><span>{el?'Παρακολούθηση σε πραγματικό χρόνο μετά την ανανέωση':'Track status in your account'}</span></div>
+   <div className="customer-file-intro-tags"><span>{el?'Κρυπτογραφικά ελεγχόμενη ακεραιότητα':'File integrity checked'}</span><span>{el?'Παρακολούθηση κατάστασης':'Track status in your account'}</span></div>
   </div>
-  <div className="customer-file-intro-visual" aria-hidden="true">
-   <div className="customer-file-chip"><Cpu size={39}/><small>ECU / TCU</small></div>
-   <div className="customer-file-signal"><i/><i/><i/></div>
-   <div className="customer-file-vault"><FileCheck2 size={43}/><small>RTEQ FILE DESK</small></div>
-  </div>
+  <ServiceIllustration kind="files"/>
   <ol className="customer-file-steps">
    {steps.map((step,index)=><li key={index}><span className="customer-file-step-icon"><step.icon size={18}/></span><span><b>{index+1}. {step.title}</b><small>{step.copy}</small></span></li>)}
   </ol>

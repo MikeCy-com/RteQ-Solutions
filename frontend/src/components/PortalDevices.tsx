@@ -42,16 +42,15 @@ export default function PortalDevices(){
     <Button variant="secondary small" onClick={()=>navigate(location.pathname,{replace:true,state:null})}>
      {el?'Οι λογαριασμοί μου':'View my accounts'}</Button>
    </Notice>:!account?<Notice>{el?'Δεν υπάρχει πρόσβαση σε συσκευές ή άδειες.':'You do not have device or licence access on any account.'}</Notice>:<>
-    <div className="device-account">
+    <AccountActivity key={account.id} cid={account.id} register={account.tools&&canRequest}
+     support={canRequest&&<Link className="device-utility" data-testid="account-support" to="/portal/support/new"
+      state={{cid:account.id,fromDevices:true,deviceTab:tab}}>{el?'Αίτημα υποστήριξης':'Request support'} <ArrowUpRight size={14}/></Link>}>
      {list.length>1?<label>{el?'Λογαριασμός':'Account'}
       <select data-testid="device-account" value={account.id} onChange={event=>choose(event.target.value)}>
        {list.map(row=><option key={row.id} value={row.id}>{row.name}{duplicate(row)?' · '+row.id.slice(-8):''}</option>)}
       </select>
      </label>:<strong>{account.name}</strong>}
-     {canRequest&&<Link className="btn secondary small" data-testid="account-support" to="/portal/support/new"
-      state={{cid:account.id,fromDevices:true,deviceTab:tab}}>{el?'Αίτημα υποστήριξης':'Request support'} <ArrowUpRight size={14}/></Link>}
-    </div>
-    <AccountActivity key={account.id} cid={account.id} register={account.tools&&canRequest}/>
+    </AccountActivity>
     {account.licences&&<Renewals key={'renew-'+account.id} cid={account.id} canRequest={canRequest} deviceTab={tab}/>}
     {account.tools&&user.customer_ids?.includes(account.id)&&<DeviceMatches key={'matches-'+account.id} cid={account.id}/>}
     <div className="c360-subnav">{tabs.map(key=><button type="button" data-testid={'portal-asset-tab-'+key} aria-pressed={tab===key}

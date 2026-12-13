@@ -2,9 +2,9 @@
 .remote-journey{display:grid;gap:12px;padding:16px 18px;margin:13px 0;border:1px solid var(--line,#d7dfe5);border-radius:14px;background:var(--surface-soft,#f8f9fa)}
 .remote-journey-steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;position:relative}
 .remote-journey-step{position:relative;display:grid;justify-items:center;align-content:start;gap:6px;text-align:center;color:var(--muted,#657380);min-width:0}
-.remote-journey-step small{font-size:var(--fs-xs,.75rem);line-height:1.4}
+.remote-journey-step small{font-size:var(--fs-xs,.75rem);line-height:1.4;overflow-wrap:anywhere}
 .remote-journey-icon{position:relative;z-index:1;display:grid;place-items:center;width:42px;height:42px;border-radius:50%;background:var(--surface,#fff);border:1px solid var(--line,#d7dfe5);color:var(--muted,#657380)}
-.remote-journey-step.is-current .remote-journey-icon{color:var(--accent,#dfad44);border-color:var(--accent,#dfad44);animation:remote-breathe 2.4s ease-in-out infinite}
+.remote-journey-step.is-current .remote-journey-icon{color:var(--accent,#dfad44);border-color:var(--accent,#dfad44);animation:remote-breathe 2.4s ease-in-out 2}
 .remote-journey-step.is-done .remote-journey-icon{color:var(--accent,#dfad44);border-color:var(--accent,#dfad44)}
 .remote-journey.is-revoked .remote-journey-icon{animation:none}
 .remote-journey-caption{font-size:var(--fs-sm,.875rem);line-height:1.5;color:var(--muted,#657380);margin:0;text-align:center}

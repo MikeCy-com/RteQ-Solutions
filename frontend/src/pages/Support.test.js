@@ -199,7 +199,8 @@ test('queue load errors offer a retry instead of displaying an empty inbox',asyn
  await act(async()=>root.render(<Support/>));
  expect(node.textContent).toContain('Could not load requests');
  await act(async()=>node.querySelector('aside button').click());
- expect(node.textContent).toContain('empty');
+ expect(node.textContent).toContain('No support requests yet.');
+ expect(node.textContent).not.toContain('Could not load requests');
  expect(api).toHaveBeenCalledTimes(2);
  await act(async()=>root.unmount());
 });
