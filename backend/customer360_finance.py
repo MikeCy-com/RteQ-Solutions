@@ -2,13 +2,54 @@ import csv,io,hashlib,json
 from datetime import datetime
 from fastapi import APIRouter,Depends,Header,Response
 from auth import current_user
-from core import db,Result,document,now,fail,audit,digest,staff
+from core import db,Result,document,now,fail,audit,digest,staff,Input,permissions
+from pydantic import Field
+from pymongo.errors import DuplicateKeyError
 from customer360_policy import authorize
 from business_notification_events import emit_business_notice
 from customer360_models import InvoiceDraft,WalletRequest,PaymentRequest
 from shop_invoice_pdf import invoice_pdf_response, credit_note_pdf_response
 
 router=APIRouter(prefix='/customers/{cid}/360/finance')
+
+class CreditPolicy(Input):
+    currency:str=Field(pattern=r'^[A-Z]{3}$')
+    limit_minor:int|None=Field(ge=0,le=99999999999,strict=True)
+    revision:int=Field(ge=0,strict=True)
+
+
+def credit_key(cid):
+    return 'credit-'+digest(cid)
+
+
+@router.put('/credit-limit',response_model=Result)
+async def set_credit(cid:str,body:CreditPolicy,user=Depends(current_user)):
+    if not staff(user) or 'finance.write' not in permissions(user):
+        fail(403,'FINANCE_REQUIRED','Finance access required.')
+    await authorize(user,cid,'finance.read')
+    await authorize(user,cid,'finance.write')
+    key=credit_key(cid)
+    previous=await db.shop_settings.find_one({'id':key},{'_id':0,'revision':1,'limits':1}) or {}
+    if body.revision!=previous.get('revision',0):
+        fail(409,'VERSION_CONFLICT','Credit settings changed. Refresh and try again.')
+    limits=dict(previous.get('limits',{}))
+    if body.limit_minor is None:
+        limits.pop(body.currency,None)
+    else:
+        limits[body.currency]=body.limit_minor
+    try:
+        if not body.revision:
+            await db.shop_settings.insert_one(document(id=key,revision=1,limits=limits))
+        else:
+            result=await db.shop_settings.update_one({'id':key,'revision':body.revision},
+                {'$set':{'limits':limits,'updated_at':now()},'$inc':{'revision':1}})
+            if not result.matched_count:
+                fail(409,'VERSION_CONFLICT','Credit settings changed. Refresh and try again.')
+    except DuplicateKeyError:
+        fail(409,'VERSION_CONFLICT','Credit settings changed. Refresh and try again.')
+    await audit(user,'customer.credit_limit','customer',cid,before=previous.get('limits',{}),after=limits)
+    return {'limits':limits,'revision':body.revision+1}
+
 
 async def wallet_totals(cid):
     grouped=await db.wallet_entries.aggregate([{'$match':{'customer_id':cid}},{'$group':{'_id':'$type','amount':{'$sum':'$amount_tokens'}}},{'$project':{'_id':0,'type':'$_id','amount':1}}]).to_list(20)
@@ -109,6 +150,9 @@ async def finance(cid:str,user=Depends(current_user)):
             })
         for invoice in rows['invoices']:
             invoice['payment_methods']=by_invoice.get(invoice['id'],[])
+    if staff(user):
+        rows['credit_policy']=await db.shop_settings.find_one({'id':credit_key(cid)},
+            {'_id':0,'limits':1,'revision':1}) or {'limits':{},'revision':0}
     return {**rows,'wallet':await wallet_totals(cid),'totals_by_currency':await accounting_totals(cid),'posting_enabled':False,'gate':'Financial posting and invoice issue require approved tax/wallet rules and transaction-capable infrastructure.'}
 
 async def draft_invoice(cid,body,user,key):

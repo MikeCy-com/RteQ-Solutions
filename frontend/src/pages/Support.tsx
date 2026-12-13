@@ -91,8 +91,9 @@ function SupportPage(){
      const subject=tr('Licence renewal','Ανανέωση άδειας')+' · '+row.name;
      const device=data.tools?.find((tool:any)=>tool.id===row.tool_id);
      const label=[row.tool_name,row.serial_hint].filter(Boolean).join(' · ');
+     const estimate=row.estimate?' · '+tr('Estimate','Εκτίμηση')+' '+(row.estimate.amount_minor/100).toFixed(2)+' '+row.estimate.currency:'';
      setF({...newForm(),category:'sales',tool_id:device?.id||'',subject:subject.slice(0,200),
-      description:tr('Please send a renewal quote for ','Ζητώ προσφορά ανανέωσης για ')+row.name+' ('+row.ends_at.slice(0,10)+') · '+row.id+(label?' · '+label:'')});
+      description:tr('Please send a renewal quote for ','Ζητώ προσφορά ανανέωσης για ')+row.name+' ('+row.ends_at.slice(0,10)+') · '+row.id+(label?' · '+label:'')+estimate});
     });
    }
    initialSelection.current=null;

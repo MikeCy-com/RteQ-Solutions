@@ -8,7 +8,7 @@ import './StaffEventBell.css';
 
 type PortalNotice={id:string;customer_id:string;kind:string;created_at?:string;
  title?:string;order_no?:string;ticket_no?:string;order_id?:string;ticket_id?:string;
- license_id?:string;subject?:string;to_status?:string;shipment_status?:string;read_by?:string[]};
+ license_domain?:string;license_id?:string;subject?:string;to_status?:string;shipment_status?:string;read_by?:string[]};
 
 function destination(row:PortalNotice){
  if(row.kind==='support_ticket_reply')return '/portal/support/'+encodeURIComponent(row.ticket_id||'');
@@ -46,7 +46,11 @@ export default function PortalNotificationBell(){
    await api('/customers/'+encodeURIComponent(row.customer_id)+'/360/notifications/'+encodeURIComponent(row.id)+'/read','POST');
    setRows(previous=>previous.map(item=>item.id===row.id?
     {...item,read_by:[...new Set([...(item.read_by||[]),user.id])]}:item));
-   setOpen(false);navigate(destination(row));
+   setOpen(false);
+   if(row.kind==='license_expiry'){
+    const tabs:Record<string,string>={entitlements:'support-licenses',update_licenses:'updates',subscriptions:'subscriptions'};
+    navigate(destination(row),{state:{deviceAccount:row.customer_id,deviceTab:tabs[row.license_domain||'']}});
+   }else navigate(destination(row));
   }catch{toast.error(el?'Η ειδοποίηση δεν είναι πλέον διαθέσιμη.':'Notification is no longer available.');}
   finally{setBusy(false);}
  };

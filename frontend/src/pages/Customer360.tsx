@@ -151,7 +151,7 @@ export default function Customer360(){
  </section>}
  {['support','remote','files'].includes(active)&&<LinkedPanel key={active} cid={cid!} domain={active} version={version} options={options} refresh={refresh}/>}
  {active==='communications'&&<CommunicationsPanel cid={cid!} version={version} options={options} refresh={refresh}/>}
- {active==='accounting'&&<FinancePanel cid={cid!} version={version} refresh={refresh}/>}
+ {active==='accounting'&&<FinancePanel key={cid} cid={cid!} version={version} refresh={refresh}/>}
  {active==='loyalty'&&<LoyaltyPoints customerId={cid!} staffView/>}
  {active==='documents'&&<DocumentsPanel cid={cid!} version={version} refresh={refresh} canWrite={can('customer.documents.write')} vehicles={options.vehicles||[]}/>}
  {active==='consent'&&<ConsentPanel cid={cid!} version={version} options={options} refresh={refresh} canWrite={can('customer.consent.write')}/>}
