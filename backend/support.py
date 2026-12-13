@@ -2,7 +2,7 @@ import re,logging
 from datetime import date,datetime,time,timedelta,timezone
 from zoneinfo import ZoneInfo,ZoneInfoNotFoundError
 from typing import Literal
-from fastapi import APIRouter,Depends,Header
+from fastapi import APIRouter,Depends,Header,Response
 from pydantic import Field,field_validator,model_validator
 from core import db,Input,Result,document,now,fail,audit,event,require,customer_record,customer_scope,scoped_rows,staff,rate_limit
 from auth import current_user
@@ -10,7 +10,7 @@ from assistant_policy import learn_from_reply
 from customer_assistance import classify
 from crm import entitlement
 from device_coverage import technical_query, UNAVAILABLE
-from pymongo.errors import DuplicateKeyError
+from pymongo.errors import DuplicateKeyError,PyMongoError
 from core import digest
 from tuning_skills import normalize_technician_skills,technician_is_qualified
 from support_routing import ticket_is_claimable,select_routing_policy,choose_qualified_technician
@@ -22,7 +22,7 @@ from portal_devices import router as portal_devices_router
 router=APIRouter()
 router.include_router(portal_devices_router)
 
-_STAFF_TICKET_FIELDS={'required_technician_skills','technician_skills_configured','assignment_reason',
+_STAFF_TICKET_FIELDS={'assigned_user_id','required_technician_skills','technician_skills_configured','assignment_reason',
     'routing_policy_id','routing_context','routing_state','suggested_topic'}
 
 def ticket_view(row,user):
@@ -167,10 +167,20 @@ async def get_ticket(user,ticket_id):
 @router.get('/support/tickets',response_model=list[Result])
 async def tickets(user=Depends(current_user)):
     rows=await scoped_rows(user,'tickets','support.read')
-    for row in rows:
-        c=await customer_record(user,row['customer_id'],'support.read')
-        row['customer_name']=c['business_name']
-        ticket_view(row,user)
+    if rows:
+        # Recheck the live customer scope in one batch before returning any names.
+        ids=list({row['customer_id'] for row in rows})
+        scope=await customer_scope(user,'support.read')
+        query={'id':{'$in':ids},'onboarding_state':{'$ne':'pending'}}
+        if not staff(user):
+            query['portal_enabled']={'$ne':False}
+        customers=await db.customers.find({'$and':[scope,query]},
+            {'_id':0,'id':1,'business_name':1,'name':1}).to_list(len(ids))
+        names={c['id']:c.get('business_name') or c.get('name') or c['id'] for c in customers}
+        rows=[row for row in rows if row['customer_id'] in names]
+        for row in rows:
+            row['customer_name']=names[row['customer_id']]
+            ticket_view(row,user)
     if 'technician' in user.get('roles',[]) and not (set(user.get('roles',[])) & {'admin','super_admin','customer_support'}):
         profile=await db.users.find_one({'id':user['id'],'status':'active','roles':'technician'},{'_id':0,'technician_skills':1}) or {}
         candidates=await db.tickets.find({'assigned_user_id':None,'status':{'$in':['open','working','waiting']},
@@ -375,13 +385,23 @@ async def tool_coverage(cid,tool_id):
 
 
 @router.get('/support/tool-coverage',response_model=Result)
-async def check_tool_coverage(customer_id:str,tool_id:str,user=Depends(current_user)):
+async def check_tool_coverage(customer_id:str,tool_id:str,user=Depends(current_user),response:Response=None):
+    if response is not None:response.headers['Cache-Control']='private, no-store'
     if staff(user):fail(403,'CUSTOMER_INITIATED','Use your own customer login.')
     await customer_record(user,customer_id,'support.read')
     customer=await customer_record(user,customer_id,'support.write')
     if customer.get('support_enabled') is False or customer.get('status')!='active':
         fail(403,'SUPPORT_DISABLED','Support is unavailable for this account.')
-    return await tool_coverage(customer_id,tool_id)
+    coverage=await tool_coverage(customer_id,tool_id)
+    # This optional preview must never determine whether a new request is allowed.
+    try:
+        query={'customer_id':customer_id,'tool_id':tool_id,'status':{'$in':['open','working','waiting']}}
+        fields={'_id':0,'id':1,'ticket_no':1,'subject':1,'status':1}
+        recent=await db.tickets.find(query,fields).sort([('created_at',-1),('id',-1)]).limit(4).to_list(4)
+    except PyMongoError:
+        logging.getLogger(__name__).warning('Device request preview unavailable')
+        return coverage
+    return {**coverage,'open_requests':recent[:3],'more_open_requests':len(recent)>3}
 
 
 @router.get('/support/ticket-options',response_model=Result)
@@ -516,7 +536,10 @@ async def ticket_detail(ticket_id:str,user=Depends(current_user)):
     query={'ticket_id':ticket_id}
     if not staff(user) or claimable:query['internal']=False
     messages=await db.ticket_messages.find(query,{'_id':0,'request_key':0,'request_hash':0}).sort('created_at',1).to_list(300)
-    customer_name='Unassigned support request' if claimable else (await customer_record(user,ticket['customer_id'],'support.read'))['business_name']
+    customer_name='Unassigned support request'
+    if not claimable:
+        customer=await customer_record(user,ticket['customer_id'],'support.read')
+        customer_name=customer.get('business_name') or customer.get('name') or ticket['customer_id']
     eligible=await entitlement(ticket['customer_id'],ticket.get('tool_id'))
     if claimable:
         for field in ('customer_id','created_by','ai_request_key','ai_run_id','source'):ticket.pop(field,None)

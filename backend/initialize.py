@@ -214,6 +214,8 @@ async def initialize():
     await db.expenses.create_index([('owner_org_id',1),('created_at',-1),('id',-1)])
     await db.credit_notes.create_index('request_key',unique=True,sparse=True)
     await db.credit_notes.create_index('credit_note_no',unique=True,partialFilterExpression={'credit_note_no':{'$type':'string'}})
+    await db.tickets.create_index([('customer_id',1),('tool_id',1),('status',1),('created_at',-1),('id',-1)],
+        name='support_device_requests')
     await db.tickets.create_index('ticket_no',partialFilterExpression={'ticket_no':{'$type':'string'}})
     await db.inbound_support_emails.create_index('provider_message_id',unique=True,name='inbound_support_provider_message_unique')
     await db.inbound_support_emails.create_index([('status',1),('created_at',-1),('id',-1)],name='inbound_support_review_queue')

@@ -20,10 +20,11 @@ def test_portal_devices(monkeypatch):
         import customer360_policy
         import customer360_records as records
         import portal_devices as portal
+        import support
 
         client = AsyncIOMotorClient(uri)
         db = client['rteq_portal_devices_' + uuid4().hex]
-        for module in (core, customer360_policy, records, portal):
+        for module in (core, customer360_policy, records, portal, support):
             monkeypatch.setattr(module, 'db', db)
         try:
             user = dict(id='me', roles=['customer'], customer_ids=['a','b','c','d','e'])
@@ -95,6 +96,13 @@ def test_portal_devices(monkeypatch):
             first, second = await renew('a'), await renew('a',skip=25)
             assert first['has_more'] and not second['has_more']
             assert len({r['id'] for r in first['items'] + second['items']}) == 29
+            await check_support_preview(db, support, user, date)
+            async def eligible(cid, tool_id):
+                return cid == 'a' and tool_id == 'tool'
+            monkeypatch.setattr(support, 'entitlement', eligible)
+            detail = await support.ticket_detail('second', user)
+            assert detail['customer_name']=='A' and 'assigned_user_id' not in detail
+            assert support.ticket_view({'assigned_user_id':'staff'}, {'roles':['admin']})['assigned_user_id']=='staff'
             await db.customer_contacts.update_one({'customer_id':'b'},{'$set':{'portal_enabled':False}})
             assert [a['id'] for a in await portal.device_accounts(Response(),user)] == ['a','c']
             with pytest.raises(HTTPException):
@@ -104,3 +112,33 @@ def test_portal_devices(monkeypatch):
             client.close()
 
     asyncio.run(run())
+
+
+async def check_support_preview(db, support, user, date):
+    def ticket(key, age=0, **extra):
+        return {**dict(id=key, ticket_no='RT-'+key, customer_id='a', tool_id='tool',
+                       subject='Request '+key, description='private', status='open', created_at=date(-age),
+                       assigned_user_id='private', ai_request_key='private'), **extra}
+
+    await db.tickets.insert_many([
+        ticket('first',1), ticket('second',2,status='working'), ticket('third',3,status='waiting'),
+        ticket('older',4), ticket('closed',status='closed'), ticket('resolved',status='resolved'),
+        ticket('different-tool',tool_id='other'), ticket('different-account',customer_id='b')])
+    response = Response()
+    result = await support.check_tool_coverage('a','tool',user,response)
+    assert 'no-store' in response.headers['cache-control']
+    assert result['state']=='active' and result['more_open_requests']
+    assert [r['id'] for r in result['open_requests']] == ['first','second','third']
+    assert all(set(r)=={'id','ticket_no','subject','status'} for r in result['open_requests'])
+    assert 'private' not in str(result)
+    with pytest.raises(HTTPException) as denied:
+        await support.check_tool_coverage('b','tool',user,Response())
+    assert denied.value.status_code == 404
+    await db.tickets.update_many({'status':'open'},{'$set':{'status':'closed'}})
+    result = await support.check_tool_coverage('a','tool',user,Response())
+    assert not result['more_open_requests']
+    assert [r['id'] for r in result['open_requests']] == ['second','third']
+    queue = await support.tickets(user)
+    assert len(queue) == 7
+    assert {row['customer_name'] for row in queue} == {'A'}
+    assert all('ai_request_key' not in row and 'assigned_user_id' not in row for row in queue)
