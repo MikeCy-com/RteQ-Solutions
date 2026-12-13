@@ -68,7 +68,7 @@ def test_abandoned_cart_cron_queues_only_valid_signed_schedule_envelope(monkeypa
         monkeypatch.setattr(shop_assistance, 'document', lambda **values: values)
         request = FakeRequest(
             {'authorization': 'Bearer configured-secret', 'x-webhook-id': 'run-123'},
-            {'event': 'schedule.triggered', 'run_id': 'payload-run-123'},
+            {'event': 'schedule.triggered', 'run_id': 'run-123'},
         )
         background = FakeBackground()
         result = await shop_assistance.abandoned_cart_cron(request, background)
@@ -119,4 +119,22 @@ def test_abandoned_cart_cron_is_idempotent_for_duplicate_run_id(monkeypatch):
         )
         assert result == {'accepted': True, 'duplicate': True}
         assert background.tasks == []
+    asyncio.run(run())
+
+
+
+def test_abandoned_cart_cron_rejects_mismatched_run_identifiers(monkeypatch):
+    async def run():
+        monkeypatch.setenv('WEBHOOK_CRON_SECRET', 'configured-secret')
+        insert = AsyncMock()
+        monkeypatch.setattr(shop_assistance, 'db', SimpleNamespace(cron_runs=SimpleNamespace(insert_one=insert)))
+        request = FakeRequest(
+            {'authorization': 'Bearer configured-secret', 'x-webhook-id': 'header-run'},
+            {'event': 'schedule.triggered', 'run_id': 'payload-run'},
+        )
+        with pytest.raises(HTTPException) as error:
+            await shop_assistance.abandoned_cart_cron(request, FakeBackground())
+        assert error.value.status_code == 400
+        assert error.value.detail['code'] == 'INVALID_BODY'
+        insert.assert_not_awaited()
     asyncio.run(run())
