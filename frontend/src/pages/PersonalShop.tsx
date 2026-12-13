@@ -1,6 +1,6 @@
 import React,{useState} from 'react';
 import {Link} from 'react-router-dom';
-import {ArrowRight,Heart,ShoppingCart,Plus,ChevronLeft,ChevronRight} from 'lucide-react';
+import {ArrowRight,Heart,ShoppingCart,Plus,ChevronLeft,ChevronRight,ClipboardList} from 'lucide-react';
 import {toast} from 'sonner';
 import {useApp} from '../context';
 import {api} from '../api';
@@ -82,6 +82,7 @@ export default function PersonalShop({overview=false,limited=false}:{overview?:b
     <Link className="btn secondary small" to="/portal/shop/cart" data-testid="portal-cart"><ShoppingCart size={16}/>{L('Cart','Καλάθι')} · {count}</Link>
    </div>
   </div>
+  {!overview&&<nav className="rq-actions" aria-label={L('Shop sections','Ενότητες καταστήματος')} data-testid="portal-shop-sections"><Link className="btn secondary small" to="/portal/shop/orders"><ClipboardList size={15}/>{L('Shop orders','Παραγγελίες καταστήματος')}</Link><Link className="btn secondary small" to="/portal/shop/favorites"><Heart size={15}/>{L('Favourites','Αγαπημένα')}</Link></nav>}
   {!overview&&feed&&typeof feed.personalized==='boolean'&&<label className="rq-choice">
    <input type="checkbox" checked={feed.personalized} disabled={busy} onChange={change}/>
    {L('Personalise suggestions using my devices, cart and favourites','Προτάσεις με βάση τις συσκευές, το καλάθι και τα αγαπημένα μου')}

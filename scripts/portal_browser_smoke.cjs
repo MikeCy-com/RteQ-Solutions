@@ -367,7 +367,11 @@ async function smoke(browser,width,staff,launch='',account=null,shopCase='') {
         if(!staff){
           assert.equal(await test('sidebar-profile').getAttribute('href'),'/portal/profile');
           assert.equal(await test('workspace-nav-profile').count(),0);
-          assert.equal(await test('workspace-nav-customer_assistant').getAttribute('href'),'/portal/assistant');
+          assert.equal(await test('workspace-nav-customer_assistant').count(),0);
+          assert.equal(await test('workspace-nav-shop_favorites').count(),0);
+          assert.equal(await test('workspace-nav-shop_orders').count(),0);
+          assert.equal(await test('portal-chat-open').innerText(),'RTEQ Assistant');
+          assert.equal(await test('portal-shop-link').getAttribute('href'),'/portal/shop');
           assert.equal(await test('workspace-nav-support').getAttribute('href'),'/portal/support');
         }
         await test('workspace-mobile-menu').click();
