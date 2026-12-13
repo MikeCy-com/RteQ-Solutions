@@ -155,7 +155,7 @@ def test_business_team_disable_revokes_only_the_selected_customer_contact(monkey
         )
         assert result == {'ok': True}
         query, change = updates[0]
-        assert query == {'id': 'contact-1', 'customer_id': 'company-1', 'record_version': 7}
+        assert query == {'id': 'contact-1', 'customer_id': 'company-1', 'portal_user_id': 'member-1', 'record_version': 7}
         assert change['$set']['portal_enabled'] is False
         assert change['$set']['portal_access'] == 'disabled'
         assert change['$inc'] == {'record_version': 1}
