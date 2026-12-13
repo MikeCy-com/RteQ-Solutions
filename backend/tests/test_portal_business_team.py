@@ -1,9 +1,16 @@
 import asyncio
+import os
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 from typing import get_args
+
+os.environ.setdefault('MONGO_URL', 'mongodb://127.0.0.1:27017')
+os.environ.setdefault('DB_NAME', 'rteq_business_team_tests')
+os.environ.setdefault('APP_ORIGIN', 'http://localhost')
+os.environ.setdefault('ENCRYPTION_KEY', 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')
+
 from customer360_models import Contact
 from fastapi import HTTPException
 
