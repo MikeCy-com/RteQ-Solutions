@@ -178,7 +178,8 @@ test('changing accounts drops device eligibility and ignores late coverage resul
 
 test('an empty queue filter can be cleared without fetching the queue again',async()=>{
  mockRoutePath='/workspace/support';
- api.mockReset().mockResolvedValue([{id:'open',status:'open',subject:'New request',customer_name:'Alex'}]);
+ api.mockReset().mockImplementation(async path=>path==='/support/tickets'?
+  [{id:'open',status:'open',subject:'New request',customer_name:'Alex'}]:[]);
  const node=document.createElement('div'),root=createRoot(node);
  await act(async()=>root.render(<Support/>));
  const status=node.querySelector('[data-testid="ticket-status-filter"]');
@@ -187,7 +188,7 @@ test('an empty queue filter can be cleared without fetching the queue again',asy
  expect(node.querySelector('[data-testid="ticket-status-filter"]')).toBe(status);
  await act(async()=>node.querySelector('[data-testid="reset-ticket-filters"]').click());
  expect(node.textContent).toContain('New request');
- expect(api).toHaveBeenCalledTimes(1);
+ expect(api.mock.calls.filter(([path])=>path==='/support/tickets')).toHaveLength(1);
  await act(async()=>root.unmount());
 });
 
