@@ -162,3 +162,29 @@ def test_business_team_disable_revokes_only_the_selected_customer_contact(monkey
         # Revocation is contact/account scoped; the member's unrelated sessions are untouched.
 
     asyncio.run(run())
+
+
+
+def test_business_team_disable_rejects_concurrent_contact_change(monkeypatch):
+    contact = {
+        'id': 'contact-1', 'customer_id': 'company-1', 'record_version': 7,
+        'portal_user_id': 'member-1', 'portal_enabled': True, 'portal_access': 'active',
+    }
+    update = AsyncMock(return_value=SimpleNamespace(matched_count=0, modified_count=0))
+    monkeypatch.setattr(portal_business, 'business_owner_customer', AsyncMock(return_value={'id': 'company-1'}))
+    monkeypatch.setattr(portal_business, 'db', SimpleNamespace(customer_contacts=SimpleNamespace(
+        find_one=AsyncMock(return_value=contact), update_one=update,
+    )))
+    monkeypatch.setattr(portal_business, 'audit', AsyncMock())
+
+    async def run():
+        with pytest.raises(HTTPException) as stale:
+            await portal_business.disable_business_team_member(
+                'company-1', 'contact-1',
+                {'id': 'owner-1', 'roles': ['customer'], 'customer_ids': ['company-1']},
+            )
+        assert stale.value.status_code == 409
+        assert stale.value.detail['code'] == 'VERSION_CONFLICT'
+        update.assert_awaited_once()
+
+    asyncio.run(run())
