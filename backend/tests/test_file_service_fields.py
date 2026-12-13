@@ -10,7 +10,7 @@ import pytest
 from fastapi import HTTPException
 
 from finance_files import (
-    order_status_history_entry, order_status_history_push, validate_fields,
+    snapshot_file_service_order_items, order_status_history_entry, order_status_history_push, validate_fields,
     validate_file_answers, visible_order_status_history, has_clean_original_upload,
 )
 from customer360_notifications import file_order_status_notice_document
@@ -210,3 +210,36 @@ def test_catalogue_population_is_single_migration_and_never_overwrites_existing_
     assert "db.file_services.update_one({'id':service['id']}" in migration
     assert "'$setOnInsert':document(**service,created_by='catalogue_seed')" in migration
     assert "'$set':document(**service" not in migration
+
+
+
+def test_file_service_prices_are_snapshotted_per_order_and_totalled_in_credits():
+    services = [
+        {'id':'svc-stage-1','name':{'en':'Stage 1'},'token_price':120,'record_version':3,
+         'turnaround_target_hours':24,'technician_skills':['ECU calibration'],'fields':[],
+         'requires_file':True},
+        {'id':'svc-diagnostics','name':{'en':'Diagnostics'},'token_price':35,'record_version':2,
+         'turnaround_target_hours':None,'technician_skills':[],'fields':[],
+         'requires_file':False},
+    ]
+    fitments = {
+        'svc-stage-1': {'state':'needs_review','final_price_available':False},
+        'svc-diagnostics': {'state':'confirmed','final_price_available':False},
+    }
+    items, total = snapshot_file_service_order_items(services, fitments)
+
+    assert total == 155
+    assert [(item['service_id'], item['token_price'], item['schema_version']) for item in items] == [
+        ('svc-stage-1', 120, 3), ('svc-diagnostics', 35, 2),
+    ]
+    assert items[0]['turnaround_target_hours'] == 24
+    assert items[0]['technician_skills'] == ['ecu calibration']
+    assert items[1]['turnaround_target_hours'] is None
+    assert items[0]['fitment'] == fitments['svc-stage-1']
+
+    # A later catalogue price edit must not mutate the already-created order snapshot.
+    services[0]['token_price'] = 250
+    services[0]['record_version'] = 4
+    assert items[0]['token_price'] == 120
+    assert items[0]['schema_version'] == 3
+    assert total == 155
