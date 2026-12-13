@@ -18,7 +18,7 @@ from mfa_recovery import generate_recovery_codes, recovery_code_hash
 from email_delivery import EmailDeliveryError, account_action_link, account_email_content, public_app_url, send_account_email, smtp_configured
 from email_tokens import email_action_token_digest, new_email_action_token
 from email_retry import retry_delay_seconds, retries_exhausted
-from notification_policy import notification_email_eligible, portal_notice_permission
+from notification_policy import notification_email_eligible, portal_notice_permission, portal_notice_customer_scope
 
 router = APIRouter(prefix='/auth')
 hasher = PasswordHasher()
@@ -411,13 +411,11 @@ async def notification_email_context(job):
     # email must not survive a later permission revocation.
     if notice.get('kind')=='abandoned_cart' and notice.get('recipient_user_id')!=user['id']:
         return None
-    permission=portal_notice_permission(notice.get('kind'))
-    if permission:
-        if permission in user.get('denials',[]):return None
-        permission_scope=await customer_scope(user,permission)
-        permitted=await db.customers.find_one({'$and':[permission_scope,{'id':job['customer_id'],'status':'active',
-            'portal_enabled':{'$ne':False},'notification_email':{'$ne':False}}]},{'_id':0,'id':1})
-        if not permitted:return None
+    permission_scope=await portal_notice_customer_scope(user,notice.get('kind'))
+    if permission_scope is None:return None
+    permitted=await db.customers.find_one({'$and':[permission_scope,{'id':job['customer_id'],'status':'active',
+        'portal_enabled':{'$ne':False},'notification_email':{'$ne':False}}]},{'_id':0,'id':1})
+    if not permitted:return None
     user['_notification_kind']=notice.get('kind')
     return user
 
