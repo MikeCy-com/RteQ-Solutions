@@ -163,6 +163,12 @@ async def generate_abandoned_cart_notices(run_id):
                'expires_at':{'$gt':stamp}}
         async for cart in db.shop_saved_carts.find(query,{'_id':0}):
             owner_id=cart.get('owner_user_id')
+            fresh=await db.shop_saved_carts.find_one({'owner_user_id':owner_id,'tag':cart['tag'],'updated':cart['updated'],'expires_at':{'$gt':stamp}}, {'_id':0,'items':1,'tag':1,'updated':1,'owner_user_id':1})
+            if not fresh:
+                continue
+            visible_items=await published_lines(fresh.get('items',[]))
+            if not visible_items:
+                continue
             owner=await db.users.find_one({'id':owner_id,'status':'active'},
                 {'_id':0,'id':1,'roles':1,'customer_ids':1,'notification_preferences':1,
                  'grants':1,'denials':1,'_role_capability_overrides':1})
@@ -172,7 +178,7 @@ async def generate_abandoned_cart_notices(run_id):
             orders=await db.checkout_orders.find({'created_by':owner_id,'created_at':{'$gte':cart['updated']},
                 'payment_status':{'$in':['pending','paid']}},{'_id':0,'items':1}).sort('created_at',-1).limit(20).to_list(20)
             signature=lambda lines:{(line.get('product_id'),line.get('variant_id'),line.get('quantity')) for line in lines if line.get('product_id')}
-            cart_signature=signature(cart.get('items',[]))
+            cart_signature=signature(visible_items)
             if not cart_signature or any(signature(order.get('items',[]))==cart_signature for order in orders):
                 continue
             scope=await customer_scope(owner,'message.read')
@@ -191,7 +197,7 @@ async def generate_abandoned_cart_notices(run_id):
                 key=f"abandoned-cart:{owner_id}:{customer['id']}:{cart['tag']}"
                 notice=document(customer_id=customer['id'],kind='abandoned_cart',
                     title='Your RTEQ Shop cart is waiting',
-                    cart_item_count=len(cart.get('items',[])),cart_url='/portal/shop/cart',
+                    cart_item_count=len(visible_items),cart_url='/portal/shop/cart',
                     channel='in_app' if in_app else 'email',status='available',
                     dedupe_key=key,read_by=[])
                 await db.notifications.update_one({'dedupe_key':key},{'$setOnInsert':notice},upsert=True)
