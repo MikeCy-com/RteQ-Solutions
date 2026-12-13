@@ -99,7 +99,7 @@ export default function SupportQueueScreen() {
 
 const styles = StyleSheet.create({
   title: { color: colors.paper, ...typography.pageTitle, marginTop: 6 },
-  subtitle: { color: colors.muted, ...typography.pageSubtitle, marginTop: 7, marginBottom: 10 }
+  subtitle: { color: colors.muted, ...typography.pageSubtitle, marginTop: 7, marginBottom: 10 },
   newButton: { minHeight: 54, borderRadius: 15, backgroundColor: colors.accent, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 20, marginTop: 7, marginBottom: 10 },
   newButtonText: { color: colors.accentInk, fontSize: 15, fontWeight: '800', letterSpacing: 0.15 },
   refresh: { marginBottom: 18 },
