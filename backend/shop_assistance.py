@@ -204,7 +204,10 @@ async def abandoned_cart_cron(request:Request,background:BackgroundTasks):
     except Exception:fail(400,'INVALID_BODY','Invalid request body.')
     if not isinstance(body,dict) or body.get('event')!='schedule.triggered' or not isinstance(body.get('run_id'),str) or not body['run_id'] or body.get('data') is not None:
         fail(400,'INVALID_BODY','Invalid schedule envelope.')
-    run_id=request.headers.get('x-webhook-id') or body['run_id']
+    header_run_id=request.headers.get('x-webhook-id')
+    if header_run_id and header_run_id!=body['run_id']:
+        fail(400,'INVALID_BODY','The schedule run identifiers do not match.')
+    run_id=header_run_id or body['run_id']
     if len(run_id)>200:fail(400,'INVALID_BODY','Invalid run identifier.')
     await ensure_unique_sparse_id_index(db.cron_runs)
     try:await db.cron_runs.insert_one(document(id=run_id,kind='abandoned_cart_notifications',state='queued'))
