@@ -116,19 +116,23 @@ def test_saved_cart_read_returns_only_safe_catalogue_labels(monkeypatch):
                     'expires_at':__import__('datetime').datetime.now(__import__('datetime').timezone.utc)+__import__('datetime').timedelta(days=1),
                     'items':[{'product_id':'product-1','quantity':1}]}
     class Cursor:
-        async def to_list(self, limit):
-            return [{'id':'product-1','publication':{
-                'title':{'en':'Diagnostic Tool','el':'Διαγνωστικό εργαλείο'},
-                'sku':'RQ-TOOL-1','variants':[]}}]
+        def __init__(self, rows): self.rows=rows
+        def sort(self, *_args): return self
+        def limit(self, _limit): return self
+        async def to_list(self, limit): return self.rows[:limit]
+    class CheckoutOrders:
+        def find(self, *_args, **_kwargs): return Cursor([])
     class Products:
         def find(self, query, projection):
             assert query=={'id':{'$in':['product-1']}}
             assert 'publication.title' in projection and 'publication.sku' in projection
             assert 'publication.price_minor' not in projection
-            return Cursor()
+            return Cursor([{'id':'product-1','publication':{
+                'title':{'en':'Diagnostic Tool','el':'Διαγνωστικό εργαλείο'},
+                'sku':'RQ-TOOL-1','variants':[]}}])
     async def visible(items):
         return items
-    monkeypatch.setattr(shop,'db',SimpleNamespace(shop_saved_carts=CartRows(),products=Products()))
+    monkeypatch.setattr(shop,'db',SimpleNamespace(shop_saved_carts=CartRows(),products=Products(),checkout_orders=CheckoutOrders()))
     monkeypatch.setattr(shop,'key_for',lambda user:'hashed-cart-key')
     monkeypatch.setattr(shop,'published_lines',visible)
     from fastapi import Response
