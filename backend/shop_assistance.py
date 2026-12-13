@@ -195,7 +195,7 @@ async def generate_abandoned_cart_notices(run_id):
                 if not in_app and not email:
                     continue
                 key=f"abandoned-cart:{owner_id}:{customer['id']}:{cart['tag']}"
-                notice=document(customer_id=customer['id'],kind='abandoned_cart',
+                notice=document(customer_id=customer['id'],recipient_user_id=owner_id,kind='abandoned_cart',
                     title='Your RTEQ Shop cart is waiting',
                     cart_item_count=len(visible_items),cart_url='/portal/shop/cart',
                     channel='in_app' if in_app else 'email',status='available',
