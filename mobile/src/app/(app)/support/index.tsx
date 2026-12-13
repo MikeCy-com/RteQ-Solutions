@@ -5,7 +5,7 @@ import { Link } from 'expo-router';
 import { listSupportTickets, type MobileSupportTicket } from '../../../auth/api';
 import { useAuth } from '../../../auth/AuthProvider';
 import { text, type Locale } from '../../../i18n/strings';
-import { AppScreen, BrandHeader, Card, colors, ErrorMessage, PrimaryButton } from '../../../ui/brand';
+import { AppScreen, BrandHeader, Card, colors, typography, ErrorMessage, PrimaryButton } from '../../../ui/brand';
 
 const statusKeys: Record<MobileSupportTicket['status'], 'ticketStatusOpen' | 'ticketStatusWorking' | 'ticketStatusWaiting' | 'ticketStatusResolved' | 'ticketStatusClosed'> = {
   open: 'ticketStatusOpen',
@@ -98,8 +98,8 @@ export default function SupportQueueScreen() {
 }
 
 const styles = StyleSheet.create({
-  title: { color: colors.paper, fontSize: 25, fontWeight: '800', marginTop: 6 },
-  subtitle: { color: colors.muted, fontSize: 13, lineHeight: 20, marginTop: 7, marginBottom: 10 },
+  title: { color: colors.paper, ...typography.pageTitle, marginTop: 6 },
+  subtitle: { color: colors.muted, ...typography.pageSubtitle, marginTop: 7, marginBottom: 10 }
   newButton: { minHeight: 54, borderRadius: 15, backgroundColor: colors.accent, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 20, marginTop: 7, marginBottom: 10 },
   newButtonText: { color: colors.accentInk, fontSize: 15, fontWeight: '800', letterSpacing: 0.15 },
   refresh: { marginBottom: 18 },
