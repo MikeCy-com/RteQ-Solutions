@@ -158,7 +158,11 @@ async function workerSmoke(browser,manifest){
  }
 }
 
-async function smoke(browser,width,staff,launch='',account=null) {
+async function smoke(browser,width,staff,launch='',account=null,shopCase='') {
+  const product={id:'reader',slug:'reader',path:'/products/reader',sku:'RQ-1234',title:{en:'Phoenix 4 Channel Oscilloscope'},
+    brand:'Example',description:{en:'Workshop diagnostic tool with four channels and recording.'},price_minor:14000,
+    purchase_mode:'purchase',currency:'EUR',product_type:'physical',availability:{tracked:true,status:'in_stock'}};
+  const requests=[];
   const context=await browser.newContext({viewport:{width,height:880},serviceWorkers:'block',locale:'en-GB'});
   if(launch==='ios')await context.addInitScript(()=>Object.defineProperty(navigator,'standalone',{value:true}));
   const page=await context.newPage();
@@ -168,6 +172,36 @@ async function smoke(browser,width,staff,launch='',account=null) {
   await context.route('**/*',async route=>{
     const req=route.request(), url=new URL(req.url());
     if(url.origin!==origin)return route.abort();
+    if(shopCase&&url.pathname.startsWith('/api/v1/')){
+      const path=url.pathname.slice('/api/v1'.length);
+      const data={
+        '/auth/session':{user:shopCase==='guest'?null:shopCase==='individual'?{...customer,account_type:'individual',business_approval_state:'not_required'}:{...customer,customer_ids:['a','b']},csrf:'synthetic'},
+        '/shop/portal/overview':{mode:'combined',personalized:true,products:[{...product,reason:'team'}]},
+        '/shop/portal/catalogue':{products:[product],more:false},
+        '/portal/wallet-accounts':[{id:'a',name:'Example A',can_fund:false},{id:'b',name:'Example B',can_fund:true}],
+        '/wallet/a':{available:93,reserved:7,entries:[{id:'one',type:'credit',amount_tokens:100,reference_id:'fund-01'}]},
+        '/wallet/b':{available:25,reserved:0,entries:[],funding_requests:[{id:'two',amount_tokens:10,status:'pending'}]},
+        '/shop/customer/orders':[{id:'test',payment_status:'paid',items:[{title:'Reader',sku:'RQ-1234',quantity:1}]}],
+        '/shop/customer/returns':[],
+        '/profile/business':{countries:['CY'],accounts:[{id:'shop',state:'not_required',can_apply:true}]},
+        '/auth/profile':{details:{name:'Example',country_code:'CY'}},
+        '/auth/profile/options':{countries:[],timezones:[],languages:['en','el']},
+        '/public/content/products/reader':product,
+        '/public/content/products':[product],'/public/shop-presentation':{columns:3},'/public/chat/config':{enabled:false},
+        '/payments/checkout-options':{enabled:true,shipping_countries:['CY']},
+        '/shop/saved-cart':{items:[{product_id:'reader',quantity:1}],tag:'example'},
+        '/payments/checkout-accounts':[{id:'a',name:'Personal'},{id:'b',name:'Business'}],
+      };
+      if(req.method()==='GET'&&Object.hasOwn(data,path))return route.fulfill({json:data[path]});
+      if(req.method()==='POST'&&['/shop/quote','/payments/quote','/payments/shipping-quote'].includes(path)){
+        const payload=req.postDataJSON();
+        requests.push([path,payload.customer_id]);
+        return route.fulfill({json:path==='/payments/shipping-quote'?
+          {options:[{id:'one',name_en:'Courier',shipping_minor:500}],settings_revision:1,currency:'EUR'}:
+          {items:[{...product,product_id:'reader',quantity:1,title:product.title.en,title_localized:product.title}],
+           subtotal_minor:14000,currency:'EUR'}});
+      }
+    }
     if(launch&&url.pathname==='/api/v1/auth/session'&&launch==='guest')
       return route.fulfill({status:401,json:{detail:'Sign in'}});
     if(launch&&url.pathname==='/api/v1/operations/dashboard-visit'&&req.method()==='POST')
@@ -189,6 +223,91 @@ async function smoke(browser,width,staff,launch='',account=null) {
     assert.equal(new URL(page.url()).origin,origin);
   };
   try {
+    if(shopCase){
+      if(shopCase==='individual'){
+        await visit('/portal');
+        await test('portal-recommendations').waitFor();
+        await test('portal-product-reader').waitFor();
+        assert.equal(await test('workspace-view-website').count(),0);
+        assert.equal(await test('portal-shop-link').getAttribute('href'),'/portal/shop');
+        assert.equal(await test('portal-product-reader').locator('h3 a').getAttribute('href'),'/portal/shop/products/reader');
+        await visit('/portal/shop');
+        await test('portal-product-reader').waitFor();
+        assert.ok(await test('portal-product-reader').evaluate(el=>el.getBoundingClientRect().right<=innerWidth+1));
+        await test('portal-product-reader').locator('h3 a').click();
+        await test('public-detail-back').waitFor();
+        assert.equal(await test('public-detail-back').getAttribute('href'),'/portal/shop');
+        await visit('/portal/shop/cart');
+        await test('cart-account').waitFor();
+        await visit('/portal/profile');
+        await page.getByText('Business Details',{exact:true}).click();
+        await test('business-details').waitFor();
+        assert.ok(await test('business-details').locator('form input[autocomplete="organization"]').isVisible());
+        await visit('/portal/tools');
+        await test('portal-recommendations').waitFor();
+        assert.equal(new URL(page.url()).pathname,'/portal');
+        console.log('Individual portal shop, cart, business application and restricted tool access passed',width);
+      }else if(shopCase==='guest'){
+        await visit('/shop');
+        const card=test('product-reader');
+        await card.waitFor();
+        await card.scrollIntoViewIfNeeded();
+        await page.evaluate(()=>document.fonts.ready);
+        const box=await card.boundingBox();
+        assert.ok(box.height<600&&box.x>=0&&box.x+box.width<=width+1,JSON.stringify(box));
+        assert.ok(await card.evaluate(node=>node.scrollWidth<=node.clientWidth+1));
+        for(const id of ['compare-toggle-reader','favorite-toggle-reader','product-share-reader','add-to-cart-reader','product-title-reader','product-image-reader'])
+          assert.ok(await test(id).isVisible(),id);
+        assert.match(await card.innerText(),/RQ-1234/);
+        assert.match(await card.innerText(),/Workshop diagnostic/);
+        await test('add-to-cart-reader').click();
+        await visit('/cart');
+        await test('cart-auth-required').waitFor();
+        assert.equal(await test('cart-checkout').count(),0);
+        assert.equal(await test('cart-signin').getAttribute('href'),'/login?next=cart');
+        assert.equal(await test('cart-register').getAttribute('href'),'/register?next=cart');
+        assert.ok(requests.every(([path])=>path==='/shop/quote'));
+        console.log('Compact shop',width,Math.round(box.height),'px and guest gate passed');
+      }else{
+        await visit('/cart');
+        await test('cart-account').waitFor();
+        assert.equal(await test('cart-account').inputValue(),'');
+        assert.equal(await test('cart-checkout').count(),0);
+        await Promise.all([page.waitForResponse(r=>r.url().endsWith('/payments/shipping-quote')),
+          test('cart-account').selectOption('b')]);
+        await test('cart-checkout').waitFor();
+        assert.ok(requests.some(([p,c])=>p==='/payments/quote'&&c==='b'));
+        assert.ok(requests.some(([p,c])=>p==='/payments/shipping-quote'&&c==='b'));
+        assert.ok(requests.every(([path,id])=>path==='/shop/quote'||id==='b'));
+        await test('cart-delivery-method').selectOption('one');
+        assert.ok(await test('cart-checkout').isEnabled());
+        await Promise.all([page.waitForResponse(r=>r.url().endsWith('/payments/shipping-quote')&&r.request().postDataJSON().customer_id==='a'),
+          test('cart-account').selectOption('a')]);
+        await test('cart-delivery-method').waitFor();
+        assert.equal(await test('cart-delivery-method').inputValue(),'');
+        assert.ok(await test('cart-checkout').isDisabled());
+        console.log('Selected purchasing account used for pricing and shipping, delivery reset after switch');
+        await visit('/portal/wallet');
+        await test('wallet-selector').selectOption('a');
+        await test('ledger-entry-one').waitFor();
+        assert.equal(await test('request-funding').count(),0);
+        await page.getByLabel('Search ledger').fill('other');
+        assert.equal(await test('ledger-entry-one').count(),0);
+        await test('wallet-selector').selectOption('b');
+        await test('request-funding').waitFor();
+        assert.match(await test('wallet-available').innerText(),/25/);
+        assert.equal(await test('funding-two').locator('td').nth(2).innerText(),'—');
+        await visit('/portal/shop/orders');
+        await test('shop-customer-order-test').waitFor();
+        await page.getByLabel('Search orders').fill('missing');
+        assert.equal(await test('shop-customer-order-test').count(),0);
+        await page.getByLabel('Search orders').fill('RQ-1234');
+        await test('shop-customer-order-test').waitFor();
+        console.log('Wallet access, ledger and order filters passed');
+      }
+      assert.deepEqual(faults,[]);assert.deepEqual(writes,[]);
+      return;
+    }
     if(launch){
       const start=Date.now();
       await visit(launch==='ios'?'/':'/app');
@@ -435,6 +554,9 @@ async function smoke(browser,width,staff,launch='',account=null) {
   const browser=await chromium.launch({channel:'chrome',headless:true});
   try {
     await workerSmoke(browser,manifest);
+    for(const width of [1280,390])await smoke(browser,width,false,'',null,'guest');
+    await smoke(browser,1280,false,'',null,'member');
+    await smoke(browser,390,false,'',null,'individual');
     await smoke(browser,390,true,'app');
     await smoke(browser,390,false,'ios');
     await smoke(browser,390,false,'guest');

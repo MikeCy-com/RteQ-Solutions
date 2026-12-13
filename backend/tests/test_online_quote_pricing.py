@@ -125,7 +125,8 @@ class OnlineQuotePricingTests(unittest.TestCase):
                 return False
             async def checkout(self, *args):
                 raise AssertionError('duplicate provider call')
-        async def context(user):
+        async def context(user, selected=None):
+            self.assertIsNone(selected)
             return 'customer-1', {}, None, 'individual'
         async def quote_lines(*args):
             return [{'price_minor': 100, 'quantity': 1, 'currency': 'EUR', 'product_type': 'digital'}]
@@ -157,7 +158,8 @@ class OnlineQuotePricingTests(unittest.TestCase):
                 return False
             async def checkout(self, *args):
                 raise payments.PaymentProviderError('response lost')
-        async def context(user):
+        async def context(user, selected=None):
+            self.assertEqual(selected, 'customer-1')
             return 'customer-1', {}, None, 'individual'
         async def quote_lines(*args):
             return [{'price_minor': 100, 'quantity': 1, 'currency': 'EUR', 'product_type': 'digital'}]
@@ -180,10 +182,11 @@ class OnlineQuotePricingTests(unittest.TestCase):
              patch.object(payments, 'rate_limit', no_rate_limit):
             with self.assertRaises(HTTPException) as caught:
                 run_immediate_coroutine(payments.checkout(
-                    Cart(items=[CartItem(product_id='product-1', quantity=1)]),
+                    Cart(customer_id='customer-1', items=[CartItem(product_id='product-1', quantity=1)]),
                     {'id': 'user-1'}, 'retry-key-1'))
         self.assertEqual(caught.exception.detail['code'], 'CHECKOUT_REVIEW_REQUIRED')
         self.assertEqual(len(orders), 1)
+        self.assertEqual(orders[0]['customer_id'], 'customer-1')
         self.assertEqual(updates, [
             ({'id': orders[0]['id'], 'payment_status': 'pending'},
              {'$set': {'status': 'review_required', 'provider_error_code': 'PROVIDER_REQUEST_UNCERTAIN'}}),
@@ -278,6 +281,26 @@ class OnlineQuotePricingTests(unittest.TestCase):
 
         self.assertEqual(address['country_code'], 'CY')
         self.assertEqual(address['line1'], '1 Example Street')
+
+    def test_quote_uses_published_tool_setting_even_when_draft_type_changes(self):
+        async def resolve(*args):
+            return dict(unit_price_minor=1000, currency='EUR', rule_id=None, price_source='retail')
+
+        for kind, flags, expected in [
+            ('physical', {}, True),
+            ('physical', {'requires_tool_registration': False}, False),
+            ('accessory', {'requires_tool_registration': True}, False),
+            ('support_license', {}, False),
+        ]:
+            with self.subTest(kind=kind, flags=flags):
+                published = dict(title={'en': 'Test item'}, purchase_mode='purchase',
+                                 price_minor=1000, product_type=kind, **flags)
+                row = dict(id='reader', product_type='digital', publication=published)
+                with patch.object(payments, 'db', SimpleNamespace(products=Products(row))), \
+                     patch.object(payments, 'resolve_price', resolve):
+                    lines = run_immediate_coroutine(quote_items([CartItem(product_id='reader', quantity=1)]))
+                self.assertEqual(lines[0]['product_type'], kind)
+                self.assertIs(lines[0]['requires_tool_registration'], expected)
 
     def test_quote_uses_shared_price_resolver_and_snapshots_applied_rule(self):
         row = {

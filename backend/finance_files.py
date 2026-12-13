@@ -52,6 +52,19 @@ class Funding(Input):
     method:Literal['bank','cash']
     reference:str=Field(min_length=3,max_length=160)
 
+@router.get('/portal/wallet-accounts',response_model=list[Result])
+async def portal_wallet_accounts(user=Depends(current_user)):
+    if staff(user) or not user.get('customer_ids'):
+        return []
+    visible = await customer_scope(user, 'finance.read')
+    writable = await customer_scope(user, 'finance.write') if 'finance.write' not in user.get('denials', []) else {'id': {'$in': []}}
+    own = {'id': {'$in': user['customer_ids']}, 'portal_enabled': {'$ne': False}, 'onboarding_state': {'$ne': 'pending'}}
+    can_fund = set(await db.customers.distinct('id', {'$and': [own, writable, {'status':'active', 'wallet_enabled':{'$ne':False}}]}))
+    rows = await db.customers.find({'$and': [own, visible]}, {'_id':0, 'id':1, 'business_name':1, 'name':1}).sort('id',1).to_list(500)
+    return [{'id':r['id'], 'name':r.get('business_name') or r.get('name') or r['id'],
+             'can_fund':r['id'] in can_fund} for r in rows]
+
+
 @router.get('/wallet/{customer_id}',response_model=Result)
 async def wallet(customer_id:str,user=Depends(current_user)):
     await customer_record(user,customer_id,'finance.read')
@@ -91,7 +104,7 @@ async def funding(body:Funding,user=Depends(current_user)):
     c=await customer_record(user,cid,'finance.write')
     if c['status']!='active':fail(403,'CUSTOMER_INACTIVE','Customer account is inactive.')
     if c.get('wallet_enabled') is False:fail(403,'WALLET_DISABLED','Wallet operations are disabled for this customer.')
-    row=document(**body.model_dump(exclude={'customer_id'}),customer_id=cid,customer_name=c['business_name'],status='pending',created_by=user['id'])
+    row=document(**body.model_dump(exclude={'customer_id'}),customer_id=cid,customer_name=c.get('business_name') or c.get('name') or cid,status='pending',created_by=user['id'])
     await db.funding_requests.insert_one(row.copy());await audit(user,'wallet.funding_requested','funding',row['id'])
     return row
 

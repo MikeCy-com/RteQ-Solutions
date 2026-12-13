@@ -19,9 +19,9 @@ export default function ShopFavorites(){
   <PageHeading title={language==='el'?'Αγαπημένα προϊόντα':'My favourite products'} subtitle={language==='el'?'Αποθηκευμένα προϊόντα από το κατάστημα RTEQ':'Saved items from the RTEQ Shop'}/>
   {selected.length?<div className="shop-products-list">{selected.map(p=><article key={p.id} data-testid={`favorite-${p.id}`}>
    {p.image&&<img src={p.image} alt={local(p.title)}/>}
-   <div className="shop-product-info"><strong><Link to={p.path}>{local(p.title)}</Link></strong><span>{p.sku||''}</span><small>{local(p.description)}</small></div>
-   <div className="shop-product-actions"><Link className="btn secondary small" to={p.path}>{language==='el'?'Προβολή':'View'}<ArrowUpRight size={15}/></Link>
+   <div className="shop-product-info"><strong><Link to={'/portal/shop'+p.path}>{local(p.title)}</Link></strong><span>{p.sku||''}</span><small>{local(p.description)}</small></div>
+   <div className="shop-product-actions"><Link className="btn secondary small" to={'/portal/shop'+p.path}>{language==='el'?'Προβολή':'View'}<ArrowUpRight size={15}/></Link>
    <Button variant="secondary small" disabled={busy===p.id} onClick={()=>remove(p.id)}><Trash2 size={15}/>{language==='el'?'Αφαίρεση':'Remove'}</Button></div>
-  </article>)}</div>:<div className="detail-section"><Empty/><p>{language==='el'?'Αποθηκεύστε προϊόντα από το κατάστημα για να τα δείτε εδώ.':'Save products in the Shop to find them here.'}</p><Link className="btn secondary" to="/shop"><Heart size={16}/>{language==='el'?'Μετάβαση στο κατάστημα':'Browse Shop'}</Link></div>}
+  </article>)}</div>:<div className="detail-section"><Empty/><p>{language==='el'?'Αποθηκεύστε προϊόντα από το κατάστημα για να τα δείτε εδώ.':'Save products in the Shop to find them here.'}</p><Link className="btn secondary" to="/portal/shop"><Heart size={16}/>{language==='el'?'Μετάβαση στο κατάστημα':'Browse Shop'}</Link></div>}
  </section>;
 }

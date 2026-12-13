@@ -1,3 +1,4 @@
+import PersonalShop from './PersonalShop';
 import React,{useCallback,useEffect,useRef,useState} from 'react';
 import {useResourceEffect} from '../hooks';
 import {Link,useLocation} from 'react-router-dom';
@@ -31,7 +32,15 @@ function zonedLocalToIso(value:string,zone:string){
  return `${value}:00${offsetSign}${String(Math.floor(offset/60)).padStart(2,'0')}:${String(offset%60).padStart(2,'0')}`;
 }
 
+
 export default function Dashboard(){
+ const {user}=useApp();
+ const portal=/^\/portal\/?$/.test(useLocation().pathname);
+ if(portal&&(user.account_type==='individual'||(user.account_type==='business'&&user.business_approval_state!=='approved')))return <PersonalShop key={user.id} overview limited/>;
+ return <OperationsDashboard/>;
+}
+
+function OperationsDashboard(){
  const{user,config,language,t,local,error}=useApp();
  const location=useLocation();const portal=location.pathname.startsWith('/portal');
  const[d,setD]=useState<any>(null),[updatedAt,setUpdatedAt]=useState(''),[refreshKey,setRefreshKey]=useState(0);
@@ -102,10 +111,12 @@ export default function Dashboard(){
  const totalWork=(row:any)=>row.tickets+row.file_orders;
  const maxWork=Math.max(1,...(d?.technician_workload||[]).map(totalWork));
  return <>
+  {!portal&&((has('cms.write')&&user.roles.some((r:string)=>['admin','super_admin'].includes(r)))||has('marketing.write'))&&<Link className="text-link" to="/workspace/marketing/shop">{language==='el'?'Προϊόντα πύλης πελατών':'Manage customer shop'}</Link>}
   {!portal?<StaffOperationsOverview d={d} user={user} language={language} heroImage={config.brand.hero_image}
    updatedAt={updatedAt} stale={stale} briefing={briefing} briefingUnavailable={briefingUnavailable}
    chats={chats} chatsUnavailable={chatsUnavailable} has={has} onSchedule={openAppointment}/>:<>
   <section className="workspace-banner" style={{backgroundImage:`url(${config.brand.hero_image})`}}><div className="banner-shade"/><div><span className="eyebrow" data-testid="dashboard-date">{new Date().toLocaleDateString(language==='el'?'el-GR':'en-GB',{weekday:'long',day:'numeric',month:'long',year:'numeric'})}</span><h1 data-testid="dashboard-greeting">{t('welcome_back')}, {user.name.split(' ')[0]}.</h1><p data-testid="dashboard-subtitle">{t('operations_subtitle')}</p></div><div className="banner-mark" aria-hidden="true">RTEQ<span>OS</span></div></section>
+  {portal&&user.roles?.every((role:string)=>['customer','dealer'].includes(role))&&<PersonalShop key={user.id} overview/>}
   <div className="stats-grid">{portal?<><Stat label={t('available')} value={d?.wallet?.available??'—'} icon="wallet" detail={t('tokens')}/><Stat label={t('open_tickets')} value={d?.tickets??'—'} icon="headset"/><Stat label={t('tools')} value={d?.entitlements??'—'} icon="wrench"/><Stat label={t('file_queue')} value={d?.file_orders??'—'} icon="files"/></>:<><Stat label={t('open_tickets')} value={d?.tickets??'—'} icon="headset"/><Stat label={t('file_queue')} value={d?.file_orders??'—'} icon="files"/><Stat label={t('active_customers')} value={d?.customers??'—'} icon="users"/><Stat label={t('unread_messages')} value={d?.messages??'—'} icon="message"/></>}</div>
   {updatedAt&&<div className="operations-updated" data-testid="operations-updated-at" aria-live="polite">{t('last_updated')}: {new Date(updatedAt).toLocaleTimeString(language==='el'?'el-GR':'en-GB',{hour:'2-digit',minute:'2-digit',second:'2-digit'})}</div>}
   {portal&&(user?.roles||[]).some((r:string)=>['customer','dealer'].includes(r))&&<FileOrderNotifications/>}

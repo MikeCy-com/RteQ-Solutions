@@ -129,3 +129,52 @@
 
 /* Product detail: readable section navigation and accessible gallery controls. */
 .product-section-nav{display:flex;flex-wrap:wrap;gap:8px;padding:14px 0;margin:20px 0;border-top:1px solid #dfe4e7;border-bottom:1px solid #dfe4e7}.product-section-nav a{display:inline-flex;align-items:center;min-height:44px;padding:8px 16px;border:1px solid #dfe4e7;border-radius:4px;color:inherit;text-decoration:none;font-weight:600}.product-section-nav a:hover{border-color:currentColor}.product-section-nav a:focus-visible,.product-gallery-thumbs button:focus-visible,.product-detail-actions button:focus-visible{outline:2px solid currentColor;outline-offset:3px}.product-studio section[id]{scroll-margin-top:110px}.product-gallery-thumbs button{min-width:44px;min-height:44px}.product-purchase-panel,.product-gallery{min-width:0}.product-purchase-panel h1,.product-model-line,.product-spec-list dd{overflow-wrap:anywhere}.product-variant-selector select{max-width:100%;width:100%;min-height:44px}.product-detail-actions{flex-wrap:wrap}.product-detail-add{min-height:48px}@media(max-width:600px){.product-section-nav{gap:6px;margin:12px 0}.product-section-nav a{padding:8px 10px;font-size:13px}.product-purchase-panel .product-detail-add{width:100%;box-sizing:border-box}.product-studio section[id]{scroll-margin-top:85px}}
+
+/* Catalogue cards share space between secondary actions. Keep the two-line summary. */
+.shop-presented .shop-product-grid{gap:14px}
+.shop-product-grid .shop-product{min-width:0;display:flex;flex-direction:column;border-radius:8px}
+.shop-product-grid .shop-product>.shop-product-visual{padding:0;min-height:0;flex:none}
+.shop-product-grid .shop-product-visual>a{min-height:0;height:auto;padding:36px 12px 8px}
+.shop-product-grid .shop-product-visual>a>img{display:block;height:clamp(115px,10.5vw,160px);max-width:100%;object-fit:contain}
+.shop-product-grid .shop-product-number{top:13px;left:12px;letter-spacing:.08em}
+.shop-product-grid .shop-compare-toggle{inset:5px 7px auto auto;gap:4px;padding:5px 8px;border-radius:6px;min-height:31px}
+.shop-product-grid .shop-product>.shop-product-info{padding:12px 14px 14px;min-width:0;display:flex;flex:1;flex-direction:column;gap:7px;overflow-wrap:anywhere}
+.shop-product-grid .shop-product-meta{display:flex;flex-wrap:wrap;justify-content:flex-start;align-items:center;gap:5px 9px;letter-spacing:.05em}
+.shop-product-grid .shop-product-meta .shop-availability{margin-inline-start:auto;letter-spacing:0;padding:3px 6px}
+.shop-product-grid .shop-product-info h3{margin:0;font-size:var(--fs-lg);line-height:1.2}
+.shop-product-grid .shop-product-info>p{margin:0;min-height:0;line-height:1.5;font-size:var(--fs-sm);color:#516067}
+.shop-card-tools{display:flex;flex-wrap:wrap;align-items:center;margin-top:auto;gap:4px 10px}
+.shop-card-tools .product-share,.shop-card-tools .shop-favorite-toggle{margin:0;max-width:100%}
+.shop-card-tools .product-share[open]{flex-basis:100%}
+.shop-card-tools .product-share summary,.shop-card-tools .shop-favorite-toggle{font:600 var(--fs-xs)/1.3 var(--font);display:inline-flex;align-items:center;gap:5px;padding:3px 0;min-height:34px;background:transparent;color:#4a595f;border:0;text-align:left;white-space:normal}
+.shop-card-tools .shop-favorite-toggle.selected,.shop-card-tools .product-share[open] summary,.shop-card-tools .product-share summary:hover,.shop-card-tools .shop-favorite-toggle:hover{color:#934400;background:transparent;text-decoration:underline;text-underline-offset:3px}
+.shop-product-grid .shop-product-bottom{display:flex;flex-direction:row;align-items:center;flex-wrap:wrap;gap:5px 8px;padding:9px 0 0;margin:0}
+.shop-product-grid .shop-product-bottom strong{margin:0;line-height:1.25;font-size:var(--fs-base)}
+.shop-product-grid .shop-view-product{font-size:var(--fs-xs);gap:4px}
+.shop-product-grid .shop-product .ref-button{min-height:40px;padding:8px 10px;justify-content:space-between;margin:0}
+@media(max-width:760px){
+ .shop-product-grid .shop-product{display:grid;grid-template-columns:clamp(108px,32%,172px) minmax(0,1fr);grid-template-rows:auto auto auto auto auto auto}
+ .shop-product-grid .shop-product>.shop-product-info{display:contents}
+ .shop-product-grid .shop-product>.shop-product-visual{grid-column:1;grid-row:1/4;display:grid;grid-template-rows:auto 1fr auto;justify-items:center;align-items:center;padding:8px 4px 0}
+ .shop-product-grid .shop-product-visual>a{grid-row:2;min-height:0;padding:3px;align-self:stretch}
+ .shop-product-grid .shop-product-visual>a>img{height:92px}
+ .shop-product-grid .shop-product-number{position:static;grid-row:1;font-size:.64rem}
+ .shop-product-grid .shop-compare-toggle{position:static;grid-row:3;max-width:100%;min-height:42px;padding:4px 3px;border:0;background:transparent;color:#374850;overflow-wrap:anywhere}
+ .shop-product-grid .shop-compare-toggle.selected{color:#8e4300;text-decoration:underline}
+ .shop-product-grid .shop-product-meta,.shop-product-grid .shop-product-info h3,.shop-product-grid .shop-product-info>p{grid-column:2;align-self:center;min-width:0;margin:5px 10px 5px 12px;overflow-wrap:anywhere}
+ .shop-product-grid .shop-product-meta{margin-top:11px}
+ .shop-product-grid .shop-product-meta .shop-availability{margin-inline-start:0}
+ .shop-product-grid .shop-product-info h3{font-size:var(--fs-base)}
+ .shop-product-grid .shop-product-info>p{font-size:.82rem;margin-bottom:10px}
+ .shop-product-grid .shop-card-tools,.shop-product-grid .shop-product-bottom,.shop-product-grid .shop-product .ref-button{grid-column:1/-1;margin:0 12px;width:auto;min-width:0}
+ .shop-product-grid .shop-card-tools{justify-content:space-between;gap:0 6px}
+ .shop-card-tools .product-share summary,.shop-card-tools .shop-favorite-toggle,.shop-product-grid .shop-view-product{min-height:44px;display:inline-flex;align-items:center}
+ .shop-product-grid .shop-product-bottom{padding:0;min-height:44px}
+ .shop-product-grid .shop-product .ref-button{min-height:44px;margin-bottom:11px;font-size:var(--fs-sm)}
+}
+
+.cart-summary .cart-owner{display:grid;min-width:0;gap:10px;padding:14px 0;margin-top:12px;border-top:1px solid #dfe6ea;overflow-wrap:anywhere}
+.cart-summary .cart-owner select{min-width:0;max-width:100%;width:100%;min-height:44px;color:#213245}
+.cart-summary .cart-owner select:disabled{opacity:1}
+.cart-summary .cart-owner p,.cart-summary .cart-owner h3{margin:0;color:#435361;line-height:1.55}
+.cart-owner .ref-button{width:100%;min-height:44px;justify-content:space-between}
