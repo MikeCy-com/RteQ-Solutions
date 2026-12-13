@@ -198,7 +198,6 @@ async def note_reminder_cron(request:Request,background:BackgroundTasks):
     if not isinstance(body,dict) or body.get('event')!='schedule.triggered' or not isinstance(body.get('run_id'),str) or not body['run_id'] or body.get('data') is not None:fail(400,'INVALID_BODY','Invalid schedule envelope.')
     run_id=request.headers.get('x-webhook-id') or body['run_id']
     if len(run_id)>200:fail(400,'INVALID_BODY','Invalid run identifier.')
-    await ensure_unique_sparse_id_index(db.cron_runs)
     try:await db.cron_runs.insert_one(document(id=run_id,kind='customer_note_reminders',state='queued'))
     except DuplicateKeyError:return {'accepted':True,'duplicate':True}
     background.add_task(generate_note_reminders,run_id)
