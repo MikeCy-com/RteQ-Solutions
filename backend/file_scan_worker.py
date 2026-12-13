@@ -8,7 +8,6 @@ from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
 from core import db, document, now
-from id_index_migration import ensure_unique_sparse_id_index
 from storage import get_object, get_tuning_file_object, scan, scanner_configured
 
 MAX_ATTEMPTS = 8
@@ -44,7 +43,6 @@ def scan_job_due_filter(now_value=None, job_id=None):
 
 
 async def ensure_indexes():
-    await ensure_unique_sparse_id_index(db.file_scan_jobs)
     await db.file_scan_jobs.create_index('asset_id', unique=True, name='unique_file_scan_asset')
     await db.file_scan_jobs.create_index([('state', 1), ('retry_at', 1), ('created_at', 1)], name='file_scan_retry_queue')
     await db.file_scan_jobs.create_index([('state', 1), ('lease_until', 1)], name='file_scan_lease_queue')

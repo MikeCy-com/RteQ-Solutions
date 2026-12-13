@@ -1,4 +1,5 @@
 import unittest
+import re
 import sys
 from pathlib import Path
 
@@ -47,6 +48,25 @@ def run_immediate_coroutine(coroutine):
 
 
 class IdIndexMigrationTests(unittest.TestCase):
+    def test_startup_registry_is_authoritative_for_migrated_collection_id_indexes(self):
+        source = (Path(__file__).resolve().parents[1] / "initialize.py").read_text()
+        match = re.search(r"DOMAIN_COLLECTIONS='([^']+)'", source)
+        self.assertIsNotNone(match)
+        registered = set(match.group(1).split())
+        required = {
+            'ai_settings', 'ai_provider_configs', 'ai_runs', 'ai_messages',
+            'ai_conversations', 'ai_knowledge_chunks', 'ai_context_versions',
+            'vies_checks', 'update_licenses', 'subscriptions', 'customer_notes',
+            'customer_documents', 'customer_migration_review',
+            'product_categories', 'product_collections', 'license_definitions',
+            'price_rules', 'dealer_price_tiers', 'shop_presentations',
+            'shop_presentation_history', 'shop_settings', 'shop_promotions',
+            'shop_promotion_claims', 'product_revisions', 'shop_shipments',
+            'shop_supplier_invoices', 'shop_purchase_orders',
+            'file_scan_jobs', 'ticket_attachments', 'cron_runs',
+        }
+        self.assertTrue(required.issubset(registered), sorted(required - registered))
+
     def test_existing_sparse_unique_id_index_is_reused(self):
         collection = FakeCollection({
             "id_1": {"key": [("id", 1)], "unique": True, "sparse": True},

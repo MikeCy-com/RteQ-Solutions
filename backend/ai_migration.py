@@ -1,6 +1,5 @@
 from core import db,document,now
 from ai_settings import initialize_settings
-from id_index_migration import ensure_unique_sparse_id_index
 from collection_validation import ensure_collection_validators
 
 LABELS={
@@ -81,8 +80,6 @@ LABELS={
 
 async def migrate_ai():
     await initialize_settings()
-    for coll in ('ai_settings','ai_provider_configs','ai_runs','ai_messages','ai_conversations','ai_knowledge_chunks','ai_context_versions'):
-        await ensure_unique_sparse_id_index(db[coll])
     await db.ai_runs.create_index([('conversation_id',1),('request_id',1),('user_id',1)],unique=True)
     await db.ai_conversations.create_index([('user_id',1),('customer_id',1),('updated_at',-1)])
     await db.ai_messages.create_index([('conversation_id',1),('user_id',1),('created_at',1)])

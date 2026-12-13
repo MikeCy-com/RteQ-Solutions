@@ -41,8 +41,6 @@ def scan_collection_for_kind(asset_kind):
 
 
 async def ensure_indexes():
-    from id_index_migration import ensure_unique_sparse_id_index
-    await ensure_unique_sparse_id_index(db.ticket_attachments)
     await db.ticket_attachments.create_index(
         [('ticket_id', 1), ('created_at', 1), ('id', 1)], name='support_attachment_ticket_timeline'
     )
