@@ -170,17 +170,14 @@ from pydantic import EmailStr
 from core import document
 
 TEAM_ROLE_PERMISSIONS = {
-    # Every linked portal contact needs self.read to resolve its own account
-    # through core.customer_scope; resource permissions are then checked per account.
-    'technician': ['self.read','self.write','customer.read','tools.read','tools.write',
-                   'support.read','support.write','file.read','file.write','remote.read',
-                   'remote.manage','remote.start','tuning.orders.read','tuning.orders.claim',
-                   'tuning.files.work'],
-    'financial_advisor': ['self.read','self.write','customer.read','finance.read',
-                          'customer.documents.read','customer.activity.read'],
-    'operations': ['self.read','self.write','customer.read','tools.read','support.read',
-                   'file.read','remote.read'],
-    'viewer': ['self.read','customer.read'],
+    # These are customer-contact permissions, not internal staff role grants.
+    # The account's self.read/self.write capabilities come from its customer login;
+    # resource access is narrowed independently by customer_contacts.portal_permissions.
+    'technician': ['customer.read','tools.read','tools.write','licenses.read',
+                   'support.read','support.write','file.read','file.write','remote.read','remote.write'],
+    'financial_advisor': ['customer.read','finance.read','customer.documents.read','customer.activity.read'],
+    'operations': ['customer.read','tools.read','support.read','file.read','remote.read'],
+    'viewer': ['customer.read'],
 }
 
 class TeamMemberCreate(Input):
