@@ -255,9 +255,8 @@ async def disable_business_team_member(cid:str,contact_id:str,user=Depends(curre
     if contact.get('portal_user_id'):
         await db.customer_contacts.update_one({'id':contact_id,'customer_id':cid,'record_version':contact.get('record_version',1)},
             {'$set':{'portal_enabled':False,'portal_access':'disabled','updated_at':now()},'$inc':{'record_version':1}})
-        await db.sessions.update_many({'user_id':contact['portal_user_id'],'revoked':False},{'$set':{'revoked':True}})
-        await db.audit_events.insert_one(document(actor_id=user['id'],action='business.team_member_disabled',
-            entity_type='customer_contact',entity_id=contact_id,after={'customer_id':cid,'portal_user_id':contact['portal_user_id']}))
+        # Access is removed at the customer-contact boundary; do not revoke this
+        # person's sessions for other customer accounts they may legitimately use.
     else:
         await db.customer_portal_invites.update_many({'customer_id':cid,'contact_id':contact_id,'status':'pending'},
             {'$set':{'status':'revoked','revoked_at':now(),'updated_at':now()},'$unset':{'token_hash':''}})
