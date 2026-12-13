@@ -3,6 +3,7 @@ import {api} from '../../api';
 import {useApp} from '../../context';
 import {Button,Field,Notice} from '../Elements';
 import {useResourceEffect} from '../../hooks';
+import EuroInput from '../EuroInput';
 
 export default function OrderRefundPanel({order}:{order:any}){
  const {user,language,error}=useApp(),el=language==='el';
@@ -15,7 +16,7 @@ export default function OrderRefundPanel({order}:{order:any}){
  const canCreate=user.permissions.includes('shop.refunds.create');
  const canApprove=user.permissions.includes('shop.refunds.approve');
  const canCredit=canApprove&&user.permissions.includes('finance.write');
- const minor=/^\d+(\.\d{1,2})?$/.test(amount)?Math.round(Number(amount)*100):0;
+ const minor=/^\d+$/.test(amount)?Number(amount):0;
  const command=async(suffix:string,body:any)=>{if(busy)return;setBusy(true);try{
   await api(path+suffix,'POST',body);setReason('');setRef('');if(!suffix){setAmount('');setKey(crypto.randomUUID());}await load();
  }catch(e){error(e);}finally{setBusy(false);}};
@@ -27,7 +28,7 @@ export default function OrderRefundPanel({order}:{order:any}){
  <p>{t('Remaining payment','Υπόλοιπο πληρωμής')}: {money(data.remaining_minor)}</p>
  {op&&<div><strong>{money(op.amount_minor)} · {op.state}</strong><p>{op.reason}</p>{op.provider_refund_id&&<small>{op.provider_refund_id}</small>}{op.credit_note_id&&<p>{t('Credit note draft','Προσχέδιο πιστωτικού')}: {op.credit_note_id}</p>}</div>}
  {completed&&data.eligible&&canCreate&&data.remaining_minor>0&&<form onSubmit={e=>{e.preventDefault();void command('',{request_id:key,amount_minor:minor,reason});}}>
- <Field label={t('Refund amount','Ποσό επιστροφής')}><input required inputMode="decimal" value={amount} onChange={e=>setAmount(e.target.value)}/></Field>
+ <Field label={t('Refund amount (€)','Ποσό επιστροφής (€)')}><EuroInput required minMinor={1} maxMinor={data?.remaining_minor||0} value={amount} onMinor={setAmount}/></Field>
  <Field label={t('Reason','Αιτιολογία')}><textarea required minLength={5} maxLength={1000} value={reason} onChange={e=>setReason(e.target.value)}/></Field>
  <Button disabled={busy||minor<=0||minor>data.remaining_minor||reason.trim().length<5}>{t('Request refund','Αίτημα επιστροφής')}</Button></form>}
  {op?.state==='requested'&&canApprove&&op.requested_by!==user.id&&<form onSubmit={e=>{e.preventDefault();void command('/approval',{request_id:op.id,decision:'approve',reason});}}>
