@@ -1,5 +1,4 @@
 from core import db
-from id_index_migration import ensure_unique_sparse_id_index
 
 LABELS={
  'role_admin':('Administrator','Διαχειριστής'),
@@ -203,7 +202,6 @@ LABELS={
 
 async def migrate_profile():
     await db.customers.create_index('creation_request_key',unique=True,partialFilterExpression={'creation_request_key':{'$type':'string'}})
-    await ensure_unique_sparse_id_index(db.vies_checks)
     await db.vies_checks.create_index([('actor_id',1),('country_code',1),('vat_number',1),('created_at',-1)])
     cfg=await db.settings.find_one({'id':'site'},{'_id':0})
     labels=cfg['labels'];changed=False
