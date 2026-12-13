@@ -1,5 +1,5 @@
 import React,{useCallback,useEffect,useRef,useState} from 'react';
-import {CheckCircle2,Clock3,Image as ImageIcon,MessageCircle,RefreshCw,Send,Settings2} from 'lucide-react';
+import {Image as ImageIcon,MessageCircle,RefreshCw,Send,Settings2} from 'lucide-react';
 import {useLocation} from 'react-router-dom';
 import {useApp} from '../context';
 import {api} from '../api';
