@@ -13,7 +13,7 @@ import {
 } from '../../auth/api';
 import { useAuth } from '../../auth/AuthProvider';
 import { text, type Locale } from '../../i18n/strings';
-import { AppScreen, BrandHeader, Card, colors, ErrorMessage, FormField, PrimaryButton, QuietButton } from '../../ui/brand';
+import { AppScreen, BrandHeader, Card, colors, typography, ErrorMessage, FormField, PrimaryButton, QuietButton } from '../../ui/brand';
 
 type VehicleDraft = {
   make: string;
@@ -351,8 +351,8 @@ function Detail({ label, value, full = false }: { label: string; value: string; 
 const styles = StyleSheet.create({
   titleRow: { flexDirection: 'row', gap: 12, alignItems: 'flex-start', marginBottom: 17 },
   titleCopy: { flex: 1 },
-  title: { color: colors.paper, fontSize: 25, lineHeight: 31, fontWeight: '800' },
-  subtitle: { color: colors.muted, fontSize: 12, lineHeight: 18, marginTop: 5 },
+  title: { color: colors.paper, ...typography.pageTitle },
+  subtitle: { color: colors.muted, ...typography.pageSubtitle, marginTop: 5 }
   refreshButton: { minHeight: 36, borderWidth: 1, borderColor: colors.line, borderRadius: 12, justifyContent: 'center', paddingHorizontal: 10 },
   refreshText: { color: colors.accent, fontSize: 10, fontWeight: '800' },
   muted: { color: colors.muted, fontSize: 12, lineHeight: 18 },
