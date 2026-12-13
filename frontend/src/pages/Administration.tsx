@@ -11,7 +11,6 @@ import EmailOutbox from '../components/EmailOutbox';
 import DeliveryProviderSettings from '../components/DeliveryProviderSettings';
 import AiOutboxReview from '../components/AiOutboxReview';
 import FileScanReview from '../components/FileScanReview';
-import OperationalHealth from '../components/OperationalHealth';
 import FileRetentionReview from '../components/FileRetentionReview';
 import LoyaltyProgramSettings from '../components/LoyaltyProgramSettings';
 import RoleCapabilityMatrix from '../components/RoleCapabilityMatrix';
@@ -185,7 +184,6 @@ function OperationalAlerts(){
  const resolvedAlerts=rows.filter(row=>row.status==='resolved');
  const displayedAlerts=showResolved?resolvedAlerts:activeAlerts;
  return <>
-  <OperationalHealth/>
   <section className="detail-section" data-testid="operations-alerts">
    <header><div><h2>{text('Operational alerts','Ειδοποιήσεις λειτουργίας')}</h2><p>{text('API errors, authentication anomalies, payment webhooks and work queues are checked every 30 seconds.','Τα σφάλματα API, οι ασυνήθιστες αποτυχίες σύνδεσης, οι ειδοποιήσεις πληρωμών και οι ουρές εργασιών ελέγχονται κάθε 30 δευτερόλεπτα.')}</p></div><Button variant="secondary small" data-testid="refresh-operations-alerts" onClick={()=>{void load(true);}}>{text('Refresh','Ανανέωση')}</Button></header>
    <nav className="operational-alert-filters" aria-label={text('Alert status','Κατάσταση ειδοποιήσεων')}>
