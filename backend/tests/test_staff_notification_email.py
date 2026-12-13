@@ -106,3 +106,41 @@ def test_staff_email_templates_have_no_resource_payload_and_use_workspace_link()
         assert 'customer' not in subject.lower()
         assert 'private invoice content' not in text
         assert '\\n' not in text
+
+
+def test_portal_notification_email_rechecks_live_category_permission_and_cart_owner(monkeypatch):
+    user={'id':'portal-user-1','roles':['customer'],'status':'active','email_verified':True,
+          'email':'portal@example.test','name':'Portal user','customer_ids':['customer-1'],
+          'notification_preferences':{'email':True,'in_app':True},'denials':['finance.read']}
+    calls=[]
+    class PortalUsers:
+        async def find_one(self,query,projection): return user
+    class PortalCustomers:
+        async def find_one(self,query,projection):
+            calls.append(query)
+            return {'id':'customer-1'}
+    class PortalContacts:
+        async def find_one(self,query,projection): return None
+    class PortalNotices:
+        def __init__(self,kind,recipient='portal-user-1'):
+            self.kind=kind;self.recipient=recipient
+        async def find_one(self,query,projection):
+            return {'id':'notice-1','kind':self.kind,'recipient_user_id':self.recipient,'read_by':[]}
+    async def scope(_user,permission):
+        calls.append(permission)
+        return {'permission':permission}
+    monkeypatch.setattr(auth,'customer_scope',scope)
+    monkeypatch.setattr(auth,'db',SimpleNamespace(users=PortalUsers(),customers=PortalCustomers(),
+        customer_contacts=PortalContacts(),notifications=PortalNotices('shop_shipment_update')))
+    job={'user_id':'portal-user-1','customer_id':'customer-1','notification_id':'notice-1'}
+    assert asyncio.run(auth.notification_email_context(job)) is None
+    assert 'finance.read' not in calls
+
+    user['denials']=[]
+    calls.clear()
+    assert asyncio.run(auth.notification_email_context(job)) is user
+    assert 'finance.read' in calls
+
+    monkeypatch.setattr(auth,'db',SimpleNamespace(users=PortalUsers(),customers=PortalCustomers(),
+        customer_contacts=PortalContacts(),notifications=PortalNotices('abandoned_cart','another-user')))
+    assert asyncio.run(auth.notification_email_context(job)) is None
