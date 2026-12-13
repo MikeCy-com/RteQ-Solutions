@@ -1,11 +1,13 @@
 """Private, expiring cart lines and exact catalogue relationships. No prices or contact data saved."""
+import os,hmac
 from datetime import datetime, timedelta, timezone
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Response, Request, BackgroundTasks
 from pydantic import Field, model_validator
 from pymongo.errors import DuplicateKeyError
 from auth import current_user
-from core import Input, Result, customer_record, db, digest, fail, rate_limit, staff, uid
+from core import Input, Result, customer_record, db, digest, fail, rate_limit, staff, uid, document, customer_scope, now
 from feature_storage import ensure_available
+from id_index_migration import ensure_unique_sparse_id_index
 
 router=APIRouter(prefix='/shop')
 
@@ -90,7 +92,7 @@ async def save_cart(body:CartEdit,user=Depends(current_user)):
     tag=uid()
     try:
         result=await db.shop_saved_carts.update_one(selector,{'$set':{
-            'items':items,'tag':tag,'updated':stamp.isoformat(),
+            'items':items,'tag':tag,'owner_user_id':user['id'],'updated':stamp.isoformat(),
             'expires_at':stamp+timedelta(days=30 if items else 1)}},upsert=not body.tag)
         if result.matched_count or result.upserted_id is not None:
             return {'tag':tag}
@@ -145,3 +147,91 @@ async def device_matches(cid:str,response:Response,user=Depends(current_user)):
     for row in result:
         row['tools']=sorted({names[key] for key in row.pop('matches') if names.get(key)})
     return result[:12]
+
+
+async def generate_abandoned_cart_notices(run_id):
+    """Notify eligible account holders once per unchanged saved-cart revision."""
+    try:
+        from notification_policy import notification_preferences
+        from customer360_notifications import queue_customer_notice_email
+        from mobile_push import queue_notice_push
+        await db.notifications.create_index('dedupe_key',unique=True,sparse=True)
+        stamp=datetime.now(timezone.utc)
+        cutoff=(stamp-timedelta(hours=1)).isoformat()
+        query={'owner_user_id':{'$type':'string'},'tag':{'$type':'string','$ne':''},
+               'items.0':{'$exists':True},'updated':{'$lte':cutoff},
+               'expires_at':{'$gt':stamp}}
+        async for cart in db.shop_saved_carts.find(query,{'_id':0}):
+            owner_id=cart.get('owner_user_id')
+            fresh=await db.shop_saved_carts.find_one({'owner_user_id':owner_id,'tag':cart['tag'],'updated':cart['updated'],'expires_at':{'$gt':stamp}}, {'_id':0,'items':1,'tag':1,'updated':1,'owner_user_id':1})
+            if not fresh:
+                continue
+            visible_items=await published_lines(fresh.get('items',[]))
+            if not visible_items:
+                continue
+            owner=await db.users.find_one({'id':owner_id,'status':'active'},
+                {'_id':0,'id':1,'roles':1,'customer_ids':1,'notification_preferences':1,
+                 'grants':1,'denials':1,'_role_capability_overrides':1})
+            if not owner or not owner.get('roles') or not set(owner['roles']).issubset({'customer','dealer'}):
+                continue
+            # A matching checkout created since the cart revision suppresses recovery.
+            orders=await db.checkout_orders.find({'created_by':owner_id,'created_at':{'$gte':cart['updated']},
+                'payment_status':{'$in':['pending','paid']}},{'_id':0,'items':1}).sort('created_at',-1).limit(20).to_list(20)
+            signature=lambda lines:{(line.get('product_id'),line.get('variant_id'),line.get('quantity')) for line in lines if line.get('product_id')}
+            cart_signature=signature(cart.get('items',[]))
+            visible_signature=signature(visible_items)
+            if not visible_signature or any(signature(order.get('items',[])) in (cart_signature,visible_signature) for order in orders):
+                continue
+            scope=await customer_scope(owner,'message.read')
+            customer_ids=list(dict.fromkeys(owner.get('customer_ids') or []))
+            if not customer_ids:
+                continue
+            customers=await db.customers.find({'$and':[scope,{'id':{'$in':customer_ids},
+                'status':'active','portal_enabled':{'$ne':False},'onboarding_state':{'$ne':'pending'}}]},
+                {'_id':0,'id':1,'business_name':1,'notification_in_app':1,'notification_email':1}).sort('id',1).limit(20).to_list(20)
+            for customer in customers:
+                prefs=notification_preferences(owner)
+                in_app=prefs['in_app'] and customer.get('notification_in_app',True)
+                email=prefs['email'] and customer.get('notification_email',True)
+                if not in_app and not email:
+                    continue
+                key=f"abandoned-cart:{owner_id}:{customer['id']}:{cart['tag']}"
+                notice=document(customer_id=customer['id'],recipient_user_id=owner_id,kind='abandoned_cart',
+                    title='Your RTEQ Shop cart is waiting',
+                    cart_item_count=len(visible_items),cart_url='/portal/shop/cart',
+                    channel='in_app' if in_app else 'email',status='available',
+                    dedupe_key=key,read_by=[])
+                await db.notifications.update_one({'dedupe_key':key},{'$setOnInsert':notice},upsert=True)
+                saved=await db.notifications.find_one({'dedupe_key':key},{'_id':0})
+                if email:
+                    await queue_customer_notice_email(saved,customer)
+                if in_app:
+                    await queue_notice_push(saved,customer['id'])
+        await db.cron_runs.update_one({'id':run_id},{'$set':{'state':'completed','completed_at':now()}})
+    except Exception:
+        await db.cron_runs.update_one({'id':run_id},{'$set':{'state':'failed',
+            'error':'Abandoned cart notification generation failed; inspect application logs.','updated_at':now()}})
+
+
+@router.post('/cron/abandoned-carts',response_model=Result)
+async def abandoned_cart_cron(request:Request,background:BackgroundTasks):
+    expected=os.environ.get('WEBHOOK_CRON_SECRET','')
+    authorization=request.headers.get('authorization','')
+    if not expected or not authorization.startswith('Bearer ') or not hmac.compare_digest(authorization[7:],expected):
+        fail(401,'AUTH_REQUIRED','Invalid scheduled request.')
+    try:
+        body=await request.json()
+    except Exception:
+        fail(400,'INVALID_BODY','Invalid request body.')
+    if not isinstance(body,dict) or body.get('event')!='schedule.triggered' or not isinstance(body.get('run_id'),str) or not body['run_id'] or body.get('data') is not None:
+        fail(400,'INVALID_BODY','Invalid schedule envelope.')
+    run_id=request.headers.get('x-webhook-id') or body['run_id']
+    if len(run_id)>200:
+        fail(400,'INVALID_BODY','Invalid run identifier.')
+    await ensure_unique_sparse_id_index(db.cron_runs)
+    try:
+        await db.cron_runs.insert_one(document(id=run_id,kind='abandoned_cart_notifications',state='queued'))
+    except DuplicateKeyError:
+        return {'accepted':True,'duplicate':True}
+    background.add_task(generate_abandoned_cart_notices,run_id)
+    return {'accepted':True}
