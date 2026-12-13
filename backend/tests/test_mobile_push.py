@@ -210,7 +210,8 @@ def test_push_payload_contains_only_generic_lock_screen_copy_and_notice_id():
     routed = mobile_push.expo_payload(
         "ExponentPushToken[12345678901234567890]", "en", "notice-2",
         {"kind": "file_order_status", "order_id": "order-2", "ticket_id": "secret-ticket",
-         "license_domain": "entitlements", "customer_message": "private message"},
+         "license_domain": "entitlements", "cart_count": 3, "shop_path": "/portal/shop/cart",
+         "customer_message": "private message"},
     )
     assert routed["data"] == {
         "screen": "notifications", "notice_id": "notice-2",
