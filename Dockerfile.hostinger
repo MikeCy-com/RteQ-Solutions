@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # Only the upstream Node executable is used. Application source is mounted by Hostinger.
 FROM node:26-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS upstream-node
-FROM cgr.dev/chainguard/wolfi-base@sha256:cc7d4006ee760d035bbfb8475cabbed324d2ee400bfce8972742a318608d31fd AS wolfi
+FROM cgr.dev/chainguard/wolfi-base@sha256:bfabb3bc945076de490603cd5bd0592c5cc1ae32b5f98450816754a08bd0ab3b AS wolfi
 
 FROM wolfi AS hostinger-python
 RUN --mount=type=bind,source=deployment/install-python-runtime.sh,target=/tmp/install-python-runtime.sh \
