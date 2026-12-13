@@ -20,8 +20,22 @@ export default function RootLayout() {
     const openNotifications = (response: Notifications.NotificationResponse) => {
       const data = response.notification.request.content.data;
       if (data?.screen === 'notifications') {
-        const params = typeof data.notice_id === 'string' ? { noticeId: data.notice_id } : undefined;
-        router.push(params ? { pathname: '/notifications', params } : '/notifications');
+        const noticeId = typeof data.notice_id === 'string' ? data.notice_id : '';
+        const orderId = typeof data.order_id === 'string' ? data.order_id : '';
+        const ticketId = typeof data.ticket_id === 'string' ? data.ticket_id : '';
+        // Open the related mobile workspace directly when the push contains a
+        // supported entity reference; otherwise show the selected notification.
+        if (data.kind === 'file_order_status' || data.kind === 'file_order_question') {
+          if (orderId) router.push({ pathname: '/files/[orderId]', params: { orderId } });
+          else router.push(noticeId ? { pathname: '/notifications', params: { noticeId } } : '/notifications');
+        } else if (data.kind === 'support_ticket_reply') {
+          if (ticketId) router.push({ pathname: '/support/[ticketId]', params: { ticketId } });
+          else router.push(noticeId ? { pathname: '/notifications', params: { noticeId } } : '/notifications');
+        } else if (data.kind === 'license_expiry') {
+          router.push('/vehicles');
+        } else {
+          router.push(noticeId ? { pathname: '/notifications', params: { noticeId } } : '/notifications');
+        }
       }
       void Notifications.clearLastNotificationResponseAsync();
     };
