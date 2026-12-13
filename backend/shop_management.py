@@ -5,10 +5,11 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo,ZoneInfoNotFoundError
 from fastapi import APIRouter,Depends,Query
 from pydantic import Field,model_validator
-from core import db,Input,Result,now,fail,audit,permissions,uid
+from core import db,Input,Result,now,fail,audit,permissions,uid,staff
 from auth import current_user
 from shop_policy import action,order_scope,order_record,order_projection,PROFILES
 from shop_inventory import inventory_status_counts
+from shop_order_licences import activation_filter
 
 router=APIRouter(prefix='/shop/management')
 
@@ -213,10 +214,16 @@ async def orders(q:str=Query(default='',max_length=100),customer_id:str=Query(de
     provider_verified:bool=False,
     brand_id:str=Query(default='',max_length=128),category_id:str=Query(default='',max_length=128),brand_unassigned:bool=False,category_unassigned:bool=False,
     fulfilment_status:Literal['','not_started','pending','processing','partially_fulfilled','fulfilled','shipped','completed','cancelled']='',
-    start_date:date|None=None,end_date:date|None=None,page:int|None=Query(default=None,ge=1),page_size:int|None=Query(default=None,ge=1,le=100),user=Depends(current_user)):
+    start_date:date|None=None,end_date:date|None=None,page:int|None=Query(default=None,ge=1),page_size:int|None=Query(default=None,ge=1,le=100),user=Depends(current_user),
+    activation:Literal['','pending','review','complete']=''):
     if start_date and end_date and start_date>end_date:fail(422,'INVALID_PERIOD','Start date must not follow the end date.')
     scope=await order_scope(user)
     query=_order_query(scope,q,customer_id,dealer_org_id,product_id,assigned_user_id,payment_status,fulfilment_status,start_date,end_date,_report_zone(user),provider_verified,brand_id,category_id,brand_unassigned,category_unassigned)
+    if activation:
+        if not staff(user):
+            fail(403,'STAFF_REQUIRED','This filter is restricted to shop staff.')
+        await action(user,'shop.licenses.view')
+        query={'$and':[query,activation_filter(activation)]}
     total=await db.checkout_orders.count_documents(query)
     paginated=page is not None or page_size is not None
     if not paginated:

@@ -1,6 +1,8 @@
 """Shop capability/row/field policy reuses the platform principal and customer relationships."""
 from core import db,permissions,require,staff,customer_scope,customer_record,fail
 
+from shop_order_licences import order_progress
+
 SHOP_PERMISSIONS={
  'shop.view','shop.products.view','shop.products.create','shop.products.edit','shop.products.delete','shop.products.publish',
  'shop.pricing.view','shop.pricing.edit','shop.pricing.override','shop.cost.view','shop.inventory.view','shop.inventory.adjust',
@@ -87,6 +89,14 @@ def order_projection(row,user):
         out.pop('refund_review_status',None)
     if 'shop.promotions.manage' not in permissions(user):
         out.pop('promotion_snapshot',None)
+    if not staff(user) or 'shop.licenses.view' not in permissions(user):
+        out.pop('license_fulfilments',None)
+    progress=order_progress(row)
+    if progress and (not staff(user) or 'shop.licenses.view' in permissions(user)):
+        out['licence_progress']=progress
+        if (staff(user) and 'shop.licenses.view' in permissions(user)
+                and progress['state'] in ('pending','partial') and row.get('license_auto_review_required')):
+            out['licence_review_required']=True
     if 'license_fulfilments' in out:
         out['license_fulfilments']=[{k:v for k,v in receipt.items() if k not in ('previous_coverage','issued_record_version')} for receipt in out['license_fulfilments']]
     if not staff(user):

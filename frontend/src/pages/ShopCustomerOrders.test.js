@@ -66,3 +66,22 @@ test('customer sees accepted direct Sales order with pending tax and no payment 
 
  await act(async()=>{root.unmount();});container.remove();
 });
+
+test('paid orders show per-licence progress separately from shipping',async()=>{
+ const order={...directOrder,id:'mixed',is_sales_order:false,payment_status:'paid',fulfilment_status:'shipped',
+  licence_progress:{state:'partial',entries:[
+   {name:'Annual updates',device:true,state:'renewed',at:'2026-03-01',ends_at:'2027-03-01'},
+   {name:'Support',device:false,state:'pending'}
+  ]}};
+ api.mockImplementation(path=>Promise.resolve(path==='/shop/customer/orders'?[order]:[]));
+ const container=document.createElement('div'),root=createRoot(container);
+ await act(async()=>{root.render(<ShopCustomerOrders/>);});
+ expect(container.querySelector('[data-testid="activation-mixed"]').textContent).toContain('Partially activated');
+ expect(container.textContent).toContain('shipped');
+ await act(async()=>container.querySelector('[data-testid="shop-customer-order-details-mixed"]').click());
+ const progress=container.querySelector('[data-testid="order-activation"]');
+ expect(progress.textContent).toContain('Expiry at issue');
+ expect(progress.textContent).toContain('Awaiting activation');
+ expect(progress.textContent).toContain('Renewed');
+ await act(async()=>root.unmount());
+});
