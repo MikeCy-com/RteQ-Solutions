@@ -3,6 +3,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from typing import get_args
+from customer360_models import Contact
 from fastapi import HTTPException
 
 import portal_business
@@ -46,7 +48,10 @@ def test_business_team_management_is_restricted_to_verified_owner(monkeypatch):
 
 def test_business_team_role_presets_are_least_privilege():
     presets = portal_business.TEAM_ROLE_PERMISSIONS
-    assert all('self.read' in permissions for permissions in presets.values())
+    allowed = set(get_args(get_args(Contact.model_fields['portal_permissions'].annotation)[0]))
+    assert all('customer.read' in permissions for permissions in presets.values())
+    assert all(set(permissions).issubset(allowed) for permissions in presets.values())
+    assert 'customer.activity.read' in presets['financial_advisor']
     assert 'finance.read' in presets['financial_advisor']
     assert 'finance.write' not in presets['financial_advisor']
     assert 'tools.write' in presets['technician']
@@ -86,7 +91,7 @@ def test_business_team_role_change_replaces_old_permissions_and_checks_revision(
             {'id': 'owner-1', 'roles': ['customer'], 'customer_ids': ['company-1']},
         )
         assert result['team_role'] == 'viewer'
-        assert result['portal_permissions'] == ['self.read', 'customer.read']
+        assert result['portal_permissions'] == ['customer.read']
         query, change = updates[0]
         assert query == {'id': 'contact-1', 'customer_id': 'company-1', 'record_version': 4}
         assert change['$set']['portal_permissions'] == ['self.read', 'customer.read']
