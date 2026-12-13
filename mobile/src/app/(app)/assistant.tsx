@@ -24,6 +24,7 @@ import {
   BrandHeader,
   Card,
   colors,
+  typography,
   ErrorMessage,
   FormField,
   PrimaryButton,
@@ -469,8 +470,8 @@ function ContextButton({ label, selected, disabled = false, onPress }: { label: 
 }
 
 const styles = StyleSheet.create({
-  title: { color: colors.paper, fontSize: 28, lineHeight: 34, fontWeight: '800', letterSpacing: -0.6 },
-  subtitle: { color: colors.muted, fontSize: 14, lineHeight: 21, marginTop: 8 },
+  title: { color: colors.paper, ...typography.pageTitle },
+  subtitle: { color: colors.muted, ...typography.pageSubtitle, marginTop: 8 }
   evidenceNote: { color: '#CAD7CE', backgroundColor: '#1D2A23', borderRadius: 13, padding: 13, fontSize: 12, lineHeight: 18, marginTop: 13 },
   sectionHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 23, marginBottom: 10 },
   sectionTitle: { color: colors.paper, fontSize: 15, fontWeight: '700' },
