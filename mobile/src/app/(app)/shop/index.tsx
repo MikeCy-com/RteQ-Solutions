@@ -92,7 +92,7 @@ export default function ShopScreen() {
         </Card>
       ) : null}
       {selectedOrder ? (
-        <Card style={styles.orderCard} testID="mobile-shop-order-detail">
+        <Card style={styles.orderCard}>
           <Text style={styles.sectionTitle}>{selectedOrder.order_no || selectedOrder.id}</Text>
           <Text style={styles.detail}>{locale === 'el' ? 'Πληρωμή' : 'Payment'} · {selectedOrder.payment_status || '—'}</Text>
           <Text style={styles.detail}>{locale === 'el' ? 'Εκτέλεση' : 'Fulfilment'} · {selectedOrder.fulfilment_status || '—'}</Text>
