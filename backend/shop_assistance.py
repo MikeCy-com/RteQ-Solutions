@@ -171,11 +171,14 @@ async def generate_abandoned_cart_notices(run_id):
                 if stamp.tzinfo is None:stamp=stamp.replace(tzinfo=timezone.utc)
             except (TypeError,ValueError):continue
             if stamp>cutoff:continue
-            customer_id=next((cid for cid in user.get('customer_ids',[]) if cid),None)
+            # Attach the notice only to an account this member can actually
+            # access in the portal notification centre.
+            scope=await customer_scope(user,'message.read')
+            accessible_ids=await db.customers.distinct('id',{'$and':[scope,
+                {'id':{'$in':user.get('customer_ids',[])}},
+                {'status':'active','portal_enabled':{'$ne':False}}]})
+            customer_id=next(iter(sorted(accessible_ids)),None)
             if not customer_id:continue
-            customer=await db.customers.find_one({'id':customer_id,'status':'active','portal_enabled':{'$ne':False}},
-                {'_id':0,'id':1})
-            if not customer:continue
             key=f"abandoned-cart:{user['id']}:{row.get('tag','')}:{updated}"
             notice=document(customer_id=customer_id,recipient_user_id=user['id'],kind='abandoned_cart',
                 title='Your RTEQ Shop cart is waiting',cart_count=len(row['items']),shop_path='/portal/shop/cart',
