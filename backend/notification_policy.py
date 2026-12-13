@@ -30,7 +30,7 @@ PORTAL_NOTICE_PERMISSIONS = {
     'file_order_status': 'file.read',
     'file_order_question': 'file.read',
     'license_expiry': 'licenses.read',
-    'shop_shipment_update': 'shop.orders.view',
+    'shop_shipment_update': 'finance.read',
     'support_ticket_reply': 'support.read',
 }
 
