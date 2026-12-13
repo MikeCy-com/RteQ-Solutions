@@ -3,7 +3,6 @@ import {Link} from 'react-router-dom';
 import {ArrowUpRight,RefreshCw} from 'lucide-react';
 import {api} from '../api';
 import QualityReport from './QualityReport';
-import OperationalHealth from './OperationalHealth';
 import './editor-tools.css';
 
 const queues=[
@@ -49,7 +48,6 @@ export default function SuperAdminOverview({el}:{el:boolean}){
   </nav><small>{el?'Έλεγχος':'Checked'} · {new Date(report.checked).toLocaleTimeString(el?'el-GR':'en-GB')}</small></>}
   <QualityReport el={el}/>
   <StorageReadiness el={el}/>
-  <OperationalHealth compact/>
   <Link className="text-link" to="/workspace/settings?tab=operations_alerts">{el?'Διαχείριση ειδοποιήσεων':'Review operational alerts'} ↗</Link>
  </section>;
 }
