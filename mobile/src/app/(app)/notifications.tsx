@@ -271,6 +271,12 @@ export default function NotificationsScreen() {
               {row.order_id && row.kind !== 'shop_shipment_update' ? <Link href={{ pathname: '/files/[orderId]', params: { orderId: row.order_id } }} asChild>
                 <Pressable accessibilityRole="button" style={styles.openButton}><Text style={styles.openText}>{text(locale, 'notificationOpenOrder')}</Text></Pressable>
               </Link> : null}
+              {row.kind === 'shop_shipment_update' && row.order_id ? <Link href={{ pathname: '/shop', params: { orderId: row.order_id } }} asChild>
+                <Pressable accessibilityRole="button" style={styles.openButton}><Text style={styles.openText}>{locale === 'el' ? 'Άνοιγμα παραγγελίας καταστήματος' : 'Open Shop order'}</Text></Pressable>
+              </Link> : null}
+              {row.kind === 'abandoned_cart' ? <Link href={{ pathname: '/shop', params: { cart: '1' } }} asChild>
+                <Pressable accessibilityRole="button" style={styles.openButton}><Text style={styles.openText}>{locale === 'el' ? 'Άνοιγμα καλαθιού' : 'Open saved cart'}</Text></Pressable>
+              </Link> : null}
               {row.ticket_id ? <Link href={{ pathname: '/support/[ticketId]', params: { ticketId: row.ticket_id } }} asChild>
                 <Pressable accessibilityRole="button" style={styles.openButton}><Text style={styles.openText}>{text(locale, 'notificationOpenSupport')}</Text></Pressable>
               </Link> : null}
