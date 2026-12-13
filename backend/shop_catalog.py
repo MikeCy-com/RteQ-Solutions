@@ -40,6 +40,7 @@ class Product(Input):
     barcodes:list[str]=Field(default_factory=list,max_length=20)
     manufacturer_part_number:str=Field(default='',max_length=100)
     product_type:Literal['physical','software','digital','update_license','support_license','subscription','accessory','bundle','service','unclassified']='physical'
+    requires_tool_registration:bool=True
     brand_id:str|None=None
     category_ids:list[str]=Field(default_factory=list,max_length=20)
     description:dict=Field(default_factory=dict)

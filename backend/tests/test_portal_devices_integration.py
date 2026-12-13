@@ -252,3 +252,59 @@ async def check_account_operations(monkeypatch,db,user):
     monkeypatch.setattr(shop_inventory,'inventory_status_counts',AsyncMock(return_value={'low_stock':0,'out_of_stock':0}))
     await alerts.monitor_stock()
     assert await db.operational_alerts.count_documents({'status':'resolved'})==1
+
+
+def test_shop_account_selection_and_paid_device_registration(monkeypatch):
+    uri=os.environ.get('RTEQ_TEST_MONGO_URI','')
+    if not uri:
+        pytest.skip('Requires disposable CI MongoDB')
+    assert uri.startswith(('mongodb://127.0.0.1:', 'mongodb://localhost:')) and '@' not in uri
+
+    async def run():
+        import core
+        import payments
+        import shop_fulfilment as shop
+        import shop_policy
+        client=AsyncIOMotorClient(uri)
+        db=client['rteq_shop_tools_'+uuid4().hex]
+        for module in (core,payments,shop,shop_policy):
+            monkeypatch.setattr(module,'db',db)
+        monkeypatch.setattr(core,'client',client)
+        try:
+            await db.launch_approvals.insert_many([dict(gate=g,status='approved',evidence_reference='test')
+                                                   for g in shop.FULFILMENT_APPROVALS])
+            await db.customers.insert_many([dict(id=i,name=i,status='active') for i in ('a','b','c')])
+            await db.customer_contacts.insert_one(dict(customer_id='c',portal_user_id='me',
+                portal_enabled=True,portal_permissions=['finance.read']))
+            user=dict(id='me',roles=['customer'],customer_ids=['a','b','c'])
+            assert [r['id'] for r in await payments.list_checkout_accounts(user)]==['a','b']
+            assert (await payments.checkout_customer_context(user,'b'))[0]=='b'
+            with pytest.raises(HTTPException):
+                await payments.checkout_customer_context(user,'c')
+            line=dict(product_type='physical',requires_tool_registration=True,product_id='tool',
+                      title='Reader',variant_id='v',variant_sku='SKU-2',quantity=2)
+            order=dict(id='paid',customer_id='b',created_by='me',items=[line],livemode=True,
+                       verified_source='provider_api',payment_status='paid',verified_at=core.now(),
+                       tool_registration_status='pending')
+            await db.checkout_orders.insert_one(order.copy())
+            admin=dict(id='admin',roles=['super_admin'],grants=['shop.orders.fulfil','shop.orders.view','tools.write','tools.read'])
+            first=shop.ToolRegistration(product_id='tool',variant_id='v',unit=1,brand='RteQ',serial_number='ONE')
+            with pytest.raises(HTTPException):
+                await shop.register_order_tool('paid',first,user)
+            receipt=await shop.register_order_tool('paid',first,admin)
+            assert receipt['tool_registration_status']=='partial'
+            with pytest.raises(HTTPException):
+                await shop.register_order_tool('paid',first.model_copy(update={'unit':2}),admin)
+            second=first.model_copy(update={'unit':2,'serial_number':'TWO'})
+            results=await asyncio.gather(shop.register_order_tool('paid',second,admin),
+                shop.register_order_tool('paid',second,admin),return_exceptions=True)
+            assert sum(isinstance(r,dict) and r['tool_registration_status']=='complete' for r in results)==1
+            assert sum(isinstance(r,HTTPException) and r.status_code==409 for r in results)==1
+            assert await db.customer_tools.count_documents({})==2
+            assert await db.customer_tools.count_documents({'customer_id':'b','sku':'SKU-2','product_id':'tool'})==2
+            assert await db.audit_events.count_documents({'action':'shop.tool_registered'})==2
+            assert await db.entitlements.count_documents({})==0
+        finally:
+            await client.drop_database(db.name)
+            client.close()
+    asyncio.run(run())

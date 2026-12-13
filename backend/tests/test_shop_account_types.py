@@ -76,3 +76,51 @@ def test_favourites_are_owner_scoped_and_publication_checked(monkeypatch):
         raise AssertionError('Expected unpublished item to be rejected')
     except HTTPException as exc:
         assert exc.status_code==404
+
+
+def test_checkout_has_no_guest_route_or_implicit_multi_account_purchase():
+    import inspect
+    import payments
+    import pytest
+    for handler in (payments.checkout, payments.customer_quote, payments.customer_shipping_quote,
+                    payments.list_checkout_accounts):
+        assert inspect.signature(handler).parameters['user'].default.dependency is auth.current_user
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(payments.quote(payments.Cart(items=[{'product_id':'p','quantity':1}],customer_id='a')))
+    assert exc.value.status_code==401
+    for member,selected,code in [
+        ({'roles':[]},None,403),
+        ({'roles':['customer'],'customer_ids':[]},None,403),
+        ({'roles':['customer'],'customer_ids':['a','b']},None,422),
+        ({'roles':['customer'],'customer_ids':['a']},'b',403),
+        ({'roles':['customer'],'customer_ids':['a'],'denials':['self.write']},'a',403),
+    ]:
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(payments.checkout_customer_context(member,selected))
+        assert exc.value.status_code==code
+
+
+def test_registration_gates_and_partial_shipments_follow_purchased_units():
+    import pytest
+    import shop_fulfilment as shop
+    line=dict(product_type='physical',requires_tool_registration=True,product_id='meter',variant_id='pro',quantity=2)
+    order=dict(items=[line],payment_status='paid',verified_source='provider_api',livemode=True,tool_registration_status='pending')
+    unit=shop.ToolRegistration(product_id='meter',variant_id='pro',unit=1,brand='Example',serial_number='AX123')
+    assert shop._registration_line(order,unit)==line
+    for changes in (dict(payment_status='pending'),dict(livemode=False),dict(status='cancelled'),dict(verified_source='client'),
+                    dict(refunded_minor=1),dict(items=[dict(line,requires_tool_registration=False)])):
+        with pytest.raises(HTTPException):
+            shop._registration_line(dict(order,**changes),unit)
+    for changes in (dict(variant_id='other'),dict(unit=3)):
+        with pytest.raises(HTTPException):
+            shop._registration_line(order,unit.model_copy(update=changes))
+    with pytest.raises(HTTPException):
+        shop._check_tool_shipment(order,line,2,1)
+    shop._check_tool_shipment({},line,2,1)
+    shop._check_tool_shipment(order,dict(line,requires_tool_registration=False),2,1)
+    order['tool_registrations']=[{'product_id':'meter','variant_id':'pro','unit':1}]
+    shop._check_tool_shipment(order,line,2,1)
+    with pytest.raises(HTTPException):
+        shop._check_tool_shipment(order,line,1,1)
+    with pytest.raises(HTTPException):
+        shop._registration_line(order,unit)

@@ -35,6 +35,7 @@ class CartShippingAddress(Input):
     country_code:str=Field(pattern=r'^[A-Z]{2}$')
 
 class Cart(Input):
+    customer_id:str|None=Field(default=None,min_length=1,max_length=128)
     shipping_address:CartShippingAddress|None=None
     shipping_country:str|None=Field(default=None,pattern=r'^[A-Z]{2}$')
     shipping_method_id:str|None=Field(default=None,min_length=1,max_length=128)
@@ -122,7 +123,8 @@ async def quote_items(items,customer_id=None,dealer_org_id=None):
         pricing=await resolve_price({**p,'id':row['id'],'category_ids':row.get('category_ids',[])},variant,item.quantity,customer_id,dealer_org_id)
         if pricing['unit_price_minor']<=0:fail(409,'PRICE_UNAVAILABLE','This product configuration does not have an approved purchase price.')
         lines.append({'product_id':item.product_id,'title':p['title']['en'],'title_localized':p['title'],'quantity':item.quantity,
-            'product_type':row.get('product_type') or p.get('product_type') or 'unclassified',
+            'product_type':p.get('product_type') or row.get('product_type') or 'unclassified',
+            'requires_tool_registration':(p.get('product_type') or row.get('product_type'))=='physical' and p.get('requires_tool_registration',True),
             'price_minor':pricing['unit_price_minor'],'currency':pricing['currency'],'price_rule_id':pricing['rule_id'],'price_source':pricing['price_source'],
             'featured':bool(p.get('featured')),
             **({'variant_id':variant['id'],'variant_sku':variant.get('sku'),'variant_name':variant.get('name',{}),'variant_attributes':variant.get('attributes',{})} if variant else {}),
@@ -131,8 +133,8 @@ async def quote_items(items,customer_id=None,dealer_org_id=None):
 
 @router.post('/shop/quote',response_model=Result)
 async def quote(body:Cart):
-    if body.coupon_code:
-        fail(401,'CUSTOMER_ACCOUNT_REQUIRED','Sign in to apply a coupon.')
+    if body.coupon_code or body.customer_id:
+        fail(401,'CUSTOMER_ACCOUNT_REQUIRED','Sign in to use a customer account or coupon.')
     lines=await quote_items(body.items)
     lines,promotion=await apply_coupon(lines,None)
     return quote_projection(lines,promotion)
@@ -148,10 +150,40 @@ def quote_projection(lines,promotion):
         'payable_subtotal_minor':subtotal-discount,'promotion':promotion.get('promotion'),
         'currency':currency,'tax_calculated_at_checkout':True}
 
-async def checkout_customer_context(user):
-    cid=next(iter(user.get('customer_ids',[])),None)
-    if not cid:fail(403,'CUSTOMER_ACCOUNT_REQUIRED','Use a customer account to place an order.')
-    customer=await customer_record(user,cid,'self.write')
+def buyer_memberships(user):
+    if not user.get('roles') or staff(user) or 'self.write' not in permissions(user):
+        fail(403,'CUSTOMER_ACCOUNT_REQUIRED','Sign in with a customer or business account to place an order.')
+    return list(dict.fromkeys(user.get('customer_ids') or []))
+
+
+async def checkout_accounts(user=Depends(current_user)):
+    # Contacts receive financial permissions per account. A dealer delegation alone
+    # must never turn another business into the buyer of a web order.
+    ids=buyer_memberships(user)
+    if not ids:return []
+    scope=[await customer_scope(user,p) for p in ('finance.read','finance.write')]
+    scope.append({'id':{'$in':ids},'status':'active','portal_enabled':{'$ne':False},
+                  'onboarding_state':{'$ne':'pending'}})
+    rows=await db.customers.find({'$and':scope},
+        {'_id':0,'id':1,'business_name':1,'full_name':1,'name':1}).sort('id',1).to_list(len(ids))
+    return [{'id':r['id'],'name':r.get('business_name') or r.get('full_name') or r.get('name') or r['id']} for r in rows]
+
+
+@router.get('/payments/checkout-accounts',response_model=list[Result])
+async def list_checkout_accounts(user=Depends(current_user)):
+    return await checkout_accounts(user)
+
+
+async def checkout_customer_context(user,selected=None):
+    ids=buyer_memberships(user)
+    if not ids or (selected is not None and selected not in ids):
+        fail(403,'CUSTOMER_ACCOUNT_REQUIRED','Choose a linked customer or business account.')
+    if not selected and len(ids)!=1:
+        fail(422,'ACCOUNT_SELECTION_REQUIRED','Choose which account will own this order.')
+    cid=selected or ids[0]
+    # Revalidate on each quote and before any replay, stock reservation or payment.
+    await customer_record(user,cid,'finance.read')
+    customer=await customer_record(user,cid,'finance.write')
     if customer['status']!='active':fail(403,'CUSTOMER_INACTIVE','Your customer account is inactive.')
     dealer_org_id=None
     if 'dealer' in user.get('roles',[]):
@@ -181,7 +213,7 @@ async def checkout_options():
 @router.post('/payments/quote',response_model=Result)
 async def customer_quote(body:Cart,user=Depends(current_user)):
     await rate_limit('shop-coupon-quote:'+user['id'],20,300)
-    cid,customer,dealer_org_id,customer_type=await checkout_customer_context(user)
+    cid,customer,dealer_org_id,customer_type=await checkout_customer_context(user,body.customer_id)
     lines=await quote_items(body.items,cid,dealer_org_id)
     lines,promotion=await apply_coupon(lines,body.coupon_code,cid,customer_type,dealer_org_id)
     return quote_projection(lines,promotion)
@@ -212,7 +244,7 @@ def shipping_rate_options(settings, country, currency, merchandise_minor):
 @router.post('/payments/shipping-quote',response_model=Result)
 async def customer_shipping_quote(body:Cart,user=Depends(current_user)):
     await rate_limit('shop-shipping-quote:'+user['id'],20,300)
-    cid,customer,dealer_org_id,customer_type=await checkout_customer_context(user)
+    cid,customer,dealer_org_id,customer_type=await checkout_customer_context(user,body.customer_id)
     lines=await quote_items(body.items,cid,dealer_org_id)
     lines,promotion=await apply_coupon(lines,body.coupon_code,cid,customer_type,dealer_org_id)
     quote=quote_projection(lines,promotion)
@@ -328,7 +360,7 @@ async def _verified_order_transition(order,values):
 async def checkout(body:Cart,user=Depends(current_user),idempotency_key:str=Header(...,alias='Idempotency-Key')):
     if len(idempotency_key)<8 or len(idempotency_key)>120:fail(422,'INVALID_IDEMPOTENCY_KEY','Invalid checkout request identifier.')
     await rate_limit('checkout:'+user['id'],10,300)
-    cid,customer,dealer_org_id,customer_type=await checkout_customer_context(user)
+    cid,customer,dealer_org_id,customer_type=await checkout_customer_context(user,body.customer_id)
     # Campaign attribution is optional analytics metadata and must not change cart idempotency.
     request_fields=body.model_dump(include={'items','coupon_code'})
     if body.shipping_address is not None:
@@ -898,6 +930,8 @@ async def record_verified_session(provider_id,session):
             shipping_address=verified_checkout_shipping_address(session,order['shipping_address_countries'])
             update.update({'shipping_address':shipping_address,'shipping_address_verified':shipping_address is not None,
                 'shipping_address_source':provider_id+'_checkout','shipping_address_issue':None if shipping_address else 'missing_or_unverified'})
+        if order.get('livemode') is True and any(i.get('requires_tool_registration') for i in order.get('items',[])):
+            update['tool_registration_status']='pending'
         if order.get('license_grants'):
             update['license_fulfilment_status']='awaiting_activation'
         recorded=await _verified_order_transition(order,update)

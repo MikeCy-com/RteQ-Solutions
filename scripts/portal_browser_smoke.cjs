@@ -158,7 +158,11 @@ async function workerSmoke(browser,manifest){
  }
 }
 
-async function smoke(browser,width,staff,launch='',account=null) {
+async function smoke(browser,width,staff,launch='',account=null,shopCase='') {
+  const product={id:'reader',path:'/products/reader',sku:'RQ-1234',title:{en:'Phoenix 4 Channel Oscilloscope'},
+    brand:'Example',description:{en:'Workshop diagnostic tool with four channels and recording.'},price_minor:14000,
+    purchase_mode:'purchase',currency:'EUR',product_type:'physical',availability:{tracked:true,status:'in_stock'}};
+  const requests=[];
   const context=await browser.newContext({viewport:{width,height:880},serviceWorkers:'block',locale:'en-GB'});
   if(launch==='ios')await context.addInitScript(()=>Object.defineProperty(navigator,'standalone',{value:true}));
   const page=await context.newPage();
@@ -168,6 +172,25 @@ async function smoke(browser,width,staff,launch='',account=null) {
   await context.route('**/*',async route=>{
     const req=route.request(), url=new URL(req.url());
     if(url.origin!==origin)return route.abort();
+    if(shopCase&&url.pathname.startsWith('/api/v1/')){
+      const path=url.pathname.slice('/api/v1/'.length);
+      const data={
+        '/auth/session':{user:shopCase==='guest'?null:{...customer,customer_ids:['a','b']},csrf:'synthetic'},
+        '/public/content/products':[product],'/public/shop-presentation':{columns:3},'/public/chat/config':{enabled:false},
+        '/payments/checkout-options':{enabled:true,shipping_countries:['CY']},
+        '/shop/saved-cart':{items:[{product_id:'reader',quantity:1}],tag:'example'},
+        '/payments/checkout-accounts':[{id:'a',name:'Personal'},{id:'b',name:'Business'}],
+      };
+      if(req.method()==='GET'&&Object.hasOwn(data,path))return route.fulfill({json:data[path]});
+      if(req.method()==='POST'&&['/shop/quote','/payments/quote','/payments/shipping-quote'].includes(path)){
+        const payload=req.postDataJSON();
+        requests.push([path,payload.customer_id]);
+        return route.fulfill({json:path==='/payments/shipping-quote'?
+          {options:[{id:'one',name_en:'Courier',shipping_minor:500}],settings_revision:1,currency:'EUR'}:
+          {items:[{...product,product_id:'reader',quantity:1,title:product.title.en,title_localized:product.title}],
+           subtotal_minor:14000,currency:'EUR'}});
+      }
+    }
     if(launch&&url.pathname==='/api/v1/auth/session'&&launch==='guest')
       return route.fulfill({status:401,json:{detail:'Sign in'}});
     if(launch&&url.pathname==='/api/v1/operations/dashboard-visit'&&req.method()==='POST')
@@ -189,6 +212,44 @@ async function smoke(browser,width,staff,launch='',account=null) {
     assert.equal(new URL(page.url()).origin,origin);
   };
   try {
+    if(shopCase){
+      if(shopCase==='guest'){
+        await visit('/shop');
+        const card=test('product-reader');
+        await card.waitFor();
+        await card.scrollIntoViewIfNeeded();
+        await page.evaluate(()=>document.fonts.ready);
+        const box=await card.boundingBox();
+        assert.ok(box.height<600&&box.x>=0&&box.x+box.width<=width+1,JSON.stringify(box));
+        assert.ok(await card.evaluate(node=>node.scrollWidth<=node.clientWidth+1));
+        for(const id of ['compare-toggle-reader','favorite-toggle-reader','product-share-reader','add-to-cart-reader','product-title-reader','product-image-reader'])
+          assert.ok(await test(id).isVisible(),id);
+        assert.match(await card.innerText(),/RQ-1234/);
+        assert.match(await card.innerText(),/Workshop diagnostic/);
+        await test('add-to-cart-reader').click();
+        await visit('/cart');
+        await test('cart-auth-required').waitFor();
+        assert.equal(await test('cart-checkout').count(),0);
+        assert.equal(await test('cart-signin').getAttribute('href'),'/login?next=cart');
+        assert.equal(await test('cart-register').getAttribute('href'),'/register?next=cart');
+        assert.ok(requests.every(([path])=>path==='/shop/quote'));
+        console.log('Compact shop',width,Math.round(box.height),'px and guest gate passed');
+      }else{
+        await visit('/cart');
+        await test('cart-account').waitFor();
+        assert.equal(await test('cart-account').inputValue(),'');
+        assert.equal(await test('cart-checkout').count(),0);
+        await Promise.all([page.waitForResponse(r=>r.url().endsWith('/payments/shipping-quote')),
+          test('cart-account').selectOption('b')]);
+        await test('cart-checkout').waitFor();
+        assert.ok(requests.some(([p,c])=>p==='/payments/quote'&&c==='b'));
+        assert.ok(requests.some(([p,c])=>p==='/payments/shipping-quote'&&c==='b'));
+        assert.ok(requests.every(([path,id])=>path==='/shop/quote'||id==='b'));
+        console.log('Selected purchasing account used for pricing and shipping');
+      }
+      assert.deepEqual(faults,[]);assert.deepEqual(writes,[]);
+      return;
+    }
     if(launch){
       const start=Date.now();
       await visit(launch==='ios'?'/':'/app');
@@ -435,6 +496,8 @@ async function smoke(browser,width,staff,launch='',account=null) {
   const browser=await chromium.launch({channel:'chrome',headless:true});
   try {
     await workerSmoke(browser,manifest);
+    for(const width of [1280,390])await smoke(browser,width,false,'',null,'guest');
+    await smoke(browser,1280,false,'',null,'member');
     await smoke(browser,390,true,'app');
     await smoke(browser,390,false,'ios');
     await smoke(browser,390,false,'guest');

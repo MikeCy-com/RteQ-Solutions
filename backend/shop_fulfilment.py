@@ -10,6 +10,8 @@ from pymongo.errors import DuplicateKeyError
 from pydantic import Field, model_validator
 
 from auth import current_user
+from customer360_models import Tool
+from core import customer_record, digest, event, require
 from core import Input, Result, audit, db, document, fail, now, staff, transaction, uid
 from shop_policy import order_record, order_scope
 
@@ -153,6 +155,104 @@ async def _scoped_order(user, order_id):
     if not row:
         fail(404, 'NOT_FOUND', 'Shop order not found.')
     return scope, row
+
+
+class ToolRegistration(Input):
+    product_id: str = Field(min_length=1, max_length=100)
+    variant_id: str | None = Field(default=None, min_length=1, max_length=128)
+    unit: int = Field(strict=True, ge=1, le=20)
+    brand: str = Field(min_length=1, max_length=120)
+    serial_number: str = Field(min_length=2, max_length=160)
+
+
+def _registered_units(order, key):
+    return {entry['unit'] for entry in order.get('tool_registrations', [])
+            if _line_key(entry['product_id'], entry.get('variant_id')) == key}
+
+
+def _registration_line(order, body):
+    if (order.get('payment_status') != 'paid' or order.get('verified_source') != 'provider_api'
+            or order.get('livemode') is not True or order.get('refunded_minor')
+            or order.get('status') in ('cancelled', 'canceled')
+            or order.get('fulfilment_status') == 'cancelled'
+            or order.get('tool_registration_status') not in ('pending', 'partial', 'complete')):
+        fail(409, 'TOOL_PAYMENT_REQUIRED', 'Only verified, paid tool orders can be registered.')
+    key = _line_key(body.product_id, body.variant_id)
+    matches = [line for line in order['items'] if line.get('product_type') == 'physical' and line.get('requires_tool_registration')
+               and _line_key(line['product_id'], line.get('variant_id')) == key]
+    if len(matches) != 1 or body.unit > matches[0]['quantity']:
+        fail(422, 'TOOL_UNIT_INVALID', 'Select a purchased tool and unit.')
+    if body.unit in _registered_units(order, key):
+        fail(409, 'TOOL_UNIT_REGISTERED', 'This order unit has already been registered.')
+    return matches[0]
+
+
+def _check_tool_shipment(order, source, remaining, quantity):
+    # Existing orders predate registration tracking. Never block their delivery.
+    if not order.get('tool_registration_status') or not source.get('requires_tool_registration'):
+        return
+    key = _line_key(source['product_id'], source.get('variant_id'))
+    shipped = source['quantity'] - remaining
+    if len(_registered_units(order, key)) < shipped + quantity:
+        fail(409, 'TOOL_REGISTRATION_REQUIRED', 'Register each tool being shipped to the purchasing account first.')
+
+
+@router.post('/orders/{order_id}/tools', response_model=Result)
+async def register_order_tool(order_id: str, body: ToolRegistration, user=Depends(current_user)):
+    scope, order = await _scoped_order(user, order_id)
+    await require(user, 'tools.write')
+    await require(user, 'tools.read')
+    _registration_line(order, body)
+    cid = order.get('customer_id')
+    if not cid:
+        fail(409, 'TOOL_OWNER_REQUIRED', 'This order has no purchasing account.')
+    await customer_record(user, cid, 'tools.write')
+    await _require_fulfilment_gate()
+
+    async def work(session):
+        current = await db.checkout_orders.find_one(
+            {'$and': [scope, {'id': order_id, 'customer_id': cid}]}, {'_id': 0}, session=session)
+        if not current:
+            fail(409, 'ORDER_CHANGED', 'Reload the order before registration.')
+        line = _registration_line(current, body)
+        customer = await db.customers.find_one({'id': cid, 'status': 'active', 'onboarding_state': {'$ne': 'pending'}},
+                                               {'_id': 0, 'id': 1}, session=session)
+        if not customer:
+            fail(409, 'CUSTOMER_INACTIVE', 'The purchasing account must be active.')
+        # Check older CRM records too. Avoid disclosing any other customer's details.
+        serial = {'$regex': '^' + re.escape(body.serial_number) + '$', '$options': 'i'}
+        brand = {'$regex': '^' + re.escape(body.brand) + '$', '$options': 'i'}
+        if await db.customer_tools.find_one({'serial_number': serial, '$or': [
+                {'brand': brand}, {'product_id': body.product_id}]}, {'_id': 1}, session=session):
+            fail(409, 'DUPLICATE_TOOL', 'This tool is already registered. Review the existing record.')
+        data = Tool(name=line['title'][:180], brand=body.brand, serial_number=body.serial_number,
+                    sku=line.get('variant_sku') or line.get('sku') or '', product_id=line['product_id'],
+                    purchase_reference=order_id, purchase_date=current['verified_at'][:10]).model_dump(exclude={'record_version'})
+        identity = body.brand.casefold() + ':' + body.serial_number.casefold()
+        tool = document(**data, customer_id=cid, created_by=user['id'], dedupe_key=digest(cid + ':' + identity),
+                        shop_order_id=order_id, shop_variant_id=body.variant_id, shop_unit=body.unit)
+        # Mongo's unique _id also protects concurrent registrations on different orders.
+        await db.customer_tools.insert_one({'_id': 'shop:' + digest(identity), **tool}, session=session)
+        receipt = {'product_id': body.product_id, 'variant_id': body.variant_id, 'unit': body.unit,
+                   'tool_id': tool['id'], 'registered_at': now(), 'registered_by': user['id']}
+        registrations = [*current.get('tool_registrations', []), receipt]
+        total = sum(row['quantity'] for row in current['items'] if row.get('requires_tool_registration'))
+        status = 'complete' if len(registrations) == total else 'partial'
+        changed = await db.checkout_orders.update_one(
+            {'id': order_id, 'customer_id': cid, 'payment_status': 'paid'},
+            {'$push': {'tool_registrations': receipt}, '$set': {'tool_registration_status': status, 'updated_at': now()}},
+            session=session)
+        if not changed.modified_count:
+            fail(409, 'ORDER_CHANGED', 'Reload the order before registration.')
+        await audit(user, 'shop.tool_registered', 'checkout_order', order_id,
+                    after={'customer_id': cid, 'tool_id': tool['id'], 'unit': body.unit}, session=session)
+        await event('tools.updated', cid, tool['id'], session=session)
+        return {'tool_registration_status': status, 'tool_registrations': registrations}
+
+    try:
+        return await transaction(work)
+    except DuplicateKeyError:
+        fail(409, 'DUPLICATE_TOOL', 'This tool has already been registered.')
 
 
 @router.get('/orders/{order_id}/shipments', response_model=Result)
@@ -321,6 +421,7 @@ async def create_shipment(order_id: str, body: ShipmentCreate, user=Depends(curr
                 fail(422, 'SHIPMENT_LINE_NOT_PHYSICAL', 'Only physical products and accessories can be included in a carrier shipment.')
             if line.quantity > remaining.get(key, 0):
                 fail(409, 'SHIPMENT_QUANTITY_UNAVAILABLE', 'Shipment quantity exceeds the unshipped quantity on this order.')
+            _check_tool_shipment(current, source, remaining[key], line.quantity)
             snapshot.append({'product_id': source['product_id'], 'variant_id': source.get('variant_id'),
                              'title': source.get('title') or '', 'sku': source.get('variant_sku') or source.get('sku') or '',
                              'quantity': line.quantity})

@@ -91,6 +91,10 @@ def order_projection(row,user):
         out.pop('promotion_snapshot',None)
     if not staff(user) or 'shop.licenses.view' not in permissions(user):
         out.pop('license_fulfilments',None)
+    if staff(user) and row.get('tool_registration_status'):
+        out['tool_registration_status']=row['tool_registration_status']
+        if {'shop.orders.fulfil','tools.read','tools.write'} <= set(permissions(user)):
+            out['tool_registrations']=row.get('tool_registrations',[])
     progress=order_progress(row)
     if progress and (not staff(user) or 'shop.licenses.view' in permissions(user)):
         out['licence_progress']=progress
