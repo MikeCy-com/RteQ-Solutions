@@ -6,6 +6,10 @@ on:
     paths:
       - 'desktop/pos-shell/**'
       - '.github/workflows/desktop-windows-candidate.yml'
+      - 'backend/finance_files.py'
+      - 'backend/initialize.py'
+      - 'backend/tests/test_file_service_fields.py'
+      - 'frontend/src/components/FileServices.tsx'
 
 permissions:
   contents: read
