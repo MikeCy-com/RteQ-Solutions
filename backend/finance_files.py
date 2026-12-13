@@ -731,6 +731,26 @@ async def orders_page(limit:int=Query(50,ge=1,le=100),cursor:str|None=Query(None
     next_cursor=_encode_file_order_cursor(rows[-1],context,user['id']) if has_more and rows else None
     return {'items':items,'next_cursor':next_cursor}
 
+def snapshot_file_service_order_items(services, fitment_by_service):
+    """Freeze catalogue pricing and service requirements into an order snapshot."""
+    items=[]
+    for service in services:
+        items.append({
+            'id':document()['id'],
+            'service_id':service['id'],
+            'name':service['name'],
+            'token_price':service['token_price'],
+            'schema_version':service['record_version'],
+            'turnaround_target_hours':service.get('turnaround_target_hours'),
+            'technician_skills':normalize_technician_skills(service.get('technician_skills',[])),
+            'fields':service['fields'],
+            'requires_file':service['requires_file'],
+            'state':'draft',
+            'fitment':fitment_by_service[service['id']],
+        })
+    return items, sum(service['token_price'] for service in services)
+
+
 def require_customer_file_order_request(user):
     if staff(user):
         fail(403,'CUSTOMER_REQUEST_REQUIRED','Customers must request file services from their portal; staff continue work inside the submitted order.')
@@ -779,15 +799,12 @@ async def order_create(body:FileOrder,user=Depends(current_user)):
     read_method=await resolve_file_order_read_method(body.technical_intake.vehicle.read_method_id)
     validate_other_read_tool(read_method,body.technical_intake.vehicle.other_read_tool_name)
     answers=validate_file_answers(services,body.answers)
-    items=[{'id':document()['id'],'service_id':s['id'],'name':s['name'],'token_price':s['token_price'],'schema_version':s['record_version'],
-        'turnaround_target_hours':s.get('turnaround_target_hours'),
-        'technician_skills':normalize_technician_skills(s.get('technician_skills',[])),
-        'fields':s['fields'],'requires_file':s['requires_file'],'state':'draft','fitment':fitment_by_service[s['id']]} for s in services]
+    items,token_total=snapshot_file_service_order_items(services,fitment_by_service)
     required_technician_skills=sorted({skill for item in items for skill in item['technician_skills']})
     technician_skills_configured=all(bool(item['technician_skills']) for item in items)
     created_at=now()
     row=document(customer_id=cid,customer_name=c['business_name'],vehicle=body.vehicle,ecu=body.ecu,notes=body.notes,answers=answers,
-        items=items,token_total=sum(s['token_price'] for s in services),status='draft',assigned_user_id=None,created_by=user['id'],
+        items=items,token_total=token_total,status='draft',assigned_user_id=None,created_by=user['id'],
         technician_skills=required_technician_skills,technician_skills_configured=technician_skills_configured,
         created_at=created_at,updated_at=created_at,
         status_history=[{'id':uid(),'from_status':None,'to_status':'draft','actor_user_id':user['id'],'actor_name':user.get('name',''),
