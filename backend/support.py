@@ -27,6 +27,7 @@ _STAFF_TICKET_FIELDS={'assigned_user_id','required_technician_skills','technicia
 
 def ticket_view(row,user):
     row.pop('_skill_claimable',None)
+    row.pop('registration_serial_encrypted',None)
     row['sla']=sla_projection(row)
     for field in ('sla_snapshot','sla_first_response_due_at','sla_resolution_due_at','sla_first_response_at',
             'sla_resolved_at','sla_resolution_paused_at','sla_resolution_pause_minutes_total'):
@@ -464,7 +465,7 @@ async def create_ticket(body:Ticket,user=Depends(current_user),
         fail(422,'IDEMPOTENCY_REQUIRED','A valid request identifier is required.')
     return ticket_view(await open_ticket(body,user,idempotency_key=idempotency_key),user)
 
-async def open_ticket(body:Ticket,user,idempotency_key=None,source='portal',ai_run_id=None,staff_origin=False,idempotency_scope=None):
+async def open_ticket(body:Ticket,user,idempotency_key=None,source='portal',ai_run_id=None,staff_origin=False,idempotency_scope=None,registration=None):
     if staff(user) and not staff_origin:fail(403,'CUSTOMER_INITIATED','Customers must submit support requests from their own account.')
     if staff_origin and not staff(user):fail(403,'STAFF_ONLY','This intake path is restricted to authorized staff.')
     await rate_limit('ticket:'+user['id'],15,300)
@@ -491,6 +492,8 @@ async def open_ticket(body:Ticket,user,idempotency_key=None,source='portal',ai_r
         idempotency_digest=(digest(idempotency_scope+':'+idempotency_key) if idempotency_scope
             else digest(user['id']+':'+cid+':'+idempotency_key))
         request_hash=digest(repr((cid,body.subject,body.description,body.category,body.priority,body.tool_id,body.vehicle_id)))
+        if registration:
+            request_hash=digest(request_hash+':'+registration.serial_number)
         existing_query={'ai_request_key':idempotency_digest}
         if not idempotency_scope:existing_query['customer_id']=cid
         existing=await db.tickets.find_one(existing_query,{'_id':0})
@@ -509,6 +512,10 @@ async def open_ticket(body:Ticket,user,idempotency_key=None,source='portal',ai_r
         row.update(deadlines_for_snapshot(row['created_at'],snapshot))
     if idempotency_key:
         row.update(ai_request_key=idempotency_digest,ai_request_hash=request_hash,source=source,ai_run_id=ai_run_id)
+    if registration:
+        from sensitive_data import encrypt_identifier
+        row.update(registration_serial_encrypted=encrypt_identifier(registration.serial_number),
+                   registration={'name':registration.name,'brand':registration.brand})
     row['ticket_no']='RT-'+row['id'][:8].upper()
     try:await db.tickets.insert_one(row.copy())
     except DuplicateKeyError:

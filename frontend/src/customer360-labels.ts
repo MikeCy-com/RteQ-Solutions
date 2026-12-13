@@ -3,6 +3,7 @@ const words:Record<string,[string,string]>={
  unavailable:["Unavailable","Μη διαθέσιμο"],
  registered:["Registered","Καταχώριση"],
  details_updated:["Details updated","Ενημέρωση στοιχείων"],
+ manual:["Product manual","Εγχειρίδιο προϊόντος"],software:["Software instructions","Οδηγίες λογισμικού"],
  shop_activation:["Shop activation","Ενεργοποίηση από το κατάστημα"],
  shop_renewal:["Shop renewal","Ανανέωση από το κατάστημα"],
  shop_refund_restore_prior_term:["Previous coverage restored after refund","Επαναφορά προηγούμενης κάλυψης μετά την επιστροφή χρημάτων"],
