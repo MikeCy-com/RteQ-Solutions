@@ -4,7 +4,7 @@ import Constants from 'expo-constants';
 import * as Notifications from 'expo-notifications';
 import { AndroidImportance } from 'expo-notifications';
 import { Link, useLocalSearchParams } from 'expo-router';
-import { Platform, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
+import { Linking, Platform, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 
 import {
   getMobileNotificationPreferences,
@@ -271,9 +271,9 @@ export default function NotificationsScreen() {
               {row.order_id && row.kind !== 'shop_shipment_update' ? <Link href={{ pathname: '/files/[orderId]', params: { orderId: row.order_id } }} asChild>
                 <Pressable accessibilityRole="button" style={styles.openButton}><Text style={styles.openText}>{text(locale, 'notificationOpenOrder')}</Text></Pressable>
               </Link> : null}
-              {row.kind === 'abandoned_cart' ? <Link href="/shop" asChild>
-                <Pressable accessibilityRole="button" style={styles.openButton}><Text style={styles.openText}>{locale === 'el' ? 'Άνοιγμα καταστήματος' : 'Open Shop'}</Text></Pressable>
-              </Link> : null}
+              {row.kind === 'abandoned_cart' ? <Pressable accessibilityRole="button" onPress={() => void Linking.openURL('https://rteqsolutions.com/portal/shop')} style={styles.openButton}>
+                <Text style={styles.openText}>{locale === 'el' ? 'Άνοιγμα καταστήματος' : 'Open Shop'}</Text>
+              </Pressable> : null}
               {row.ticket_id ? <Link href={{ pathname: '/support/[ticketId]', params: { ticketId: row.ticket_id } }} asChild>
                 <Pressable accessibilityRole="button" style={styles.openButton}><Text style={styles.openText}>{text(locale, 'notificationOpenSupport')}</Text></Pressable>
               </Link> : null}
