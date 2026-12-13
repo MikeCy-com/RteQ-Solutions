@@ -313,8 +313,13 @@ async def disable_business_team_member(cid:str,contact_id:str,user=Depends(curre
     contact=await db.customer_contacts.find_one({'id':contact_id,'customer_id':cid},{'_id':0})
     if not contact:fail(404,'TEAM_MEMBER_NOT_FOUND','Team member not found.')
     if contact.get('portal_user_id'):
-        await db.customer_contacts.update_one({'id':contact_id,'customer_id':cid,'record_version':contact.get('record_version',1)},
-            {'$set':{'portal_enabled':False,'portal_access':'disabled','updated_at':now()},'$inc':{'record_version':1}})
+        changed=await db.customer_contacts.update_one(
+            {'id':contact_id,'customer_id':cid,'portal_user_id':contact['portal_user_id'],
+             'record_version':contact.get('record_version',1)},
+            {'$set':{'portal_enabled':False,'portal_access':'disabled','updated_at':now()},
+             '$inc':{'record_version':1}})
+        if not getattr(changed,'matched_count',getattr(changed,'modified_count',0)):
+            fail(409,'VERSION_CONFLICT','This team member changed. Refresh and try again.')
         # Access is removed at the customer-contact boundary; do not revoke this
         # person's sessions for other customer accounts they may legitimately use.
     else:
