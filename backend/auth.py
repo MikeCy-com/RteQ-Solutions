@@ -18,7 +18,7 @@ from mfa_recovery import generate_recovery_codes, recovery_code_hash
 from email_delivery import EmailDeliveryError, account_action_link, account_email_content, public_app_url, send_account_email, smtp_configured
 from email_tokens import email_action_token_digest, new_email_action_token
 from email_retry import retry_delay_seconds, retries_exhausted
-from notification_policy import notification_email_eligible
+from notification_policy import notification_email_eligible, portal_notice_permission
 
 router = APIRouter(prefix='/auth')
 hasher = PasswordHasher()
@@ -405,8 +405,19 @@ async def notification_email_context(job):
         'transactional_email':False},{'_id':0,'id':1})
     if not notification_email_eligible(user,job['customer_id'],[customer['id']],contact_email_allowed=not bool(opted_out_contact)):return None
     notice=await db.notifications.find_one({'id':job['notification_id'],'customer_id':job['customer_id'],'channel':{'$in':['in_app','email']}},
-        {'_id':0,'id':1,'read_by':1})
+        {'_id':0,'id':1,'kind':1,'recipient_user_id':1,'read_by':1})
     if not notice or user['id'] in notice.get('read_by',[]):return None
+    # Revalidate the category-specific live capability at send time. A queued
+    # email must not survive a later permission revocation.
+    if notice.get('kind')=='abandoned_cart' and notice.get('recipient_user_id')!=user['id']:
+        return None
+    permission=portal_notice_permission(notice.get('kind'))
+    if permission:
+        if permission in user.get('denials',[]):return None
+        permission_scope=await customer_scope(user,permission)
+        permitted=await db.customers.find_one({'$and':[permission_scope,{'id':job['customer_id'],'status':'active',
+            'portal_enabled':{'$ne':False},'notification_email':{'$ne':False}}]},{'_id':0,'id':1})
+        if not permitted:return None
     return user
 
 async def account_email_worker():
