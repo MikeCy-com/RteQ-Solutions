@@ -20,7 +20,7 @@ The request may also include `X-Webhook-Id`; when present it is used as the idem
 - A matching pending or paid checkout created after the saved-cart revision suppresses the reminder.
 - A reminder is deduplicated by portal user, customer account and saved-cart revision tag.
 - Customer and user in-app/email preferences are respected. Push uses the existing opt-in Expo device registry and durable push worker.
-- Notification content contains no product prices, payment data or personal details. The web portal opens the existing Shop cart; native push opens the existing notification centre and highlights the relevant reminder.
+- Notification content contains no product prices, payment data or personal details. The web portal opens the existing Shop cart. Native push opens the read-only Shop saved-cart screen and provides a continuation link to the existing portal cart.
 - The job records queued/completed/failed state in the existing cron-run collection.
 
 ## Delivery prerequisites
