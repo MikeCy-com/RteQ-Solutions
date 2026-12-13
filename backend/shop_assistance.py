@@ -2,7 +2,6 @@
 import os,hmac
 from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, Response, Request, BackgroundTasks
-from pymongo.errors import DuplicateKeyError
 from pydantic import Field, model_validator
 from pymongo.errors import DuplicateKeyError
 from auth import current_user
