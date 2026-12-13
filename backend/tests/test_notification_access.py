@@ -122,7 +122,7 @@ def test_business_event_notification_routes_cover_commerce_finance_tuning_and_op
     # Keep recipient role routing and category-level permission checks aligned
     # as new event producers are added to the shared outbox.
     cases = {
-        'shop.order_paid': ('shop_manager', 'commerce', 'pos.read'),
+        'shop.order_paid': ('shop_manager', 'commerce', ('catalog.write', 'pos.read')),
         'payments.provider_failed': ('finance_manager', 'finance', 'finance.read'),
         'invoice.issued': ('finance_manager', 'finance', 'finance.read'),
         'file_order.assigned': ('tuning_manager', 'tuning', ('file.read', 'tuning.orders.read')),
