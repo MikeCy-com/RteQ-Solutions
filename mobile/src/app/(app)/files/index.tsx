@@ -5,7 +5,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { listMobileFileOrders, type MobileFileOrderItem, type MobileFileOrderSummary } from '../../../auth/api';
 import { useAuth } from '../../../auth/AuthProvider';
 import { text, type Locale } from '../../../i18n/strings';
-import { AppScreen, BrandHeader, Card, colors, typography, ErrorMessage, PrimaryButton } from '../../../ui/brand';
+import { AppScreen, BrandHeader, Card, colors, ErrorMessage, PrimaryButton } from '../../../ui/brand';
 
 const statusKeys: Record<string, 'fileStatusDraft' | 'fileStatusSubmitted' | 'fileStatusWorking' | 'fileStatusOnHold' | 'fileStatusRevisionRequested' | 'fileStatusPartiallyFulfilled' | 'fileStatusFulfilled' | 'fileStatusCancelled'> = {
   draft: 'fileStatusDraft', submitted: 'fileStatusSubmitted', working: 'fileStatusWorking', on_hold: 'fileStatusOnHold',
@@ -101,8 +101,8 @@ export default function FileOrdersScreen() {
 }
 
 const styles = StyleSheet.create({
-  title: { color: colors.paper, ...typography.pageTitle, marginTop: 6 },
-  subtitle: { color: colors.muted, ...typography.pageSubtitle, marginTop: 7, marginBottom: 10 },
+  title: { color: colors.paper, fontSize: 25, fontWeight: '800', marginTop: 6 },
+  subtitle: { color: colors.muted, fontSize: 13, lineHeight: 20, marginTop: 7, marginBottom: 10 },
   refresh: { marginBottom: 18 },
   orderList: { gap: 11 },
   orderCard: { padding: 17 },
