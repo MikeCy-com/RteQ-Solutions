@@ -116,7 +116,10 @@ def test_registration_gates_and_partial_shipments_follow_purchased_units():
             shop._registration_line(order,unit.model_copy(update=changes))
     with pytest.raises(HTTPException):
         shop._check_tool_shipment(order,line,2,1)
-    shop._check_tool_shipment({},line,2,1)
+    with pytest.raises(HTTPException):
+        shop._check_tool_shipment({'livemode':True},line,2,1)
+    shop._check_tool_shipment(order,{'product_id':line['product_id']},2,1)
+    shop._check_tool_shipment({'livemode':False},line,2,1)
     shop._check_tool_shipment(order,dict(line,requires_tool_registration=False),2,1)
     order['tool_registrations']=[{'product_id':'meter','variant_id':'pro','unit':1}]
     shop._check_tool_shipment(order,line,2,1)

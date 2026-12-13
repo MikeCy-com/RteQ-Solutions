@@ -125,7 +125,8 @@ class OnlineQuotePricingTests(unittest.TestCase):
                 return False
             async def checkout(self, *args):
                 raise AssertionError('duplicate provider call')
-        async def context(user):
+        async def context(user, selected=None):
+            self.assertIsNone(selected)
             return 'customer-1', {}, None, 'individual'
         async def quote_lines(*args):
             return [{'price_minor': 100, 'quantity': 1, 'currency': 'EUR', 'product_type': 'digital'}]
@@ -157,7 +158,8 @@ class OnlineQuotePricingTests(unittest.TestCase):
                 return False
             async def checkout(self, *args):
                 raise payments.PaymentProviderError('response lost')
-        async def context(user):
+        async def context(user, selected=None):
+            self.assertEqual(selected, 'customer-1')
             return 'customer-1', {}, None, 'individual'
         async def quote_lines(*args):
             return [{'price_minor': 100, 'quantity': 1, 'currency': 'EUR', 'product_type': 'digital'}]
@@ -180,10 +182,11 @@ class OnlineQuotePricingTests(unittest.TestCase):
              patch.object(payments, 'rate_limit', no_rate_limit):
             with self.assertRaises(HTTPException) as caught:
                 run_immediate_coroutine(payments.checkout(
-                    Cart(items=[CartItem(product_id='product-1', quantity=1)]),
+                    Cart(customer_id='customer-1', items=[CartItem(product_id='product-1', quantity=1)]),
                     {'id': 'user-1'}, 'retry-key-1'))
         self.assertEqual(caught.exception.detail['code'], 'CHECKOUT_REVIEW_REQUIRED')
         self.assertEqual(len(orders), 1)
+        self.assertEqual(orders[0]['customer_id'], 'customer-1')
         self.assertEqual(updates, [
             ({'id': orders[0]['id'], 'payment_status': 'pending'},
              {'$set': {'status': 'review_required', 'provider_error_code': 'PROVIDER_REQUEST_UNCERTAIN'}}),

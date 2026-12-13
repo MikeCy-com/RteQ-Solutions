@@ -189,7 +189,7 @@ def _registration_line(order, body):
 
 def _check_tool_shipment(order, source, remaining, quantity):
     # Existing orders predate registration tracking. Never block their delivery.
-    if not order.get('tool_registration_status') or not source.get('requires_tool_registration'):
+    if order.get('livemode') is not True or not source.get('requires_tool_registration'):
         return
     key = _line_key(source['product_id'], source.get('variant_id'))
     shipped = source['quantity'] - remaining

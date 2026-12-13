@@ -173,7 +173,7 @@ async function smoke(browser,width,staff,launch='',account=null,shopCase='') {
     const req=route.request(), url=new URL(req.url());
     if(url.origin!==origin)return route.abort();
     if(shopCase&&url.pathname.startsWith('/api/v1/')){
-      const path=url.pathname.slice('/api/v1/'.length);
+      const path=url.pathname.slice('/api/v1'.length);
       const data={
         '/auth/session':{user:shopCase==='guest'?null:{...customer,customer_ids:['a','b']},csrf:'synthetic'},
         '/public/content/products':[product],'/public/shop-presentation':{columns:3},'/public/chat/config':{enabled:false},
@@ -245,7 +245,14 @@ async function smoke(browser,width,staff,launch='',account=null,shopCase='') {
         assert.ok(requests.some(([p,c])=>p==='/payments/quote'&&c==='b'));
         assert.ok(requests.some(([p,c])=>p==='/payments/shipping-quote'&&c==='b'));
         assert.ok(requests.every(([path,id])=>path==='/shop/quote'||id==='b'));
-        console.log('Selected purchasing account used for pricing and shipping');
+        await test('cart-delivery-method').selectOption('one');
+        assert.ok(await test('cart-checkout').isEnabled());
+        await Promise.all([page.waitForResponse(r=>r.url().endsWith('/payments/shipping-quote')&&r.request().postDataJSON().customer_id==='a'),
+          test('cart-account').selectOption('a')]);
+        await test('cart-delivery-method').waitFor();
+        assert.equal(await test('cart-delivery-method').inputValue(),'');
+        assert.ok(await test('cart-checkout').isDisabled());
+        console.log('Selected purchasing account used for pricing and shipping, delivery reset after switch');
       }
       assert.deepEqual(faults,[]);assert.deepEqual(writes,[]);
       return;

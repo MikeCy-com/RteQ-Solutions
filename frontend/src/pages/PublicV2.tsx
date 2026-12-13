@@ -127,7 +127,7 @@ export const CartPage=()=>{
   }).catch(()=>{if(active)setAccounts({owner,rows:[],failed:true});});
   return()=>{active=false;};
  },[owner,!!items.length,accountsRetry]);
- const physicalCart=Boolean(quote?.items?.some((item:any)=>['physical','accessory'].includes(item.product_type)));
+ const physicalCart=verifiedQuoteIdentity===quoteIdentity&&Boolean(quote?.items?.some((item:any)=>['physical','accessory'].includes(item.product_type)));
  const revolutDelivery=!!buyer&&providerOptions?.active_provider==='revolut'&&physicalCart;
  const[shippingQuote,setShippingQuote]=useState<any>(null),[shippingMethod,setShippingMethod]=useState(''),[shippingProblem,setShippingProblem]=useState('');
  useResourceEffect(()=>{let active=true;setShippingQuote(null);setShippingMethod('');setShippingProblem('');
