@@ -1,0 +1,112 @@
+"""Abandoned Shop cart ownership and scheduled-trigger safety contracts."""
+import asyncio
+import os
+from types import SimpleNamespace
+
+os.environ.setdefault('MONGO_URL','mongodb://127.0.0.1:27017')
+os.environ.setdefault('DB_NAME','rteq_abandoned_cart_tests')
+os.environ.setdefault('APP_ORIGIN','http://localhost')
+os.environ.setdefault('ENCRYPTION_KEY','AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')
+os.environ.setdefault('WEBHOOK_CRON_SECRET','test-cron-secret')
+
+import pytest
+from fastapi import HTTPException, BackgroundTasks
+from pymongo.errors import DuplicateKeyError
+
+import shop_assistance as shop
+
+
+class SavedCartCollection:
+    def __init__(self):
+        self.query = None
+        self.update = None
+    async def update_one(self, query, update, upsert=False):
+        self.query, self.update, self.upsert = query, update, upsert
+        return SimpleNamespace(matched_count=1, upserted_id=None)
+
+
+class CronCollection:
+    def __init__(self, duplicate=False):
+        self.row = None
+        self.duplicate = duplicate
+    async def insert_one(self, row):
+        self.row = row
+        if self.duplicate:
+            raise DuplicateKeyError('duplicate run')
+        return SimpleNamespace(inserted_id=row['id'])
+
+
+class Request:
+    def __init__(self, authorization='Bearer test-cron-secret', body=None, webhook_id=None):
+        self.headers={'authorization':authorization}
+        if webhook_id:
+            self.headers['x-webhook-id']=webhook_id
+        self.body=body or {'event':'schedule.triggered','run_id':'schedule-run-1'}
+    async def json(self):
+        return self.body
+
+
+def test_saved_cart_revision_persists_exact_portal_owner(monkeypatch):
+    carts=SavedCartCollection()
+    monkeypatch.setattr(shop,'db',SimpleNamespace(shop_saved_carts=carts))
+    monkeypatch.setattr(shop,'key_for',lambda user:'hashed-cart-key')
+    async def no_limit(*_args,**_kwargs): return None
+    async def published(items): return items
+    monkeypatch.setattr(shop,'rate_limit',no_limit)
+    monkeypatch.setattr(shop,'published_lines',published)
+    monkeypatch.setattr(shop,'uid',lambda:'cart-revision-2')
+    body=shop.CartEdit(owner='portal-user-1',tag='cart-revision-1',
+        items=[{'product_id':'product-1','quantity':2}])
+    result=asyncio.run(shop.save_cart(body,{'id':'portal-user-1','roles':['customer']}))
+    assert result=={'tag':'cart-revision-2'}
+    assert carts.query=={'_id':'hashed-cart-key','tag':'cart-revision-1'}
+    saved=carts.update['$set']
+    assert saved['owner_user_id']=='portal-user-1'
+    assert saved['tag']=='cart-revision-2'
+    assert saved['items']==[{'product_id':'product-1','quantity':2}]
+    assert carts.upsert is False
+
+
+def test_saved_cart_cannot_be_written_for_another_portal_user(monkeypatch):
+    carts=SavedCartCollection()
+    monkeypatch.setattr(shop,'db',SimpleNamespace(shop_saved_carts=carts))
+    monkeypatch.setattr(shop,'key_for',lambda user:'hashed-cart-key')
+    body=shop.CartEdit(owner='other-user',items=[])
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(shop.save_cart(body,{'id':'portal-user-1','roles':['customer']}))
+    assert error.value.status_code==409
+    assert carts.update is None
+
+
+def test_abandoned_cart_cron_requires_secret_and_schedule_envelope(monkeypatch):
+    monkeypatch.setenv('WEBHOOK_CRON_SECRET','test-cron-secret')
+    cron=CronCollection()
+    monkeypatch.setattr(shop,'db',SimpleNamespace(cron_runs=cron))
+    async def ensure(_collection): return None
+    monkeypatch.setattr(shop,'ensure_unique_sparse_id_index',ensure)
+    background=BackgroundTasks()
+    accepted=asyncio.run(shop.abandoned_cart_cron(Request(),background))
+    assert accepted=={'accepted':True}
+    assert cron.row['kind']=='abandoned_cart_notifications'
+    assert cron.row['state']=='queued'
+    assert len(background.tasks)==1
+
+    with pytest.raises(HTTPException) as denied:
+        asyncio.run(shop.abandoned_cart_cron(Request(authorization='Bearer wrong'),BackgroundTasks()))
+    assert denied.value.status_code==401
+
+    with pytest.raises(HTTPException) as invalid:
+        asyncio.run(shop.abandoned_cart_cron(Request(body={'event':'schedule.triggered','run_id':'bad','data':{}}),BackgroundTasks()))
+    assert invalid.value.status_code==400
+
+
+def test_abandoned_cart_cron_acknowledges_duplicate_run_without_scheduling(monkeypatch):
+    monkeypatch.setenv('WEBHOOK_CRON_SECRET','test-cron-secret')
+    cron=CronCollection(duplicate=True)
+    monkeypatch.setattr(shop,'db',SimpleNamespace(cron_runs=cron))
+    async def ensure(_collection): return None
+    monkeypatch.setattr(shop,'ensure_unique_sparse_id_index',ensure)
+    background=BackgroundTasks()
+    result=asyncio.run(shop.abandoned_cart_cron(Request(),background))
+    assert result=={'accepted':True,'duplicate':True}
+    assert not background.tasks
