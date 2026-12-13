@@ -54,7 +54,7 @@ def test_normalized_price_and_source_data_are_explicit_and_never_invent_tax_imag
     assert not product.stock_tracking
     assert product.price_minor==410000
     assert product.price_includes_tax is False
-    assert product.title['el']==''
+    assert product.title.get('el','')==''
 
 
 def test_limited_import_must_reject_malformed_compatibility_price_and_support_scope():
@@ -124,3 +124,23 @@ def test_delete_requires_reason_and_exact_sku_input():
     assert model.confirm_sku=='TOOL-1'
     with pytest.raises(ValidationError):
         shop_product_deletion.DeleteProductRequest(revision=3,confirm_sku='TOOL-1',reason='no')
+
+
+def test_normalized_catalogue_import_accepts_euros_and_keeps_legacy_minor_columns():
+    euro_csv=('sku,name_en,product_type,price_eur,list_price_eur,currency,brand_name,category_path\n'
+              'EUR-TOOL-01,Euro Tool,physical,410.25,499.90,EUR,TOPDON,Diagnostics\n')
+    records,kind=imp.parse_rows(euro_csv)
+    assert kind=='normalized'
+    row=imp.classify(records[0])
+    assert row['price_minor']==41025
+    assert row['list_price_minor']==49990
+
+    legacy={'sku':'OLD-TOOL-01','slug':'old-tool-01','name_en':'Legacy Tool',
+            'product_type':'physical','price_minor':'41025','currency':'EUR',
+            'category_path':'Diagnostics','brand_name':'TOPDON'}
+    assert imp.classify(legacy)['price_minor']==41025
+
+    with pytest.raises(ValueError):
+        imp.classify({**legacy,'price_eur':'410.25'})
+    with pytest.raises(ValueError):
+        imp.classify({**legacy,'price_minor':'','price_eur':'410.256'})

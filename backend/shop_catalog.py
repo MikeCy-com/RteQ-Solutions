@@ -1,5 +1,6 @@
 """Single authoritative catalogue in existing products/brands; no CMS commerce writer."""
 import csv,io,json,re,copy
+from decimal import Decimal
 from collections import Counter
 from typing import Literal
 from fastapi import APIRouter,Depends,Query,Response,UploadFile,File
@@ -522,9 +523,9 @@ async def history(id:str,user=Depends(current_user)):
 @router.get('/export/products.csv')
 async def export_products(user=Depends(current_user)):
     await action(user,'shop.products.view');rows=await db.products.find({},{'_id':0}).limit(10000).to_list(10000)
-    out=io.StringIO();w=csv.writer(out);w.writerow(['id','sku','name_en','name_el','slug','product_type','brand_id','category_ids','price_minor','currency','status','bundle_components','eligible_tool_ids'])
+    out=io.StringIO();w=csv.writer(out);w.writerow(['id','sku','name_en','name_el','slug','product_type','brand_id','category_ids','price_eur','currency','status','bundle_components','eligible_tool_ids'])
     for p in rows:
-        vals=[p['id'],p['sku'],p.get('title',{}).get('en',''),p.get('title',{}).get('el',''),p.get('slug',''),p.get('product_type'),p.get('brand_id'),'|'.join(p.get('category_ids',[])),p.get('price_minor',0),p.get('currency','EUR'),p.get('status'),json.dumps(p.get('bundle_components',[]),ensure_ascii=False,separators=(',',':')),'|'.join(p.get('eligible_tool_ids',[]))]
+        vals=[p['id'],p['sku'],p.get('title',{}).get('en',''),p.get('title',{}).get('el',''),p.get('slug',''),p.get('product_type'),p.get('brand_id'),'|'.join(p.get('category_ids',[])),format(Decimal(str(p.get('price_minor',0) or 0))/Decimal(100), '.2f'),p.get('currency','EUR'),p.get('status'),json.dumps(p.get('bundle_components',[]),ensure_ascii=False,separators=(',',':')),'|'.join(p.get('eligible_tool_ids',[]))]
         w.writerow(["'"+str(v) if str(v).startswith(('=','+','-','@')) else v for v in vals])
     await audit(user,'shop.products_exported','products',after={'count':len(rows)})
     return Response('\ufeff'+out.getvalue(),media_type='text/csv',headers={'Content-Disposition':'attachment; filename=rteq-products.csv'})

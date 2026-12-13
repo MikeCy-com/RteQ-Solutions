@@ -19,8 +19,8 @@ from core import Input, Result, db, document, audit, now, fail, permissions
 from shop_policy import action
 
 router = APIRouter(prefix='/shop')
-FIELDS={'sku','slug','name_en','name_el','brand_name','category_path','product_type','price_minor',
-        'list_price_minor','currency','description_en','body_en','seo_title_en',
+FIELDS={'sku','slug','name_en','name_el','brand_name','category_path','product_type','price_minor','price_eur',
+        'list_price_minor','list_price_eur','currency','description_en','body_en','seo_title_en',
         'seo_description_en','meta_keywords_en','search_words_en','eligible_tool_skus','support_scope',
         'support_days','source','external_id','source_image_path','source_stock_quantity'}
 SOURCE_FIELDS={
@@ -163,8 +163,8 @@ def parse_rows(text):
     if not rows or len(rows)>150:raise ValueError('Import between 1 and 150 records per batch.')
     if 'Product id' in rows[0] and 'Product name' in rows[0]:
         return legacy_rows(rows),'cs-cart'
-    if not {'sku','name_en','price_minor','product_type'}.issubset(rows[0]):
-        raise ValueError('Use the RTEQ normalized CSV or CS-Cart product export headers.')
+    if not {'sku','name_en','product_type'}.issubset(rows[0]) or not ({'price_eur','price_minor'} & set(rows[0])):
+        raise ValueError('Use the RTEQ normalized CSV with price_eur, or a supported CS-Cart product export.')
     return rows,'normalized'
 
 def classify(row):
@@ -174,8 +174,14 @@ def classify(row):
     if not re.fullmatch('[a-z0-9][a-z0-9-]{0,99}',slug):raise ValueError('Invalid product slug.')
     typ=(row.get('product_type') or 'physical').strip()
     if typ not in TYPES:raise ValueError('Unsupported product type.')
-    price=minor(row.get('price_minor',''))
-    list_price=minor(row.get('list_price_minor') or '0')
+    def import_amount(euro_key, minor_key):
+        euro_value=str(row.get(euro_key) or '').strip()
+        minor_value=str(row.get(minor_key) or '').strip()
+        if euro_value and minor_value:
+            raise ValueError(f'Provide {euro_key} only; do not combine EUR and legacy minor-unit columns.')
+        return money(euro_value) if euro_value else minor(minor_value or '0')
+    price=import_amount('price_eur','price_minor')
+    list_price=import_amount('list_price_eur','list_price_minor')
     scope=(row.get('support_scope') or 'none').strip()
     if scope not in SCOPE:raise ValueError('Choose a valid support scope.')
     if typ=='support_license' and scope=='none':
