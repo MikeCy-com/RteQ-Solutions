@@ -17,9 +17,11 @@ import customer360_notifications as notifications
 class CustomerCollection:
     def __init__(self):
         self.query = None
+        self.queries = []
 
     async def distinct(self, field, query):
         self.query = (field, query)
+        self.queries.append((field, query))
         return ['customer-1']
 
 
@@ -74,14 +76,13 @@ def test_mobile_portal_notifications_are_scoped_and_project_read_as_a_boolean(mo
     monkeypatch.setattr(notifications, 'notification_preferences', lambda _user: {'in_app': True, 'email': False})
 
     async def scope(_user, permission):
-        assert permission == 'message.read'
         return {'portal_user_id': 'customer-user-1'}
 
     monkeypatch.setattr(notifications, 'customer_scope', scope)
     user = {'id': 'customer-user-1', 'roles': ['customer'], 'denials': ['licenses.read']}
     result = asyncio.run(notifications.mobile_portal_notifications(user))
 
-    assert customers.query == ('id', {'$and': [{'portal_user_id': 'customer-user-1'}, {'status': 'active'}]})
+    assert ('id', {'$and': [{'portal_user_id': 'customer-user-1'}, {'status': 'active'}]}) in customers.queries
     assert notices.list_query['customer_id'] == {'$in': ['customer-1']}
     assert notices.list_query['kind']['$in'] == list(notifications.MOBILE_PORTAL_NOTIFICATION_KINDS)
     assert result == [{
@@ -91,12 +92,15 @@ def test_mobile_portal_notifications_are_scoped_and_project_read_as_a_boolean(mo
     }]
     assert 'read_by' not in result[0] and 'dedupe_key' not in result[0]
     assert 'internal_note' not in notices.projection
-    assert notices.list_query['$or'] == [{'kind': {'$ne': 'license_expiry'}}, {'customer_id': {'$in': []}}]
+    assert {'kind': 'file_order_status', 'customer_id': {'$in': ['customer-1']}} in notices.list_query['$or']
+    assert {'kind': 'support_ticket_reply', 'customer_id': {'$in': ['customer-1']}} in notices.list_query['$or']
+    assert {'kind': 'abandoned_cart', 'customer_id': {'$in': ['customer-1']}, 'recipient_user_id': 'customer-user-1'} in notices.list_query['$or']
+    assert not any(clause.get('kind') == 'license_expiry' for clause in notices.list_query['$or'])
     web = asyncio.run(notifications.portal_notifications(user))
     expected = dict(result[0])
     del expected['read']
     assert web == [{**expected, 'read_by': ['customer-user-1']}]
-    assert notices.list_query['$or'][1]['customer_id']['$in'] == []
+    assert {'kind': 'file_order_status', 'customer_id': {'$in': ['customer-1']}} in notices.list_query['$or']
 
 
 def test_mobile_mark_read_rejects_out_of_scope_ids_and_only_updates_scoped_notice(monkeypatch):
@@ -132,3 +136,28 @@ def test_mobile_notifications_follow_the_saved_in_app_preference(monkeypatch):
 
     assert asyncio.run(notifications.mobile_portal_notifications({'id': 'customer-user-1'})) == []
     assert customers.query is None
+
+
+def test_notification_filter_respects_each_team_role_permission(monkeypatch):
+    class ScopedCustomers:
+        async def distinct(self, field, query):
+            permission = query['$and'][0]['permission']
+            if permission in ('file.read', 'support.read'):
+                return ['company-1']
+            return []
+
+    async def scoped(_user, permission):
+        return {'permission': permission}
+
+    monkeypatch.setattr(notifications, 'db', SimpleNamespace(customers=ScopedCustomers()))
+    monkeypatch.setattr(notifications, 'customer_scope', scoped)
+    user = {'id': 'technician-1', 'roles': ['customer'], 'denials': []}
+    clauses = asyncio.run(notifications.portal_notice_filter(user, ['company-1']))['$or']
+    kinds = {clause['kind'] for clause in clauses}
+    assert kinds == {'file_order_status', 'file_order_question', 'support_ticket_reply', 'abandoned_cart'}
+    cart_clause = next(clause for clause in clauses if clause['kind'] == 'abandoned_cart')
+    assert cart_clause['recipient_user_id'] == 'technician-1'
+
+
+def test_shop_shipment_notice_uses_the_same_finance_scope_as_order_access():
+    assert notifications.portal_notice_permission('shop_shipment_update') == 'finance.read'

@@ -8,8 +8,7 @@ from auth import current_user,queue_notification_email
 from email_delivery import smtp_configured
 from core import db,Result,document,now,fail,audit,customer_scope,staff,permissions,require
 from customer360_policy import authorize
-from notification_policy import notification_preferences
-from id_index_migration import ensure_unique_sparse_id_index
+from notification_policy import notification_preferences,portal_notice_permission,portal_notice_customer_scope
 
 router=APIRouter()
 
@@ -32,11 +31,19 @@ async def queue_customer_notice_email(notice,customer,session=None):
     contact_ids=await db.customer_contacts.distinct('portal_user_id',{'customer_id':customer['id'],'portal_enabled':True,
         'transactional_email':{'$ne':False}},session=session)
     query={'status':'active','email_verified':True,'$or':[{'customer_ids':customer['id']},{'id':{'$in':contact_ids}}]}
-    users=await db.users.find(query,{'_id':0,'id':1,'roles':1,'email':1,'notification_preferences':1},session=session).limit(500).to_list(500)
+    if notice.get('recipient_user_id'):
+        query['id']=notice['recipient_user_id']
+    users=await db.users.find(query,{'_id':0,'id':1,'roles':1,'email':1,'customer_ids':1,'organization_id':1,'grants':1,'denials':1,'_role_capability_overrides':1,'notification_preferences':1},session=session).limit(500).to_list(500)
     for recipient in users:
         if not recipient.get('roles') or not set(recipient['roles']).issubset({'customer','dealer'}):continue
         if not notification_preferences(recipient)['email']:continue
         if not recipient.get('email'):continue
+        permission=portal_notice_permission(notice.get('kind'))
+        if permission:
+            if permission in recipient.get('denials',[]):continue
+            recipient_scope=await customer_scope(recipient,permission)
+            accessible=await db.customers.find_one({'$and':[recipient_scope,{'id':customer['id']}]},{'_id':0,'id':1},session=session)
+            if not accessible:continue
         await queue_notification_email(recipient['id'],customer['id'],notice['id'],session=session)
 
 async def create_file_order_status_notice(order,previous_status,next_status,version,message='',session=None):
@@ -129,7 +136,6 @@ async def create_staff_support_reply_notice(ticket,message):
 
 async def generate_expiry_alerts(run_id):
     try:
-        await db.notifications.create_index('dedupe_key',unique=True,sparse=True)
         today=datetime.now(timezone.utc).date()
         for collection in ('update_licenses','entitlements','subscriptions'):
             query={'status':'active','ends_at':{'$gt':now()},'migrated_to':{'$exists':False}}
@@ -178,7 +184,6 @@ async def expiry_cron(request:Request,background:BackgroundTasks):
     if not isinstance(body,dict) or body.get('event')!='schedule.triggered' or not isinstance(body.get('run_id'),str) or not body['run_id'] or body.get('data') is not None:fail(400,'INVALID_BODY','Invalid schedule envelope.')
     run_id=request.headers.get('x-webhook-id') or body['run_id']
     if len(run_id)>200:fail(400,'INVALID_BODY','Invalid run identifier.')
-    await ensure_unique_sparse_id_index(db.cron_runs)
     try:await db.cron_runs.insert_one(document(id=run_id,kind='customer_expiry',state='queued'))
     except DuplicateKeyError:return {'accepted':True,'duplicate':True}
     background.add_task(generate_expiry_alerts,run_id)
@@ -193,21 +198,29 @@ async def note_reminder_cron(request:Request,background:BackgroundTasks):
     if not isinstance(body,dict) or body.get('event')!='schedule.triggered' or not isinstance(body.get('run_id'),str) or not body['run_id'] or body.get('data') is not None:fail(400,'INVALID_BODY','Invalid schedule envelope.')
     run_id=request.headers.get('x-webhook-id') or body['run_id']
     if len(run_id)>200:fail(400,'INVALID_BODY','Invalid run identifier.')
-    await ensure_unique_sparse_id_index(db.cron_runs)
     try:await db.cron_runs.insert_one(document(id=run_id,kind='customer_note_reminders',state='queued'))
     except DuplicateKeyError:return {'accepted':True,'duplicate':True}
     background.add_task(generate_note_reminders,run_id)
     return {'accepted':True}
 
 async def portal_notice_filter(user,customer_ids):
-    # A contact can have message access and licence access on different accounts.
-    licence_ids=[]
-    if customer_ids and 'licenses.read' not in user.get('denials',[]):
-        scope=await customer_scope(user,'licenses.read')
-        licence_ids=await db.customers.distinct('id',{'$and':[scope,{'id':{'$in':customer_ids}}]})
+    # Every notification category is filtered by the matching live account permission.
+    # Abandoned-cart reminders are private to the user who owns the saved cart.
+    clauses=[]
+    for kind in MOBILE_PORTAL_NOTIFICATION_KINDS:
+        if kind == 'abandoned_cart':
+            continue
+        scope=await portal_notice_customer_scope(user,kind)
+        if scope is None:
+            continue
+        visible_ids=await db.customers.distinct('id',{'$and':[scope,{'id':{'$in':customer_ids},'status':'active'}]})
+        if visible_ids:
+            clauses.append({'kind':kind,'customer_id':{'$in':visible_ids}})
+    if customer_ids:
+        clauses.append({'kind':'abandoned_cart','customer_id':{'$in':customer_ids},
+                        'recipient_user_id':user['id']})
     return {'customer_id':{'$in':customer_ids},'channel':'in_app',
-            'kind':{'$in':MOBILE_PORTAL_NOTIFICATION_KINDS},
-            '$or':[{'kind':{'$ne':'license_expiry'}},{'customer_id':{'$in':licence_ids}}]}
+            'kind':{'$in':MOBILE_PORTAL_NOTIFICATION_KINDS},'$or':clauses}
 
 
 async def portal_notice_rows(user,customer_ids,limit,mobile=False):
@@ -261,10 +274,11 @@ async def mark_read(cid:str,id:str,user=Depends(current_user)):
     return {'ok':True}
 
 
-MOBILE_PORTAL_NOTIFICATION_KINDS=['file_order_status','file_order_question','license_expiry','shop_shipment_update','support_ticket_reply']
+MOBILE_PORTAL_NOTIFICATION_KINDS=['file_order_status','file_order_question','license_expiry','shop_shipment_update','support_ticket_reply','abandoned_cart']
 MOBILE_PORTAL_NOTIFICATION_FIELDS=('id','customer_id','kind','title','created_at','order_id','order_no',
     'from_status','to_status','customer_message','days_remaining','license_id','license_domain','expires_at',
     'shipment_id','shipment_no','shipment_status','carrier','tracking_number','tracking_url',
+    'cart_item_count','cart_url',
     'ticket_id','ticket_no','subject')
 
 
