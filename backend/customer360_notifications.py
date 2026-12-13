@@ -8,7 +8,7 @@ from auth import current_user,queue_notification_email
 from email_delivery import smtp_configured
 from core import db,Result,document,now,fail,audit,customer_scope,staff,permissions,require
 from customer360_policy import authorize
-from notification_policy import notification_preferences
+from notification_policy import notification_preferences,portal_notice_permission
 from id_index_migration import ensure_unique_sparse_id_index
 
 router=APIRouter()
@@ -34,11 +34,17 @@ async def queue_customer_notice_email(notice,customer,session=None):
     query={'status':'active','email_verified':True,'$or':[{'customer_ids':customer['id']},{'id':{'$in':contact_ids}}]}
     if notice.get('recipient_user_id'):
         query['id']=notice['recipient_user_id']
-    users=await db.users.find(query,{'_id':0,'id':1,'roles':1,'email':1,'notification_preferences':1},session=session).limit(500).to_list(500)
+    users=await db.users.find(query,{'_id':0,'id':1,'roles':1,'email':1,'customer_ids':1,'organization_id':1,'grants':1,'denials':1,'_role_capability_overrides':1,'notification_preferences':1},session=session).limit(500).to_list(500)
     for recipient in users:
         if not recipient.get('roles') or not set(recipient['roles']).issubset({'customer','dealer'}):continue
         if not notification_preferences(recipient)['email']:continue
         if not recipient.get('email'):continue
+        permission=portal_notice_permission(notice.get('kind'))
+        if permission:
+            if permission in recipient.get('denials',[]):continue
+            recipient_scope=await customer_scope(recipient,permission)
+            accessible=await db.customers.find_one({'$and':[recipient_scope,{'id':customer['id']}]},{'_id':0,'id':1},session=session)
+            if not accessible:continue
         await queue_notification_email(recipient['id'],customer['id'],notice['id'],session=session)
 
 async def create_file_order_status_notice(order,previous_status,next_status,version,message='',session=None):
@@ -205,15 +211,9 @@ async def portal_notice_filter(user,customer_ids):
     # Every notification category is filtered by the matching live account permission.
     # Abandoned-cart reminders are private to the user who owns the saved cart.
     clauses=[]
-    category_permissions={
-        'file_order_status':'file.read',
-        'file_order_question':'file.read',
-        'license_expiry':'licenses.read',
-        'shop_shipment_update':'shop.orders.view',
-        'support_ticket_reply':'support.read',
-    }
-    for kind,permission in category_permissions.items():
-        if permission in user.get('denials',[]):
+    for kind in MOBILE_PORTAL_NOTIFICATION_KINDS:
+        permission=portal_notice_permission(kind)
+        if not permission or permission in user.get('denials',[]):
             continue
         scope=await customer_scope(user,permission)
         visible_ids=await db.customers.distinct('id',{'$and':[scope,{'id':{'$in':customer_ids},'status':'active'}]})
