@@ -136,3 +136,24 @@ def test_mobile_notifications_follow_the_saved_in_app_preference(monkeypatch):
 
     assert asyncio.run(notifications.mobile_portal_notifications({'id': 'customer-user-1'})) == []
     assert customers.query is None
+
+
+def test_notification_filter_respects_each_team_role_permission(monkeypatch):
+    class ScopedCustomers:
+        async def distinct(self, field, query):
+            permission = query['$and'][0]['permission']
+            if permission in ('file.read', 'support.read'):
+                return ['company-1']
+            return []
+
+    async def scoped(_user, permission):
+        return {'permission': permission}
+
+    monkeypatch.setattr(notifications, 'db', SimpleNamespace(customers=ScopedCustomers()))
+    monkeypatch.setattr(notifications, 'customer_scope', scoped)
+    user = {'id': 'technician-1', 'roles': ['customer'], 'denials': []}
+    clauses = asyncio.run(notifications.portal_notice_filter(user, ['company-1']))['$or']
+    kinds = {clause['kind'] for clause in clauses}
+    assert kinds == {'file_order_status', 'file_order_question', 'support_ticket_reply', 'abandoned_cart'}
+    cart_clause = next(clause for clause in clauses if clause['kind'] == 'abandoned_cart')
+    assert cart_clause['recipient_user_id'] == 'technician-1'
