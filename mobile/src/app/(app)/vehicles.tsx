@@ -352,7 +352,7 @@ const styles = StyleSheet.create({
   titleRow: { flexDirection: 'row', gap: 12, alignItems: 'flex-start', marginBottom: 17 },
   titleCopy: { flex: 1 },
   title: { color: colors.paper, ...typography.pageTitle },
-  subtitle: { color: colors.muted, ...typography.pageSubtitle, marginTop: 5 }
+  subtitle: { color: colors.muted, ...typography.pageSubtitle, marginTop: 5 },
   refreshButton: { minHeight: 36, borderWidth: 1, borderColor: colors.line, borderRadius: 12, justifyContent: 'center', paddingHorizontal: 10 },
   refreshText: { color: colors.accent, fontSize: 10, fontWeight: '800' },
   muted: { color: colors.muted, fontSize: 12, lineHeight: 18 },
