@@ -22,7 +22,7 @@ class SavedCartCollection:
         self.update = None
     async def update_one(self, query, update, upsert=False):
         self.query, self.update, self.upsert = query, update, upsert
-        return SimpleNamespace(matched_count=0, upserted_id='inserted-cart')
+        return SimpleNamespace(matched_count=1, upserted_id=None)
 
 
 class CronCollection:
