@@ -197,9 +197,8 @@ def test_business_team_invitation_uses_existing_customer_invite_workflow(monkeyp
                'portal_user_id':None,'team_role':'technician'}
     issue = AsyncMock(return_value={'ok':True,'delivery_queued':True})
     monkeypatch.setattr(portal_business,'business_owner_customer',AsyncMock(return_value={'id':'company-1'}))
-    monkeypatch.setattr(portal_business.db if hasattr(portal_business,'db') else SimpleNamespace(),
-                        'customer_contacts', SimpleNamespace(find_one=AsyncMock(return_value=contact)),
-                        raising=False)
+    monkeypatch.setattr(portal_business,'db',SimpleNamespace(
+        customer_contacts=SimpleNamespace(find_one=AsyncMock(return_value=contact))))
     monkeypatch.setattr(customer_invites,'_issue',issue)
     monkeypatch.setattr(portal_business,'audit',AsyncMock())
 
