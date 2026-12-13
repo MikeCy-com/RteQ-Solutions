@@ -82,8 +82,6 @@ def test_abandoned_cart_cron_requires_secret_and_schedule_envelope(monkeypatch):
     monkeypatch.setenv('WEBHOOK_CRON_SECRET','test-cron-secret')
     cron=CronCollection()
     monkeypatch.setattr(shop,'db',SimpleNamespace(cron_runs=cron))
-    async def ensure(_collection): return None
-    monkeypatch.setattr(shop,'ensure_unique_sparse_id_index',ensure)
     background=BackgroundTasks()
     accepted=asyncio.run(shop.abandoned_cart_cron(Request(),background))
     assert accepted=={'accepted':True}
