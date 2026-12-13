@@ -3,6 +3,7 @@ import {Download,FileText,Check} from 'lucide-react';
 import {toast} from 'sonner';
 import {api,download} from '../api';
 import {Button,Field,Modal,Notice} from './Elements';
+import EuroInput from './EuroInput';
 
 export default function ShopInvoiceActions({invoice,user,language,error,onChanged}:{invoice:any;user:any;language:string;error:(e:any)=>void;onChanged:()=>Promise<unknown>}){
  const t=(en:string,el:string)=>language==='el'?el:en;
@@ -24,9 +25,9 @@ export default function ShopInvoiceActions({invoice,user,language,error,onChange
   {invoice.invoice_email_status&&<small data-testid={'shop-invoice-email-'+invoice.id}>{t('Email: ','Email: ')}{({pending:t('Queued','Σε αναμονή'),sending:t('Sending','Αποστολή'),sent:t('Sent','Απεστάλη'),dead:t('Review required','Απαιτείται έλεγχος'),not_queued:t('Not queued','Δεν προγραμματίστηκε')} as Record<string,string>)[invoice.invoice_email_status]||t('Review required','Απαιτείται έλεγχος')}</small>}
   {mode&&<Modal open title={mode==='review'?t('Review invoice VAT','Έλεγχος ΦΠΑ τιμολογίου'):t('Issue Shop invoice','Έκδοση τιμολογίου καταστήματος')} onClose={()=>{if(!busy)setMode(null);}}>
    <form onSubmit={submit}>
-    <Notice>{mode==='review'?t('Use the accountant-approved treatment and tax amount in cents for each line. The total must equal the verified payment.','Χρησιμοποιήστε την εγκεκριμένη φορολογική μεταχείριση και το ποσό ΦΠΑ σε λεπτά για κάθε γραμμή. Το σύνολο πρέπει να συμφωνεί με την επαληθευμένη πληρωμή.'):t('A different Finance approver must issue this invoice. Issuance assigns a fiscal number and allocates the verified payment.','Η έκδοση απαιτεί διαφορετικό υπεύθυνο έγκρισης. Αποδίδεται αριθμός τιμολογίου και κατανεμένεται η επαληθευμένη πληρωμή.')}</Notice>
+    <Notice>{mode==='review'?t('Use the accountant-approved VAT amount in euros for each line. The total must equal the verified payment.','Χρησιμοποιήστε την εγκεκριμένη φορολογική μεταχείριση και το ποσό ΦΠΑ σε ευρώ για κάθε γραμμή. Το σύνολο πρέπει να συμφωνεί με την επαληθευμένη πληρωμή.'):t('A different Finance approver must issue this invoice. Issuance assigns a fiscal number and allocates the verified payment.','Η έκδοση απαιτεί διαφορετικό υπεύθυνο έγκρισης. Αποδίδεται αριθμός τιμολογίου και κατανεμένεται η επαληθευμένη πληρωμή.')}</Notice>
     {mode==='review'&&<>{lines.map((line,i)=><fieldset className="accounting-invoice-line" key={i}><strong>{invoice.lines[i].description}</strong><p>{t('Net','Καθαρή αξία')}: {(Number(invoice.lines[i].subtotal_minor)/100).toFixed(2)} {invoice.currency}</p>
-     <Field label={t('Tax (minor units / cents)','ΦΠΑ (λεπτά)')}><input required inputMode="numeric" pattern="[0-9]+" value={line.tax} onChange={e=>setLines(prev=>prev.map((l,n)=>n===i?{...l,tax:e.target.value}:l))}/></Field>
+     <Field label={t('Tax (€)','ΦΠΑ (€)')}><EuroInput required value={line.tax} onMinor={digits=>setLines(prev=>prev.map((l,n)=>n===i?{...l,tax:digits}:l))}/></Field>
      <Field label={t('Approved tax treatment','Εγκεκριμένη φορολογική μεταχείριση')}><input required minLength={2} maxLength={120} value={line.treatment} onChange={e=>setLines(prev=>prev.map((l,n)=>n===i?{...l,treatment:e.target.value}:l))}/></Field>
     </fieldset>)}<Field label={t('Accountant evidence reference','Αναφορά τεκμηρίωσης λογιστή')}><input required minLength={5} maxLength={500} value={evidence} onChange={e=>setEvidence(e.target.value)}/></Field></>}
     <div className="form-actions"><Button type="button" variant="secondary" disabled={busy} onClick={()=>setMode(null)}>{t('Cancel','Ακύρωση')}</Button><Button disabled={busy||(mode==='review'&&!valid)}>{mode==='review'?t('Save review','Αποθήκευση ελέγχου'):t('Confirm issue','Επιβεβαίωση έκδοσης')}</Button></div>
