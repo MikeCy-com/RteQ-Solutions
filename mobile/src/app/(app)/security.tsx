@@ -10,6 +10,7 @@ import {
   BrandHeader,
   Card,
   colors,
+  typography,
   ErrorMessage,
   PrimaryButton,
   QuietButton,
@@ -189,8 +190,8 @@ function ActionLink({ busy, label, onPress }: { busy: boolean; label: string; on
 const styles = StyleSheet.create({
   backButton: { alignSelf: 'flex-start', paddingVertical: 4, marginTop: -9, marginBottom: 12 },
   backText: { color: colors.accent, fontSize: 13, fontWeight: '700' },
-  title: { color: colors.paper, fontSize: 27, lineHeight: 34, fontWeight: '800', letterSpacing: -0.4 },
-  description: { color: colors.muted, fontSize: 13, lineHeight: 20, marginTop: 9, marginBottom: 13 },
+  title: { color: colors.paper, ...typography.pageTitle },
+  description: { color: colors.muted, ...typography.pageSubtitle, marginTop: 9, marginBottom: 13 }
   sectionTitle: { color: colors.paper, fontSize: 14, fontWeight: '700', marginTop: 22, marginBottom: 10 },
   deviceCard: { padding: 16, marginBottom: 9 },
   deviceHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 9 },
