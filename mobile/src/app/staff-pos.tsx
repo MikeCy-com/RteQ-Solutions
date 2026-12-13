@@ -3,7 +3,7 @@ import { Text, StyleSheet, View } from 'react-native';
 import { router } from 'expo-router';
 import NativeTapToPay from '../pos/NativeTapToPay';
 import { posStaffLogin, posStaffMfa, posStaffSales, posStaffVerifySale, posStaffLogout, MobileApiError, type PosStaffSession, type PosPendingSale } from '../auth/api';
-import { AppScreen, BrandHeader, Card, colors, FormField, PrimaryButton, QuietButton, ErrorMessage } from '../ui/brand';
+import { AppScreen, BrandHeader, Card, colors, typography, FormField, PrimaryButton, QuietButton, ErrorMessage } from '../ui/brand';
 
 export default function StaffPosScreen() {
   const [locale,setLocale]=useState<'en'|'el'>('en');
@@ -27,4 +27,4 @@ export default function StaffPosScreen() {
     <View style={styles.sale}><QuietButton label={t('Return to customer portal','Επιστροφή στην πύλη πελατών')} onPress={()=>{if(!session&&!busy){clear();router.replace('/sign-in');}}}/></View>
   </AppScreen>;
 }
-const styles=StyleSheet.create({title:{color:colors.paper,fontSize:30,fontWeight:'700'},note:{color:colors.muted,lineHeight:21,marginVertical:14},name:{color:colors.paper,fontSize:20,fontWeight:'700'},sale:{marginTop:16}});
+const styles=StyleSheet.create({title:{color:colors.paper,...typography.pageTitle},note:{color:colors.muted,lineHeight:21,marginVertical:14},name:{color:colors.paper,fontSize:20,fontWeight:'700'},sale:{marginTop:16}});
