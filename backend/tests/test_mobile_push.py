@@ -296,21 +296,21 @@ def test_push_payload_routes_only_with_opaque_scoped_record_ids():
 
 
 
-def test_shop_shipment_notification_uses_shop_order_scope(monkeypatch):
+def test_shop_shipment_notification_uses_shop_customer_scope(monkeypatch):
     import shop_policy
 
     calls = []
 
-    async def scoped_order_access(user, permission):
+    async def scoped_customer_access(user, permission):
         calls.append((user["id"], permission))
-        return {"customer_id": {"$in": ["customer-1"]}}
+        return {"id": {"$in": ["customer-1"]}}
 
-    monkeypatch.setattr(shop_policy, "order_scope", scoped_order_access)
+    monkeypatch.setattr(shop_policy, "portal_order_customer_scope", scoped_customer_access)
     user = {**active_user(), "grants": ["shop.orders.view"]}
     scope = asyncio.run(notification_policy.portal_notice_customer_scope(user, "shop_shipment_update"))
 
     assert calls == [("portal-user-1", "shop.orders.view")]
-    assert scope == {"customer_id": {"$in": ["customer-1"]}}
+    assert scope == {"id": {"$in": ["customer-1"]}}
 
 
 def test_abandoned_cart_notification_scope_remains_message_access_and_owner_only(monkeypatch):
@@ -377,3 +377,92 @@ def test_push_worker_cancels_queued_shop_notice_after_order_permission_revocatio
     assert asyncio.run(mobile_push.process_one()) is True
     assert len(customer_lookups) == 1
     assert updates[0][1]["$set"]["state"] == "cancelled"
+
+
+@pytest.mark.parametrize("denied", ["shop.orders.view", "finance.read"])
+def test_shipment_customer_scope_fails_closed_after_permission_revocation(monkeypatch, denied):
+    import shop_policy
+
+    async def must_not_query(*_args):
+        raise AssertionError("Revoked permissions must stop before customer lookup")
+
+    monkeypatch.setattr(shop_policy, "portal_order_customer_scope", must_not_query)
+    user = {**active_user(), "grants": ["shop.orders.view"], "denials": [denied]}
+    assert asyncio.run(notification_policy.portal_notice_customer_scope(user, "shop_shipment_update")) is None
+
+
+def test_abandoned_cart_scope_fails_closed_when_messages_are_denied(monkeypatch):
+    async def must_not_query(*_args):
+        raise AssertionError("Explicit denials must not enter the delivery worker's query path")
+
+    monkeypatch.setattr(notification_policy, "customer_scope", must_not_query)
+    user = {**active_user(), "denials": ["message.read"]}
+    assert notification_policy.portal_notice_permission("abandoned_cart") == "message.read"
+    assert asyncio.run(notification_policy.portal_notice_customer_scope(user, "abandoned_cart")) is None
+
+
+@pytest.mark.parametrize("roles,organization_id", [(["customer"], None), (["dealer"], "dealer-org-1")])
+def test_shipment_scope_and_shop_orders_share_live_financial_customer_filter(monkeypatch, roles, organization_id):
+    import shop_policy
+
+    calls = []
+    customer_queries = []
+    live_scope = {"id": {"$in": ["customer-1"]}}
+
+    async def live_customer_scope(user, permission):
+        calls.append((user["id"], permission))
+        return live_scope
+
+    async def distinct_customers(field, query):
+        assert field == "id"
+        customer_queries.append(query)
+        return ["customer-1"]
+
+    monkeypatch.setattr(shop_policy, "customer_scope", live_customer_scope)
+    monkeypatch.setattr(shop_policy, "db", SimpleNamespace(customers=SimpleNamespace(distinct=distinct_customers)))
+    user = {**active_user(), "roles": roles, "organization_id": organization_id,
+            "customer_ids": ["customer-1", "stale-customer"], "grants": ["shop.orders.view"]}
+    notice_scope = asyncio.run(notification_policy.portal_notice_customer_scope(user, "shop_shipment_update"))
+    order_scope = asyncio.run(shop_policy.order_scope(user))
+
+    assert calls == [(user["id"], "finance.read"), (user["id"], "finance.read")]
+    assert notice_scope == customer_queries[0]
+    assert notice_scope == {"$and": [live_scope, {
+        "id": {"$in": ["customer-1", "stale-customer"]},
+        "onboarding_state": {"$ne": "pending"}, "portal_enabled": {"$ne": False},
+        "status": {"$nin": ["blocked", "suspended", "archived"]},
+    }]}
+    if "dealer" in roles:
+        assert order_scope == {"dealer_org_id": organization_id, "$or": [
+            {"buyer_customer_id": {"$in": ["customer-1"]}},
+            {"customer_id": {"$in": ["customer-1"]}},
+        ]}
+    else:
+        assert order_scope == {"customer_id": {"$in": ["customer-1"]}, "dealer_org_id": None}
+
+
+@pytest.mark.parametrize("roles", [["dealer"], ["admin"], ["customer", "admin"]])
+def test_portal_order_customer_scope_rejects_missing_dealer_org_and_staff(monkeypatch, roles):
+    import shop_policy
+
+    async def must_not_query(*_args):
+        raise AssertionError("Non-portal principals must not receive a portal customer scope")
+
+    monkeypatch.setattr(shop_policy, "customer_scope", must_not_query)
+    user = {**active_user(), "roles": roles, "grants": ["shop.orders.view"]}
+    assert asyncio.run(shop_policy.portal_order_customer_scope(user)) == {"id": {"$in": []}}
+
+
+def test_shop_return_customer_scope_still_requires_financial_write_access(monkeypatch):
+    import shop_policy
+
+    permissions_seen = []
+
+    async def live_customer_scope(_user, permission):
+        permissions_seen.append(permission)
+        return {"id": {"$in": ["customer-1"]}}
+
+    monkeypatch.setattr(shop_policy, "customer_scope", live_customer_scope)
+    user = {**active_user(), "grants": ["shop.returns.create"]}
+    asyncio.run(shop_policy.portal_order_customer_scope(user, "shop.returns.create"))
+    assert permissions_seen == ["finance.write"]

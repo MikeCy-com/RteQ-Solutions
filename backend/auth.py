@@ -18,7 +18,7 @@ from mfa_recovery import generate_recovery_codes, recovery_code_hash
 from email_delivery import EmailDeliveryError, account_action_link, account_email_content, public_app_url, send_account_email, smtp_configured
 from email_tokens import email_action_token_digest, new_email_action_token
 from email_retry import retry_delay_seconds, retries_exhausted
-from notification_policy import notification_email_eligible, portal_notice_permission, portal_notice_customer_scope
+from notification_policy import notification_email_eligible, portal_notice_permission, portal_notice_customer_scope, portal_notice_record_allowed
 
 router = APIRouter(prefix='/auth')
 hasher = PasswordHasher()
@@ -392,7 +392,7 @@ async def _set_sales_quote_delivery(job,state,**fields):
 
 async def notification_email_context(job):
     user=await db.users.find_one({'id':job['user_id'],'status':'active','email_verified':True},
-        {'_id':0,'id':1,'name':1,'email':1,'language':1,'roles':1,'customer_ids':1,'organization_id':1,
+        {'_id':0,'id':1,'name':1,'email':1,'language':1,'status':1,'email_verified':1,'roles':1,'customer_ids':1,'organization_id':1,
          'grants':1,'denials':1,'_role_capability_overrides':1,'notification_preferences':1})
     if not user:return None
     roles=set(user.get('roles') or [])
@@ -405,7 +405,7 @@ async def notification_email_context(job):
         'transactional_email':False},{'_id':0,'id':1})
     if not notification_email_eligible(user,job['customer_id'],[customer['id']],contact_email_allowed=not bool(opted_out_contact)):return None
     notice=await db.notifications.find_one({'id':job['notification_id'],'customer_id':job['customer_id'],'channel':{'$in':['in_app','email']}},
-        {'_id':0,'id':1,'kind':1,'recipient_user_id':1,'read_by':1})
+        {'_id':0,'id':1,'kind':1,'customer_id':1,'order_id':1,'recipient_user_id':1,'read_by':1})
     if not notice or user['id'] in notice.get('read_by',[]):return None
     # Revalidate the category-specific live capability at send time. A queued
     # email must not survive a later permission revocation.
@@ -416,6 +416,7 @@ async def notification_email_context(job):
     permitted=await db.customers.find_one({'$and':[permission_scope,{'id':job['customer_id'],'status':'active',
         'portal_enabled':{'$ne':False},'notification_email':{'$ne':False}}]},{'_id':0,'id':1})
     if not permitted:return None
+    if not await portal_notice_record_allowed(user,notice,database=db):return None
     user['_notification_kind']=notice.get('kind')
     return user
 
