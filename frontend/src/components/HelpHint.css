@@ -2,11 +2,10 @@
 .rteq-help-hint-trigger{display:inline-grid;place-items:center;width:18px;height:18px;min-width:18px;padding:0;border:1px solid var(--muted,#89959d);border-radius:50%;background:transparent;color:var(--muted,#89959d);font-family:inherit;font-size:11px;font-weight:700;line-height:1;cursor:pointer;transition:background .15s,border-color .15s,color .15s,transform .15s}
 .rteq-help-hint-trigger:hover,.rteq-help-hint-trigger[aria-expanded=true]{border-color:var(--accent,#d58d4c);background:rgba(213,141,76,.13);color:var(--accent,#d58d4c);transform:translateY(-1px)}
 .rteq-help-hint-trigger:focus-visible{outline:2px solid var(--accent,#d58d4c);outline-offset:3px}
-.rteq-help-hint-panel{position:absolute;top:calc(100% + 9px);right:0;display:grid;gap:8px;width:min(320px,calc(100vw - 34px));max-height:min(360px,65vh);overflow:auto;padding:12px 13px;border:1px solid var(--line,#34414a);border-radius:10px;background:var(--surface-1,#121a20);color:var(--text,#edf2f5);box-shadow:0 14px 36px rgba(0,0,0,.32);text-align:left;white-space:normal;z-index:1000}
+.rteq-help-hint-panel{position:fixed;display:grid;gap:8px;max-width:calc(100vw - 32px);max-height:min(360px,calc(100vh - 32px));overflow:auto;padding:12px 13px;border:1px solid var(--line,#34414a);border-radius:10px;background:var(--surface-1,#121a20);color:var(--text,#edf2f5);box-shadow:0 14px 36px rgba(0,0,0,.32);text-align:left;white-space:normal;z-index:2000}
 .rteq-help-hint-panel-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
 .rteq-help-hint-panel-heading strong{font-size:12px;line-height:1.35;font-weight:750;color:var(--text,#edf2f5)}
 .rteq-help-hint-panel-heading button{display:grid;place-items:center;flex:0 0 auto;width:22px;height:22px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--muted,#a1adb5);font-size:19px;line-height:1;cursor:pointer}
 .rteq-help-hint-panel-heading button:hover{background:rgba(255,255,255,.08);color:var(--text,#edf2f5)}
 .rteq-help-hint-panel-content{display:block;color:var(--muted,#aab5bc);font-size:11px;font-weight:400;line-height:1.55;overflow-wrap:anywhere}
 .stat-label-copy{display:inline-flex;align-items:center;gap:2px;min-width:0}
-@media(max-width:600px){.rteq-help-hint-panel{position:fixed;top:auto;right:16px;bottom:16px;left:16px;width:auto;max-height:55vh}}
