@@ -54,6 +54,8 @@ test('Customer mobile web keeps a top-left hamburger and does not render native 
  expect(menu.closest('header')).not.toBeNull();
  expect(menu.getAttribute('aria-controls')).toBe('rteq-account-menu');
  expect(find('portal-mobile-profile')).toBeNull();
+ expect(find('header-profile')).toBeNull();
+ expect(find('sidebar-profile')).not.toBeNull();
  expect(find('portal-bottom-nav')).toBeNull();
  expect(find('workspace-mobile-menu')).toBeNull();
  expect(find('workspace-nav-shop').textContent).toBe('My Shop');
@@ -103,6 +105,7 @@ test('Limited accounts retain Settings and invoices but not business Files short
 test('Staff workspace keeps its existing navigation rather than customer mobile chrome',async()=>{
  mockApp.user.roles=['admin'];mockLocation.pathname='/workspace';await render();
  expect(find('portal-bottom-nav')).toBeNull();expect(find('portal-mobile-profile')).toBeNull();
+ expect(find('header-profile')).toBeNull();expect(find('sidebar-profile')).not.toBeNull();
  expect(find('portal-web-mobile-menu')).toBeNull();
  expect(find('workspace-mobile-menu').className).toBe('mobile-menu-button');
 });
