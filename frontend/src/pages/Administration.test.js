@@ -22,6 +22,7 @@ test('keeps sensitive business settings behind the correct permissions',()=>{
  expect(administrationPageTabs(limited)).not.toContain('payment_providers');
  expect(administrationPageTabs(limited)).not.toContain('dealer_access');
  expect(administrationPageTabs(user(['finance'],['payments.events.view']))).not.toContain('payment_providers');
+ expect(administrationPageTabs(user(['admin'],['settings.write']))).toContain('payment_providers');
 });
 
 test.each([
