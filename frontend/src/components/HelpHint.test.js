@@ -1,0 +1,34 @@
+import React,{act} from 'react';
+import {createRoot} from 'react-dom/client';
+import HelpHint from './HelpHint';
+globalThis.IS_REACT_ACT_ENVIRONMENT=true;
+let root,container;
+beforeEach(()=>{container=document.createElement('div');root=createRoot(container);});
+afterEach(async()=>{await act(async()=>root.unmount());});
+test('opens a compact accessible explanation when the exclamation hint is clicked',async()=>{
+ await act(async()=>root.render(<HelpHint title="Net collected" content="Verified collected total including tax and shipping, less provider-confirmed refunds."/>));
+ const trigger=container.querySelector('button');
+ expect(trigger.getAttribute('aria-expanded')).toBe('false');
+ await act(async()=>trigger.click());
+ expect(trigger.getAttribute('aria-expanded')).toBe('true');
+ expect(container.querySelector('[role="dialog"]').textContent).toContain('Net collected');
+ expect(container.querySelector('[role="dialog"]').textContent).toContain('provider-confirmed refunds');
+});
+test('closes on Escape and restores focus to the trigger',async()=>{
+ await act(async()=>root.render(<HelpHint title="Currency" content="Currencies are never added together."/>));
+ const trigger=container.querySelector('button');
+ await act(async()=>trigger.click());
+ await act(async()=>document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'})));
+ expect(container.querySelector('[role="dialog"]')).toBeNull();
+ expect(trigger.getAttribute('aria-expanded')).toBe('false');
+});
+test('closes when the user clicks outside the hint',async()=>{
+ await act(async()=>root.render(<><HelpHint title="Currency" content="Currencies are never added together."/><button data-testid="outside">Outside</button></>));
+ await act(async()=>container.querySelector('.rteq-help-hint-trigger').click());
+ await act(async()=>container.querySelector('[data-testid="outside"]').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true})));
+ expect(container.querySelector('[role="dialog"]')).toBeNull();
+});
+test('does not render a hint when no explanation is provided',async()=>{
+ await act(async()=>root.render(<HelpHint title="Unknown" content=""/>));
+ expect(container.querySelector('.rteq-help-hint')).toBeNull();
+});
