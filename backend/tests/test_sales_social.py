@@ -1,6 +1,9 @@
 """Validation and link-safety checks for Sales social post planning."""
 import os
 from datetime import datetime, timedelta, timezone
+from urllib.parse import parse_qs, urlparse
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 os.environ.setdefault('MONGO_URL', 'mongodb://127.0.0.1:27017')
 os.environ.setdefault('DB_NAME', 'rteq_sales_social_unit_tests')
@@ -12,6 +15,8 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from core import PERMISSIONS
+import sales_social as social
+from core import digest
 from sales_social import SocialPostInput, approved_product_assets, build_share_links, build_social_asset_pack, validate_product_asset
 
 
@@ -119,3 +124,77 @@ def test_social_permissions_are_limited_to_sales_and_marketing_roles():
     assert 'sales.social.manage' not in PERMISSIONS['sales_rep']
     assert {'sales.social.view', 'sales.social.create', 'sales.social.manage'} <= PERMISSIONS['marketing']
     assert 'sales.social.view' not in PERMISSIONS['customer']
+
+
+
+def test_social_provider_configuration_uses_server_credentials_and_fixed_callback(monkeypatch):
+    monkeypatch.setenv('META_APP_ID', 'meta-app-id')
+    monkeypatch.setenv('META_APP_SECRET', 'meta-app-secret')
+    monkeypatch.setenv('META_GRAPH_API_VERSION', 'v24.0')
+    config = social._social_provider_config('meta')
+    assert config['configured'] is True
+    assert config['client_id'] == 'meta-app-id'
+    assert config['client_secret'] == 'meta-app-secret'
+    assert config['redirect_uri'] == 'http://localhost/api/v1/sales/social/oauth/meta/callback'
+    assert 'pages_manage_posts' in config['scopes']
+    assert config['authorization_endpoint'].startswith('https://www.facebook.com/v24.0/')
+
+
+def test_social_account_response_never_exposes_encrypted_or_plain_provider_tokens():
+    row = {
+        'id': 'account-1', 'provider': 'linkedin', 'platform': 'linkedin',
+        'external_id': 'member-1', 'name': 'RTEQ Company', 'scopes': ['w_member_social'],
+        'status': 'connected', 'token_ciphertext': 'encrypted-access-secret',
+        'refresh_token_ciphertext': 'encrypted-refresh-secret',
+        'access_token': 'plain-access-secret', 'refresh_token': 'plain-refresh-secret',
+    }
+    result = social._social_account_response(row)
+    assert result['capabilities']['publish'] is True
+    assert result['capabilities']['advertising'] is False
+    assert 'token_ciphertext' not in result
+    assert 'refresh_token_ciphertext' not in result
+    assert 'access_token' not in result
+    assert 'refresh_token' not in result
+    assert 'encrypted-access-secret' not in str(result)
+    assert 'plain-access-secret' not in str(result)
+
+
+def test_social_provider_capabilities_reflect_only_granted_scopes():
+    assert social._social_account_capabilities('facebook', ['pages_manage_posts']) == {
+        'publish': True, 'comments': False, 'insights': False, 'advertising': False}
+    assert social._social_account_capabilities('instagram', ['instagram_content_publish'])['publish'] is True
+    assert social._social_account_capabilities('linkedin', ['openid', 'profile'])['publish'] is False
+    assert social._social_account_capabilities('tiktok', ['user.info.basic'])['publish'] is False
+
+
+def test_start_social_oauth_creates_one_time_hashed_state_and_returns_only_authorization_url(monkeypatch):
+    saved = {}
+    states = SimpleNamespace(
+        delete_many=AsyncMock(),
+        insert_one=AsyncMock(side_effect=lambda row: saved.update(row)),
+    )
+    monkeypatch.setenv('META_APP_ID', 'meta-app-id')
+    monkeypatch.setenv('META_APP_SECRET', 'meta-app-secret')
+    monkeypatch.setattr(social, 'db', SimpleNamespace(sales_social_oauth_states=states))
+    monkeypatch.setattr(social, 'require', AsyncMock())
+    monkeypatch.setattr(social, 'rate_limit', AsyncMock())
+    result = asyncio.run(social.start_social_oauth('meta', user={'id': 'admin-1'}))
+    query = parse_qs(urlparse(result['authorization_url']).query)
+    state = query['state'][0]
+    assert query['client_id'] == ['meta-app-id']
+    assert query['redirect_uri'] == ['http://localhost/api/v1/sales/social/oauth/meta/callback']
+    assert saved['state_hash'] == digest(state)
+    assert saved['user_id'] == 'admin-1'
+    assert saved['provider'] == 'meta'
+    assert saved['expires_at'] > datetime.now(timezone.utc)
+    assert 'meta-app-secret' not in result['authorization_url']
+    assert state not in str(saved)
+
+
+def test_social_oauth_provider_not_configured_fails_closed(monkeypatch):
+    monkeypatch.delenv('LINKEDIN_CLIENT_ID', raising=False)
+    monkeypatch.delenv('LINKEDIN_CLIENT_SECRET', raising=False)
+    monkeypatch.setattr(social, 'require', AsyncMock())
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(social.start_social_oauth('linkedin', user={'id': 'admin-1'}))
+    assert error.value.status_code == 409

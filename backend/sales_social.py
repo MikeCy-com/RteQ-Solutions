@@ -594,10 +594,10 @@ async def start_social_oauth(provider: str, user=Depends(current_user)):
              'Add this provider app ID/key and secret to the private API environment before connecting an account.')
     await rate_limit('social-oauth-start:' + user['id'], limit=10, seconds=300)
     state = secrets.token_urlsafe(32)
-    await db.sales_social_oauth_states.delete_many({'expires_at': {'$lte': now()}})
+    await db.sales_social_oauth_states.delete_many({'expires_at': {'$lte': datetime.now(timezone.utc)}})
     await db.sales_social_oauth_states.insert_one(document(
         state_hash=digest(state), provider=provider, user_id=user['id'],
-        expires_at=(datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat()))
+        expires_at=datetime.now(timezone.utc) + timedelta(minutes=10)))
     from urllib.parse import urlencode
     params = {'response_type': 'code', 'client_id': config['client_id'],
               'redirect_uri': config['redirect_uri'], 'state': state}
@@ -618,7 +618,7 @@ async def complete_social_oauth(provider: str, code: str | None = None,
     if provider not in SOCIAL_OAUTH_PROVIDERS or not state:
         return _social_settings_redirect('error', provider, 'invalid_state')
     state_row = await db.sales_social_oauth_states.find_one_and_delete({
-        'state_hash': digest(state), 'provider': provider, 'expires_at': {'$gt': now()},
+        'state_hash': digest(state), 'provider': provider, 'expires_at': {'$gt': datetime.now(timezone.utc)},
     }, {'_id': 0})
     if not state_row or state_row.get('user_id') != user['id']:
         return _social_settings_redirect('error', provider, 'invalid_state')
