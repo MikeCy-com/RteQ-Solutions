@@ -100,7 +100,10 @@ async function check(browser,width,{standalone=false,individual=false}={}) {
     });
     assert.ok(positions.iconRight<positions.textLeft&&positions.iconLeft-positions.rowLeft<24,JSON.stringify(positions));
     assert.equal(await page.locator('.workspace-sidebar-bottom [data-testid="portal-settings-link"]').count(),0);
-    if(mobile) await test('portal-web-mobile-menu').click();
+    if(mobile){
+      await test('portal-web-mobile-menu').click();
+      await settings.scrollIntoViewIfNeeded();
+    }
     const shopLink=test('portal-shop-link');
     assert.equal((await shopLink.innerText()).trim(),'My Shop');
     await page.screenshot({path:path.join(captures,'menu-settings-'+label+'.png')});
