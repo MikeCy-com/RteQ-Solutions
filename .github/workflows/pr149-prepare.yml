@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@v4
         with:
@@ -36,13 +36,12 @@ jobs:
         run: python .github/pr149/prepare.py test
       - name: Run existing and shipment MongoDB integrations in disposable database
         run: python .github/pr149/integration.py
-      - name: Create detached candidate commit, without updating any branch
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python .github/pr149/prepare.py propose
+      - name: Export validated files without repository writes
+        run: python .github/pr149/export.py
       - name: Save reviewable proposal
         uses: actions/upload-artifact@v4
         with:
           name: pr149-proposal
-          path: pr149-proposal.json
+          path: pr149-proposal/
+          include-hidden-files: true
           retention-days: 7
