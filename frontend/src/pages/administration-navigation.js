@@ -17,8 +17,7 @@ export function administrationNavigationGroups(user){
  const canUsePos=hasAny(permissions,['pos.read','pos.manage','pos.sell']);
  const canManageShop=permissions.includes('marketing.write')||
   (roles.some(role=>['admin','super_admin'].includes(role))&&permissions.includes('cms.write'));
- const canManagePayments=permissions.includes('settings.write')&&
-  permissions.includes('payments.events.view')&&roles.some(role=>['admin','super_admin'].includes(role));
+ const canManagePayments=permissions.includes('settings.write')&&roles.some(role=>['admin','super_admin'].includes(role));
  const access=[
   {id:'security',description:'Sessions, MFA and incident response.'},
   {id:'users',description:'People, staff roles and account access.'},
