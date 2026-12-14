@@ -330,3 +330,50 @@ def test_status_uses_queue_thresholds_and_keeps_worst_outage(monkeypatch):
     ticks=iter([10,11.1])
     monkeypatch.setattr(status,'time',SimpleNamespace(perf_counter=lambda: next(ticks)))
     assert asyncio.run(status.timed(probe))==status.result('warning','slow',1100)
+
+
+def test_unconfigured_email_is_a_configuration_warning_not_platform_outage():
+    import service_status as status
+    dependencies={'email':{'status':'unconfigured'},'storage':{'status':'ready'},'scanner':{'status':'available'}}
+    report=status.apply_metrics({'platform':status.result()},{'backup_health':'success'},dependencies,status.now())
+    assert report['email']==status.result('warning','not_configured')
+    assert report['platform']['state']=='operational'
+    assert status.worst(report)=='warning'
+    dependencies['email']['status']='unavailable'
+    report=status.apply_metrics({}, {'backup_health':'success'},dependencies,status.now())
+    assert report['email']==status.result('unavailable','offline')
+    assert status.worst(report)=='unavailable'
+
+
+def test_email_configuration_warning_never_downgrades_a_verified_outage():
+    import service_status as status
+    report=status.apply_metrics({'email':status.result('unavailable','timeout')},{},
+                                {'email':{'status':'unconfigured'}},status.now())
+    assert report['email']==status.result('unavailable','timeout')
+
+
+def test_invalid_missing_stale_and_future_samples_return_unknown_without_500(monkeypatch):
+    import service_status as status
+    from datetime import timedelta
+    moment=datetime(2026,12,14,12,0,tzinfo=timezone.utc)
+    monkeypatch.setattr(status,'now',lambda:moment)
+    class Buckets:
+        row=None
+        async def find_one(self,*args,**kwargs):return self.row
+    buckets=Buckets()
+    monkeypatch.setattr(status,'db',SimpleNamespace(operational_error_buckets=buckets))
+    async def scope(_user):return {'platform'}
+    monkeypatch.setattr(status,'visible_services',scope)
+    user={'id':'member','roles':['customer']}
+    for stamp in (None,'invalid',42,'2026-12-14T12:00:00',
+                  (moment-timedelta(seconds=151)).isoformat(),(moment+timedelta(seconds=1)).isoformat()):
+        buckets.row={'at':stamp,'services':{'platform':status.result('unavailable','offline')}}
+        report=asyncio.run(status.current(user))
+        assert report['stale'] is True and report['state']=='warning'
+        assert report['services']['platform']['reason']=='not_checked'
+    buckets.row=None
+    assert asyncio.run(status.current(user))['at'] is None
+    for level in ('operational','unavailable'):
+        buckets.row={'at':moment.isoformat(),'services':{'platform':status.result(level,'ok' if level=='operational' else 'offline')}}
+        report=asyncio.run(status.current(user))
+        assert report['stale'] is False and report['state']==level
