@@ -67,3 +67,49 @@ def test_preview_deduplicates_addresses_without_disclosing_contacts():
     # A differently cased email address is still the same verified recipient.
     assert readiness.sample_email_counts(rows)==(1,2)
     assert readiness.sample_email_counts([{**verified(),'marketing_opt_in_pending':True}])==(0,1)
+
+import pytest
+
+
+@pytest.mark.parametrize('audience_mode', ['event', 'selected'])
+def test_campaign_audience_preview_filters_by_event_or_selected_crm_contacts(monkeypatch, audience_mode):
+    captured = {}
+    campaign = {'id': 'campaign-1', 'status': 'draft', 'channel': 'email',
+                'audience_mode': audience_mode}
+    registrations = SimpleNamespace(distinct=AsyncMock(return_value=['contact-1', 'contact-2']))
+    if audience_mode == 'event':
+        campaign['audience_event_id'] = 'event-1'
+    else:
+        campaign['audience_contact_ids'] = ['contact-1', 'contact-2']
+    class Contacts:
+        def find(self, query, projection):
+            captured['query'] = query
+            rows = [verified(), {**verified(), 'email': 'second@example.com',
+                    'email_key': 'second@example.com'}]
+            return SimpleNamespace(limit=lambda count: SimpleNamespace(
+                to_list=AsyncMock(return_value=rows)))
+    monkeypatch.setattr(readiness, 'db', SimpleNamespace(
+        campaigns=SimpleNamespace(find_one=AsyncMock(return_value=campaign)),
+        event_registrations=registrations, crm_contacts=Contacts()))
+    monkeypatch.setattr(readiness, 'require', AsyncMock())
+    result = asyncio.run(readiness.campaign_audience_preview('campaign-1', {'id': 'marketing'}))
+    assert captured['query']['marketing_consent'] is True
+    assert captured['query']['marketing_unsubscribed_at'] is None
+    assert captured['query']['id'] == {'$in': ['contact-1', 'contact-2']}
+    assert result['audience_mode'] == audience_mode
+    assert result['eligible'] == 2
+    assert result['limits']['send_enabled'] is False
+    assert 'contact-1' not in str(result)
+
+
+def test_selected_contact_audience_does_not_expose_raw_contact_ids_in_preview(monkeypatch):
+    campaign = {'id': 'campaign-1', 'status': 'draft', 'channel': 'email',
+                'audience_mode': 'selected', 'audience_contact_ids': ['secret-contact-id']}
+    cursor = SimpleNamespace(limit=lambda count: SimpleNamespace(to_list=AsyncMock(return_value=[verified()])))
+    db = SimpleNamespace(campaigns=SimpleNamespace(find_one=AsyncMock(return_value=campaign)),
+                         crm_contacts=SimpleNamespace(find=lambda query, projection: cursor))
+    monkeypatch.setattr(readiness, 'db', db)
+    monkeypatch.setattr(readiness, 'require', AsyncMock())
+    result = asyncio.run(readiness.campaign_audience_preview('campaign-1', {'id': 'marketing'}))
+    assert result['eligible'] == 1
+    assert 'secret-contact-id' not in str(result)
