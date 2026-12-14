@@ -22,7 +22,8 @@ SALES_ROLES = {'super_admin', 'admin', 'sales_manager', 'sales_rep', 'marketing'
 
 class SocialPostInput(Input):
     product_id: str = Field(min_length=1, max_length=100)
-    channels: list[Literal['facebook', 'instagram', 'linkedin', 'whatsapp', 'email', 'tiktok']] = Field(min_length=1, max_length=6)
+    channels: list[Literal['facebook', 'instagram', 'linkedin', 'tiktok']] = Field(min_length=1, max_length=4)
+    account_ids: list[str] = Field(default_factory=list, max_length=10)
     language: Literal['en', 'el'] = 'en'
     caption: str = Field(min_length=1, max_length=5000)
     hashtags: list[str] = Field(default_factory=list, max_length=30)
@@ -34,6 +35,13 @@ class SocialPostInput(Input):
     def unique_channels(cls, value):
         if len(value) != len(set(value)):
             raise ValueError('Choose each social channel only once.')
+        return value
+
+    @field_validator('account_ids')
+    @classmethod
+    def unique_accounts(cls, value):
+        if len(value) != len(set(value)):
+            raise ValueError('Choose each connected social account only once.')
         return value
 
     @field_validator('caption')
@@ -142,9 +150,25 @@ def validate_product_asset(asset_url, approved_assets):
 async def prepared_values(body):
     product = await published_product(body.product_id)
     validate_product_asset(body.asset_url, product['approved_assets'])
+    if not body.account_ids:
+        fail(409, 'SOCIAL_ACCOUNT_REQUIRED', 'Connect a social account in Administration settings before creating a post plan.')
+    account_rows = await db.sales_social_accounts.find(
+        {'id': {'$in': body.account_ids}, 'status': 'connected'},
+        {'_id': 0, 'id': 1, 'provider': 1, 'platform': 1, 'external_id': 1, 'name': 1, 'scopes': 1},
+    ).to_list(len(body.account_ids))
+    if len(account_rows) != len(body.account_ids):
+        fail(409, 'SOCIAL_ACCOUNT_NOT_CONNECTED', 'One or more selected social accounts are no longer connected. Refresh the account list.')
+    selected_platforms = sorted({row['platform'] for row in account_rows})
+    if sorted(set(body.channels)) != selected_platforms:
+        fail(422, 'SOCIAL_CHANNEL_ACCOUNT_MISMATCH', 'Select one or more connected accounts for every selected social platform.')
+    account_snapshots = [{'id': row['id'], 'provider': row['provider'], 'platform': row['platform'],
+                          'external_id': row['external_id'], 'name': row.get('name') or row['platform']}
+                         for row in account_rows]
     return {
         **product,
         'channels': body.channels,
+        'account_ids': body.account_ids,
+        'account_snapshots': account_snapshots,
         'language': body.language,
         'caption': body.caption,
         'hashtags': body.hashtags,
@@ -189,7 +213,9 @@ def build_social_asset_pack(row, image_data=None):
         'share_links': links,
         'selected_asset_url': row.get('asset_url', ''),
         'embedded_asset': 'assets/product-image.webp' if image_data else None,
-        'publishing': 'manual; no social platform account is connected',
+        'account_ids': row.get('account_ids', []),
+        'account_snapshots': row.get('account_snapshots', []),
+        'publishing': 'internal content plan; direct provider publishing is enabled only where the provider app and granted permissions support it',
     }
     readme = [
         'RTEQ SOCIAL CAMPAIGN ASSET PACK',
@@ -199,7 +225,7 @@ def build_social_asset_pack(row, image_data=None):
         f'Channels: {", ".join(row.get("channels", []))}',
         '',
         'Copy the caption and hashtags from the copy folder and choose the tracking link for the target channel.',
-        'This archive does not publish or schedule posts. Confirm current product details and image usage before sharing.',
+        'This archive is a campaign handoff. A planned date is not a provider-side scheduled publication. Confirm current product details and image usage before sharing.',
     ]
     if row.get('asset_url') and not image_data:
         readme.extend(['', 'Selected image reference (not embedded):', row['asset_url']])

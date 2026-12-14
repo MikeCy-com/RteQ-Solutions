@@ -1,6 +1,5 @@
 """Validation and link-safety checks for Sales social post planning."""
 import asyncio
-import asyncio
 import os
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlparse
@@ -24,7 +23,7 @@ from sales_social import SocialPostInput, approved_product_assets, build_share_l
 
 def valid_post(**overrides):
     values = {
-        'product_id': 'product-1', 'channels': ['instagram', 'linkedin'],
+        'product_id': 'product-1', 'channels': ['instagram', 'linkedin'], 'account_ids': ['account-1','account-2'],
         'language': 'en', 'caption': 'A product update', 'hashtags': ['#RteQ', 'diagnostics'],
     }
     return {**values, **overrides}
