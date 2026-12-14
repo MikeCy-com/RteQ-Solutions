@@ -20,7 +20,7 @@ beforeEach(()=>{
  Object.defineProperty(navigator,'onLine',{configurable:true,value:true});
  node=document.createElement('div');document.body.appendChild(node);root=createRoot(node);
 });
-afterEach(async()=>{await act(async()=>root.unmount());node.remove();jest.useRealTimers();jest.resetAllMocks();});
+afterEach(async()=>{if(root)await act(async()=>root.unmount());node.remove();jest.restoreAllMocks();jest.useRealTimers();jest.resetAllMocks();});
 test('Monitor request failure is unknown/warning and a successful retry recovers',async()=>{
  api.mockRejectedValueOnce(new Error('Monitor unavailable')).mockResolvedValue(sample());
  await render();expect(indicator().dataset.state).toBe('warning');expect(indicator().title).toContain('Status not verified');
@@ -42,11 +42,20 @@ test('Explicit device offline is distinguished from a server outage and reconnec
  await act(async()=>{window.dispatchEvent(new Event('online'));await Promise.resolve();});
  expect(indicator().dataset.state).toBe('operational');
 });
-test('Unmount cancels the active request and removes polling timers',async()=>{
+test('Unmount cancels the request and all four provider timers independently of React scheduling',async()=>{
+ const timeouts=jest.spyOn(globalThis,'setTimeout'),intervals=jest.spyOn(globalThis,'setInterval');
+ const clearTimeoutSpy=jest.spyOn(globalThis,'clearTimeout'),clearIntervalSpy=jest.spyOn(globalThis,'clearInterval');
  api.mockImplementation(()=>new Promise(()=>{}));await render();
  const signal=api.mock.calls[0][4];expect(signal.aborted).toBe(false);
- await act(async()=>root.unmount());root=createRoot(node);
- expect(signal.aborted).toBe(true);expect(jest.getTimerCount()).toBe(0);
+ const handles=(spy,delays)=>spy.mock.calls.flatMap((args,index)=>delays.includes(args[1])?[spy.mock.results[index].value]:[]);
+ const deadlines=handles(timeouts,[2500,10000]),polls=handles(intervals,[60000,15000]);
+ expect(deadlines).toHaveLength(2);expect(polls).toHaveLength(2);
+ await act(async()=>root.unmount());root=null;
+ expect(signal.aborted).toBe(true);
+ for(const handle of deadlines)expect(clearTimeoutSpy).toHaveBeenCalledWith(handle);
+ for(const handle of polls)expect(clearIntervalSpy).toHaveBeenCalledWith(handle);
+ await act(async()=>jest.advanceTimersByTime(180000));
+ expect(api).toHaveBeenCalledTimes(1);
 });
 test('Expired observations are projected without mutating their recorded content',()=>{
  const original=sample();const expired=currentStatus(original,Date.now()+151000);
