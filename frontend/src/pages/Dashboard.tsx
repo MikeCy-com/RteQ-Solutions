@@ -111,7 +111,6 @@ function OperationsDashboard(){
  const totalWork=(row:any)=>row.tickets+row.file_orders;
  const maxWork=Math.max(1,...(d?.technician_workload||[]).map(totalWork));
  return <>
-  {!portal&&((has('cms.write')&&user.roles.some((r:string)=>['admin','super_admin'].includes(r)))||has('marketing.write'))&&<Link className="text-link" to="/workspace/marketing/shop">{language==='el'?'Προϊόντα πύλης πελατών':'Manage customer shop'}</Link>}
   {!portal?<StaffOperationsOverview d={d} user={user} language={language} heroImage={config.brand.hero_image}
    updatedAt={updatedAt} stale={stale} briefing={briefing} briefingUnavailable={briefingUnavailable}
    chats={chats} chatsUnavailable={chatsUnavailable} has={has} onSchedule={openAppointment}/>:<>

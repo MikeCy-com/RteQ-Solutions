@@ -1,5 +1,4 @@
 const ACCOUNTING_CHILDREN = [
-  { id: 'payments', label_key: 'payment_providers', path: '/workspace/payments', icon: 'receipt', permission: 'payments.events.view' },
   { id: 'reports', label_key: 'reports', path: '/workspace/reports', icon: 'chart', permission: 'report.read' },
   { id: 'sales', label_key: 'sales_management', path: '/workspace/sales', icon: 'chart', permission: 'sales.opportunities.view' },
   { id: 'sales_partners', label_key: 'sales_partners', path: '/workspace/sales/partners', icon: 'users', permission: 'sales.partners.view' },
