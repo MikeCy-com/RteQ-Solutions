@@ -1090,7 +1090,7 @@ async def marketing(user=Depends(current_user)):
     duplicate_verified_count=sum(1 for c in sample[:MAX_PREVIEW_CONTACTS] if email_marketing_eligible(c))-eligible
     twilio=await db.delivery_provider_settings.find_one({'id':'twilio'},{'_id':0,'validated':1})
     twilio_ready=bool(twilio and twilio.get('validated'))
-    return {'eligible':eligible,'excluded':excluded,'duplicate_verified_count':duplicate_verified_count,'audience_preview_only':True,'audience_sample_complete':len(sample)<=MAX_PREVIEW_CONTACTS,'campaigns':[{key:value for key,value in row.items() if key!='audience_contact_ids'} for row in await db.campaigns.find({},{'_id':0}).to_list(200)],
+    return {'eligible':eligible,'excluded':excluded,'duplicate_verified_count':duplicate_verified_count,'audience_preview_only':True,'audience_sample_complete':len(sample)<=MAX_PREVIEW_CONTACTS,'campaigns':[{**{key:value for key,value in row.items() if key!='audience_contact_ids'},'audience_contact_count':len(row.get('audience_contact_ids') or [])} for row in await db.campaigns.find({},{'_id':0}).to_list(200)],
         'channels':{'email':{'configured':await _smtp_delivery_ready()},'phone':{'provider':'Twilio','configured':bool(twilio_ready),'send_enabled':False}},
         'automations':[{'id':'cart_reminder','enabled':False,'state':'not_configured'},
             {'id':'order_status','enabled':False,'state':'not_configured'},
@@ -1111,6 +1111,9 @@ async def campaign(body:MarketingCampaignDraft,user=Depends(current_user)):
             fail(422,'INVALID_CAMPAIGN_AUDIENCE','Select CRM contacts from the CRM workspace.')
         if len(set(body.audience_contact_ids))!=len(body.audience_contact_ids):
             fail(422,'INVALID_CAMPAIGN_AUDIENCE','Selected CRM contacts must be unique.')
+        existing_ids = await db.crm_contacts.distinct('id', {'id': {'$in': body.audience_contact_ids}})
+        if set(existing_ids) != set(body.audience_contact_ids):
+            fail(404,'CRM_AUDIENCE_NOT_FOUND','One or more selected CRM contacts no longer exist.')
     elif body.audience_event_id or body.audience_contact_ids:
         fail(422,'INVALID_CAMPAIGN_AUDIENCE','The all-consented audience cannot include event or contact filters.')
     row=document(**body.model_dump(),created_by=user['id'],sender_org_id='rteq')
@@ -1118,4 +1121,5 @@ async def campaign(body:MarketingCampaignDraft,user=Depends(current_user)):
     await audit(user,'marketing.draft_created','campaign',row['id'],
                 after={'audience_mode':body.audience_mode,
                        'audience_contact_count':len(body.audience_contact_ids)})
-    return {key:value for key,value in row.items() if key!='audience_contact_ids'}
+    return {**{key:value for key,value in row.items() if key!='audience_contact_ids'},
+            'audience_contact_count':len(body.audience_contact_ids)}

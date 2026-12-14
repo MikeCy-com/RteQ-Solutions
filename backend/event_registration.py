@@ -354,7 +354,8 @@ async def list_leads(search: str = Query('', max_length=100),
                      status: str = Query('', max_length=40),
                      limit: int = Query(50, ge=1, le=100), user=Depends(current_user)):
     await staff_crm_access(user)
-    clauses = [contact_scope(user)] if contact_scope(user) else []
+    scope = contact_scope(user)
+    clauses = [scope] if scope else []
     if source.strip():
         source_value = source.strip().lower()
         if not re.fullmatch(r'[a-z0-9_-]{1,60}', source_value):
@@ -399,8 +400,7 @@ async def create_manual_lead(body: LeadCreate, user=Depends(current_user)):
         fail(422, 'CONTACT_METHOD_REQUIRED', 'Provide a valid email address or phone number.')
     if any(not re.fullmatch(r'[\w -]{1,40}', tag) for tag in body.tags):
         fail(422, 'INVALID_TAG', 'Use short tags without special characters.')
-    duplicate_query = ({'email_key': email} if email else
-                       {'phone_key': phone_key, 'email_key': {'$exists': False}})
+    duplicate_query = {'email_key': email} if email else {'phone_key': phone_key}
     if await db.crm_contacts.find_one(duplicate_query, {'_id': 0, 'id': 1}):
         fail(409, 'LEAD_EXISTS', 'A CRM contact with this verified email or phone already exists.')
     if manager(user):
