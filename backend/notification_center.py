@@ -1,8 +1,8 @@
 """Role-directed in-app event notifications. No customer text or secrets in alerts."""
-from fastapi import APIRouter,Depends
+from fastapi import APIRouter,Depends,HTTPException
 from pydantic import Field,StrictBool
 from pymongo.errors import DuplicateKeyError
-from core import db,document,now,fail,require,staff,permissions,audit,Input,Result,customer_scope,rate_limit,PERMISSIONS
+from core import db,document,now,fail,require,staff,permissions,audit,Input,Result,customer_scope,rate_limit
 from auth import current_user
 from notification_policy import notification_preferences
 from notification_access import (can_receive_staff_event,permitted_legacy_notification,
@@ -121,15 +121,19 @@ async def notify(kind,entity_id=None,assigned_user_id=None,customer_id=None,summ
             users.append(assigned)
     ids=set()
     email_ids=set()
+    from auth import attach_role_capability_overrides
     for recipient in users:
-        if any(role not in PERMISSIONS for role in recipient.get('roles') or []):
-            from auth import attach_role_capability_overrides
-            try:
-                recipient=await attach_role_capability_overrides(recipient)
-            except Exception:
-                # A revoked, disabled or invalid custom role must not receive
-                # event content; access is checked again when the user reads.
-                continue
+        try:
+            # Built-in roles can also have reduced capabilities. Reload the
+            # same live policy used at sign-in and before email delivery;
+            # never trust overrides copied into an earlier user snapshot.
+            recipient=await attach_role_capability_overrides(recipient,database=db)
+        except HTTPException as exc:
+            if exc.status_code not in (403,503):raise
+            # Invalid/revoked policies do not authorize a recipient. Database
+            # failures propagate to the existing outbox retry mechanism,
+            # rather than recording a partially selected event as delivered.
+            continue
         if kind.startswith('sales.opportunity.') and assigned_user_id:
             effective_roles=set(recipient.get('roles') or [])|set(recipient.get('_role_scope_profiles') or [])
             if (recipient['id']!=assigned_user_id and
@@ -177,9 +181,12 @@ async def staff_event_email_context(job):
     if not recipient:return None
     from auth import attach_role_capability_overrides
     try:
-        recipient=await attach_role_capability_overrides(recipient)
-    except Exception:
+        recipient=await attach_role_capability_overrides(recipient,database=db)
+    except HTTPException as exc:
+        if exc.status_code not in (403,503):raise
         return None
+    # A transport/database failure must reach the email worker's retry path;
+    # returning None would permanently cancel an otherwise valid queued email.
     notice=await db.staff_event_notifications.find_one(
         {'id':job['notification_id'],'recipient_user_ids':recipient['id']},
         {'_id':0})
