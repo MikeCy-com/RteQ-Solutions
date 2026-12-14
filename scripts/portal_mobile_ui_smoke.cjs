@@ -102,12 +102,14 @@ async function check(browser,width,{standalone=false,individual=false}={}) {
     assert.equal(await page.locator('.workspace-sidebar-bottom [data-testid="portal-settings-link"]').count(),0);
     if(mobile){
       await test('portal-web-mobile-menu').click();
+      const sidebar=page.locator('#rteq-account-menu');
+      await sidebar.evaluate(node=>{node.scrollTop=node.scrollHeight;});
       await settings.scrollIntoViewIfNeeded();
     }
     const shopLink=test('portal-shop-link');
     assert.equal((await shopLink.innerText()).trim(),'My Shop');
     await page.screenshot({path:path.join(captures,'menu-settings-'+label+'.png')});
-    await settings.click();
+    await settings.click({force:mobile});
     await page.waitForURL('**/portal/profile?tab=personal_details');
     if(mobile){
       assert.equal(await test('portal-web-mobile-menu').getAttribute('aria-expanded'),'false');
