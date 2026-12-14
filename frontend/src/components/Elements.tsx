@@ -17,4 +17,4 @@ export const SearchInput=({value,onChange,placeholder}:{value:string;onChange:(v
 export const Notice=({children}:{children:React.ReactNode})=><div className="notice" data-testid="configuration-notice"><ShieldCheck size={19}/><span>{children}</span></div>;
 export const FormActions=({busy,onClose}:{busy:boolean;onClose:()=>void})=>{const{t}=useApp();return <div className="form-actions"><Button type="button" variant="secondary" data-testid="form-cancel" onClick={onClose}>{t('cancel')}</Button><Button disabled={busy} type="submit" data-testid="form-submit">{busy?t('loading'):t('save')}<ArrowRight size={16}/></Button></div>;};
 export const DateText=({value}:{value:string})=>{const{language}=useApp();return <span>{value?new Date(value).toLocaleDateString(language==='el'?'el-GR':'en-GB',{day:'2-digit',month:'short',year:'numeric'}):'—'}</span>;};
-export {ArrowUpRight,ArrowRight,Plus,Search,X,ChevronRight};
+export {ArrowUpRight,ArrowRight,Plus,Search,X,ChevronRight,HelpHint};

@@ -30,14 +30,14 @@ export default function HelpHint({title,content}:Props){
  return <span className="rteq-help-hint" ref={root} data-testid={'help-hint-'+id}>
   <button ref={trigger} type="button" className="rteq-help-hint-trigger"
    aria-label={'More information: '+title} aria-haspopup="dialog"
-   aria-expanded={open} aria-controls={'help-hint-panel-'+id}
+   aria-expanded={open} aria-controls={open?'help-hint-panel-'+id:undefined}
    onClick={()=>setOpen(value=>!value}><span aria-hidden="true">!</span></button>
-  {open&&<span className="rteq-help-hint-panel" id={'help-hint-panel-'+id}
+  {open&&<div className="rteq-help-hint-panel" id={'help-hint-panel-'+id}
     role="dialog" aria-label={title} data-testid="help-hint-popover">
    <span className="rteq-help-hint-panel-heading"><strong>{title}</strong>
     <button type="button" aria-label="Close information" onClick={()=>setOpen(false)}>×</button>
    </span>
    <span className="rteq-help-hint-panel-content">{content}</span>
-  </span>}
+  </div>}
  </span>;
 }
