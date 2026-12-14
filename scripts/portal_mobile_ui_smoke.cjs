@@ -100,7 +100,7 @@ async function check(browser,width,{standalone=false,individual=false}={}) {
     });
     assert.ok(positions.iconRight<positions.textLeft&&positions.iconLeft-positions.rowLeft<24,JSON.stringify(positions));
     assert.equal(await page.locator('.workspace-sidebar-bottom [data-testid="portal-settings-link"]').count(),0);
-    const shopLink=individual?test('portal-shop-link'):test('workspace-nav-shop');
+    const shopLink=test('portal-shop-link');
     assert.equal((await shopLink.innerText()).trim(),'My Shop');
     await page.screenshot({path:path.join(captures,'menu-settings-'+label+'.png')});
     await settings.click();
