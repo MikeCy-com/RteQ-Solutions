@@ -427,7 +427,7 @@ async function smoke(browser,width,staff,launch='',account=null,shopCase='') {
       await visit('/portal/support');
       assert.equal(await test('brand-home-link').getAttribute('href'),'/portal');
       if(width===390){
-        await test('workspace-mobile-menu').click();
+        await test('portal-web-mobile-menu').click();
         await page.evaluate(()=>{
           const event=new Event('beforeinstallprompt',{cancelable:true});
           event.prompt=async()=>{document.body.dataset.installPrompt='shown';};
@@ -435,7 +435,7 @@ async function smoke(browser,width,staff,launch='',account=null,shopCase='') {
         });
         await test('install-rteq').click();
         assert.equal(await page.locator('body').getAttribute('data-install-prompt'),'shown');
-        await test('workspace-mobile-menu').click();
+        await test('portal-web-mobile-menu').click();
       }
       const reminder=test('cart-recovery');
       assert.equal(await reminder.getByRole('link').getAttribute('href'),'/cart');
