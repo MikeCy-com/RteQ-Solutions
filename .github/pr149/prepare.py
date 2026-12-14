@@ -15,6 +15,15 @@ BASE = '599e0dbfb54e3d4682f5f6ea7462f8f77b615684'
 BRANCH = 'codex/fix-shipment-notification-customer-scope'
 REPO = 'MikeCy-com/RteQ-Solutions'
 MANIFEST = json.loads((BUNDLE / 'manifest.json').read_text())
+for extra_path in sorted(BUNDLE.glob('extra-*.json')):
+    extra = json.loads(extra_path.read_text())
+    for name, sha in extra.get('source_blob_sha1', {}).items():
+        if name in MANIFEST['source_blob_sha1'] and MANIFEST['source_blob_sha1'][name] != sha:
+            raise RuntimeError('Conflicting source hash: ' + name)
+        MANIFEST['source_blob_sha1'][name] = sha
+    for name, changes in extra.get('replacements', {}).items():
+        MANIFEST['replacements'].setdefault(name, []).extend(changes)
+    MANIFEST['new_files'].extend(extra.get('new_files', []))
 
 def git(*args):
     return subprocess.check_output(['git', *args], text=True).strip()
@@ -59,7 +68,11 @@ def patch():
     for name, data in planned.items():
         (ROOT / name).parent.mkdir(parents=True, exist_ok=True)
         (ROOT / name).write_bytes(data)
-    subprocess.run(['git', 'diff', '--check'], check=True)
+    # Preserve the repository's existing mixed LF/CRLF file without treating
+    # its CR line terminators as newly introduced trailing spaces.
+    subprocess.run(['git', '-c', 'core.whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol', 'diff', '--check'], check=True)
+    hashes = {name: hashlib.sha256(data).hexdigest() for name, data in planned.items()}
+    (Path(os.environ['RUNNER_TEMP']) / 'pr149-source-hashes.json').write_text(json.dumps(hashes))
     print('Applied hash-checked changes to', len(planned), 'files in disposable runner only', flush=True)
 
 def existing_step(prefix):
@@ -73,6 +86,10 @@ def existing_step(prefix):
 
 def propose():
     guard()
+    hashes = json.loads((Path(os.environ['RUNNER_TEMP']) / 'pr149-source-hashes.json').read_text())
+    for name, expected in hashes.items():
+        if hashlib.sha256((ROOT / name).read_bytes()).hexdigest() != expected:
+            raise RuntimeError('Test run changed proposed source: ' + name)
     # The token is used only for Git objects in this repository. No ref updates,
     # workflow dispatch, deployment or application secret access occurs here.
     token = os.environ['GH_TOKEN']
@@ -107,7 +124,10 @@ def propose():
 if __name__ == '__main__':
     mode = sys.argv[1]
     if mode == 'apply': patch()
-    elif mode == 'dependencies': existing_step('python -m pip install')
+    elif mode == 'dependencies':
+        existing_step('python -m pip install')
+        subprocess.run(['sudo', 'apt-get', 'update', '-qq'], check=True)
+        subprocess.run(['sudo', 'apt-get', 'install', '-y', '--no-install-recommends', 'fonts-dejavu-core'], check=True)
     elif mode == 'test': existing_step('python -m pytest -c tests/pytest_ai.ini tests/test_release_quality.py')
     elif mode == 'propose': propose()
     else: raise SystemExit('Unknown preparation mode')
