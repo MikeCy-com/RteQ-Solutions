@@ -1,7 +1,7 @@
 import {useEditConfirmation} from '../components/EditConfirmation';
 import React,{useRef,useState} from 'react';
 import {Link,useSearchParams} from 'react-router-dom';
-import {ShieldCheck,Check,ArrowUpRight} from 'lucide-react';
+import {ShieldCheck,Check,ArrowUpRight,Users,KeyRound,FileClock,Building2,CreditCard,Store,Monitor,Plug,Bell,ChevronRight,Award} from 'lucide-react';
 import {toast} from 'sonner';
 import {useApp} from '../context';
 import {api} from '../api';
@@ -17,10 +17,13 @@ import LoyaltyProgramSettings from '../components/LoyaltyProgramSettings';
 import RoleCapabilityMatrix from '../components/RoleCapabilityMatrix';
 import UserPermissionOverrides from '../components/UserPermissionOverrides';
 import DealerAccessAdmin from '../components/DealerAccessAdmin';
-import {administrationPageTabs,integrationSettingsTabs,resolveAdministrationTab,resolveIntegrationTab} from './administration-navigation';
+import {administrationNavigationGroups,administrationPageTabs,integrationSettingsTabs,resolveAdministrationTab,resolveIntegrationTab} from './administration-navigation';
 import PosWorkspace from './PosWorkspace';
 import {AIIntegrationSettings,IntegrationOverview} from '../components/IntegrationOverview';
 import '../role-access.css';
+import '../administration-workspace.css';
+const ShopDisplay=React.lazy(()=>import('./ShopDisplay'));
+const PaymentsAdmin=React.lazy(()=>import('./WorkflowPages').then(module=>({default:module.PaymentsAdmin})));
 
 const MODULE_ROLE_OPTIONS=[
  {role:'admin',label:'role_admin'},
@@ -36,21 +39,23 @@ const MODULE_ROLE_OPTIONS=[
  {role:'accountant_read_only',label:'accountant_read_only'},
 ];
 const SUPER_ADMIN_CONTROLLED_ROLES=new Set(['admin','super_admin','finance','finance_manager','accountant_read_only']);
+const SettingsIconFallback=ShieldCheck;
 export default function Administration(){
  const{t,error,user,language}=useApp();
  const roleConfirmation=useEditConfirmation();
  const [savingRoles,setSavingRoles]=useState(false);
  const[params,setParams]=useSearchParams();
  const requestedTab=params.get('tab')||'security';
- const tab=resolveAdministrationTab(requestedTab);
+ const resolvedTab=resolveAdministrationTab(requestedTab,params.get('integration'));
+ const tabs=administrationPageTabs(user);
+ const tab=tabs.includes(resolvedTab)?resolvedTab:(tabs[0]||'security');
  const integrationTab=resolveIntegrationTab(requestedTab,params.get('integration'));
+ const navigationGroups=administrationNavigationGroups(user);
  const canManagePrivilegedRoles=user.roles.includes('super_admin');
  const canManageDealerAccess=user.permissions.includes('dealer.relationships.manage');
- const canUsePos=['pos.read','pos.manage','pos.sell'].some(permission=>user.permissions.includes(permission));
  const[rows,setRows]=useState<any[]>([]),[customRoles,setCustomRoles]=useState<any[]>([]),[confirm,setConfirm]=useState<any>(null),[permissionTarget,setPermissionTarget]=useState<any>(null);
  const [peopleSearch,setPeopleSearch]=useState('');
  const visibleRows=tab==='users'?rows.filter(row=>[row.name,row.email,...(row.roles||[])].join(' ').toLowerCase().includes(peopleSearch.trim().toLowerCase())):rows;
- const tabs=administrationPageTabs(user);
  const integrationTabs=integrationSettingsTabs(user);
  const selectedIntegrationTab=integrationTabs.includes(integrationTab)?integrationTab:'overview';
  const integrationContent=()=>{
@@ -63,9 +68,7 @@ export default function Administration(){
    case 'ai_outbox':return user.permissions.includes('settings.write')?<AiOutboxReview/>:denied;
    case 'file_scans':return user.permissions.includes('settings.write')?<FileScanReview/>:denied;
    case 'file_retention':return user.permissions.includes('settings.write')?<FileRetentionReview/>:denied;
-   case 'pos':return canUsePos?<PosWorkspace embedded/>:denied;
    case 'role_capabilities':return canManagePrivilegedRoles?<RoleCapabilityMatrix/>:denied;
-   case 'loyalty':return user.permissions.includes('tuning.promotions.manage')?<LoyaltyProgramSettings/>:denied;
    default:return null;
   }
  };
@@ -78,11 +81,14 @@ export default function Administration(){
   if(key==='dealer_access')return language==='el'?'Πρόσβαση συνεργατών':'Dealer access';
   if(key==='role_capabilities')return language==='el'?'Δικαιώματα ρόλων':'Role capabilities';
   if(key==='loyalty')return language==='el'?'Πόντοι επιβράβευσης':'Loyalty points';
+  if(key==='payment_providers')return language==='el'?'Πάροχοι πληρωμών':'Payment providers';
+  if(key==='customer_shop')return language==='el'?'Κατάστημα πελατών':'Customer shop';
+  if(key==='pos')return language==='el'?'Σημείο πώλησης':'Point of Sale';
   return t(key);
  };
   const integrationLabel=(key:string)=>{
-   const en:any={overview:'Overview',ai:'AI & Knowledge',email_outbox:'Email delivery',delivery_providers:'SMTP & Twilio',ai_outbox:'AI outbox',file_scans:'File scans',file_retention:'File retention',pos:'Point of Sale',role_capabilities:'Role capabilities',loyalty:'Loyalty points'};
-   const el:any={overview:'Επισκόπηση',ai:'AI και βάση γνώσεων',email_outbox:'Παράδοση email',delivery_providers:'SMTP & Twilio',ai_outbox:'Ουρά AI',file_scans:'Έλεγχοι αρχείων',file_retention:'Διατήρηση αρχείων',pos:'Σημείο πώλησης',role_capabilities:'Δικαιώματα ρόλων',loyalty:'Πόντοι επιβράβευσης'};
+   const en:any={overview:'Overview',ai:'AI & Knowledge',email_outbox:'Email delivery',delivery_providers:'SMTP & Twilio',ai_outbox:'AI outbox',file_scans:'File scans',file_retention:'File retention',role_capabilities:'Role capabilities'};
+   const el:any={overview:'Επισκόπηση',ai:'AI και βάση γνώσεων',email_outbox:'Παράδοση email',delivery_providers:'SMTP & Twilio',ai_outbox:'Ουρά AI',file_scans:'Έλεγχοι αρχείων',file_retention:'Διατήρηση αρχείων',role_capabilities:'Δικαιώματα ρόλων'};
   return (language==='el'?el:en)[key];
  };
  const load=()=>{if(tab==='audit')api('/admin/audit').then(setRows).catch(error);if(tab==='users')api('/admin/users').then(setRows).catch(error);};
@@ -120,16 +126,38 @@ export default function Administration(){
  const toggleRole=(row:any,role:string,granted:boolean)=>saveRoles(row,granted?[...new Set<string>([...row.roles,role])]:row.roles.filter((r:string)=>r!==role));
  return <>
   <PageHeading title={language==='el'?'Διαχείριση':'Administration'} subtitle={t('settings_subtitle')}/>
-  <Tabs items={tabs.map(key=>({id:key,label:tabLabel(key)}))} value={tab} onChange={value=>setParams(value==='integrations'?{tab:value,integration:'overview'}:{tab:value})}/>
-  {tab==='users'&&<div className="access-tools">
-   <label>{language==='el'?'Αναζήτηση ατόμων':'Find a person or role'}<input type="search" value={peopleSearch} onChange={e=>setPeopleSearch(e.target.value)}/></label>
-   {canManagePrivilegedRoles&&<Button variant="secondary" onClick={()=>setParams({tab:'roles'})}>{language==='el'?'Διαχείριση ρόλων':'Manage roles & permissions'}</Button>}
-   <small>{language==='el'?'Οι αλλαγές ρόλων εφαρμόζονται αμέσως.':'Role changes take effect immediately when saved. For customers, use Workshop access on the customer record.'}</small>
-  </div>}
-  {tab==='roles'?(canManagePrivilegedRoles?<><div className="access-tools"><Button variant="secondary" onClick={()=>setParams({tab:'users'})}>{language==='el'?'Ανάθεση σε προσωπικό':'Assign roles to people'}</Button></div><RoleCapabilityMatrix/></>:<Notice>Access denied</Notice>):tab==='security'?<><div className="security-banner"><ShieldCheck size={36}/><div><h2 data-testid="mfa-security-title">{t('mfa_enabled')}</h2><p data-testid="security-owner">{user.email}</p></div><Check size={22}/></div>{canManagePrivilegedRoles&&<EmergencySessionRevocation/>}<Sessions/><section className="detail-section"><h2>{t('launch_gates')}</h2><Notice>{t('financial_gate')}</Notice><Notice>{t('remote_unavailable')}</Notice><Notice>{t('email_gate')}</Notice></section></>:
-   tab==='operations_alerts'?(user.permissions.includes('operations.alerts.read')?<OperationalAlerts/>:<Notice>{language==='el'?'Δεν επιτρέπεται η πρόσβαση.':'Access denied.'}</Notice>):tab==='integrations'?<><div className="administration-integrations"><Tabs items={integrationTabs.map(key=>({id:key,label:integrationLabel(key)}))} value={selectedIntegrationTab} onChange={value=>setParams({tab:'integrations',integration:value})}/></div>
-   {integrationContent()}
-   </>:tab==='dealer_access'?(canManageDealerAccess?<DealerAccessAdmin/>:<Notice>{language==='el'?'Δεν επιτρέπεται η πρόσβαση.':'Access denied.'}</Notice>):visibleRows.length?<div className="table-wrap"><table><thead><tr>{(tab==='users'?['name','email','role','sales_access','module_access','status','actions']:['date','name','activity','reference']).map(key=><th key={key}>{t(key)}</th>)}</tr></thead><tbody>{visibleRows.map(row=><tr key={row.id} data-testid={tab+'-row-'+row.id}>{tab==='users'?<><td>{row.name}</td><td>{row.email}</td><td>{row.roles.join(', ')}</td><td><select aria-label={'Sales role for '+row.name} data-testid={'sales-role-'+row.id} value={row.roles.find((x:string)=>['sales_manager','sales_rep'].includes(x))||''} disabled={savingRoles||row.id===user.id||row.bootstrap_owner||row.roles.some((r:string)=>['customer','dealer'].includes(r))} onChange={e=>changeSalesRole(row,e.target.value)}><option value="">{t('none')}</option><option value="sales_manager">{t('sales_manager')}</option><option value="sales_rep">{t('sales_rep')}</option></select></td><td><div className="role-checks" aria-label={'Module roles for '+row.name}>{MODULE_ROLE_OPTIONS.map(({role,label})=><label key={role}><input type="checkbox" data-testid={'module-role-'+role+'-'+row.id} checked={row.roles.includes(role)} disabled={savingRoles||row.id===user.id||row.bootstrap_owner||row.roles.some((r:string)=>['customer','dealer'].includes(r))||(SUPER_ADMIN_CONTROLLED_ROLES.has(role)&&!canManagePrivilegedRoles)} onChange={e=>toggleRole(row,role,e.target.checked)}/>{t(label)}</label>)}</div>{canManagePrivilegedRoles&&customRoles.length>0&&!row.roles.some((role:string)=>["customer","dealer"].includes(role))&&<div className="role-checks" aria-label={"Custom roles for "+row.name}>{customRoles.map((customRole:any)=><label key={customRole.key}><input type="checkbox" data-testid={"custom-role-"+customRole.key+"-"+row.id} checked={row.roles.includes(customRole.key)} disabled={savingRoles||row.id===user.id||row.bootstrap_owner||row.roles.some((r:string)=>['customer','dealer'].includes(r))} onChange={event=>toggleRole(row,customRole.key,event.target.checked)}/>{language==="el"?customRole.name_el:customRole.name_en}</label>)}</div>}</td><td><Badge value={row.status}/></td><td>{canManagePrivilegedRoles&&row.id!==user.id&&!row.bootstrap_owner&&<button className="text-link" data-testid={'user-permissions-'+row.id} onClick={()=>setPermissionTarget(row)}>{language==='el'?'Δικαιώματα':'Permissions'}</button>}{row.id!==user.id&&<button className="text-link" data-testid={'user-toggle-'+row.id} onClick={()=>setConfirm(row)}>{t(row.status==='active'?'revoke':'enabled')}</button>}</td></>:<><td><DateText value={row.created_at}/></td><td>{row.actor_name}</td><td>{row.action}</td><td className="mono">{row.entity_id?.slice(0,8)||'—'}</td></>}</tr>)}</tbody></table></div>:<Empty/>}
+  <div className="administration-settings-layout" data-testid="administration-settings-layout">
+   <nav className="administration-settings-nav" aria-label={language==='el'?'Κατηγορίες διαχείρισης':'Administration categories'} data-testid="administration-settings-nav">
+    {navigationGroups.map(group=><section className="administration-settings-group" key={group.id}>
+     <h2>{group.id==='access'?(language==='el'?'Πρόσβαση και ασφάλεια':'Access & security'):group.id==='business'?(language==='el'?'Ρυθμίσεις επιχείρησης':'Business setup'):group.id==='connections'?(language==='el'?'Συνδέσεις και υπηρεσίες':'Connections & services'):(language==='el'?'Λειτουργίες':'Operations')}</h2>
+     <div>{group.items.map(item=>{
+      const Icon=({security:ShieldCheck,users:Users,roles:KeyRound,dealer_access:Building2,audit:FileClock,payment_providers:CreditCard,customer_shop:Store,pos:Monitor,loyalty:Award,integrations:Plug,operations_alerts:Bell} as Record<string,any>)[item.id]||SettingsIconFallback;
+      return <button type="button" key={item.id} className={'administration-settings-item'+(tab===item.id?' is-active':'')} aria-current={tab===item.id?'page':undefined} data-testid={'admin-settings-'+item.id} onClick={()=>setParams(item.id==='integrations'?{tab:'integrations',integration:'overview'}:{tab:item.id})}>
+       <span className="administration-settings-icon"><Icon size={18}/></span>
+       <span className="administration-settings-copy"><strong>{tabLabel(item.id)}</strong><small>{language==='el'?({security:'Συνεδρίες, MFA και απόκριση περιστατικών.',users:'Προσωπικό, ρόλοι και πρόσβαση λογαριασμών.',roles:'Δικαιώματα ρόλων και πρόσβαση διαχειριστών.',dealer_access:'Οργανισμοί συνεργατών και εξουσιοδοτήσεις.',audit:'Ιστορικό αλλαγών και ελέγχων.',payment_providers:'Stripe, Revolut και ετοιμότητα πληρωμών.',customer_shop:'Διαχείριση της προβολής του My Shop.',pos:'Ταμειακές, τερματικά, αποδείξεις και βάρδιες.',loyalty:'Πόντοι, ανταμοιβές και κανόνες επιβράβευσης.',integrations:'Email, AI, αποθήκευση και υπηρεσίες.',operations_alerts:'Υγεία συστήματος, συμβάντα και ειδοποιήσεις.'} as Record<string,string>)[item.id]:item.description}</small></span>
+       <ChevronRight size={15} className="administration-settings-chevron"/>
+      </button>;
+     })}</div>
+    </section>)}
+   </nav>
+   <div className="administration-settings-main">
+    <header className="administration-settings-heading">
+     <div><span className="eyebrow">{language==='el'?'ΔΙΑΧΕΙΡΙΣΗ':'ADMINISTRATION'}</span><h2>{tabLabel(tab)}</h2><p>{language==='el'?({security:'Προστασία λογαριασμών και ενεργών συνεδριών.',users:'Διαχειριστείτε άτομα, πρόσβαση και ρόλους.',roles:'Ελέγξτε τις δυνατότητες και τα δικαιώματα ρόλων.',audit:'Εξετάστε το ιστορικό ενεργειών του συστήματος.',dealer_access:'Διαχειριστείτε την πρόσβαση συνεργατών.',payment_providers:'Επιλέξτε και ρυθμίστε τους παρόχους πληρωμών.',customer_shop:'Επιλέξτε τι εμφανίζεται στο My Shop των πελατών.',pos:'Διαχειριστείτε το σημείο πώλησης.',loyalty:'Ρυθμίστε το πρόγραμμα πόντων και ανταμοιβών.',integrations:'Διαχειριστείτε τις συνδέσεις και τις υπηρεσίες του RTEQ OS.',operations_alerts:'Παρακολουθήστε την υγεία και τα λειτουργικά συμβάντα.'} as Record<string,string>)[tab]:'Manage access, business setup, integrations and system operations from one place.'}</p></div>
+    </header>
+    {tab==='users'&&<div className="access-tools">
+     <label>{language==='el'?'Αναζήτηση ατόμων':'Find a person or role'}<input type="search" value={peopleSearch} onChange={e=>setPeopleSearch(e.target.value)}/></label>
+     {canManagePrivilegedRoles&&<Button variant="secondary" onClick={()=>setParams({tab:'roles'})}>{language==='el'?'Διαχείριση ρόλων':'Manage roles & permissions'}</Button>}
+     <small>{language==='el'?'Οι αλλαγές ρόλων εφαρμόζονται αμέσως.':'Role changes take effect immediately when saved. For customers, use Workshop access on the customer record.'}</small>
+    </div>}
+    {tab==='roles'?(canManagePrivilegedRoles?<><div className="access-tools"><Button variant="secondary" onClick={()=>setParams({tab:'users'})}>{language==='el'?'Ανάθεση σε προσωπικό':'Assign roles to people'}</Button></div><RoleCapabilityMatrix/></>:<Notice>Access denied</Notice>):tab==='security'?<><div className="security-banner"><ShieldCheck size={36}/><div><h2 data-testid="mfa-security-title">{t('mfa_enabled')}</h2><p data-testid="security-owner">{user.email}</p></div><Check size={22}/></div>{canManagePrivilegedRoles&&<EmergencySessionRevocation/>}<Sessions/><section className="detail-section"><h2>{t('launch_gates')}</h2><Notice>{t('financial_gate')}</Notice><Notice>{t('remote_unavailable')}</Notice><Notice>{t('email_gate')}</Notice></section></>:
+     tab==='operations_alerts'?(user.permissions.includes('operations.alerts.read')?<OperationalAlerts/>:<Notice>{language==='el'?'Δεν επιτρέπεται η πρόσβαση.':'Access denied.'}</Notice>):tab==='integrations'?<><div className="administration-integrations"><Tabs items={integrationTabs.map(key=>({id:key,label:integrationLabel(key)}))} value={selectedIntegrationTab} onChange={value=>setParams({tab:'integrations',integration:value})}/></div>{integrationContent()}</>:
+     tab==='dealer_access'?(canManageDealerAccess?<DealerAccessAdmin/>:<Notice>{language==='el'?'Δεν επιτρέπεται η πρόσβαση.':'Access denied.'}</Notice>):
+     tab==='payment_providers'?(user.permissions.includes('settings.write')?<React.Suspense fallback={<div className="page-loading"><span className="loader"/></div>}><PaymentsAdmin embedded/></React.Suspense>:<Notice>Access denied</Notice>):
+     tab==='customer_shop'?<React.Suspense fallback={<div className="page-loading"><span className="loader"/></div>}><ShopDisplay embedded/></React.Suspense>:
+     tab==='pos'?(user.permissions.some(permission=>['pos.read','pos.manage','pos.sell'].includes(permission))?<PosWorkspace embedded/>:<Notice>Access denied</Notice>):tab==='loyalty'?(user.permissions.includes('tuning.promotions.manage')?<LoyaltyProgramSettings/>:<Notice>Access denied</Notice>):
+     visibleRows.length?<div className="table-wrap"><table><thead><tr>{(tab==='users'?['name','email','role','sales_access','module_access','status','actions']:['date','name','activity','reference']).map(key=><th key={key}>{t(key)}</th>)}</tr></thead><tbody>{visibleRows.map(row=><tr key={row.id} data-testid={tab+'-row-'+row.id}>{tab==='users'?<><td>{row.name}</td><td>{row.email}</td><td>{row.roles.join(', ')}</td><td><select aria-label={'Sales role for '+row.name} data-testid={'sales-role-'+row.id} value={row.roles.find((x:string)=>['sales_manager','sales_rep'].includes(x))||''} disabled={savingRoles||row.id===user.id||row.bootstrap_owner||row.roles.some((r:string)=>['customer','dealer'].includes(r))} onChange={e=>changeSalesRole(row,e.target.value)}><option value="">{t('none')}</option><option value="sales_manager">{t('sales_manager')}</option><option value="sales_rep">{t('sales_rep')}</option></select></td><td><div className="role-checks" aria-label={'Module roles for '+row.name}>{MODULE_ROLE_OPTIONS.map(({role,label})=><label key={role}><input type="checkbox" data-testid={'module-role-'+role+'-'+row.id} checked={row.roles.includes(role)} disabled={savingRoles||row.id===user.id||row.bootstrap_owner||row.roles.some((r:string)=>['customer','dealer'].includes(r))||(SUPER_ADMIN_CONTROLLED_ROLES.has(role)&&!canManagePrivilegedRoles)} onChange={e=>toggleRole(row,role,e.target.checked)}/>{t(label)}</label>)}</div>{canManagePrivilegedRoles&&customRoles.length>0&&!row.roles.some((role:string)=>["customer","dealer"].includes(role))&&<div className="role-checks" aria-label={"Custom roles for "+row.name}>{customRoles.map((customRole:any)=><label key={customRole.key}><input type="checkbox" data-testid={"custom-role-"+customRole.key+"-"+row.id} checked={row.roles.includes(customRole.key)} disabled={savingRoles||row.id===user.id||row.bootstrap_owner||row.roles.some((r:string)=>['customer','dealer'].includes(r))} onChange={event=>toggleRole(row,customRole.key,event.target.checked)}/>{language==="el"?customRole.name_el:customRole.name_en}</label>)}</div>}</td><td><Badge value={row.status}/></td><td>{canManagePrivilegedRoles&&row.id!==user.id&&!row.bootstrap_owner&&<button className="text-link" data-testid={'user-permissions-'+row.id} onClick={()=>setPermissionTarget(row)}>{language==='el'?'Δικαιώματα':'Permissions'}</button>}{row.id!==user.id&&<button className="text-link" data-testid={'user-toggle-'+row.id} onClick={()=>setConfirm(row)}>{t(row.status==='active'?'revoke':'enabled')}</button>}</td></>:<><td><DateText value={row.created_at}/></td><td>{row.actor_name}</td><td>{row.action}</td><td className="mono">{row.entity_id?.slice(0,8)||'—'}</td></>}</tr>)}</tbody></table></div>:<Empty/>}
+   </div>
+  </div>
   {roleConfirmation.dialog}
   <Modal open={!!confirm} onClose={()=>setConfirm(null)} title={t('confirm_action')} description={t('confirm_text')}><p data-testid="user-change-target">{confirm?.email}</p><div className="form-actions"><Button variant="secondary" data-testid="user-change-cancel" onClick={()=>setConfirm(null)}>{t('cancel')}</Button><Button data-testid="user-change-confirm" onClick={async()=>{try{await api('/admin/users/'+confirm.id,'PATCH',{status:confirm.status==='active'?'disabled':'active'});setConfirm(null);load();toast.success(t('saved'));}catch(e){error(e);}}}>{t('continue')}</Button></div></Modal>
  {permissionTarget&&<UserPermissionOverrides target={permissionTarget} onClose={()=>setPermissionTarget(null)} onSaved={load}/>}
