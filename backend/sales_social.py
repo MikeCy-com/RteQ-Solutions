@@ -549,16 +549,37 @@ async def _complete_tiktok_oauth(code, config):
     return 1
 
 
-def _social_settings_redirect(status, provider='', reason=''):
-    from fastapi.responses import RedirectResponse
+def _social_settings_callback_page(status, provider='', reason='', count=0):
+    from fastapi.responses import HTMLResponse
     from urllib.parse import urlencode
-    params = {'tab': 'integrations', 'integration': 'social_accounts', 'social': status}
-    if provider:
-        params['provider'] = provider
+    params = {'tab': 'integrations', 'integration': 'social_accounts',
+              'social': status, 'provider': provider}
     if reason:
         params['reason'] = reason
-    return RedirectResponse(f"{ORIGIN}/workspace/settings?{urlencode(params)}",
-        status_code=303, headers={'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer'})
+    if count:
+        params['count'] = str(count)
+    fallback_url = f"{ORIGIN}/workspace/settings?{urlencode(params)}"
+    message = json.dumps({
+        'type': 'rteq-social-oauth', 'status': status, 'provider': provider,
+        'reason': reason, 'count': count,
+    }, separators=(',', ':')).replace('<', '\\u003c')
+    target_origin = json.dumps(ORIGIN)
+    fallback = json.dumps(fallback_url)
+    html = f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+<title>RTEQ social account connection</title><meta name="referrer" content="no-referrer"></head>
+<body><p>Returning to RTEQ…</p><script>
+const result = {message};
+if (window.opener && !window.opener.closed) {{
+  window.opener.postMessage(result, {target_origin});
+  window.close();
+}} else {{
+  window.location.replace({fallback});
+}}
+</script></body></html>"""
+    return HTMLResponse(html, headers={
+        'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
+        'Content-Security-Policy': "default-src 'none'; script-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",
+    })
 
 
 @router.get('/accounts', response_model=Result)
@@ -616,18 +637,18 @@ async def complete_social_oauth(provider: str, code: str | None = None,
                                 state: str | None = None, error: str | None = None,
                                 user=Depends(current_user)):
     if provider not in SOCIAL_OAUTH_PROVIDERS or not state:
-        return _social_settings_redirect('error', provider, 'invalid_state')
+        return _social_settings_callback_page('error', provider, 'invalid_state')
     state_row = await db.sales_social_oauth_states.find_one_and_delete({
         'state_hash': digest(state), 'provider': provider, 'expires_at': {'$gt': datetime.now(timezone.utc)},
     }, {'_id': 0})
     if not state_row or state_row.get('user_id') != user['id']:
-        return _social_settings_redirect('error', provider, 'invalid_state')
+        return _social_settings_callback_page('error', provider, 'invalid_state')
     await require(user, 'sales.social.manage')
     if error or not code:
-        return _social_settings_redirect('error', provider, 'authorization_declined')
+        return _social_settings_callback_page('error', provider, 'authorization_declined')
     config = _social_provider_config(provider)
     if not config['configured']:
-        return _social_settings_redirect('error', provider, 'provider_not_configured')
+        return _social_settings_callback_page('error', provider, 'provider_not_configured')
     try:
         if provider == 'meta':
             count = await _complete_meta_oauth(code, config)
@@ -638,8 +659,8 @@ async def complete_social_oauth(provider: str, code: str | None = None,
         await audit(user, 'sales.social_accounts_connected', 'social_provider', provider,
                     after={'provider': provider, 'connected_account_count': count})
     except Exception:
-        return _social_settings_redirect('error', provider, 'provider_connection_failed')
-    return _social_settings_redirect('connected', provider, str(count))
+        return _social_settings_callback_page('error', provider, 'provider_connection_failed')
+    return _social_settings_callback_page('connected', provider, count=count)
 
 
 @router.delete('/accounts/{account_id}', response_model=Result)
