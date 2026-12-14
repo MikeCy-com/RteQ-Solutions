@@ -1,0 +1,81 @@
+{
+  "repository": "MikeCy-com/RteQ-Solutions",
+  "branch": "codex/fix-shipment-notification-customer-scope",
+  "base_commit": "599e0dbfb54e3d4682f5f6ea7462f8f77b615684",
+  "source_blob_sha1": {
+    "backend/notification_policy.py": "3cf3fccad2a4a2f418c282ba324e812ce6ee0eaf",
+    "backend/customer360_notifications.py": "58e07253bd313c4951bef1093e4fa0021f824a75",
+    "backend/mobile_push.py": "3a2f182af029d978521d86ae5eb62295f84171c9",
+    "backend/auth.py": "3485978026544ffffa79535f4cda94a0776fccf1",
+    ".github/workflows/ci.yml": "be87950196c732525fb82e49c41b04f16326c754"
+  },
+  "replacements": {
+    "backend/notification_policy.py": [
+      {
+        "old": "    return await customer_scope(user, permission)\n",
+        "new": "    return await customer_scope(user, permission)\n\n\nasync def _shipment_order_scope(user):\n    \"\"\"Use Shop authorization, including dealer ownership, without staff scope.\"\"\"\n    roles = set(user.get(\"roles\") or [])\n    if (not roles or not roles.issubset({\"customer\", \"dealer\"})\n            or \"shop.orders.view\" not in permissions(user)\n            or \"finance.read\" in user.get(\"denials\", [])):\n        return None\n    from shop_policy import order_scope\n    return await order_scope(user, \"shop.orders.view\")\n\n\ndef _shipment_customer_filter(customer_id):\n    # Match the canonical recipient chosen by create_shop_shipment_notice:\n    # buyer_customer_id first, customer_id only for orders without a buyer.\n    return {\"$or\": [\n        {\"buyer_customer_id\": customer_id},\n        {\"buyer_customer_id\": {\"$in\": [None, \"\"]}, \"customer_id\": customer_id},\n    ]}\n\n\nasync def portal_shipment_notice_filter(user, customer_ids, *, database, session=None):\n    \"\"\"Notification predicate bound to live, accessible (customer, order) pairs.\n\n    Shared by web/mobile listing and all read mutations. Customer access alone\n    must never disclose another dealer's shipment on the same account.\n    \"\"\"\n    denied = {\"order_id\": {\"$in\": []}}\n    if not customer_ids:\n        return denied\n    scope = await _shipment_order_scope(user)\n    if scope is None:\n        return denied\n    clauses = []\n    for customer_id in dict.fromkeys(customer_ids):\n        if not isinstance(customer_id, str) or not customer_id:\n            continue\n        order_ids = await database.checkout_orders.distinct(\n            \"id\", {\"$and\": [scope, _shipment_customer_filter(customer_id)]},\n            session=session,\n        )\n        # Do not let malformed/legacy order identifiers match orphan notices.\n        order_ids = [value for value in order_ids if isinstance(value, str) and value]\n        if order_ids:\n            clauses.append({\"customer_id\": customer_id, \"order_id\": {\"$in\": order_ids}})\n    return {\"$or\": clauses} if clauses else denied\n\n\nasync def portal_notice_record_allowed(user, notice, *, database, session=None):\n    \"\"\"Additional per-order check for shipment queueing and actual delivery.\n\n    Other categories retain their existing account/category authorization.\n    Re-read the order rather than trusting ownership copied into an old notice.\n    \"\"\"\n    if notice.get(\"kind\") != \"shop_shipment_update\":\n        return True\n    order_id = notice.get(\"order_id\")\n    customer_id = notice.get(\"customer_id\")\n    if (not isinstance(order_id, str) or not order_id\n            or not isinstance(customer_id, str) or not customer_id):\n        return False\n    scope = await _shipment_order_scope(user)\n    if scope is None:\n        return False\n    return bool(await database.checkout_orders.find_one(\n        {\"$and\": [scope, {\"id\": order_id}, _shipment_customer_filter(customer_id)]},\n        {\"_id\": 0, \"id\": 1}, session=session,\n    ))\n"
+      }
+    ],
+    "backend/customer360_notifications.py": [
+      {
+        "old": "from notification_policy import notification_preferences,portal_notice_permission,portal_notice_customer_scope\n",
+        "new": "from notification_policy import notification_preferences,portal_notice_permission,portal_notice_customer_scope,portal_shipment_notice_filter,portal_notice_record_allowed\n"
+      },
+      {
+        "old": "        permission=portal_notice_permission(notice.get('kind'))\n        if permission:\n            if permission in recipient.get('denials',[]):continue\n            recipient_scope=await customer_scope(recipient,permission)\n            accessible=await db.customers.find_one({'$and':[recipient_scope,{'id':customer['id']}]},{'_id':0,'id':1},session=session)\n            if not accessible:continue\n        await queue_notification_email(recipient['id'],customer['id'],notice['id'],session=session)\n",
+        "new": "        recipient_scope=await portal_notice_customer_scope(recipient,notice.get('kind'))\n        if recipient_scope is None:continue\n        accessible=await db.customers.find_one({'$and':[recipient_scope,{'id':customer['id']}]},{'_id':0,'id':1},session=session)\n        if not accessible:continue\n        if not await portal_notice_record_allowed(recipient,notice,database=db,session=session):continue\n        await queue_notification_email(recipient['id'],customer['id'],notice['id'],session=session)\n"
+      },
+      {
+        "old": "        if visible_ids:\n            clauses.append({'kind':kind,'customer_id':{'$in':visible_ids}})\n",
+        "new": "        if visible_ids:\n            clause={'kind':kind,'customer_id':{'$in':visible_ids}}\n            if kind=='shop_shipment_update':\n                clause.update(await portal_shipment_notice_filter(user,visible_ids,database=db))\n            clauses.append(clause)\n"
+      },
+      {
+        "old": "            'kind':{'$in':MOBILE_PORTAL_NOTIFICATION_KINDS},'$or':clauses}\n",
+        "new": "            'kind':{'$in':MOBILE_PORTAL_NOTIFICATION_KINDS},'$or':clauses or [{'id':{'$in':[]}}]}\n"
+      }
+    ],
+    "backend/mobile_push.py": [
+      {
+        "old": "from notification_policy import notification_preferences,portal_notice_permission,portal_notice_customer_scope\n",
+        "new": "from notification_policy import notification_preferences,portal_notice_permission,portal_notice_customer_scope,portal_notice_record_allowed\n"
+      },
+      {
+        "old": "        if not permitted:\n            continue\n        devices = await db.mobile_push_devices.find(\n",
+        "new": "        if not permitted:\n            continue\n        if not await portal_notice_record_allowed(recipient, notice, database=db, session=session):\n            continue\n        devices = await db.mobile_push_devices.find(\n"
+      },
+      {
+        "old": "or not roles or not preferences[\"in_app\"] or not preferences[\"push\"]:\n",
+        "new": "or not roles or \"message.read\" in user.get(\"denials\", []) or not preferences[\"in_app\"] or not preferences[\"push\"]:\n"
+      },
+      {
+        "old": "    try:\n        token = crypto.decrypt(device[\"token_ciphertext\"].encode()).decode()\n",
+        "new": "    if not await portal_notice_record_allowed(user, notice, database=db):\n        await db.mobile_push_jobs.update_one(lease, {\"$set\": {\"state\": \"cancelled\", \"completed_at\": now(), \"updated_at\": now()}, \"$unset\": {\"lease_id\": \"\", \"lease_until\": \"\"}})\n        return True\n    try:\n        token = crypto.decrypt(device[\"token_ciphertext\"].encode()).decode()\n"
+      }
+    ],
+    "backend/auth.py": [
+      {
+        "old": "from notification_policy import notification_email_eligible, portal_notice_permission, portal_notice_customer_scope\n",
+        "new": "from notification_policy import notification_email_eligible, portal_notice_permission, portal_notice_customer_scope, portal_notice_record_allowed\n"
+      },
+      {
+        "old": "async def notification_email_context(job):\n    user=await db.users.find_one({'id':job['user_id'],'status':'active','email_verified':True},\n        {'_id':0,'id':1,'name':1,'email':1,'language':1,'roles':1,'customer_ids':1,'organization_id':1,\n",
+        "new": "async def notification_email_context(job):\n    user=await db.users.find_one({'id':job['user_id'],'status':'active','email_verified':True},\n        {'_id':0,'id':1,'name':1,'email':1,'language':1,'status':1,'email_verified':1,'roles':1,'customer_ids':1,'organization_id':1,\n"
+      },
+      {
+        "old": "        {'_id':0,'id':1,'kind':1,'recipient_user_id':1,'read_by':1})\n",
+        "new": "        {'_id':0,'id':1,'kind':1,'customer_id':1,'order_id':1,'recipient_user_id':1,'read_by':1})\n"
+      },
+      {
+        "old": "    if not permitted:return None\n    user['_notification_kind']=notice.get('kind')\n",
+        "new": "    if not permitted:return None\n    if not await portal_notice_record_allowed(user,notice,database=db):return None\n    user['_notification_kind']=notice.get('kind')\n"
+      }
+    ],
+    ".github/workflows/ci.yml": [
+      {
+        "old": "          tests/test_mobile_push.py\n",
+        "new": "          tests/test_mobile_push.py\n          tests/test_shipment_notification_access.py\n"
+      }
+    ]
+  },
+  "new_files": ["backend/tests/test_shipment_notification_access.py"]
+}
