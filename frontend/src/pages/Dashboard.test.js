@@ -87,6 +87,7 @@ afterEach(()=>{jest.useRealTimers();});
 test('back office uses compact overview and records a real visit exactly once after loading',async()=>{
  const v=await display();
  expect(v.container.querySelector('[data-testid="mock-staff-overview"]')).not.toBeNull();
+ expect(v.container.querySelector('a[href="/workspace/marketing/shop"]')).toBeNull();
  expect(v.container.querySelector('.stats-grid')).toBeNull();
  const calls=api.mock.calls.filter(call=>call[0]==='/operations/dashboard-visit');
  expect(calls).toHaveLength(1);
