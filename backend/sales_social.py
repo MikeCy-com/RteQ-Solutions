@@ -552,6 +552,8 @@ async def _complete_tiktok_oauth(code, config):
 def _social_settings_callback_page(status, provider='', reason='', count=0):
     from fastapi.responses import HTMLResponse
     from urllib.parse import urlencode
+    provider = provider if provider in SOCIAL_OAUTH_PROVIDERS else ''
+    status = status if status in {'connected', 'error'} else 'error'
     params = {'tab': 'integrations', 'integration': 'social_accounts',
               'social': status, 'provider': provider}
     if reason:
