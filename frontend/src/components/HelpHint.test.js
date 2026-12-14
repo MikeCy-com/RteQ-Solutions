@@ -25,7 +25,7 @@ test('closes on Escape and restores focus to the trigger',async()=>{
 test('closes when the user clicks outside the hint',async()=>{
  await act(async()=>root.render(<><HelpHint title="Currency" content="Currencies are never added together."/><button data-testid="outside">Outside</button></>));
  await act(async()=>container.querySelector('.rteq-help-hint-trigger').click());
- await act(async()=>container.querySelector('[data-testid="outside"]').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true})));
+ await act(async()=>container.querySelector('[data-testid="outside"]').dispatchEvent(new Event('pointerdown',{bubbles:true})));
  expect(container.querySelector('[role="dialog"]')).toBeNull();
 });
 test('does not render a hint when no explanation is provided',async()=>{
