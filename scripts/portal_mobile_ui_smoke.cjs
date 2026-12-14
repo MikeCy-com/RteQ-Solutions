@@ -101,7 +101,8 @@ async function check(browser,width,{standalone=false,individual=false}={}) {
     assert.ok(positions.iconRight<positions.textLeft&&positions.iconLeft-positions.rowLeft<24,JSON.stringify(positions));
     assert.equal(await page.locator('.workspace-sidebar-bottom [data-testid="portal-settings-link"]').count(),0);
     if(mobile){
-      await test('portal-web-mobile-menu').click();
+      // Escape already reopened the drawer above; it must be closed through
+      // its own close control, not by clicking the obscured hamburger beneath it.
       const sidebar=page.locator('#rteq-account-menu');
       await sidebar.evaluate(node=>{node.scrollTop=node.scrollHeight;});
       await settings.scrollIntoViewIfNeeded();
