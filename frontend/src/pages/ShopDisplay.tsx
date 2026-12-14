@@ -6,7 +6,7 @@ import {useResourceEffect} from '../hooks';
 import {Button,Field,PageHeading} from '../components/Elements';
 import {Pager,useCatalogue} from './PersonalShop';
 
-export default function ShopDisplay(){
+export default function ShopDisplay({embedded=false}:{embedded?:boolean}={}){
  const {user,language,error,local}=useApp(),L=(a:string,b:string)=>language==='el'?b:a;
  const [settings,setSettings]=useState<any>(),[names,setNames]=useState<Record<string,string>>({});
  const [busy,setBusy]=useState(false),[reload,retry]=useState(0),[failed,fail]=useState(false);
@@ -33,7 +33,7 @@ export default function ShopDisplay(){
   }catch(err){error(err);}finally{setBusy(false);}
  };
  return <>
-  <PageHeading title={L('Customer shop','Κατάστημα πελάτη')} subtitle={L('Choose what appears on customer Overview. Saving updates all customer accounts.','Επιλέξτε προϊόντα για την επισκόπηση όλων των πελατών.')}/>
+  {!embedded&&<PageHeading title={L('Customer shop','Κατάστημα πελάτη')} subtitle={L('Choose what appears on customer Overview. Saving updates all customer accounts.','Επιλέξτε προϊόντα για την επισκόπηση όλων των πελατών.')}/>}
   <section className="rq-panel">
    <Field label={L('Display mode','Τρόπος προβολής')}><select disabled={busy} value={mode} onChange={e=>setSettings({...settings,mode:e.target.value})}>
     <option value="combined">{L('Team selections and automatic suggestions','Επιλογές ομάδας και αυτόματες προτάσεις')}</option>
