@@ -116,6 +116,9 @@ async function check(browser,width,{standalone=false,individual=false}={}) {
       assert.equal(await test('portal-web-mobile-menu').getAttribute('aria-expanded'),'false');
       await page.goto(origin+'/portal/shop');
       await test('portal-web-mobile-menu').click();
+      await page.waitForFunction(()=>document.querySelector('[data-testid="portal-web-mobile-menu"]')?.getAttribute('aria-expanded')==='true');
+      await shopLink.waitFor({state:'visible'});
+      await shopLink.scrollIntoViewIfNeeded();
       assert.equal((await shopLink.innerText()).trim(),'My Shop');
       await shopLink.click();
       await page.waitForURL('**/portal/shop');
