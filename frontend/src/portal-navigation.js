@@ -9,16 +9,3 @@ export function withPortalSettings(items) {
   });
   return result;
 }
-
-export function portalMobileTabs(items, { shop = false, assistant = false, home = '/portal' } = {}) {
-  const tabs = [{ id: 'home', path: home, icon: 'home' }];
-  if (shop) tabs.push({ id: 'shop', path: '/portal/shop', icon: 'store' });
-  const files = items.find(item => item.path === '/portal/files');
-  if (files) tabs.push({ id: 'files', path: files.path, icon: 'file' });
-  if (assistant) tabs.push({ id: 'assistant', path: '/portal/assistant', icon: 'message' });
-  return tabs;
-}
-
-export function portalTabActive(tab, pathname) {
-  return pathname === tab.path || (tab.id !== 'home' && pathname.startsWith(tab.path + '/'));
-}

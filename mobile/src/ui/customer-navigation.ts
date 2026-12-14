@@ -7,10 +7,11 @@ export function limitedAccount(user: CustomerAccount) {
 }
 
 export function customerTabs(user: CustomerAccount): CustomerDestination[] {
+  const limited = limitedAccount(user);
   return [
     { id: 'home', href: '/home', en: 'Home', el: 'Αρχική', glyph: '⌂' },
-    { id: 'shop', href: '/shop', en: 'Shop', el: 'Κατάστημα', glyph: '▣' },
-    ...(!limitedAccount(user) ? [{ id: 'files', href: '/files', en: 'Files', el: 'Αρχεία', glyph: '▤' }] : []),
+    ...(!limited ? [{ id: 'support', href: '/support', en: 'Support', el: 'Υποστήριξη', glyph: '◉' }] : []),
+    ...(!limited ? [{ id: 'files', href: '/files', en: 'Files', el: 'Αρχεία', glyph: '▤' }] : []),
     { id: 'assistant', href: '/assistant', en: 'Assistant', el: 'Βοηθός', glyph: '✦' },
     { id: 'more', href: '/more', en: 'More', el: 'Περισσότερα', glyph: '•••' },
   ];
@@ -19,12 +20,12 @@ export function customerTabs(user: CustomerAccount): CustomerDestination[] {
 export function customerMenu(user: CustomerAccount): CustomerDestination[] {
   const limited = limitedAccount(user);
   return [
+    { id: 'shop', href: '/shop', en: 'My Shop', el: 'Το κατάστημά μου', glyph: '▦' },
     ...(!limited ? [
-      { id: 'support', href: '/support', en: 'Support', el: 'Υποστήριξη', glyph: '?' },
       { id: 'wallet', href: '/wallet', en: 'Wallet', el: 'Πορτοφόλι', glyph: '◈' },
       { id: 'vehicles', href: '/vehicles', en: 'My Garage', el: 'Το γκαράζ μου', glyph: '▱' },
     ] : []),
-    { id: 'notifications', href: '/notifications', en: 'Notifications', el: 'Ειδοποιήσεις', glyph: '○' },
+    { id: 'notifications', href: '/notifications', en: 'Notifications', el: 'Ειδοποιήσεις', glyph: '◉' },
     ...(!limited || user.account_type === 'individual' ? [
       { id: 'invoices', href: '/invoices', en: 'Invoices', el: 'Τιμολόγια', glyph: '▤' },
     ] : []),
