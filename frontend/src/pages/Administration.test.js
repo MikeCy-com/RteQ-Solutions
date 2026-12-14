@@ -10,7 +10,7 @@ test('groups Administration into access, platform and commerce categories',()=>{
   {id:'platform',items:['integrations','operations_alerts','audit']},
   {id:'commerce',items:['payments','customer_shop']},
  ]);
- expect(integrationSettingsTabs(elevated)).toEqual(['overview','ai','email_outbox','delivery_providers','ai_outbox','file_scans','file_retention','pos','role_capabilities','loyalty']);
+ expect(integrationSettingsTabs(elevated)).toEqual(['overview','ai','email_outbox','delivery_providers','ai_outbox','file_scans','file_retention','social_accounts','pos','role_capabilities','loyalty']);
 });
 
 test('retains permission gates for privileged and optional settings categories',()=>{
@@ -22,6 +22,7 @@ test('retains permission gates for privileged and optional settings categories',
   {id:'commerce',items:['payments']},
  ]);
  expect(integrationSettingsTabs(staff)).toEqual(['overview','email_outbox','ai_outbox','file_scans','file_retention','pos']);
+ expect(integrationSettingsTabs(user(['marketing'],['sales.social.manage']))).toEqual(['overview','social_accounts']);
  expect(integrationSettingsTabs(user(['customer'],['tuning.promotions.manage']))).toEqual(['overview','loyalty']);
 });
 
@@ -42,6 +43,11 @@ test.each([
 test('payment-provider bookmarks resolve to the Administration payment settings section',()=>{
  expect(resolveAdministrationTab('payment_providers')).toBe('payments');
  expect(resolveAdministrationTab('payments')).toBe('payments');
+});
+
+test('Social account management is visible only to roles with the dedicated social-management permission',()=>{
+ expect(integrationSettingsTabs(user(['sales_rep'],['sales.social.view','sales.social.create']))).not.toContain('social_accounts');
+ expect(integrationSettingsTabs(user(['marketing'],['sales.social.manage']))).toContain('social_accounts');
 });
 
 test('AI configuration requires both settings and AI-management permissions',()=>{

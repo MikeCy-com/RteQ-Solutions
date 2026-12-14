@@ -20,6 +20,7 @@ import DealerAccessAdmin from '../components/DealerAccessAdmin';
 import {administrationPageTabs,administrationNavigationGroups,integrationSettingsTabs,resolveAdministrationTab,resolveIntegrationTab} from './administration-navigation';
 import PosWorkspace from './PosWorkspace';
 import {AIIntegrationSettings,IntegrationOverview} from '../components/IntegrationOverview';
+import SocialAccountsSettings from '../components/SocialAccountsSettings';
 import '../role-access.css';
 import './administration.css';
 
@@ -67,6 +68,7 @@ export default function Administration(){
    case 'ai':return user.permissions.includes('settings.write')&&user.permissions.includes('ai.manage')?<AIIntegrationSettings/>:denied;
    case 'email_outbox':return user.permissions.includes('settings.write')?<EmailOutbox/>:denied;
    case 'delivery_providers':return user.permissions.includes('settings.write')?<DeliveryProviderSettings/>:denied;
+   case 'social_accounts':return user.permissions.includes('sales.social.manage')?<SocialAccountsSettings/>:denied;
    case 'ai_outbox':return user.permissions.includes('settings.write')?<AiOutboxReview/>:denied;
    case 'file_scans':return user.permissions.includes('settings.write')?<FileScanReview/>:denied;
    case 'file_retention':return user.permissions.includes('settings.write')?<FileRetentionReview/>:denied;
@@ -97,8 +99,8 @@ export default function Administration(){
  };
  const groupLabel=(key:string)=>({access:language==='el'?'Πρόσβαση και ασφάλεια':'Access & security',platform:language==='el'?'Πλατφόρμα':'Platform',commerce:language==='el'?'Εμπόριο':'Commerce'} as any)[key]||key;
   const integrationLabel=(key:string)=>{
-   const en:any={overview:'Overview',ai:'AI & Knowledge',email_outbox:'Email delivery',delivery_providers:'SMTP & Twilio',ai_outbox:'AI outbox',file_scans:'File scans',file_retention:'File retention',pos:'Point of Sale',role_capabilities:'Role capabilities',loyalty:'Loyalty points'};
-   const el:any={overview:'Επισκόπηση',ai:'AI και βάση γνώσεων',email_outbox:'Παράδοση email',delivery_providers:'SMTP & Twilio',ai_outbox:'Ουρά AI',file_scans:'Έλεγχοι αρχείων',file_retention:'Διατήρηση αρχείων',pos:'Σημείο πώλησης',role_capabilities:'Δικαιώματα ρόλων',loyalty:'Πόντοι επιβράβευσης'};
+   const en:any={overview:'Overview',ai:'AI & Knowledge',email_outbox:'Email delivery',delivery_providers:'SMTP & Twilio',ai_outbox:'AI outbox',file_scans:'File scans',file_retention:'File retention',social_accounts:'Social Accounts',pos:'Point of Sale',role_capabilities:'Role capabilities',loyalty:'Loyalty points'};
+   const el:any={overview:'Επισκόπηση',ai:'AI και βάση γνώσεων',email_outbox:'Παράδοση email',delivery_providers:'SMTP & Twilio',ai_outbox:'Ουρά AI',file_scans:'Έλεγχοι αρχείων',file_retention:'Διατήρηση αρχείων',social_accounts:'Λογαριασμοί κοινωνικών δικτύων',pos:'Σημείο πώλησης',role_capabilities:'Δικαιώματα ρόλων',loyalty:'Πόντοι επιβράβευσης'};
   return (language==='el'?el:en)[key];
  };
  const load=()=>{if(tab==='audit')api('/admin/audit').then(setRows).catch(error);if(tab==='users')api('/admin/users').then(setRows).catch(error);};

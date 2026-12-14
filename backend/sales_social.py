@@ -1,10 +1,12 @@
 """Sales-managed product social post drafts and internal publishing plans."""
 import asyncio
+import os
+import secrets
 import re
 import io
 import json
 import zipfile
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from typing import Literal
 from urllib.parse import quote, urlencode
 
@@ -12,7 +14,7 @@ from fastapi import APIRouter, Depends, Query, Response
 from pydantic import Field, field_validator
 
 from auth import current_user
-from core import db, Input, Result, document, now, fail, require, audit, permissions
+from core import db, Input, Result, document, now, fail, require, audit, permissions, ORIGIN, digest, rate_limit
 
 router = APIRouter(prefix='/sales/social')
 SALES_ROLES = {'super_admin', 'admin', 'sales_manager', 'sales_rep', 'marketing'}
@@ -320,3 +322,333 @@ async def download_social_asset_pack(post_id: str, user=Depends(current_user)):
         'Content-Disposition': f'attachment; filename="rteq-social-{post_id[:8]}.zip"',
         'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
     })
+
+
+# Social account connections use one-time OAuth state and Fernet-encrypted provider
+# credentials. Provider secrets are read only from the API environment.
+SOCIAL_OAUTH_PROVIDERS = {
+    'meta': {
+        'name': 'Meta', 'platforms': ['facebook', 'instagram'],
+        'app_id_env': 'META_APP_ID', 'app_secret_env': 'META_APP_SECRET',
+        'scopes': ['pages_show_list', 'pages_read_engagement', 'pages_manage_posts',
+                   'pages_read_user_content', 'pages_manage_engagement',
+                   'instagram_basic', 'instagram_content_publish'],
+        'approval_note': 'Facebook Pages and linked Instagram Business/Creator accounts. Meta app review and Page/Instagram permissions are required before publishing or moderation can be used.',
+    },
+    'linkedin': {
+        'name': 'LinkedIn', 'platforms': ['linkedin'],
+        'app_id_env': 'LINKEDIN_CLIENT_ID', 'app_secret_env': 'LINKEDIN_CLIENT_SECRET',
+        'scopes': ['openid', 'profile', 'w_member_social'],
+        'approval_note': 'Member profile publishing is available only when the LinkedIn app has the Share on LinkedIn product. Organization publishing, analytics and advertising require additional LinkedIn partner access.',
+    },
+    'tiktok': {
+        'name': 'TikTok', 'platforms': ['tiktok'],
+        'app_id_env': 'TIKTOK_CLIENT_KEY', 'app_secret_env': 'TIKTOK_CLIENT_SECRET',
+        'scopes': ['user.info.basic', 'video.publish', 'video.upload'],
+        'approval_note': 'Direct posting requires TikTok Content Posting API approval and audit. Unaudited apps may be restricted to private visibility.',
+    },
+}
+
+
+def _social_redirect_uri(provider):
+    return f"{ORIGIN}/api/v1/sales/social/oauth/{provider}/callback"
+
+
+def _social_provider_config(provider):
+    settings = SOCIAL_OAUTH_PROVIDERS.get(provider)
+    if not settings:
+        fail(404, 'SOCIAL_PROVIDER_UNSUPPORTED', 'This social platform is not supported.')
+    client_id = os.environ.get(settings['app_id_env'], '').strip()
+    client_secret = os.environ.get(settings['app_secret_env'], '').strip()
+    configured = bool(client_id and client_secret)
+    graph_version = os.environ.get('META_GRAPH_API_VERSION', 'v24.0').strip() or 'v24.0'
+    if provider == 'meta':
+        endpoint = f"https://www.facebook.com/{graph_version}/dialog/oauth"
+    elif provider == 'linkedin':
+        endpoint = 'https://www.linkedin.com/oauth/v2/authorization'
+    else:
+        endpoint = 'https://www.tiktok.com/v2/auth/authorize/'
+    return {
+        'provider': provider, 'name': settings['name'], 'platforms': settings['platforms'],
+        'scopes': settings['scopes'], 'approval_note': settings['approval_note'],
+        'configured': configured, 'redirect_uri': _social_redirect_uri(provider),
+        'authorization_endpoint': endpoint, 'client_id': client_id,
+        'client_secret': client_secret, 'graph_version': graph_version,
+    }
+
+
+def _social_account_capabilities(platform, scopes):
+    granted = set(scopes or [])
+    if platform == 'facebook':
+        return {'publish': 'pages_manage_posts' in granted,
+                'comments': {'pages_read_user_content', 'pages_manage_engagement'} <= granted,
+                'insights': 'pages_read_engagement' in granted, 'advertising': False}
+    if platform == 'instagram':
+        return {'publish': 'instagram_content_publish' in granted,
+                'comments': 'instagram_basic' in granted,
+                'insights': 'instagram_basic' in granted, 'advertising': False}
+    if platform == 'linkedin':
+        return {'publish': 'w_member_social' in granted,
+                'comments': False, 'insights': False, 'advertising': False}
+    if platform == 'tiktok':
+        return {'publish': 'video.publish' in granted,
+                'comments': False, 'insights': 'user.info.basic' in granted,
+                'advertising': False}
+    return {'publish': False, 'comments': False, 'insights': False, 'advertising': False}
+
+
+def _social_account_response(row):
+    scopes = row.get('scopes') or []
+    expiry = row.get('token_expires_at')
+    return {
+        'id': row['id'], 'provider': row.get('provider'), 'platform': row.get('platform'),
+        'external_id': row.get('external_id'), 'name': row.get('name') or '',
+        'avatar_url': row.get('avatar_url') or '', 'scopes': scopes,
+        'capabilities': _social_account_capabilities(row.get('platform'), scopes),
+        'status': row.get('status', 'connected'),
+        'connected_at': row.get('connected_at') or row.get('created_at'),
+        'token_expires_at': expiry,
+        'token_expired': bool(expiry and expiry <= now()),
+    }
+
+
+def _social_encrypt(value):
+    from cryptography.fernet import Fernet
+    return Fernet(os.environ['ENCRYPTION_KEY'].encode()).encrypt(value.encode()).decode()
+
+
+async def _social_http_json(method, url, *, params=None, data=None, headers=None):
+    import httpx
+    try:
+        async with httpx.AsyncClient(timeout=20, follow_redirects=False) as client:
+            response = await client.request(method, url, params=params, data=data, headers=headers)
+        if response.status_code < 200 or response.status_code >= 300:
+            raise RuntimeError('provider_http_error')
+        payload = response.json()
+        if not isinstance(payload, dict) or payload.get('error'):
+            raise RuntimeError('provider_rejected_request')
+        return payload
+    except Exception as exc:
+        # Never expose provider response bodies, access tokens, authorization
+        # codes or client secrets in API errors or logs.
+        raise RuntimeError('social_provider_request_failed') from exc
+
+
+def _social_expiry(seconds):
+    if not isinstance(seconds, (int, float)) or seconds <= 0:
+        return None
+    return (datetime.now(timezone.utc) + timedelta(seconds=int(seconds))).isoformat()
+
+
+async def _save_social_account(provider, platform, external_id, name, token,
+                              scopes, *, expires_in=None, refresh_token=None,
+                              avatar_url=''):
+    if not external_id or not token:
+        raise RuntimeError('social_account_identity_missing')
+    existing = await db.sales_social_accounts.find_one(
+        {'provider': provider, 'platform': platform, 'external_id': str(external_id)},
+        {'_id': 0, 'id': 1},
+    )
+    values = {
+        'provider': provider, 'platform': platform, 'external_id': str(external_id),
+        'name': str(name or platform)[:200], 'avatar_url': str(avatar_url or '')[:1200],
+        'token_ciphertext': _social_encrypt(token),
+        'refresh_token_ciphertext': _social_encrypt(refresh_token) if refresh_token else None,
+        'token_expires_at': _social_expiry(expires_in),
+        'scopes': sorted(set(scopes or [])), 'status': 'connected',
+        'connected_at': now(),
+    }
+    if existing:
+        await db.sales_social_accounts.update_one(
+            {'id': existing['id']}, {'$set': {**values, 'updated_at': now()}})
+        return existing['id']
+    row = document(**values)
+    await db.sales_social_accounts.insert_one(row.copy())
+    return row['id']
+
+
+async def _complete_meta_oauth(code, config):
+    graph = f"https://graph.facebook.com/{config['graph_version']}"
+    short = await _social_http_json('GET', f"{graph}/oauth/access_token", params={
+        'client_id': config['client_id'], 'client_secret': config['client_secret'],
+        'redirect_uri': config['redirect_uri'], 'code': code,
+    })
+    short_token = short.get('access_token')
+    if not short_token:
+        raise RuntimeError('meta_token_missing')
+    long_lived = await _social_http_json('GET', f"{graph}/oauth/access_token", params={
+        'grant_type': 'fb_exchange_token', 'client_id': config['client_id'],
+        'client_secret': config['client_secret'], 'fb_exchange_token': short_token,
+    })
+    user_token = long_lived.get('access_token') or short_token
+    permission_data = await _social_http_json('GET', f"{graph}/me/permissions",
+                                               params={'access_token': user_token})
+    scopes = [item.get('permission') for item in permission_data.get('data', [])
+              if item.get('status') == 'granted' and item.get('permission')]
+    page_data = await _social_http_json('GET', f"{graph}/me/accounts", params={
+        'fields': 'id,name,access_token,instagram_business_account{id,username}',
+        'limit': 100, 'access_token': user_token,
+    })
+    saved = 0
+    for page in page_data.get('data', []):
+        page_token = page.get('access_token') or user_token
+        if not page.get('id') or not page_token:
+            continue
+        await _save_social_account('meta', 'facebook', page['id'],
+            page.get('name') or 'Facebook Page', page_token, scopes,
+            expires_in=long_lived.get('expires_in'))
+        saved += 1
+        instagram = page.get('instagram_business_account') or {}
+        if instagram.get('id'):
+            await _save_social_account('meta', 'instagram', instagram['id'],
+                instagram.get('username') or page.get('name') or 'Instagram Business',
+                page_token, scopes, expires_in=long_lived.get('expires_in'))
+            saved += 1
+    if not saved:
+        raise RuntimeError('meta_no_pages')
+    return saved
+
+
+async def _complete_linkedin_oauth(code, config):
+    token = await _social_http_json('POST', 'https://www.linkedin.com/oauth/v2/accessToken',
+        data={'grant_type': 'authorization_code', 'code': code,
+              'client_id': config['client_id'], 'client_secret': config['client_secret'],
+              'redirect_uri': config['redirect_uri']},
+        headers={'Content-Type': 'application/x-www-form-urlencoded'})
+    access_token = token.get('access_token')
+    if not access_token:
+        raise RuntimeError('linkedin_token_missing')
+    profile = await _social_http_json('GET', 'https://api.linkedin.com/v2/userinfo',
+        headers={'Authorization': f"Bearer {access_token}"})
+    scopes = str(token.get('scope') or 'openid profile w_member_social').split()
+    await _save_social_account('linkedin', 'linkedin', profile.get('sub'),
+        profile.get('name') or 'LinkedIn member', access_token, scopes,
+        expires_in=token.get('expires_in'), refresh_token=token.get('refresh_token'),
+        avatar_url=profile.get('picture') or '')
+    return 1
+
+
+async def _complete_tiktok_oauth(code, config):
+    token = await _social_http_json('POST', 'https://open.tiktokapis.com/v2/oauth/token/',
+        data={'client_key': config['client_id'], 'client_secret': config['client_secret'],
+              'code': code, 'grant_type': 'authorization_code',
+              'redirect_uri': config['redirect_uri']},
+        headers={'Content-Type': 'application/x-www-form-urlencoded'})
+    access_token = token.get('access_token')
+    if not access_token:
+        raise RuntimeError('tiktok_token_missing')
+    profile = await _social_http_json('GET', 'https://open.tiktokapis.com/v2/user/info/',
+        params={'fields': 'open_id,display_name,avatar_url'},
+        headers={'Authorization': f"Bearer {access_token}"})
+    user = profile.get('data', {}).get('user') or {}
+    scopes = str(token.get('scope') or '').replace(',', ' ').split()
+    await _save_social_account('tiktok', 'tiktok', user.get('open_id'),
+        user.get('display_name') or 'TikTok account', access_token, scopes,
+        expires_in=token.get('expires_in'), refresh_token=token.get('refresh_token'),
+        avatar_url=user.get('avatar_url') or '')
+    return 1
+
+
+def _social_settings_redirect(status, provider='', reason=''):
+    from fastapi.responses import RedirectResponse
+    from urllib.parse import urlencode
+    params = {'tab': 'integrations', 'integration': 'social_accounts', 'social': status}
+    if provider:
+        params['provider'] = provider
+    if reason:
+        params['reason'] = reason
+    return RedirectResponse(f"{ORIGIN}/workspace/settings?{urlencode(params)}",
+        status_code=303, headers={'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer'})
+
+
+@router.get('/accounts', response_model=Result)
+async def social_accounts(user=Depends(current_user)):
+    await require(user, 'sales.social.manage')
+    rows = await db.sales_social_accounts.find(
+        {'status': 'connected'}, {'_id': 0}).sort(
+            [('provider', 1), ('platform', 1), ('name', 1)]).to_list(200)
+    providers = []
+    for provider in SOCIAL_OAUTH_PROVIDERS:
+        config = _social_provider_config(provider)
+        providers.append({key: config[key] for key in
+            ('provider', 'name', 'platforms', 'scopes', 'approval_note', 'configured', 'redirect_uri')})
+    return {'providers': providers, 'accounts': [_social_account_response(row) for row in rows]}
+
+
+@router.get('/accounts/summary', response_model=Result)
+async def social_accounts_summary(user=Depends(current_user)):
+    await require(user, 'sales.social.view')
+    rows = await db.sales_social_accounts.find(
+        {'status': 'connected'}, {'_id': 0}).sort(
+            [('platform', 1), ('name', 1)]).to_list(200)
+    accounts = [_social_account_response(row) for row in rows]
+    return {'accounts': accounts, 'connected_channels': sorted({row['platform'] for row in accounts})}
+
+
+@router.get('/oauth/{provider}/start', response_model=Result)
+async def start_social_oauth(provider: str, user=Depends(current_user)):
+    await require(user, 'sales.social.manage')
+    config = _social_provider_config(provider)
+    if not config['configured']:
+        fail(409, 'SOCIAL_PROVIDER_NOT_CONFIGURED',
+             'Add this provider app ID/key and secret to the private API environment before connecting an account.')
+    await rate_limit('social-oauth-start:' + user['id'], limit=10, seconds=300)
+    state = secrets.token_urlsafe(32)
+    await db.sales_social_oauth_states.delete_many({'expires_at': {'$lte': now()}})
+    await db.sales_social_oauth_states.insert_one(document(
+        state_hash=digest(state), provider=provider, user_id=user['id'],
+        expires_at=(datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat()))
+    from urllib.parse import urlencode
+    params = {'response_type': 'code', 'client_id': config['client_id'],
+              'redirect_uri': config['redirect_uri'], 'state': state}
+    if provider == 'tiktok':
+        params.pop('client_id', None)
+        params['client_key'] = config['client_id']
+        params['scope'] = ','.join(config['scopes'])
+    else:
+        params['scope'] = ' '.join(config['scopes'])
+    return {'authorization_url': config['authorization_endpoint'] + '?' + urlencode(params),
+            'redirect_uri': config['redirect_uri'], 'provider': provider}
+
+
+@router.get('/oauth/{provider}/callback')
+async def complete_social_oauth(provider: str, code: str | None = None,
+                                state: str | None = None, error: str | None = None,
+                                user=Depends(current_user)):
+    if provider not in SOCIAL_OAUTH_PROVIDERS or not state:
+        return _social_settings_redirect('error', provider, 'invalid_state')
+    state_row = await db.sales_social_oauth_states.find_one_and_delete({
+        'state_hash': digest(state), 'provider': provider, 'expires_at': {'$gt': now()},
+    }, {'_id': 0})
+    if not state_row or state_row.get('user_id') != user['id']:
+        return _social_settings_redirect('error', provider, 'invalid_state')
+    await require(user, 'sales.social.manage')
+    if error or not code:
+        return _social_settings_redirect('error', provider, 'authorization_declined')
+    config = _social_provider_config(provider)
+    if not config['configured']:
+        return _social_settings_redirect('error', provider, 'provider_not_configured')
+    try:
+        if provider == 'meta':
+            count = await _complete_meta_oauth(code, config)
+        elif provider == 'linkedin':
+            count = await _complete_linkedin_oauth(code, config)
+        else:
+            count = await _complete_tiktok_oauth(code, config)
+        await audit(user, 'sales.social_accounts_connected', 'social_provider', provider,
+                    after={'provider': provider, 'connected_account_count': count})
+    except Exception:
+        return _social_settings_redirect('error', provider, 'provider_connection_failed')
+    return _social_settings_redirect('connected', provider, str(count))
+
+
+@router.delete('/accounts/{account_id}', response_model=Result)
+async def disconnect_social_account(account_id: str, user=Depends(current_user)):
+    await require(user, 'sales.social.manage')
+    row = await db.sales_social_accounts.find_one_and_delete(
+        {'id': account_id, 'status': 'connected'}, {'_id': 0, 'provider': 1, 'platform': 1})
+    if not row:
+        fail(404, 'SOCIAL_ACCOUNT_NOT_FOUND', 'Connected social account not found.')
+    await audit(user, 'sales.social_account_disconnected', 'sales_social_account', account_id,
+                after={'provider': row.get('provider'), 'platform': row.get('platform')})
+    return {'id': account_id, 'status': 'disconnected'}
