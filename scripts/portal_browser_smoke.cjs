@@ -435,7 +435,7 @@ async function smoke(browser,width,staff,launch='',account=null,shopCase='') {
         });
         await test('install-rteq').click();
         assert.equal(await page.locator('body').getAttribute('data-install-prompt'),'shown');
-        await test('portal-web-mobile-menu').click();
+        await test('portal-menu-close').click();
       }
       const reminder=test('cart-recovery');
       assert.equal(await reminder.getByRole('link').getAttribute('href'),'/cart');
