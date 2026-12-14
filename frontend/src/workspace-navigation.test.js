@@ -58,14 +58,15 @@ test('child links remain permission filtered',()=>{
  expect(nav.accountingChildren.map(item=>item.id)).toEqual(['sales_quotes','sales_orders']);
 });
 
-test('payment providers and commercial partners belong to Accounting instead of the root menu',()=>{
+test('payment providers are removed from Accounting navigation and managed in Administration',()=>{
  const nav=buildWorkspaceNavigation([
   {id:'accounting',path:'/workspace/accounting',permission:'finance.read'},
   {id:'payments',path:'/workspace/payments',permission:'payments.events.view'},
   {id:'sales_partners',path:'/workspace/sales/partners',permission:'sales.partners.view'},
  ],['finance.read','payments.events.view','sales.partners.view']);
  expect(nav.items.map(item=>item.id)).toEqual(['accounting']);
- expect(nav.accountingChildren.map(item=>item.id)).toEqual(['payments','sales_partners']);
+ expect(nav.accountingChildren.map(item=>item.id)).toEqual(['sales_partners']);
+ expect(nav.accountingChildren.map(item=>item.id)).not.toContain('payments');
 });
 
 test('CRM Leads is a standalone workspace item, never an Accounting child',()=>{
