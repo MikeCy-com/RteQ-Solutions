@@ -17,3 +17,6 @@ be4e87642080755c9504516bc0ab24b65988c846:frontend/src/campaign-tracking.js:gener
 cc76476916cc18422e9383e7569590e3368510bc:backend/tests/test_iteration11_ai_acceptance_paths.py:generic-api-key:510
 cc76476916cc18422e9383e7569590e3368510bc:backend/tests/test_iteration11_ai_acceptance_paths.py:generic-api-key:527
 cc76476916cc18422e9383e7569590e3368510bc:backend/tests/test_iteration11_ai_acceptance_paths.py:generic-api-key:545
+# Public Git blob SHA for backend/auth.py in the removed PR149 source-validation manifest.
+# Verified against backend/auth.py at 599e0dbfb54e3d4682f5f6ea7462f8f77b615684; not a credential.
+6fa7480d63406dd99c26abda0d93e290d052d755:.github/pr149/manifest.json:generic-api-key:9
