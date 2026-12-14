@@ -49,6 +49,69 @@ def inspect(service, template):
     return docker('inspect', '--format', template, 'rteq-' + service + '-1')
 
 
+RUNTIME_PACKAGES = {
+    'mongo': 'mongo-server',
+    'mongo-init': 'mongo-server',
+    'scanner': 'scanner',
+    'api': 'hostinger-python',
+    'frontend': 'hostinger-node',
+}
+
+
+def reviewed_runtime_images(profile):
+    """Read literal pins from this repository's reviewed, two-space profile.
+
+    This is deliberately not a general YAML loader: aliases, interpolated pins,
+    duplicate services/images and unsupported layouts fail verification. No
+    Compose rendering (and therefore no production environment) is required.
+    """
+    lines = profile.splitlines()
+    starts = [i for i, line in enumerate(lines) if line.rstrip() == 'services:']
+    require(len(starts) == 1, 'Expected one reviewed services section')
+    section = []
+    for line in lines[starts[0] + 1:]:
+        if line and not line.startswith((' ', '\t', '#')):
+            break
+        section.append(line)
+    section = '\n'.join(section)
+    headers = list(re.finditer(r'(?m)^  ([A-Za-z0-9_-]+):([^\n]*)$', section))
+    images = {}
+    for service, package in RUNTIME_PACKAGES.items():
+        positions = [i for i, match in enumerate(headers) if match[1] == service]
+        require(len(positions) == 1, service + ' reviewed service missing or ambiguous')
+        index = positions[0]
+        header = headers[index]
+        require(not header[2].strip(), service + ' reviewed service layout unsupported')
+        end = headers[index + 1].start() if index + 1 < len(headers) else len(section)
+        values = re.findall(r'(?m)^    image:([^\n]*)$', section[header.end():end])
+        require(len(values) == 1, service + ' reviewed image missing or ambiguous')
+        image = values[0].strip()
+        prefix = 'ghcr.io/mikecy-com/rteq-runtime-' + package + '@sha256:'
+        require(re.fullmatch(re.escape(prefix) + '[0-9a-f]{64}', image),
+                service + ' reviewed image must use its approved package and digest')
+        images[service] = image
+    require(images['mongo'] == images['mongo-init'], 'Reviewed MongoDB pins disagree')
+    return images
+
+
+def verify_runtime_images(images):
+    """Check both the configured pin and the image actually used by each container.
+
+    Resolve only images already present on the VPS. Never pull, build, retag or
+    restart anything to make a verification failure disappear.
+    """
+    identities = {}
+    for service, image in images.items():
+        require(inspect(service, '{{.Config.Image}}') == image, service + ' image mismatch')
+        if image not in identities:
+            identity = docker('image', 'inspect', '--format', '{{.Id}}', image)
+            require(re.fullmatch(r'sha256:[0-9a-f]{64}', identity),
+                    service + ' local image identity unavailable')
+            identities[image] = identity
+        require(inspect(service, '{{.Image}}') == identities[image],
+                service + ' running image identity mismatch')
+
+
 def running_release(sha):
     for service in ('mongo', 'scanner', 'api', 'frontend'):
         status = inspect(service, '{{.State.Health.Status}} {{.RestartCount}}')
@@ -56,11 +119,7 @@ def running_release(sha):
     for service in ('source', 'mongo-init', 'media-init', 'private-files-init'):
         require(inspect(service, '{{.State.Status}} {{.State.ExitCode}}') == 'exited 0',
                 service + ' did not finish successfully')
-    pins = re.findall(r'(?m)^    image: (ghcr\.io/mikecy-com/rteq-runtime-mongo-server@sha256:[0-9a-f]{64})$',
-                      PROFILE.read_text())
-    require(len(pins) == 2 and pins[0] == pins[1], 'Reviewed MongoDB pins disagree')
-    for service in ('mongo', 'mongo-init'):
-        require(inspect(service, '{{.Config.Image}}') == pins[0], service + ' image mismatch')
+    verify_runtime_images(reviewed_runtime_images(PROFILE.read_text()))
     for service in ('api', 'frontend'):
         revision = inspect(service, '{{index .Config.Labels "com.rteq.release"}}')
         require(revision == sha, service + ' release label mismatch')
