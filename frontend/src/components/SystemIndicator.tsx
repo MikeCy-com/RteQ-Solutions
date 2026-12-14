@@ -4,7 +4,7 @@ import {Link} from 'react-router-dom';
 import {api} from '../api';
 import {useResourceEffect} from '../hooks';
 import {useApp} from '../context';
-import {statusLevel} from '../system-status-state';
+import {statusLevel,currentStatus} from '../system-status-state';
 import './system-indicator.css';
 
 export type Level='operational'|'warning'|'unavailable';
@@ -29,22 +29,24 @@ export function StatusProvider({children}:{children:React.ReactNode}){
  const [clock,tick]=useState(Date.now());
  useResourceEffect(()=>{
   let alive=true,active:AbortController|undefined;
-  const disconnected=()=>{active?.abort();save(undefined);setOffline(true);fail(true);busy(false);};
+  let delayed:ReturnType<typeof setTimeout>|undefined,timeout:ReturnType<typeof setTimeout>|undefined;
+  const clearRequestTimers=()=>{clearTimeout(delayed);clearTimeout(timeout);};
+  const disconnected=()=>{active?.abort();clearRequestTimers();save(undefined);setOffline(true);fail(true);busy(false);};
   const read=async()=>{
    if(!alive||document.hidden||active)return;
    if(!navigator.onLine){disconnected();return;}
    setOffline(false);
    const req=new AbortController();active=req;
    const start=performance.now();
-   const delayed=setTimeout(()=>{if(alive&&!req.signal.aborted)setSlow(true);},2500);
-   const timeout=setTimeout(()=>req.abort(),10000);
+   delayed=setTimeout(()=>{if(alive&&!req.signal.aborted)setSlow(true);},2500);
+   timeout=setTimeout(()=>req.abort(),10000);
    busy(true);
    try{
     const next=await api<Snapshot>('/system-status','GET',undefined,{},req.signal);
     if(!levels.includes(next?.state)||!next.services||!next.security)throw Error('Missing status');
     if(alive&&!req.signal.aborted){save(next);setSlow(performance.now()-start>=2500);fail(false);tick(Date.now());}
    }catch{if(alive){save(undefined);fail(true);setSlow(false);}}
-   finally{clearTimeout(delayed);clearTimeout(timeout);active=undefined;if(alive)busy(false);}
+   finally{clearRequestTimers();active=undefined;if(alive)busy(false);}
   };
   void read();
   const timer=setInterval(read,60000);
@@ -52,11 +54,12 @@ export function StatusProvider({children}:{children:React.ReactNode}){
   const age=setInterval(()=>{if(alive)tick(Date.now());},15000);
   document.addEventListener('visibilitychange',read);
   window.addEventListener('online',read);window.addEventListener('offline',disconnected);
-  return()=>{alive=false;active?.abort();clearInterval(timer);clearInterval(age);document.removeEventListener('visibilitychange',read);
+  return()=>{alive=false;active?.abort();clearRequestTimers();clearInterval(timer);clearInterval(age);document.removeEventListener('visibilitychange',read);
    window.removeEventListener('online',read);window.removeEventListener('offline',disconnected);};
  },[revision]);
  const level=statusLevel(data,{error,offline,slow,now:clock}) as Level;
- return <Context.Provider value={{data,error,loading,level,slow,offline,refresh:()=>setRevision(v=>v+1)}}>{children}</Context.Provider>;
+ const observed=currentStatus(data,clock) as Snapshot|undefined;
+ return <Context.Provider value={{data:observed,error,loading,level,slow,offline,refresh:()=>setRevision(v=>v+1)}}>{children}</Context.Provider>;
 }
 
 export default function SystemIndicator({portal}:{portal:boolean}){

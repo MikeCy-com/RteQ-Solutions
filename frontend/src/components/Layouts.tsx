@@ -38,6 +38,7 @@ export const WorkspaceLayout=()=>{
  useEffect(()=>{
   if(!portal||!mobile||!open)return;
   const previous=document.body.style.overflow;
+  const returnFocus=moreRef.current;
   document.body.style.overflow='hidden';
   const menu=menuRef.current;
   const focusable=()=>Array.from(menu?.querySelectorAll<HTMLElement>('a[href],button:not([disabled]),[tabindex="0"]')||[]).filter(node=>node.getClientRects().length>0);
@@ -52,7 +53,7 @@ export const WorkspaceLayout=()=>{
    }
   };
   document.addEventListener('keydown',key);
-  return()=>{document.body.style.overflow=previous;document.removeEventListener('keydown',key);moreRef.current?.focus();};
+  return()=>{document.body.style.overflow=previous;document.removeEventListener('keydown',key);returnFocus?.focus();};
  },[portal,mobile,open]);
  if(loading)return <div className="boot-screen"><span className="loader"/></div>;
  if(!user)return <Navigate to="/login" replace state={{from:location.pathname}}/>;
