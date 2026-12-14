@@ -10,7 +10,9 @@
  .portal-workspace .portal-mobile-menu-button{display:flex;flex:0 0 44px;width:44px;min-width:44px;min-height:44px;align-items:center;justify-content:center;border:1px solid #e0e5e3;border-radius:12px;background:#fff;color:var(--ink);touch-action:manipulation}
  .portal-workspace .workspace-header .breadcrumb{display:flex;flex:1;min-width:0;align-items:center;gap:7px;font-size:12px}
  .portal-workspace .workspace-header .breadcrumb>span:last-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
- .portal-workspace .portal-mobile-profile,.portal-workspace [data-testid="header-profile"],.portal-workspace [data-testid="portal-chat-open"]{display:none}
+ .portal-workspace .portal-mobile-profile,.portal-workspace [data-testid="header-profile"]{display:none}
+ .portal-workspace .workspace-header [data-testid="portal-chat-open"]{display:flex;align-items:center;justify-content:center;flex:0 0 44px;width:44px;min-width:44px;height:44px;padding:0;gap:0;font-size:0}
+ .portal-workspace .workspace-header [data-testid="portal-chat-open"] svg{width:19px;height:19px}
  .portal-workspace .workspace-header .header-actions{display:flex;flex:none;align-items:center;gap:7px}
  .portal-workspace .workspace-header .language-switch{gap:4px}
  .portal-workspace .workspace-header .language-switch button{min-height:44px}
