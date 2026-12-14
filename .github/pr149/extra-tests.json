@@ -1,0 +1,43 @@
+{
+  "source_blob_sha1": {
+    "backend/tests/test_staff_notification_email.py": "e776e7a8f35c1bc4559d60a38a371c4f0898bcc1",
+    ".github/workflows/ci.yml": "be87950196c732525fb82e49c41b04f16326c754"
+  },
+  "replacements": {
+    "backend/tests/test_staff_notification_email.py": [
+      {
+        "old": "          'notification_preferences':{'email':True,'in_app':True},'denials':['shop.orders.view']}",
+        "new": "          'notification_preferences':{'email':True,'in_app':True},'grants':['shop.orders.view'],'denials':['shop.orders.view']}"
+      },
+      {
+        "old": "            return {'id':'notice-1','kind':self.kind,'recipient_user_id':self.recipient,'read_by':[]}",
+        "new": "            return {'id':'notice-1','kind':self.kind,'customer_id':'customer-1','order_id':'order-1',\n                    'recipient_user_id':self.recipient,'read_by':[]}"
+      },
+      {
+        "old": "    monkeypatch.setattr(auth,'portal_notice_customer_scope',notice_scope)\n",
+        "new": "    monkeypatch.setattr(auth,'portal_notice_customer_scope',notice_scope)\n    import shop_policy\n    async def order_scope(principal,permission):\n        assert principal is user and permission=='shop.orders.view'\n        return {'id':'order-1','dealer_org_id':None}\n    monkeypatch.setattr(shop_policy,'order_scope',order_scope)\n    class PortalOrders:\n        async def find_one(self,query,projection,session=None):\n            assert query['$and'][0]=={'id':'order-1','dealer_org_id':None}\n            assert query['$and'][1]=={'id':'order-1'}\n            calls.append('order_record')\n            return {'id':'order-1'}\n"
+      },
+      {
+        "old": "        customer_contacts=PortalContacts(),notifications=PortalNotices('shop_shipment_update')))\n",
+        "new": "        customer_contacts=PortalContacts(),notifications=PortalNotices('shop_shipment_update'),\n        checkout_orders=PortalOrders()))\n"
+      },
+      {
+        "old": "    assert 'shop.orders.view' not in calls\n",
+        "new": "    assert 'shop.orders.view' not in calls and 'order_record' not in calls\n"
+      },
+      {
+        "old": "    assert 'shop.orders.view' in calls\n",
+        "new": "    assert 'shop.orders.view' in calls and 'order_record' in calls\n"
+      }
+    ],
+    ".github/workflows/ci.yml": [
+      {
+        "old": "tests/test_portal_devices_integration.py\n",
+        "new": "tests/test_portal_devices_integration.py tests/test_shipment_notifications_integration.py\n"
+      }
+    ]
+  },
+  "new_files": [
+    "backend/tests/test_shipment_notifications_integration.py"
+  ]
+}
