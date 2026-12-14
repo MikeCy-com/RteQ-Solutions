@@ -1,4 +1,4 @@
-import { withPortalSettings, portalMobileTabs, portalTabActive } from './portal-navigation';
+import { withPortalSettings } from './portal-navigation';
 
 const items = [
   { id: 'overview', path: '/portal' }, { id: 'files', path: '/portal/files' },
@@ -20,18 +20,4 @@ test('Repeated or configured Settings/profile links do not create duplicates', (
     {id:'profile',path:'/portal/profile?tab=security'}]);
   expect(withPortalSettings(nav)).toEqual(nav);
   expect(nav.filter(item => item.path.startsWith('/portal/profile'))).toHaveLength(1);
-});
-test('Bottom shortcuts use the existing permitted navigation', () => {
-  expect(portalMobileTabs(items,{shop:true,assistant:true}).map(item => item.id))
-    .toEqual(['home','shop','files','assistant']);
-  expect(portalMobileTabs([],{shop:true,assistant:true}).map(item => item.id))
-    .toEqual(['home','shop','assistant']);
-  expect(portalMobileTabs([]).map(item => item.id)).toEqual(['home']);
-});
-test('Detail pages keep their parent tab selected without selecting Home everywhere', () => {
-  const tabs=portalMobileTabs(items,{shop:true,assistant:true});
-  expect(tabs.filter(tab=>portalTabActive(tab,'/portal/shop/orders')).map(tab=>tab.id)).toEqual(['shop']);
-  expect(tabs.filter(tab=>portalTabActive(tab,'/portal/files/order-1')).map(tab=>tab.id)).toEqual(['files']);
-  expect(tabs.some(tab=>portalTabActive(tab,'/portal/invoices'))).toBe(false);
-  expect(tabs.some(tab=>portalTabActive(tab,'/portal/shopkeeper'))).toBe(false);
 });

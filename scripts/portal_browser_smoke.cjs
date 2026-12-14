@@ -374,12 +374,13 @@ async function smoke(browser,width,staff,launch='',account=null,shopCase='') {
           assert.equal(await test('portal-shop-link').getAttribute('href'),'/portal/shop');
           assert.equal(await test('workspace-nav-support').getAttribute('href'),'/portal/support');
         }
-        await test('workspace-mobile-menu').click();
+        const accountMenuButton=staff?test('workspace-mobile-menu'):test('portal-web-mobile-menu');
+        await accountMenuButton.click();
         await test('brand-home-link').click();
-        assert.equal(await test('workspace-mobile-menu').getAttribute('aria-expanded'),'false');
+        assert.equal(await accountMenuButton.getAttribute('aria-expanded'),'false');
         assert.equal(new URL(page.url()).pathname,home);
         if(!staff){
-          await test('workspace-mobile-menu').click();
+          await accountMenuButton.click();
           await test('workspace-nav-support').click();
           await test('support-overview').waitFor();
           assert.equal(await test('new-ticket-button').count(),canRequest?1:0);
@@ -426,7 +427,7 @@ async function smoke(browser,width,staff,launch='',account=null,shopCase='') {
       await visit('/portal/support');
       assert.equal(await test('brand-home-link').getAttribute('href'),'/portal');
       if(width===390){
-        await test('workspace-mobile-menu').click();
+        await test('portal-web-mobile-menu').click();
         await page.evaluate(()=>{
           const event=new Event('beforeinstallprompt',{cancelable:true});
           event.prompt=async()=>{document.body.dataset.installPrompt='shown';};
@@ -434,7 +435,7 @@ async function smoke(browser,width,staff,launch='',account=null,shopCase='') {
         });
         await test('install-rteq').click();
         assert.equal(await page.locator('body').getAttribute('data-install-prompt'),'shown');
-        await test('workspace-mobile-menu').click();
+        await test('portal-menu-close').click();
       }
       const reminder=test('cart-recovery');
       assert.equal(await reminder.getByRole('link').getAttribute('href'),'/cart');

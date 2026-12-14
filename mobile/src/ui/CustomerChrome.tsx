@@ -20,9 +20,10 @@ export default function CustomerChrome({ children }: PropsWithChildren) {
   const el = session?.user.language === 'el';
   const name = session?.user.name || 'RTEQ';
   const selected = selectedCustomerTab(pathname, account);
+  const moreOpen = pathname === '/more';
   return <CustomerChromeContext.Provider value={true}>
     <View style={styles.shell}>
-      <SafeAreaView edges={['top', 'left', 'right']} style={styles.headerSafe}>
+      {!moreOpen && <SafeAreaView edges={['top', 'left', 'right']} style={styles.headerSafe}>
         <View style={styles.header}>
           <Pressable testID="customer-profile" accessibilityRole="button"
             accessibilityLabel={el ? 'Το προφίλ μου' : 'My profile'}
@@ -37,9 +38,9 @@ export default function CustomerChrome({ children }: PropsWithChildren) {
             <Text style={styles.inboxLabel}>{el ? 'Ενημερώσεις' : 'Updates'}</Text>
           </Pressable>
         </View>
-      </SafeAreaView>
+      </SafeAreaView>}
       <View style={styles.body}>{children}</View>
-      {!keyboard && <SafeAreaView edges={['bottom', 'left', 'right']} style={styles.bottomSafe}>
+      {!keyboard && !moreOpen && <SafeAreaView edges={['bottom', 'left', 'right']} style={styles.bottomSafe}>
         <View style={styles.tabs} testID="customer-bottom-navigation">
           {customerTabs(account).map(tab => <Pressable key={tab.id} testID={'customer-tab-' + tab.id}
             accessibilityRole="tab" accessibilityLabel={el ? tab.el : tab.en}

@@ -22,8 +22,11 @@ async function check(browser,width,{standalone=false,individual=false}={}) {
     language:'en',customer_ids:['synthetic-customer'],permissions:['self.read','self.write'],
     account_type:individual?'individual':'business',business_approval_state:individual?'not_required':'approved'};
   const config={brand:{name:'RTEQ',accent:'#108070'},content:{en:{}},labels:{en:{}},admin_nav:[],
-    portal_nav:[{id:'overview',label_key:'overview',path:'/portal',icon:'home',visible:true},
-      ...['files','invoices','support'].map(id=>({id,label_key:id,path:'/portal/'+id,icon:'file',visible:true,permission:'self.read'}))]};
+    portal_nav:[
+      {id:'overview',label_key:'overview',path:'/portal',icon:'home',visible:true},
+      {id:'shop',label_key:'shop',path:'/portal/shop',icon:'store',visible:true,permission:'self.read'},
+      ...['files','invoices','support'].map(id=>({id,label_key:id,path:'/portal/'+id,icon:'file',visible:true,permission:'self.read'})),
+    ]};
   await context.route('**/*',async route=>{
     const request=route.request(),url=new URL(request.url());
     if(url.origin!==origin)return route.abort();
@@ -60,23 +63,33 @@ async function check(browser,width,{standalone=false,individual=false}={}) {
     await page.goto(origin+'/portal/status');
     await page.locator('[data-testid="system-indicator"][data-state="operational"]').waitFor();
     const mobile=width<=900;
-    assert.equal(await test('portal-bottom-nav').isVisible(),mobile);
-    assert.equal(await test('portal-mobile-profile').isVisible(),mobile);
+    assert.equal(await test('portal-bottom-nav').count(),0);
+    assert.equal(await test('portal-mobile-profile').count(),0);
     if(mobile){
-      const profile=await test('portal-mobile-profile').boundingBox();
-      const bar=await test('portal-bottom-nav').boundingBox();
-      assert.ok(profile.x<30&&profile.y<80&&profile.width>44,JSON.stringify(profile));
-      assert.ok(Math.abs(bar.y+bar.height-880)<2&&bar.width===width,JSON.stringify(bar));
+      const menu=await test('portal-web-mobile-menu').boundingBox();
+      assert.ok(menu.x<30&&menu.y<80&&menu.width>=44&&menu.height>=44,JSON.stringify(menu));
+      assert.equal(await test('portal-web-mobile-menu').isVisible(),true);
       assert.equal(await page.locator('.mobile-menu-button').count(),0);
-      assert.equal(await test('portal-tab-files').count(),individual?0:1);
-      for(const button of await test('portal-bottom-nav').locator('a,button').all()){
-        const box=await button.boundingBox();
-        assert.ok(box.width>=44&&box.height>=44,JSON.stringify(box));
-      }
+      assert.equal(await test('header-profile').isVisible(),false);
       await page.screenshot({path:path.join(captures,'account-'+label+'.png')});
-      await test('workspace-mobile-menu').click();
-      assert.equal(await page.locator('#rteq-account-menu').getAttribute('role'),'dialog');
+      await test('portal-web-mobile-menu').click();
+      const sidebar=page.locator('#rteq-account-menu');
+      assert.equal(await sidebar.getAttribute('role'),'dialog');
+      assert.equal(await sidebar.getAttribute('aria-modal'),'true');
       assert.equal(await page.evaluate(()=>document.body.style.overflow),'hidden');
+      assert.equal(await page.locator('.workspace-main').getAttribute('aria-hidden'),'true');
+      await page.screenshot({path:path.join(captures,'menu-'+label+'.png')});
+      await test('portal-menu-close').click();
+      assert.equal(await test('portal-web-mobile-menu').getAttribute('aria-expanded'),'false');
+      assert.equal(await page.evaluate(()=>document.body.style.overflow),'');
+      await test('portal-web-mobile-menu').click();
+      await page.keyboard.press('Escape');
+      assert.equal(await test('portal-web-mobile-menu').getAttribute('aria-expanded'),'false');
+      assert.equal(await page.evaluate(()=>document.activeElement?.getAttribute('data-testid')),'portal-web-mobile-menu');
+      await test('portal-web-mobile-menu').click();
+    } else {
+      assert.equal(await test('portal-web-mobile-menu').isVisible(),false);
+      await page.screenshot({path:path.join(captures,'account-'+label+'.png')});
     }
     const settings=test('portal-settings-link');
     await settings.scrollIntoViewIfNeeded();
@@ -87,20 +100,29 @@ async function check(browser,width,{standalone=false,individual=false}={}) {
     });
     assert.ok(positions.iconRight<positions.textLeft&&positions.iconLeft-positions.rowLeft<24,JSON.stringify(positions));
     assert.equal(await page.locator('.workspace-sidebar-bottom [data-testid="portal-settings-link"]').count(),0);
-    await page.screenshot({path:path.join(captures,'menu-'+label+'.png')});
     if(mobile){
-      await page.keyboard.press('Escape');
-      assert.equal(await test('workspace-mobile-menu').getAttribute('aria-expanded'),'false');
-      assert.equal(await page.evaluate(()=>document.activeElement?.getAttribute('data-testid')),'workspace-mobile-menu');
-      assert.equal(await page.evaluate(()=>document.body.style.overflow),'');
-      await test('workspace-mobile-menu').click();
+      // Escape already reopened the drawer above; it must be closed through
+      // its own close control, not by clicking the obscured hamburger beneath it.
+      const sidebar=page.locator('#rteq-account-menu');
+      await sidebar.evaluate(node=>{node.scrollTop=node.scrollHeight;});
+      await settings.scrollIntoViewIfNeeded();
     }
-    await settings.click();
+    const shopLink=test('portal-shop-link');
+    assert.equal((await shopLink.innerText()).trim(),'My Shop');
+    await page.screenshot({path:path.join(captures,'menu-settings-'+label+'.png')});
+    await settings.click({force:mobile});
     await page.waitForURL('**/portal/profile?tab=personal_details');
     if(mobile){
-      assert.equal(await test('workspace-mobile-menu').getAttribute('aria-expanded'),'false');
-      await test('portal-mobile-profile').click();
-      await page.waitForURL('**/portal/profile');
+      assert.equal(await test('portal-web-mobile-menu').getAttribute('aria-expanded'),'false');
+      await page.goto(origin+'/portal/shop');
+      await test('portal-web-mobile-menu').click();
+      await page.waitForFunction(()=>document.querySelector('[data-testid="portal-web-mobile-menu"]')?.getAttribute('aria-expanded')==='true');
+      await shopLink.waitFor({state:'visible'});
+      await shopLink.scrollIntoViewIfNeeded();
+      assert.equal((await shopLink.innerText()).trim(),'My Shop');
+      await shopLink.click();
+      await page.waitForURL('**/portal/shop');
+      assert.equal(await test('portal-web-mobile-menu').getAttribute('aria-expanded'),'false');
     }
     // Validate monitor failures, stale evidence, real outages and recovery.
     if(width===390&&!individual&&!standalone){
@@ -121,7 +143,7 @@ async function check(browser,width,{standalone=false,individual=false}={}) {
     }
     assert.ok(await page.locator('.workspace-header').evaluate(node=>node.scrollWidth<=node.clientWidth+1));
     assert.deepEqual(errors,[]);assert.deepEqual(writes,[]);
-    console.log('Customer navigation/status UI passed',label);
+    console.log('Customer web/mobile navigation and status UI passed',label);
   } catch(error) {
     await page.screenshot({path:path.join(captures,'failure-'+label+'.png')});
     console.error('Synthetic UI failure',label,page.url(),errors,writes);
