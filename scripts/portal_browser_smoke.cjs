@@ -374,12 +374,13 @@ async function smoke(browser,width,staff,launch='',account=null,shopCase='') {
           assert.equal(await test('portal-shop-link').getAttribute('href'),'/portal/shop');
           assert.equal(await test('workspace-nav-support').getAttribute('href'),'/portal/support');
         }
-        await test('workspace-mobile-menu').click();
+        const accountMenuButton=staff?test('workspace-mobile-menu'):test('portal-web-mobile-menu');
+        await accountMenuButton.click();
         await test('brand-home-link').click();
-        assert.equal(await test('workspace-mobile-menu').getAttribute('aria-expanded'),'false');
+        assert.equal(await accountMenuButton.getAttribute('aria-expanded'),'false');
         assert.equal(new URL(page.url()).pathname,home);
         if(!staff){
-          await test('workspace-mobile-menu').click();
+          await accountMenuButton.click();
           await test('workspace-nav-support').click();
           await test('support-overview').waitFor();
           assert.equal(await test('new-ticket-button').count(),canRequest?1:0);
