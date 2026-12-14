@@ -129,7 +129,7 @@ def test_custom_sales_role_is_selected_by_its_authorized_scope_profile(monkeypat
     class Roles:
         def find(self,query,projection):
             assert 'sales_rep' in query['scope_profile']['$in']
-            return Cursor([{'key':'regional_sales'}])
+            return Cursor(recipients and [{'key':'regional_sales'}])
     class Users:
         def find(self,query,projection):
             assert 'regional_sales' in query['roles']['$in']
@@ -280,13 +280,17 @@ def test_invalid_builtin_policy_skips_recipient_without_blocking_owner(live_disp
 
 
 @pytest.mark.parametrize('channel',['in_app','email'])
-def test_unavailable_policy_does_not_authorize_mutable_role(live_dispatch_db,channel):
-    data=live_dispatch_db([dispatch_member(channel=channel),
-        dispatch_member('super_admin',channel,id='owner')])
-    data.role_capability_policies.error=RuntimeError('isolated policy lookup unavailable')
+def test_policy_database_failure_propagates_for_retry_without_partial_dispatch(live_dispatch_db,channel):
+    data=live_dispatch_db([dispatch_member('super_admin',channel,id='owner'),
+        dispatch_member(channel=channel)])
+    data.role_capability_policies.error=ConnectionError('isolated policy lookup unavailable')
+    with pytest.raises(ConnectionError,match='isolated policy lookup unavailable'):
+        asyncio.run(notification_center.notify('payment.received'))
+    assert data.staff_event_notifications.rows==[] and data.queued==[]
+    data.role_capability_policies.error=None
     result=asyncio.run(notification_center.notify('payment.received'))
-    assert result and data.staff_event_notifications.rows[0]['recipient_user_ids']==['owner']
-    assert data.queued==([(result,{'owner'})] if channel=='email' else [])
+    assert result and data.staff_event_notifications.rows[0]['recipient_user_ids']==['member','owner']
+    assert data.queued==([(result,{'member','owner'})] if channel=='email' else [])
 
 
 @pytest.mark.parametrize('channel',['in_app','email'])
@@ -323,3 +327,14 @@ def test_email_send_reloads_same_policy_after_dispatch(live_dispatch_db):
     data.role_capability_policies.rows[0]['permissions']=[]
     assert asyncio.run(notification_center.staff_event_email_context(job)) is None
     assert len(data.role_capability_policies.reads)==3
+
+
+def test_email_policy_database_failure_propagates_instead_of_cancelling_job(live_dispatch_db):
+    data=live_dispatch_db([dispatch_member(channel='email')])
+    notice_id=asyncio.run(notification_center.notify('payment.received'))
+    job={'user_id':'member','notification_id':notice_id}
+    data.role_capability_policies.error=ConnectionError('isolated policy lookup unavailable')
+    with pytest.raises(ConnectionError,match='isolated policy lookup unavailable'):
+        asyncio.run(notification_center.staff_event_email_context(job))
+    data.role_capability_policies.error=None
+    assert asyncio.run(notification_center.staff_event_email_context(job))['id']=='member'
