@@ -3,7 +3,7 @@ import {administrationPageTabs,administrationNavigationGroups,integrationSetting
 const user=(roles=[],permissions=[])=>({roles,permissions});
 
 test('groups Administration into access, platform and commerce categories',()=>{
- const elevated=user(['super_admin'],['users.write','settings.write','ai.manage','operations.alerts.read','dealer.relationships.manage','pos.read','tuning.promotions.manage','marketing.write']);
+ const elevated=user(['super_admin'],['users.write','settings.write','ai.manage','operations.alerts.read','dealer.relationships.manage','pos.read','tuning.promotions.manage','marketing.write','sales.social.manage']);
  expect(administrationPageTabs(elevated)).toEqual(['security','users','roles','audit','integrations','operations_alerts','dealer_access','payments','customer_shop']);
  expect(administrationNavigationGroups(elevated)).toEqual([
   {id:'access',items:['security','users','roles','dealer_access']},

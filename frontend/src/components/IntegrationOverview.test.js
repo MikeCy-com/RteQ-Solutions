@@ -13,7 +13,7 @@ jest.mock('./InlineError',()=>({InlineError:({error})=>error?<p role="alert">{er
 jest.mock('../pages/AiSettings',()=>({__esModule:true,default:({embedded})=><div data-testid="ai-provider-controls" data-embedded={String(embedded)}/>}));
 globalThis.IS_REACT_ACT_ENVIRONMENT=true;
 let root,container;
-beforeEach(()=>{api.mockReset();mockPermissions=['settings.write','ai.manage','ai.use','knowledge.write','payments.events.view','remote.read'];mockLanguage='en';container=document.createElement('div');root=createRoot(container);});
+beforeEach(()=>{api.mockReset();mockPermissions=['settings.write','ai.manage','ai.use','knowledge.write','payments.events.view','remote.read','sales.social.manage'];mockLanguage='en';container=document.createElement('div');root=createRoot(container);});
 afterEach(async()=>{await act(async()=>root.unmount());});
 
 test('restores all original integration entries with working, permission-scoped destinations',async()=>{
@@ -25,7 +25,7 @@ test('restores all original integration entries with working, permission-scoped 
   '/workspace/settings?tab=integrations&integration=ai','/workspace/knowledge',
   '/workspace/settings/integrations/ai','/workspace/settings?tab=integrations&integration=email_outbox',
   '/workspace/settings?tab=integrations&integration=file_scans','/workspace/settings?tab=integrations&integration=file_retention',
-  '/workspace/payments','/workspace/remote',
+  '/workspace/settings?tab=integrations&integration=social_accounts','/workspace/remote',
  ]));
  expect(container.querySelector('[data-testid="integration-card-ai"]').textContent).toContain('inactive');
  expect(container.querySelector('[data-testid="integration-card-transactions"]').textContent).toContain('active');
