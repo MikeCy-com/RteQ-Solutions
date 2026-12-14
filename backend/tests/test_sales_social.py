@@ -1,4 +1,5 @@
 """Validation and link-safety checks for Sales social post planning."""
+import asyncio
 import os
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlparse
