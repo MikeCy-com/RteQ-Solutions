@@ -199,3 +199,64 @@ def test_social_oauth_provider_not_configured_fails_closed(monkeypatch):
     with pytest.raises(HTTPException) as error:
         asyncio.run(social.start_social_oauth('linkedin', user={'id': 'admin-1'}))
     assert error.value.status_code == 409
+
+
+def test_social_post_schema_rejects_duplicate_account_ids():
+    with pytest.raises(ValidationError):
+        SocialPostInput(**valid_post(account_ids=['account-1', 'account-1']))
+
+
+def test_social_post_requires_a_connected_account(monkeypatch):
+    monkeypatch.setattr(social, 'published_product', AsyncMock(return_value={
+        'product_id': 'product-1', 'approved_assets': [], 'product_sku': 'SKU-1',
+        'product_title': {'en': 'Product'}, 'product_slug': 'product',
+    }))
+    body = SocialPostInput(**valid_post(account_ids=[]))
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(social.prepared_values(body))
+    assert error.value.status_code == 409
+    assert error.value.detail['code'] == 'SOCIAL_ACCOUNT_REQUIRED'
+
+
+def test_social_post_account_selection_must_match_selected_platforms(monkeypatch):
+    class Cursor:
+        async def to_list(self, limit):
+            return [{'id': 'account-1', 'provider': 'meta', 'platform': 'facebook',
+                     'external_id': 'page-1', 'name': 'RTEQ Page', 'scopes': ['pages_manage_posts']}]
+    monkeypatch.setattr(social, 'published_product', AsyncMock(return_value={
+        'product_id': 'product-1', 'approved_assets': [], 'product_sku': 'SKU-1',
+        'product_title': {'en': 'Product'}, 'product_slug': 'product',
+    }))
+    monkeypatch.setattr(social, 'db', SimpleNamespace(
+        sales_social_accounts=SimpleNamespace(find=lambda *args, **kwargs: Cursor())))
+    body = SocialPostInput(**valid_post(channels=['instagram'], account_ids=['account-1']))
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(social.prepared_values(body))
+    assert error.value.status_code == 422
+    assert error.value.detail['code'] == 'SOCIAL_CHANNEL_ACCOUNT_MISMATCH'
+
+
+def test_social_post_saves_only_selected_account_metadata_and_platforms(monkeypatch):
+    class Cursor:
+        async def to_list(self, limit):
+            return [
+                {'id': 'account-1', 'provider': 'meta', 'platform': 'instagram',
+                 'external_id': 'ig-1', 'name': 'rteq.official', 'scopes': ['instagram_content_publish']},
+                {'id': 'account-2', 'provider': 'linkedin', 'platform': 'linkedin',
+                 'external_id': 'member-1', 'name': 'RTEQ LinkedIn', 'scopes': ['w_member_social']},
+            ]
+    monkeypatch.setattr(social, 'published_product', AsyncMock(return_value={
+        'product_id': 'product-1', 'approved_assets': ['/media/product.webp'],
+        'product_sku': 'SKU-1', 'product_title': {'en': 'Product'}, 'product_slug': 'product',
+    }))
+    monkeypatch.setattr(social, 'db', SimpleNamespace(
+        sales_social_accounts=SimpleNamespace(find=lambda *args, **kwargs: Cursor())))
+    body = SocialPostInput(**valid_post(
+        channels=['instagram', 'linkedin'], account_ids=['account-1', 'account-2'],
+        asset_url='/media/product.webp'))
+    result = asyncio.run(social.prepared_values(body))
+    assert result['channels'] == ['instagram', 'linkedin']
+    assert result['account_ids'] == ['account-1', 'account-2']
+    assert [row['name'] for row in result['account_snapshots']] == ['rteq.official', 'RTEQ LinkedIn']
+    assert 'access_token' not in str(result)
+    assert 'token_ciphertext' not in str(result)
