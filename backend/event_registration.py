@@ -317,17 +317,127 @@ async def scoped_contact(user, contact_id):
     return row
 
 
+@router.get('/crm/events', response_model=list[Result])
+async def list_crm_events(user=Depends(current_user)):
+    """Event filters are limited to events represented in the user's CRM scope."""
+    await staff_crm_access(user)
+    visible_contact_ids = await db.crm_contacts.distinct('id', contact_scope(user))
+    if not visible_contact_ids:
+        return []
+    event_ids = await db.event_registrations.distinct(
+        'event_id', {'contact_id': {'$in': visible_contact_ids}})
+    if not event_ids:
+        return []
+    rows = await db.events.find(
+        {'id': {'$in': event_ids}},
+        {'_id': 0, 'id': 1, 'publication.title': 1, 'publication.slug': 1,
+         'publication.event_status': 1},
+    ).limit(100).to_list(100)
+    result = []
+    for row in rows:
+        publication = row.get('publication') or {}
+        result.append({
+            'id': row['id'],
+            'slug': publication.get('slug') or '',
+            'title': publication.get('title') or {'en': publication.get('slug') or 'Event'},
+            'status': publication.get('event_status') or 'unknown',
+            'registration_count': await db.event_registrations.count_documents({
+                'event_id': row['id'], 'contact_id': {'$in': visible_contact_ids}}),
+        })
+    return sorted(result, key=lambda item: str((item.get('title') or {}).get('en') or '').casefold())
+
+
 @router.get('/crm/leads', response_model=list[Result])
 async def list_leads(search: str = Query('', max_length=100),
+                     source: str = Query('', max_length=60),
+                     event_id: str = Query('', max_length=100),
+                     status: str = Query('', max_length=40),
                      limit: int = Query(50, ge=1, le=100), user=Depends(current_user)):
     await staff_crm_access(user)
-    query = contact_scope(user)
+    clauses = [contact_scope(user)] if contact_scope(user) else []
+    if source.strip():
+        source_value = source.strip().lower()
+        if not re.fullmatch(r'[a-z0-9_-]{1,60}', source_value):
+            fail(422, 'INVALID_SOURCE', 'Select a valid CRM source filter.')
+        clauses.append({'first_source': source_value})
+    if status.strip():
+        status_value = status.strip().lower()
+        if status_value not in {'lead', 'contacted', 'qualified', 'opportunity', 'lost', 'customer'}:
+            fail(422, 'INVALID_STATUS', 'Select a valid CRM status filter.')
+        clauses.append({'status': status_value})
+    if event_id.strip():
+        contact_ids = await db.event_registrations.distinct(
+            'contact_id', {'event_id': event_id.strip()})
+        clauses.append({'id': {'$in': contact_ids}})
     if search.strip():
         term = {'$regex': re.escape(search.strip()), '$options': 'i'}
-        query = {**query, '$or': [{field: term} for field in
-                         ('full_name', 'email', 'phone', 'business_name')]}
+        clauses.append({'$or': [{field: term} for field in
+                        ('full_name', 'email', 'phone', 'business_name')]})
+    query = {'$and': clauses} if len(clauses) > 1 else (clauses[0] if clauses else {})
     rows = await db.crm_contacts.find(query, {'_id': 0}).sort('updated_at', -1).limit(limit).to_list(limit)
     return [crm_contact_response(row) for row in rows]
+
+
+class LeadCreate(Input):
+    full_name: str = Field(min_length=2, max_length=160)
+    email: EmailStr | None = None
+    phone: str = Field(default='', max_length=40)
+    business_name: str = Field(default='', max_length=180)
+    owner_user_id: str | None = Field(default=None, max_length=100)
+    tags: list[str] = Field(default_factory=list, max_length=20)
+
+
+@router.post('/crm/leads', response_model=Result, status_code=201)
+async def create_manual_lead(body: LeadCreate, user=Depends(current_user)):
+    """Create a CRM-only lead; never infer or grant marketing consent."""
+    await require(user, 'sales.opportunities.create')
+    await staff_crm_access(user)
+    email = str(body.email).strip().lower() if body.email else ''
+    phone = body.phone.strip()
+    phone_key = normalized_phone(phone)
+    if not email and len(phone_key) < 5:
+        fail(422, 'CONTACT_METHOD_REQUIRED', 'Provide a valid email address or phone number.')
+    if any(not re.fullmatch(r'[\w -]{1,40}', tag) for tag in body.tags):
+        fail(422, 'INVALID_TAG', 'Use short tags without special characters.')
+    duplicate_query = ({'email_key': email} if email else
+                       {'phone_key': phone_key, 'email_key': {'$exists': False}})
+    if await db.crm_contacts.find_one(duplicate_query, {'_id': 0, 'id': 1}):
+        fail(409, 'LEAD_EXISTS', 'A CRM contact with this verified email or phone already exists.')
+    if manager(user):
+        owner_user_id = body.owner_user_id
+        if owner_user_id:
+            owner = await db.users.find_one({'id': owner_user_id, 'status': 'active'},
+                                            {'_id': 0, 'roles': 1})
+            if not owner or not set(owner.get('roles') or []) & {
+                'sales_rep', 'sales_manager', 'admin', 'super_admin'
+            }:
+                fail(422, 'INVALID_OWNER', 'Select an active sales team member.')
+    else:
+        if body.owner_user_id and body.owner_user_id != user['id']:
+            fail(403, 'CRM_MANAGER_REQUIRED', 'Sales representatives can assign new leads only to themselves.')
+        owner_user_id = user['id']
+    row = document(
+        full_name=body.full_name.strip(), email=email, phone=phone,
+        phone_key=phone_key, business_name=body.business_name.strip(),
+        status='lead', customer_id=None, first_source='manual',
+        creation_method='manual', owner_user_id=owner_user_id,
+        tags=sorted(set(body.tags)),
+        marketing_consent=False, marketing_consent_at=None,
+        marketing_opt_in_pending=False, marketing_unsubscribed_at=None,
+    )
+    if email:
+        row['email_key'] = email
+    try:
+        await db.crm_contacts.insert_one(row.copy())
+    except DuplicateKeyError:
+        fail(409, 'LEAD_EXISTS', 'A CRM contact with this email or phone already exists.')
+    await db.crm_activities.insert_one(document(
+        contact_id=row['id'], kind='lead_created', source='staff',
+        source_id=None, summary='Manual lead created', actor_user_id=user['id'],
+        details={'source': 'manual'}))
+    await audit(user, 'crm.manual_lead_created', 'crm_contact', row['id'],
+                after={'source': 'manual', 'owner_user_id': owner_user_id})
+    return crm_contact_response(row)
 
 
 @router.get('/crm/leads/{contact_id}', response_model=Result)

@@ -55,7 +55,9 @@ def delivery_caps(channel):
 async def campaign_audience_preview(campaign_id: str, user=Depends(current_user)):
     await require(user, 'marketing.write')
     campaign = await db.campaigns.find_one(
-        {'id': campaign_id, 'sender_org_id': 'rteq'}, {'_id': 0, 'id': 1, 'status': 1, 'channel': 1})
+        {'id': campaign_id, 'sender_org_id': 'rteq'},
+        {'_id': 0, 'id': 1, 'status': 1, 'channel': 1, 'audience_mode': 1,
+         'audience_event_id': 1, 'audience_contact_ids': 1})
     if not campaign:
         fail(404, 'CAMPAIGN_NOT_FOUND', 'Campaign not found.')
     channel = campaign.get('channel', 'email')
@@ -66,6 +68,16 @@ async def campaign_audience_preview(campaign_id: str, user=Depends(current_user)
                 'complete': False, 'explanation': 'Verified SMS consent and sending are unavailable.',
                 'limits': caps}
     query = {'marketing_consent': True, 'marketing_unsubscribed_at': None}
+    audience_mode = campaign.get('audience_mode') or 'all_consented'
+    if audience_mode == 'event':
+        event_id = campaign.get('audience_event_id')
+        if not event_id:
+            fail(409, 'CAMPAIGN_AUDIENCE_INVALID', 'The event audience is incomplete.')
+        contact_ids = await db.event_registrations.distinct('contact_id', {'event_id': event_id})
+        query['id'] = {'$in': contact_ids}
+    elif audience_mode == 'selected':
+        contact_ids = campaign.get('audience_contact_ids') or []
+        query['id'] = {'$in': contact_ids}
     cursor = db.crm_contacts.find(query, {'_id': 0, 'email': 1, 'email_key': 1,
         'marketing_consent': 1, 'marketing_consent_at': 1, 'marketing_consent_source': 1,
         'marketing_unsubscribe_token_hash': 1, 'marketing_unsubscribe_ciphertext': 1,
@@ -75,7 +87,7 @@ async def campaign_audience_preview(campaign_id: str, user=Depends(current_user)
     rows = await cursor.to_list(MAX_PREVIEW_CONTACTS + 1)
     reviewed = rows[:MAX_PREVIEW_CONTACTS]
     count, excluded = sample_email_counts(reviewed)
-    return {'campaign_id': campaign_id, 'channel': 'email',
+    return {'campaign_id': campaign_id, 'channel': 'email', 'audience_mode': audience_mode,
             'eligible': count, 'excluded': excluded, 'reviewed': len(reviewed),
             'sample_limit': MAX_PREVIEW_CONTACTS, 'complete': len(rows) <= MAX_PREVIEW_CONTACTS,
             'explanation': 'Verified CRM contacts only. Sample preview; not permission to send.',
