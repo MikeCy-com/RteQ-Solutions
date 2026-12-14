@@ -1,4 +1,4 @@
-import type { PropsWithChildren, ReactNode } from 'react';
+import { useContext, type PropsWithChildren, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -10,6 +10,7 @@ import {
   type TextInputProps,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { CustomerChromeContext } from './customer-chrome-context';
 
 export const colors = {
   ink: '#101714',
@@ -25,8 +26,9 @@ export const colors = {
 };
 
 export function AppScreen({ children, scroll = true }: PropsWithChildren<{ scroll?: boolean }>) {
+  const customerChrome = useContext(CustomerChromeContext);
   return (
-    <SafeAreaView style={styles.safe}>
+    <SafeAreaView style={styles.safe} edges={customerChrome ? ['left', 'right'] : ['top', 'bottom', 'left', 'right']}>
       <View pointerEvents="none" style={styles.topGlow} />
       {scroll ? (
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
@@ -48,9 +50,10 @@ export function BrandHeader({
   locale?: string;
   onToggleLocale?: () => void;
 }) {
+  const customerChrome = useContext(CustomerChromeContext);
   return (
-    <View style={styles.header}>
-      <View style={styles.brandRow}>
+    <View style={[styles.header, customerChrome && styles.customerHeader]}>
+      {!customerChrome && <View style={styles.brandRow}>
         <View style={styles.brandTile}>
           <Text style={styles.brandLetter}>R</Text>
         </View>
@@ -58,13 +61,13 @@ export function BrandHeader({
           <Text style={styles.brandName}>RTEQ</Text>
           <Text style={styles.brandCaption}>SOLUTIONS</Text>
         </View>
-      </View>
+      </View>}
       {locale && onToggleLocale ? (
         <Pressable accessibilityRole="button" onPress={onToggleLocale} style={styles.localeButton}>
           <Text style={styles.localeText}>{locale}</Text>
         </Pressable>
       ) : null}
-      <Text style={styles.eyebrow}>{eyebrow}</Text>
+      <Text style={[styles.eyebrow, customerChrome && styles.customerEyebrow]}>{eyebrow}</Text>
     </View>
   );
 }
@@ -157,6 +160,8 @@ const styles = StyleSheet.create({
   },
   fixedContent: { flex: 1 },
   header: { minHeight: 104, flexDirection: 'row', alignItems: 'center', marginBottom: 25 },
+  customerHeader: { minHeight: 44, marginBottom: 16 },
+  customerEyebrow: { marginLeft: 0, textAlign: 'left', maxWidth: '75%' },
   brandRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   brandTile: {
     height: 44,
@@ -170,7 +175,7 @@ const styles = StyleSheet.create({
   brandName: { color: colors.paper, fontWeight: '800', fontSize: 18, letterSpacing: 1.7 },
   brandCaption: { color: colors.muted, fontSize: 8, fontWeight: '700', letterSpacing: 2.3, marginTop: 1 },
   eyebrow: { color: colors.muted, fontSize: 10, fontWeight: '700', letterSpacing: 1.6, marginLeft: 'auto', maxWidth: '47%', textAlign: 'right' },
-  localeButton: { position: 'absolute', right: 0, top: 0, paddingHorizontal: 11, paddingVertical: 7, borderWidth: 1, borderColor: colors.line, borderRadius: 20 },
+  localeButton: { position: 'absolute', right: 0, top: 0, paddingHorizontal: 11, paddingVertical: 7, minHeight: 44, justifyContent: 'center', borderWidth: 1, borderColor: colors.line, borderRadius: 20 },
   localeText: { color: colors.paper, fontSize: 11, fontWeight: '800', letterSpacing: 0.7 },
   fieldWrap: { marginBottom: 16 },
   fieldLabel: { color: '#DDE3DD', fontSize: 13, fontWeight: '600', marginBottom: 8 },
