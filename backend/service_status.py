@@ -210,6 +210,10 @@ def apply_metrics(items, metrics, dependencies, moment):
         state = dependencies.get(key,{}).get('status')
         if state in ('available','ready','configured'):
             mark(key,'operational','configured' if key=='email' else 'ready')
+        elif key == 'email' and state == 'unconfigured':
+            # Configuration needs attention, but is not evidence that the
+            # running platform has failed. Keep the reason visible to admins.
+            mark(key,'warning','not_configured')
         elif state in ('unavailable','unconfigured'):
             mark(key,'unavailable','offline' if state=='unavailable' else 'not_configured')
         else:
@@ -273,14 +277,24 @@ def security(user):
             'recovery':bool(user.get('recovery_code_hashes')), 'session':bool(user.get('_session',{}).get('mfa_verified'))}
 
 
+def sample_time(row):
+    """Malformed/legacy monitoring timestamps mean unknown, not an API failure."""
+    try:
+        stamp = datetime.fromisoformat((row or {}).get('at', ''))
+        return stamp if stamp.tzinfo is not None else None
+    except (ValueError, TypeError):
+        return None
+
+
 @router.get('',response_model=Result)
 async def current(user=Depends(current_user)):
     allowed = await visible_services(user)
     row = await db.operational_error_buckets.find_one({'bucket_start':{'$gte':PREFIX,'$lt':'status;'}},
         {'_id':0,'at':1,'services':1},sort=[('bucket_start',-1)])
-    stale = not row or not 0 <= (now()-datetime.fromisoformat(row['at'])).total_seconds() <= STALE_SECONDS
+    stamp = sample_time(row)
+    stale = stamp is None or not 0 <= (now()-stamp).total_seconds() <= STALE_SECONDS
     items = project({} if stale else row,allowed)
-    return {'at':row['at'] if row else None, 'stale':stale, 'services':items, 'state':worst(items),
+    return {'at':stamp.isoformat() if stamp else None, 'stale':stale, 'services':items, 'state':worst(items),
             'security':security(user), 'operations':operations_access(user)}
 
 

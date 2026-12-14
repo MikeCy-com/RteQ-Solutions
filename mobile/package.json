@@ -26,7 +26,7 @@
   "scripts": {
     "start": "expo start",
     "android": "expo start --android",
-    "test": "node --test scripts/api.test.cjs",
+    "test": "node --test scripts/api.test.cjs scripts/customer-navigation.test.cjs",
     "typecheck": "tsc --noEmit",
     "lint": "expo lint",
     "export:android": "expo export --platform android",
