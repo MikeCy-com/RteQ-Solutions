@@ -246,7 +246,11 @@ async def _resource_currently_accessible(user,row,cache=None):
         if scope_key not in cache:
             try:
                 cache[scope_key]=await customer_scope(user,scope_permission)
-            except Exception:
+            except HTTPException as exc:
+                if exc.status_code!=403:raise
+                # Cache only a verified permission denial for this request.
+                # Lookup failures must reach the worker's retry path, not
+                # become a permanent cancellation or a false empty inbox.
                 cache[scope_key]=None
         if cache[scope_key] is None:return False
         customer_key=('customer',scope_permission,customer_id)
