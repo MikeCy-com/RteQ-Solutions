@@ -1,27 +1,47 @@
-import {administrationPageTabs,integrationSettingsTabs,resolveAdministrationTab,resolveIntegrationTab} from './administration-navigation';
+import {administrationNavigationGroups,administrationPageTabs,integrationSettingsTabs,resolveAdministrationTab,resolveIntegrationTab} from './administration-navigation';
 
 const user=(roles=[],permissions=[])=>({roles,permissions});
 
-test('keeps people, audit, security and dealer access in Administration while grouping settings under Integrations',()=>{
- const elevated=user(['super_admin'],['users.write','settings.write','ai.manage','operations.alerts.read','dealer.relationships.manage','pos.read','tuning.promotions.manage']);
- expect(administrationPageTabs(elevated)).toEqual(['security','users','roles','audit','integrations','operations_alerts','dealer_access']);
- expect(integrationSettingsTabs(elevated)).toEqual(['overview','ai','email_outbox','delivery_providers','ai_outbox','file_scans','file_retention','pos','role_capabilities','loyalty']);
+test('groups Administration into access, business setup, connections and operations',()=>{
+ const elevated=user(['super_admin'],['users.write','settings.write','payments.events.view','cms.write','ai.manage','operations.alerts.read','dealer.relationships.manage','pos.read','tuning.promotions.manage']);
+ expect(administrationPageTabs(elevated)).toEqual([
+  'security','users','roles','dealer_access','audit',
+  'payment_providers','customer_shop','pos','loyalty',
+  'integrations','operations_alerts',
+ ]);
+ expect(administrationNavigationGroups(elevated).map(group=>group.id)).toEqual(['access','business','connections','operations']);
+ expect(integrationSettingsTabs(elevated)).toEqual(['overview','ai','email_outbox','delivery_providers','ai_outbox','file_scans','file_retention','role_capabilities']);
 });
 
-test('retains permission gates for privileged and optional integration settings',()=>{
+test('keeps sensitive business settings behind the correct permissions',()=>{
  const staff=user(['technician'],['settings.write','pos.read']);
- expect(administrationPageTabs(staff)).toEqual(['security','users','audit','integrations']);
- expect(integrationSettingsTabs(staff)).toEqual(['overview','email_outbox','ai_outbox','file_scans','file_retention','pos']);
- expect(integrationSettingsTabs(user(['customer'],['tuning.promotions.manage']))).toEqual(['overview','loyalty']);
+ expect(administrationPageTabs(staff)).toEqual(['security','users','audit','pos','integrations']);
+ expect(integrationSettingsTabs(staff)).toEqual(['overview','email_outbox','ai_outbox','file_scans','file_retention']);
+ const limited=user(['marketing'],['marketing.write']);
+ expect(administrationPageTabs(limited)).toContain('customer_shop');
+ expect(administrationPageTabs(limited)).not.toContain('payment_providers');
+ expect(administrationPageTabs(limited)).not.toContain('dealer_access');
+ expect(administrationPageTabs(user(['finance'],['payments.events.view']))).not.toContain('payment_providers');
 });
 
 test.each([
- ['ai','ai'],['ai_settings','ai'],
- ['email_outbox','email_outbox'],['ai_outbox','ai_outbox'],['file_scans','file_scans'],['file_retention','file_retention'],
- ['role_capabilities','role_capabilities'],['loyalty','loyalty'],
-])('keeps the legacy direct Administration tab link for %s', (legacyTab,integrationTab)=>{
- expect(resolveAdministrationTab(legacyTab)).toBe('integrations');
+ ['ai','integrations','ai'],
+ ['ai_settings','integrations','ai'],
+ ['email_outbox','integrations','email_outbox'],
+ ['delivery_providers','integrations','delivery_providers'],
+ ['ai_outbox','integrations','ai_outbox'],
+ ['file_scans','integrations','file_scans'],
+ ['file_retention','integrations','file_retention'],
+ ['role_capabilities','integrations','role_capabilities'],
+])('keeps legacy integration link %s', (legacyTab,expectedTab,integrationTab)=>{
+ expect(resolveAdministrationTab(legacyTab)).toBe(expectedTab);
  expect(resolveIntegrationTab(legacyTab,null)).toBe(integrationTab);
+});
+
+test('moves the former POS and loyalty integration links into their own Administration sections',()=>{
+ expect(resolveAdministrationTab('integrations','pos')).toBe('pos');
+ expect(resolveAdministrationTab('integrations','loyalty')).toBe('loyalty');
+ expect(resolveAdministrationTab('loyalty')).toBe('loyalty');
 });
 
 test('AI configuration requires both settings and AI-management permissions',()=>{
