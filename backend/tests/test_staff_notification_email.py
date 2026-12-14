@@ -111,7 +111,7 @@ def test_staff_email_templates_have_no_resource_payload_and_use_workspace_link()
 def test_portal_notification_email_rechecks_live_category_permission_and_cart_owner(monkeypatch):
     user={'id':'portal-user-1','roles':['customer'],'status':'active','email_verified':True,
           'email':'portal@example.test','name':'Portal user','customer_ids':['customer-1'],
-          'notification_preferences':{'email':True,'in_app':True},'denials':['shop.orders.view']}
+          'notification_preferences':{'email':True,'in_app':True},'grants':['shop.orders.view'],'denials':['shop.orders.view']}
     calls=[]
     class PortalUsers:
         async def find_one(self,query,projection): return user
@@ -125,7 +125,8 @@ def test_portal_notification_email_rechecks_live_category_permission_and_cart_ow
         def __init__(self,kind,recipient='portal-user-1'):
             self.kind=kind;self.recipient=recipient
         async def find_one(self,query,projection):
-            return {'id':'notice-1','kind':self.kind,'recipient_user_id':self.recipient,'read_by':[]}
+            return {'id':'notice-1','kind':self.kind,'customer_id':'customer-1','order_id':'order-1',
+                    'recipient_user_id':self.recipient,'read_by':[]}
     async def scope(_user,permission):
         calls.append(permission)
         return {'permission':permission}
@@ -136,17 +137,29 @@ def test_portal_notification_email_rechecks_live_category_permission_and_cart_ow
         if permission:calls.append(permission)
         return {'permission':permission} if permission else None
     monkeypatch.setattr(auth,'portal_notice_customer_scope',notice_scope)
+    import shop_policy
+    async def order_scope(principal,permission):
+        assert principal is user and permission=='shop.orders.view'
+        return {'id':'order-1','dealer_org_id':None}
+    monkeypatch.setattr(shop_policy,'order_scope',order_scope)
+    class PortalOrders:
+        async def find_one(self,query,projection,session=None):
+            assert query['$and'][0]=={'id':'order-1','dealer_org_id':None}
+            assert query['$and'][1]=={'id':'order-1'}
+            calls.append('order_record')
+            return {'id':'order-1'}
     monkeypatch.setattr(auth,'db',SimpleNamespace(users=PortalUsers(),customers=PortalCustomers(),
-        customer_contacts=PortalContacts(),notifications=PortalNotices('shop_shipment_update')))
+        customer_contacts=PortalContacts(),notifications=PortalNotices('shop_shipment_update'),
+        checkout_orders=PortalOrders()))
     job={'user_id':'portal-user-1','customer_id':'customer-1','notification_id':'notice-1'}
     assert asyncio.run(auth.notification_email_context(job)) is None
-    assert 'shop.orders.view' not in calls
+    assert 'shop.orders.view' not in calls and 'order_record' not in calls
 
     user['denials']=[]
     calls.clear()
     result=asyncio.run(auth.notification_email_context(job))
     assert result is user and result['_notification_kind']=='shop_shipment_update'
-    assert 'shop.orders.view' in calls
+    assert 'shop.orders.view' in calls and 'order_record' in calls
 
     monkeypatch.setattr(auth,'db',SimpleNamespace(users=PortalUsers(),customers=PortalCustomers(),
         customer_contacts=PortalContacts(),notifications=PortalNotices('abandoned_cart','another-user')))

@@ -17,7 +17,7 @@ from pymongo.errors import DuplicateKeyError
 
 from auth import current_user, crypto
 from core import Input, Result, audit, customer_scope, db, digest, document, fail, now, rate_limit
-from notification_policy import notification_preferences,portal_notice_permission,portal_notice_customer_scope
+from notification_policy import notification_preferences,portal_notice_permission,portal_notice_customer_scope,portal_notice_record_allowed
 
 router = APIRouter()
 EXPO_PUSH_URL = "https://exp.host/--/api/v2/push/send"
@@ -185,6 +185,8 @@ async def queue_notice_push(notice, customer_id, session=None):
         )
         if not permitted:
             continue
+        if not await portal_notice_record_allowed(recipient, notice, database=db, session=session):
+            continue
         devices = await db.mobile_push_devices.find(
             {"user_id": recipient["id"], "active": True},
             {"_id": 0, "id": 1}, session=session,
@@ -327,7 +329,7 @@ async def process_one():
     notice = await db.notifications.find_one({"id": job["notice_id"], "channel": "in_app", "$or": [{"recipient_user_id": {"$exists": False}}, {"recipient_user_id": job["user_id"]}]}, {"_id": 0, "id": 1, "customer_id": 1, "kind": 1, "order_id": 1, "ticket_id": 1, "recipient_user_id": 1})
     preferences = notification_preferences(user or {})
     roles = set((user or {}).get("roles") or [])
-    if not device or not user or not notice or not roles.issubset({"customer", "dealer"}) or not roles or not preferences["in_app"] or not preferences["push"]:
+    if not device or not user or not notice or not roles.issubset({"customer", "dealer"}) or not roles or "message.read" in user.get("denials", []) or not preferences["in_app"] or not preferences["push"]:
         await db.mobile_push_jobs.update_one(lease, {"$set": {"state": "cancelled", "completed_at": now(), "updated_at": now()}, "$unset": {"lease_id": "", "lease_until": ""}})
         return True
     scope = await customer_scope(user, "message.read")
@@ -347,6 +349,9 @@ async def process_one():
         {"$and": [permission_scope, {"id": notice.get("customer_id"), "status": "active", "portal_enabled": {"$ne": False}}]},
         {"_id": 0, "id": 1},
     ):
+        await db.mobile_push_jobs.update_one(lease, {"$set": {"state": "cancelled", "completed_at": now(), "updated_at": now()}, "$unset": {"lease_id": "", "lease_until": ""}})
+        return True
+    if not await portal_notice_record_allowed(user, notice, database=db):
         await db.mobile_push_jobs.update_one(lease, {"$set": {"state": "cancelled", "completed_at": now(), "updated_at": now()}, "$unset": {"lease_id": "", "lease_until": ""}})
         return True
     try:

@@ -8,7 +8,7 @@ from auth import current_user,queue_notification_email
 from email_delivery import smtp_configured
 from core import db,Result,document,now,fail,audit,customer_scope,staff,permissions,require
 from customer360_policy import authorize
-from notification_policy import notification_preferences,portal_notice_permission,portal_notice_customer_scope
+from notification_policy import notification_preferences,portal_notice_permission,portal_notice_customer_scope,portal_shipment_notice_filter,portal_notice_record_allowed
 
 router=APIRouter()
 
@@ -38,12 +38,11 @@ async def queue_customer_notice_email(notice,customer,session=None):
         if not recipient.get('roles') or not set(recipient['roles']).issubset({'customer','dealer'}):continue
         if not notification_preferences(recipient)['email']:continue
         if not recipient.get('email'):continue
-        permission=portal_notice_permission(notice.get('kind'))
-        if permission:
-            if permission in recipient.get('denials',[]):continue
-            recipient_scope=await customer_scope(recipient,permission)
-            accessible=await db.customers.find_one({'$and':[recipient_scope,{'id':customer['id']}]},{'_id':0,'id':1},session=session)
-            if not accessible:continue
+        recipient_scope=await portal_notice_customer_scope(recipient,notice.get('kind'))
+        if recipient_scope is None:continue
+        accessible=await db.customers.find_one({'$and':[recipient_scope,{'id':customer['id']}]},{'_id':0,'id':1},session=session)
+        if not accessible:continue
+        if not await portal_notice_record_allowed(recipient,notice,database=db,session=session):continue
         await queue_notification_email(recipient['id'],customer['id'],notice['id'],session=session)
 
 async def create_file_order_status_notice(order,previous_status,next_status,version,message='',session=None):
@@ -215,12 +214,15 @@ async def portal_notice_filter(user,customer_ids):
             continue
         visible_ids=await db.customers.distinct('id',{'$and':[scope,{'id':{'$in':customer_ids},'status':'active'}]})
         if visible_ids:
-            clauses.append({'kind':kind,'customer_id':{'$in':visible_ids}})
+            clause={'kind':kind,'customer_id':{'$in':visible_ids}}
+            if kind=='shop_shipment_update':
+                clause.update(await portal_shipment_notice_filter(user,visible_ids,database=db))
+            clauses.append(clause)
     if customer_ids:
         clauses.append({'kind':'abandoned_cart','customer_id':{'$in':customer_ids},
                         'recipient_user_id':user['id']})
     return {'customer_id':{'$in':customer_ids},'channel':'in_app',
-            'kind':{'$in':MOBILE_PORTAL_NOTIFICATION_KINDS},'$or':clauses}
+            'kind':{'$in':MOBILE_PORTAL_NOTIFICATION_KINDS},'$or':clauses or [{'id':{'$in':[]}}]}
 
 
 async def portal_notice_rows(user,customer_ids,limit,mobile=False):
