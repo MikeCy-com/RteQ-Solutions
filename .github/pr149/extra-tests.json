@@ -6,12 +6,12 @@
   "replacements": {
     "backend/tests/test_staff_notification_email.py": [
       {
-        "old": "          'notification_preferences':{'email':True,'in_app':True},'denials':['shop.orders.view']}",
-        "new": "          'notification_preferences':{'email':True,'in_app':True},'grants':['shop.orders.view'],'denials':['shop.orders.view']}"
+        "old": "          'notification_preferences':{'email':True,'in_app':True},'denials':['shop.orders.view']}\n",
+        "new": "          'notification_preferences':{'email':True,'in_app':True},'grants':['shop.orders.view'],'denials':['shop.orders.view']}\n"
       },
       {
-        "old": "            return {'id':'notice-1','kind':self.kind,'recipient_user_id':self.recipient,'read_by':[]}",
-        "new": "            return {'id':'notice-1','kind':self.kind,'customer_id':'customer-1','order_id':'order-1',\n                    'recipient_user_id':self.recipient,'read_by':[]}"
+        "old": "            return {'id':'notice-1','kind':self.kind,'recipient_user_id':self.recipient,'read_by':[]}\n",
+        "new": "            return {'id':'notice-1','kind':self.kind,'customer_id':'customer-1','order_id':'order-1',\n                    'recipient_user_id':self.recipient,'read_by':[]}\n"
       },
       {
         "old": "    monkeypatch.setattr(auth,'portal_notice_customer_scope',notice_scope)\n",
