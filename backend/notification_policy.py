@@ -34,6 +34,7 @@ PORTAL_NOTICE_PERMISSIONS = {
     'license_expiry': 'licenses.read',
     'shop_shipment_update': 'shop.orders.view',
     'support_ticket_reply': 'support.read',
+    'abandoned_cart': 'message.read',
 }
 
 
@@ -43,15 +44,18 @@ def portal_notice_permission(kind):
 
 
 async def portal_notice_customer_scope(user, kind):
-    """Build the same live customer scope used by the underlying business feature."""
+    """Return a CUSTOMER predicate, never an order-collection predicate.
+
+    Listing, email and push callers apply this filter to ``db.customers``.
+    Reuse the Shop's live financial/contact policy without returning its
+    ``customer_id``/``dealer_org_id`` order fields against customer documents.
+    """
     permission = portal_notice_permission(kind)
-    if kind == "abandoned_cart":
-        return await customer_scope(user, "message.read")
     if not permission or permission in user.get("denials", []):
         return None
     if permission == "shop.orders.view":
-        if permission not in permissions(user):
+        if permission not in permissions(user) or "finance.read" in user.get("denials", []):
             return None
-        from shop_policy import order_scope
-        return await order_scope(user, permission)
+        from shop_policy import portal_order_customer_scope
+        return await portal_order_customer_scope(user, permission)
     return await customer_scope(user, permission)

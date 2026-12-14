@@ -27,20 +27,32 @@ async def action(user,permission):
     if permission not in ('shop.view','shop.products.view','shop.pricing.view','shop.orders.view','shop.licenses.view','shop.orders.place','shop.returns.create') and not staff(user):
         fail(403,'STAFF_REQUIRED','This Shop operation is restricted to authorized RTEQ staff.')
 
-async def order_scope(user,permission='shop.orders.view'):
+async def portal_order_customer_scope(user,permission='shop.orders.view'):
+    """Customer-collection predicate shared by portal orders and notifications.
+
+    Order-specific dealer/assignment constraints still belong to order_scope.
+    Staff must use that order scope, not this portal-only customer predicate.
+    """
     await action(user,permission)
+    if staff(user) or ('dealer' in user.get('roles',[]) and not user.get('organization_id')):
+        return {'id':{'$in':[]}}
+    domain='finance.write' if permission=='shop.returns.create' else 'finance.read'
+    allowed=await customer_scope(user,domain)
+    return {'$and':[allowed,
+        {'id':{'$in':user.get('customer_ids',[])},'onboarding_state':{'$ne':'pending'},
+         'portal_enabled':{'$ne':False},'status':{'$nin':['blocked','suspended','archived']}}]}
+
+async def order_scope(user,permission='shop.orders.view'):
     if staff(user):
+        await action(user,permission)
         if user.get('shop_scope')=='assigned' or ('technician' in user['roles'] and not set(user['roles'])&{'super_admin','admin','finance'}):
             ids=await db.fulfilment_tasks.distinct('order_id',{'assigned_user_id':user['id']})
             return {'$or':[{'assigned_user_id':user['id']},{'id':{'$in':ids}}]}
         return {}
-    # Orders contain financial and delivery information. Require the live
-    # customer/contact financial domain scope, not just stale membership IDs.
-    domain='finance.write' if permission=='shop.returns.create' else 'finance.read'
-    allowed=await customer_scope(user,domain)
-    ids=await db.customers.distinct('id',{'$and':[allowed,
-        {'id':{'$in':user.get('customer_ids',[])},'onboarding_state':{'$ne':'pending'},
-         'portal_enabled':{'$ne':False},'status':{'$nin':['blocked','suspended','archived']}}]})
+    # Orders and shipment notifications share the same live financial/contact
+    # customer scope. Keep order-only constraints on the order collection.
+    allowed=await portal_order_customer_scope(user,permission)
+    ids=await db.customers.distinct('id',allowed)
     if 'dealer' in user['roles']:
         org=user.get('organization_id')
         if not org:return {'id':{'$in':[]}}
@@ -92,7 +104,7 @@ def order_projection(row,user):
     if not staff(user) or 'shop.licenses.view' not in permissions(user):
         out.pop('license_fulfilments',None)
     if staff(user) and row.get('tool_registration_status'):
-        out['tool_registration_status']=row['tool_registration_status']
+        out['tool_registration_status']=row.get('tool_registration_status')
         if {'shop.orders.fulfil','tools.read','tools.write'} <= set(permissions(user)):
             out['tool_registrations']=row.get('tool_registrations',[])
     progress=order_progress(row)
