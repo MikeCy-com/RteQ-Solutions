@@ -2,7 +2,7 @@
 from fastapi import APIRouter,Depends
 from pydantic import Field,StrictBool
 from pymongo.errors import DuplicateKeyError
-from core import db,document,now,fail,require,staff,permissions,audit,Input,Result,customer_scope,rate_limit,PERMISSIONS
+from core import db,document,now,fail,require,staff,permissions,audit,Input,Result,customer_scope,rate_limit
 from auth import current_user
 from notification_policy import notification_preferences
 from notification_access import (can_receive_staff_event,permitted_legacy_notification,
@@ -121,15 +121,17 @@ async def notify(kind,entity_id=None,assigned_user_id=None,customer_id=None,summ
             users.append(assigned)
     ids=set()
     email_ids=set()
+    from auth import attach_role_capability_overrides
     for recipient in users:
-        if any(role not in PERMISSIONS for role in recipient.get('roles') or []):
-            from auth import attach_role_capability_overrides
-            try:
-                recipient=await attach_role_capability_overrides(recipient)
-            except Exception:
-                # A revoked, disabled or invalid custom role must not receive
-                # event content; access is checked again when the user reads.
-                continue
+        try:
+            # Built-in roles can also have reduced capabilities. Reload the
+            # same live policy used at sign-in and before email delivery;
+            # never trust overrides copied into an earlier user snapshot.
+            recipient=await attach_role_capability_overrides(recipient,database=db)
+        except Exception:
+            # Invalid/revoked roles or unavailable policies must not select
+            # a recipient for either channel. Read/send checks still apply.
+            continue
         if kind.startswith('sales.opportunity.') and assigned_user_id:
             effective_roles=set(recipient.get('roles') or [])|set(recipient.get('_role_scope_profiles') or [])
             if (recipient['id']!=assigned_user_id and
@@ -177,7 +179,7 @@ async def staff_event_email_context(job):
     if not recipient:return None
     from auth import attach_role_capability_overrides
     try:
-        recipient=await attach_role_capability_overrides(recipient)
+        recipient=await attach_role_capability_overrides(recipient,database=db)
     except Exception:
         return None
     notice=await db.staff_event_notifications.find_one(

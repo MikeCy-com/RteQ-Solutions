@@ -155,3 +155,171 @@ def test_custom_sales_role_is_selected_by_its_authorized_scope_profile(monkeypat
     assert stored[0]['recipient_user_ids']==['custom-staff-1']
     assert 'regional_sales' not in stored[0]['recipient_roles']
     assert 'sales_rep' in stored[0]['recipient_roles']
+
+
+@pytest.fixture
+def live_dispatch_db(monkeypatch):
+    """Use the real auth role loader with query-aware, isolated collections."""
+    import copy
+
+    def matches(row,query):
+        for key,value in query.items():
+            actual=row.get(key)
+            if isinstance(value,dict):
+                assert set(value)=={'$in'}
+                values=actual if isinstance(actual,list) else [actual]
+                if not set(values)&set(value['$in']):return False
+            elif isinstance(actual,list):
+                if value not in actual:return False
+            elif actual!=value:return False
+        return True
+
+    class Rows:
+        def __init__(self,rows=()):
+            self.rows=copy.deepcopy(list(rows))
+            self.reads=[]
+            self.error=None
+        def find(self,query,projection):
+            self.reads.append(copy.deepcopy(query))
+            if self.error:raise self.error
+            selected=[copy.deepcopy(row) for row in self.rows if matches(row,query)]
+            included={key for key,value in projection.items() if value and key!='_id'}
+            if included:
+                selected=[{key:row[key] for key in included if key in row} for row in selected]
+            return Cursor(selected)
+        async def find_one(self,query,projection):
+            rows=await self.find(query,projection).to_list(1)
+            return rows[0] if rows else None
+        async def insert_one(self,row):self.rows.append(copy.deepcopy(row))
+
+    def build(recipients,policies=(),custom_roles=()):
+        data=SimpleNamespace(users=Rows(recipients),roles=Rows(custom_roles),
+            role_capability_policies=Rows(policies),staff_event_notifications=Rows(),queued=[])
+        async def queue(notification_id,recipient_ids,strict=False):
+            if recipient_ids:data.queued.append((notification_id,set(recipient_ids)))
+        monkeypatch.setattr(notification_center,'db',data)
+        monkeypatch.setattr(notification_center,'_queue_staff_email_notices',queue)
+        return data
+    return build
+
+
+def dispatch_member(role='finance',channel='in_app',**changes):
+    return {'id':'member','roles':[role],'status':'active','email':'member@example.test',
+        'email_verified':True,'notification_preferences':{'in_app':channel=='in_app','email':channel=='email'},
+        **changes}
+
+
+@pytest.mark.parametrize('role,kind,permission',[
+    ('finance','payment.received','finance.read'),
+    ('customer_support','support.ticket.created','support.read'),
+    ('marketing','cms.updated','cms.write'),
+    ('sales_rep','sales.activity.created','sales.view'),
+    ('technician','support.ticket.assigned','support.read'),
+])
+@pytest.mark.parametrize('channel',['in_app','email'])
+@pytest.mark.parametrize('enabled',[True,False])
+def test_dispatch_reloads_builtin_policy_instead_of_saved_overrides(live_dispatch_db,role,kind,permission,channel,enabled):
+    member=dispatch_member(role,channel,
+        _role_capability_overrides={role:[] if enabled else [permission]})
+    data=live_dispatch_db([member],[{'role':role,'permissions':[permission] if enabled else []}])
+    result=asyncio.run(notification_center.notify(kind,
+        assigned_user_id='member' if role=='technician' else None))
+    assert bool(result) is enabled
+    assert len(data.role_capability_policies.reads)==1
+    if enabled:
+        assert data.staff_event_notifications.rows[0]['recipient_user_ids']==['member']
+        assert data.queued==([(result,{'member'})] if channel=='email' else [])
+    else:
+        assert data.staff_event_notifications.rows==[] and data.queued==[]
+    if role=='technician':
+        assert any(query.get('id')=='member' for query in data.users.reads)
+
+
+@pytest.mark.parametrize('channel',['in_app','email'])
+def test_dispatch_removing_policy_restores_defaults_not_stale_denial(live_dispatch_db,channel):
+    data=live_dispatch_db([dispatch_member(channel=channel,_role_capability_overrides={'finance':[]})])
+    result=asyncio.run(notification_center.notify('payment.received'))
+    assert result and data.staff_event_notifications.rows[0]['recipient_user_ids']==['member']
+    assert data.role_capability_policies.reads==[{'role':{'$in':['finance']}}]
+
+
+@pytest.mark.parametrize('channel',['in_app','email'])
+@pytest.mark.parametrize('denied',[False,True])
+def test_dispatch_live_role_policy_preserves_explicit_grants_and_denials(live_dispatch_db,channel,denied):
+    member=dispatch_member(channel=channel,grants=['finance.read'],
+        denials=['finance.read'] if denied else [])
+    data=live_dispatch_db([member],[{'role':'finance','permissions':[]}])
+    result=asyncio.run(notification_center.notify('payment.received'))
+    assert bool(result) is not denied
+    assert bool(data.staff_event_notifications.rows) is not denied
+    assert bool(data.queued) is (not denied and channel=='email')
+
+
+@pytest.mark.parametrize('channel',['in_app','email'])
+def test_dispatch_combines_live_capabilities_across_multiple_roles(live_dispatch_db,channel):
+    member=dispatch_member(channel=channel,roles=['finance','marketing'],
+        _role_capability_overrides={'finance':['finance.read'],'marketing':[]})
+    data=live_dispatch_db([member],[{'role':'finance','permissions':[]},
+        {'role':'marketing','permissions':['cms.write']}])
+    assert asyncio.run(notification_center.notify('payment.received')) is None
+    assert asyncio.run(notification_center.notify('cms.updated'))
+    assert len(data.staff_event_notifications.rows)==1
+    assert data.staff_event_notifications.rows[0]['kind']=='cms.updated'
+    assert data.staff_event_notifications.rows[0]['recipient_user_ids']==['member']
+
+
+@pytest.mark.parametrize('channel',['in_app','email'])
+@pytest.mark.parametrize('invalid',[None,'finance.read',[42],['settings.write']])
+def test_invalid_builtin_policy_skips_recipient_without_blocking_owner(live_dispatch_db,channel,invalid):
+    owner=dispatch_member('super_admin',channel,id='owner')
+    data=live_dispatch_db([dispatch_member(channel=channel),owner],
+        [{'role':'finance','permissions':invalid}])
+    result=asyncio.run(notification_center.notify('payment.received'))
+    assert result and data.staff_event_notifications.rows[0]['recipient_user_ids']==['owner']
+    assert data.queued==([(result,{'owner'})] if channel=='email' else [])
+
+
+@pytest.mark.parametrize('channel',['in_app','email'])
+def test_unavailable_policy_does_not_authorize_mutable_role(live_dispatch_db,channel):
+    data=live_dispatch_db([dispatch_member(channel=channel),
+        dispatch_member('super_admin',channel,id='owner')])
+    data.role_capability_policies.error=RuntimeError('isolated policy lookup unavailable')
+    result=asyncio.run(notification_center.notify('payment.received'))
+    assert result and data.staff_event_notifications.rows[0]['recipient_user_ids']==['owner']
+    assert data.queued==([(result,{'owner'})] if channel=='email' else [])
+
+
+@pytest.mark.parametrize('channel',['in_app','email'])
+def test_locked_owner_role_clears_stale_overrides_without_policy_lookup(live_dispatch_db,channel):
+    member=dispatch_member('super_admin',channel,_role_capability_overrides={'super_admin':[]})
+    data=live_dispatch_db([member])
+    data.role_capability_policies.error=AssertionError('Locked roles do not query capability policy')
+    assert asyncio.run(notification_center.notify('payment.received'))
+    assert data.staff_event_notifications.rows[0]['recipient_user_ids']==['member']
+    assert data.role_capability_policies.reads==[]
+
+
+@pytest.mark.parametrize('channel',['in_app','email'])
+@pytest.mark.parametrize('enabled',[True,False])
+def test_custom_dispatch_still_honors_live_scope_profile(live_dispatch_db,channel,enabled):
+    data=live_dispatch_db([dispatch_member('regional_finance',channel)],
+        [{'role':'finance','permissions':['finance.read'] if enabled else []}],
+        [{'key':'regional_finance','role_type':'custom','status':'active',
+          'scope_profile':'finance','permissions':['finance.read']}])
+    result=asyncio.run(notification_center.notify('payment.received'))
+    assert bool(result) is enabled
+    if enabled:
+        assert data.staff_event_notifications.rows[0]['recipient_user_ids']==['member']
+    else:
+        assert data.staff_event_notifications.rows==[] and data.queued==[]
+
+
+def test_email_send_reloads_same_policy_after_dispatch(live_dispatch_db):
+    data=live_dispatch_db([dispatch_member(channel='email')],
+        [{'role':'finance','permissions':['finance.read']}])
+    notice_id=asyncio.run(notification_center.notify('payment.received'))
+    job={'user_id':'member','notification_id':notice_id}
+    assert asyncio.run(notification_center.staff_event_email_context(job))['id']=='member'
+    data.role_capability_policies.rows[0]['permissions']=[]
+    assert asyncio.run(notification_center.staff_event_email_context(job)) is None
+    assert len(data.role_capability_policies.reads)==3
