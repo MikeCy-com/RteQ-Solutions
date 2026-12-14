@@ -79,6 +79,17 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/rteq-browser" --ignore-scripts --no-audit --no-fund --no-save playwright-core@1.58.2
           NODE_PATH="$RUNNER_TEMP/rteq-browser/node_modules" node scripts/portal_browser_smoke.cjs
+      - name: Verify customer mobile navigation, Settings alignment and status recovery
+        timeout-minutes: 3
+        run: NODE_PATH="$RUNNER_TEMP/rteq-browser/node_modules" node scripts/portal_mobile_ui_smoke.cjs
+      - name: Save synthetic customer UI screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: customer-portal-ui
+          path: artifacts/portal-ui/
+          if-no-files-found: ignore
+          retention-days: 7
 
   desktop-pos-policy:
     runs-on: ubuntu-latest
