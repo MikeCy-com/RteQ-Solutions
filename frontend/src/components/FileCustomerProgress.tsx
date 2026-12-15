@@ -1,6 +1,5 @@
 import React from 'react';
 import {CheckCircle2,Clock3,FileCheck2,FileCog,FileUp,ShieldCheck} from 'lucide-react';
-import '../file-customer-progress.css';
 import FileProcessingVisual from './FileProcessingVisual';
 
 type Props={progress?:any;items?:any[];language:string;stale?:boolean};

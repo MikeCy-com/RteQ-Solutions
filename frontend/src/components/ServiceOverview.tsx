@@ -1,6 +1,5 @@
 import React from 'react';
 import ServiceIllustration from './ServiceIllustration';
-import './ServiceOverview.css';
 
 type Props={kind:'support'|'remote';language:string;canCreate:boolean;children?:React.ReactNode};
 

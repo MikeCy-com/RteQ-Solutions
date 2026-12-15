@@ -106,7 +106,7 @@ jobs:
         working-directory: desktop/pos-shell
 
   backend-unit:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v7
@@ -121,7 +121,13 @@ jobs:
           httpx==0.28.1 requests==2.34.2 uvicorn==0.25.0
           pillow==13.0.0 PyYAML==6.0.2 rank-bm25==0.2.2 reportlab==4.4.10
       - name: Install invoice rendering font
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends fonts-dejavu-core
+        run: |
+          if [ ! -r /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ] || [ ! -r /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf ]; then
+            sudo apt-get -o Acquire::Retries=3 update
+            sudo apt-get install -y --no-install-recommends fonts-dejavu-core
+          fi
+          test -r /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
+          test -r /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf
       - name: Verify isolated backup policy
         run: python -m unittest discover -s deployment -p test_backup_database.py
       - name: Verify restricted MongoDB role policy

@@ -27,7 +27,6 @@ import ShopCreditActions from '../components/ShopCreditActions';
 import FileOrderRevisionChecklist from '../components/FileOrderRevisionChecklist';
 import FileOrderRevisionRequest from '../components/FileOrderRevisionRequest';
 import {categoryForFileAsset,defaultFileAssetCategory,fileCategoriesForRole,isReturnFileAsset} from '../file-asset-categories';
-import '../tuning-order.css';
 
 const localDate=()=>{const value=new Date();value.setMinutes(value.getMinutes()-value.getTimezoneOffset());return value.toISOString().slice(0,10);};
 // Draft monetary values stay as integer minor-unit digit strings until the API payload.
