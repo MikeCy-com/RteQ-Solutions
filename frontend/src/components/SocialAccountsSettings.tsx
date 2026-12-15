@@ -8,7 +8,7 @@ import {Badge,Button,Empty,Modal,Notice} from './Elements';
 import './SocialAccountsSettings.css';
 
 type Provider={provider:string;name:string;platforms:string[];scopes:string[];approval_note:string;configured:boolean;redirect_uri:string};
-type SocialAccount={id:string;provider:string;platform:string;external_id:string;name:string;avatar_url?:string;scopes:string[];status:string;connected_at:string;token_expires_at?:string|null;capabilities:{publish:boolean;comments:boolean;insights:boolean;advertising:boolean}};
+type SocialAccount={id:string;provider:string;platform:string;external_id:string;name:string;avatar_url?:string;scopes:string[];status:string;connected_at:string;token_expires_at?:string|null;token_expired?:boolean;capabilities:{publish:boolean;comments:boolean;insights:boolean;advertising:boolean}};
 type AccountData={providers:Provider[];accounts:SocialAccount[]};
 
 const providerCopy:any={
