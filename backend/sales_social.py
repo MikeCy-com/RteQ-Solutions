@@ -305,6 +305,8 @@ async def cancel_social_post(post_id: str, body: SocialPostCancel, user=Depends(
     old = await scoped_post(user, post_id)
     if old['status'] not in ('draft', 'planned', 'queued'):
         fail(409, 'SOCIAL_POST_LOCKED', 'A claimed, published or completed plan cannot be cancelled here.')
+    if old['status'] == 'queued':
+        await require(user, 'sales.social.manage')
     if body.revision != old.get('revision', 1):
         fail(409, 'VERSION_CONFLICT', 'This social post plan changed. Reload before saving.')
     updated_at = now()
@@ -864,6 +866,11 @@ async def process_social_publication(post):
         raise
     except Exception:
         await _finish_social_publication(post, 'publish_failed', publish_failure_code='preflight_failed')
+        return
+    # Do not begin a remote write if the claim no longer has sufficient time.
+    # Expired claims may already have been moved to manual review by a peer.
+    if datetime.fromisoformat(post['publish_lease_until']) <= datetime.now(timezone.utc) + timedelta(seconds=35):
+        await _finish_social_publication(post, 'publish_failed', publish_failure_code='lease_too_short')
         return
     try:
         result = await asyncio.wait_for(_send_facebook_post(account, payload), timeout=30)

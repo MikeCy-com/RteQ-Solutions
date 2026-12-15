@@ -1,4 +1,4 @@
-import React,{useEffect,useMemo,useState} from 'react';
+import React,{useMemo,useState} from 'react';
 import {ArrowLeft,CalendarDays,ChevronLeft,ChevronRight,Copy,Download,ExternalLink,Eye,Image,Plus,Save,Share2,Trash2} from 'lucide-react';
 import {Link} from 'react-router-dom';
 import {toast} from 'sonner';
@@ -41,7 +41,7 @@ export default function SocialCommerce(){
  const editable=(post:any)=>['draft','planned'].includes(post.status);
  const canPublish=(post:any)=>canManage&&editable(post)&&!post.asset_url&&post.channels?.length===1&&post.channels[0]==='facebook'&&post.account_ids?.length===1&&connectedAccounts.some(account=>account.id===post.account_ids[0]&&account.publish_ready);
  const pending=posts.some(post=>['queued','publishing'].includes(post.status));
- useEffect(()=>{if(!pending)return;const timer=window.setInterval(()=>{if(document.visibilityState==='visible')void load();},15000);return()=>window.clearInterval(timer);},[pending]);
+ useResourceEffect(()=>{if(!pending)return;const timer=window.setInterval(()=>{if(document.visibilityState==='visible')void load();},15000);return()=>window.clearInterval(timer);},[pending]);
  const approvePublish=async()=>{if(!publish||busy)return;setBusy(true);try{await api('/sales/social/posts/'+encodeURIComponent(publish.post.id)+'/publish','POST',{revision:publish.post.revision,mode:publish.mode});setPublish(null);setPreview(null);await load();toast.success(t('Publication queued.','Η δημοσίευση μπήκε στην ουρά.'));}catch(e){error(e);}finally{setBusy(false);}};
  return <div className="sales-workspace social-commerce" data-testid="social-commerce">
   <Link className="back-link" data-testid="social-marketing-back" to="/workspace/marketing"><ArrowLeft size={15}/>{t('Marketing','Μάρκετινγκ')}</Link>

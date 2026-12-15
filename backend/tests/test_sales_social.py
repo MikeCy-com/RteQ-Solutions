@@ -319,6 +319,7 @@ def test_worker_claims_only_approved_due_records_and_never_reclaims_uncertain(mo
 def test_worker_records_provider_confirmation_or_manual_review(monkeypatch, provider_result, expected):
     post = {'id': 'p', 'publish_due_at': datetime.now(timezone.utc).isoformat(),
             'publish_requested_by': 'u', 'product_id': 'product', 'product_slug': 'product',
+            'publish_lease_until': (datetime.now(timezone.utc) + timedelta(seconds=120)).isoformat(),
             'publish_account_id': 'a', 'channels': ['facebook'], 'caption': 'Update'}
     monkeypatch.setattr(social, 'db', SimpleNamespace(users=SimpleNamespace(
         find_one=AsyncMock(return_value={'id': 'u', 'roles': ['marketing']}))))
