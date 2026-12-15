@@ -19,7 +19,6 @@ import FileOrderRevisionChecklist from '../components/FileOrderRevisionChecklist
 import FileOrderRevisionRequest from '../components/FileOrderRevisionRequest';
 import FileTransferCard from '../components/FileTransferCard';
 import {categoryForFileAsset,defaultFileAssetCategory,fileCategoriesForRole,isReturnFileAsset} from '../file-asset-categories';
-import '../tuning-order.css';
 
 export default function TuningOrderDetail(){
  const{id}=useParams();const{t,error,local,user,language}=useApp();

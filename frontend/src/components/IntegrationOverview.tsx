@@ -1,6 +1,6 @@
 import React,{useState} from 'react';
 import {Link} from 'react-router-dom';
-import {ArrowUpRight,BrainCircuit,Database,HardDrive,Mail,Monitor,ShieldCheck,CreditCard} from 'lucide-react';
+import {ArrowUpRight,BrainCircuit,Database,HardDrive,Mail,Monitor,ShieldCheck,Share2} from 'lucide-react';
 import {api} from '../api';
 import {useApp} from '../context';
 import {useResourceEffect} from '../hooks';
@@ -26,7 +26,7 @@ export function IntegrationOverview(){
   {key:'scanner',title:el?'Έλεγχος αρχείων':'File scanning',icon:ShieldCheck,description:el?'Ελέγξτε τον σαρωτή και τις εργασίες ελέγχου αρχείων.':'Check scanner readiness and file scan jobs.',links:can('settings.write')?[{label:el?'Έλεγχοι αρχείων':'File scans',path:integrationPath('file_scans')}]:[]},
   {key:'private_storage',title:el?'Ιδιωτική αποθήκευση':'Private file storage',icon:HardDrive,description:el?'Προστατευμένα αρχεία και έλεγχος διατήρησης.':'Protected file storage and retention review.',links:can('settings.write')?[{label:el?'Διατήρηση αρχείων':'File retention',path:integrationPath('file_retention')}]:[]},
   {key:'remote',title:'TeamViewer',icon:Monitor,description:el?'Η σύνδεση απαιτεί επαληθευμένο πάροχο και συναίνεση πελάτη.':'Connection requires verified provider setup and customer consent.',links:can('remote.read')||can('remote.manage')?[{label:el?'Απομακρυσμένες συνεδρίες':'Remote sessions',path:'/workspace/remote'}]:[]},
-  {key:'card_payments',title:el?'Πάροχοι πληρωμών':'Payment providers',icon:CreditCard,description:el?'Η ετοιμότητα πληρωμών και οι σχετικές ροές ανήκουν στη Λογιστική.':'Payment readiness and provider workflows are managed in Accounting.',links:can('payments.events.view')?[{label:el?'Πάροχοι πληρωμών':'Payment providers',path:'/workspace/payments'}]:[]},
+  {key:'social',title:el?'Λογαριασμοί κοινωνικών δικτύων':'Social Accounts',icon:Share2,description:el?'Συνδέστε Meta, LinkedIn και TikTok μέσω εξουσιοδότησης OAuth.':'Connect Meta, LinkedIn and TikTok accounts through provider authorization.',links:can('sales.social.manage')?[{label:el?'Διαχείριση λογαριασμών':'Manage social accounts',path:integrationPath('social_accounts')}]:[]},
   {key:'transactions',title:el?'Συναλλαγές βάσης δεδομένων':'Database transactions',icon:Database,description:el?'Ετοιμότητα υποδομής για ατομικές συναλλαγές. Οι εγκρίσεις παραμένουν ξεχωριστές.':'Infrastructure readiness for atomic transactions. Business approvals remain separate.',links:[]},
  ];
  return <section className="integration-overview" data-testid="integration-overview">

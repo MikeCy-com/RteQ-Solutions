@@ -48,7 +48,7 @@ test('the actual Administration tabs open restored AI controls and existing emai
 test('a legacy AI settings query opens the same controls directly',async()=>{
  mockInitialSearch='tab=ai_settings';
  await act(async()=>root.render(<Administration/>));
- expect(container.querySelector('[data-testid="tab-integrations"]').getAttribute('aria-selected')).toBe('true');
+ expect(container.querySelector('[data-testid="administration-nav-integrations"]').getAttribute('aria-current')).toBe('page');
  expect(container.querySelector('[data-testid="tab-ai"]').getAttribute('aria-selected')).toBe('true');
  expect(container.querySelectorAll('[data-testid="ai-provider-controls"]')).toHaveLength(1);
 });

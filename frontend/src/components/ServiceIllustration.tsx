@@ -1,6 +1,5 @@
 import React from 'react';
 import {Cpu,FileCheck2,Headphones,MessagesSquare,Monitor,ShieldCheck} from 'lucide-react';
-import './ServiceIllustration.css';
 
 const endpoints={
  files:[Cpu,FileCheck2],

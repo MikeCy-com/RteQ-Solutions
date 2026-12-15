@@ -84,3 +84,17 @@
 .shop-register-tools form{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));align-items:end;gap:12px}
 .shop-register-tools form>*{min-width:0}
 .shop-register-tools select{width:100%;max-width:100%}
+
+
+/* Compact, scannable category directory cards. Keep hierarchy visible without oversized rows. */
+.shop-category-tree{border-left:2px solid #e5b17f;padding-left:8px}
+.shop-category-tree .shop-category-record{display:flex;align-items:center;gap:8px 10px;flex-wrap:wrap;padding:8px 11px;margin-top:5px;border:1px solid #e5e9e9;border-left:3px solid #d28b48;border-radius:7px;background:#fff;max-width:100%;min-height:0}
+.shop-category-tree .shop-category-record>strong{font-size:var(--fs-sm);line-height:1.35;min-width:120px;max-width:240px}
+.shop-category-tree .shop-category-record>p{flex:1 1 180px;min-width:100px;margin:0;color:#6b7880;font-size:var(--fs-2xs);line-height:1.4;overflow-wrap:anywhere}
+.shop-category-tree .shop-category-record .shop-category-path{display:inline;color:#516570;font-size:var(--fs-2xs);font-weight:600}
+.shop-category-tree .shop-category-record>.badge{font-size:var(--fs-2xs);padding:3px 7px}
+.shop-category-tree .shop-category-record .shop-brand-logo{width:34px;height:34px;object-fit:contain;padding:2px;margin:0}
+.shop-category-tree .shop-category-record footer{display:flex;align-items:center;justify-content:flex-end;gap:5px;flex-wrap:wrap;margin:0 0 0 auto;padding:0;border:0}
+.shop-category-tree .shop-category-record footer .btn{min-height:28px;padding:4px 8px;font-size:var(--fs-2xs)}
+.shop-category-tree .shop-category-order-buttons button{width:27px;height:27px}
+@media(max-width:680px){.shop-category-tree .shop-category-record{gap:7px;padding:8px}.shop-category-tree .shop-category-record>strong{flex:1 1 calc(100% - 65px);max-width:none}.shop-category-tree .shop-category-record>p{flex:1 1 100%;order:3}.shop-category-tree .shop-category-record footer{flex:1 1 100%;order:4;justify-content:flex-start;margin-left:0}}
