@@ -1,9 +1,10 @@
-import React,{useEffect,useState} from 'react';
+import React,{useState} from 'react';
 import {useSearchParams} from 'react-router-dom';
 import {ExternalLink,Facebook,Linkedin,Music2,RefreshCw,ShieldCheck,Unplug,Users} from 'lucide-react';
 import {toast} from 'sonner';
 import {api} from '../api';
 import {useApp} from '../context';
+import {useResourceEffect} from '../hooks';
 import {Badge,Button,Empty,Modal,Notice} from './Elements';
 import './SocialAccountsSettings.css';
 
@@ -32,8 +33,8 @@ export default function SocialAccountsSettings(){
  const[loading,setLoading]=useState(true),[busyProvider,setBusyProvider]=useState(''),[busyDisconnect,setBusyDisconnect]=useState(false),[disconnect,setDisconnect]=useState<SocialAccount|null>(null);
  const tr=(en:string,gr:string)=>el?gr:en;
  const load=async()=>{setLoading(true);try{setData(await api<AccountData>('/sales/social/accounts'));}catch(exception){error(exception);}finally{setLoading(false);}};
- useEffect(()=>{void load();},[]);
- useEffect(()=>{
+ useResourceEffect(()=>{void load();},[]);
+ useResourceEffect(()=>{
   const status=params.get('social');
   if(!status)return;
   const provider=params.get('provider')||'';
@@ -42,8 +43,8 @@ export default function SocialAccountsSettings(){
   else toast.error(reasonCopy[reason]||tr('Social account connection failed.','Η σύνδεση του λογαριασμού απέτυχε.'));
   const next=new URLSearchParams(params);next.delete('social');next.delete('provider');next.delete('reason');setParams(next,{replace:true});
   if(status==='connected')void load();
- },[params,setParams]);
- useEffect(()=>{
+ },[params.toString()]);
+ useResourceEffect(()=>{
   const onMessage=(event:MessageEvent)=>{
    if(event.origin!==window.location.origin||event.data?.type!=='rteq-social-oauth')return;
    setBusyProvider('');
@@ -56,7 +57,7 @@ export default function SocialAccountsSettings(){
   };
   window.addEventListener('message',onMessage);
   return()=>window.removeEventListener('message',onMessage);
- },[]);
+ },[language]);
  const connect=async(provider:string)=>{
   setBusyProvider(provider);
   // Open the window synchronously from the click so browser popup blockers

@@ -1,7 +1,6 @@
 import React,{useCallback,useEffect,useRef,useState} from 'react';
 import {Cable,CheckCircle2,CloudUpload,FileCheck2,RefreshCw,WifiOff} from 'lucide-react';
 import {uploadFileWithProgress} from '../api';
-import './FileTransferCard.css';
 
 type Props={
  orderId:string;

@@ -23,6 +23,15 @@ import AiLegacyRedirect from './components/AiLegacyRedirect';
 import {AI_ADMIN_ROOT,AI_PROVIDER_SETTINGS} from './ai-paths';
 import {AboutPage,RebrandPage} from './pages/CompanyStory';
 import './App.css';
+// Shared service and order styles have one deterministic order across lazy routes.
+import './tuning-order.css';
+import './file-processing-visual.css';
+import './file-customer-progress.css';
+import './components/FileTransferCard.css';
+import './components/FileOrderJourney.css';
+import './components/ServiceIllustration.css';
+import './components/ServiceOverview.css';
+import './components/RemoteJourney.css';
 import './installed.css';
 const NotificationDetail=React.lazy(()=>import('./pages/NotificationDetail'));
 const CrmLeads=React.lazy(()=>import('./pages/CrmLeads'));

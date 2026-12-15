@@ -1,7 +1,6 @@
 import React from 'react';
 import {CheckCircle2,Clock3,FileDown,FileUp,ShieldCheck} from 'lucide-react';
 import {categoryForFileAsset} from '../file-asset-categories';
-import './FileOrderJourney.css';
 
 type Props={order:any;language:string;onRefresh:()=>void};
 export function originalFileState(order:any){

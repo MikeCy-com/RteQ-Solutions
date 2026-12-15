@@ -1,6 +1,5 @@
 import React from 'react';
 import {CheckCheck, Cpu, FileCode2, ScanLine, ShieldCheck} from 'lucide-react';
-import '../file-processing-visual.css';
 
 type Stage='awaiting_upload'|'upload_received'|'received'|'received_by_technician'|
  'processing'|'revision_processing'|'quality_check'|'additional_review'|'ready'|'cancelled';

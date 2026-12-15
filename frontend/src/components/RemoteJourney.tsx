@@ -1,6 +1,5 @@
 import React from 'react';
 import {CheckCircle2,Headphones,MonitorUp,ShieldCheck,UserRoundCheck} from 'lucide-react';
-import './RemoteJourney.css';
 
 type Props={state:string;language:string;compact?:boolean;};
 const completed=(state:string)=>['completed'].includes(state);
