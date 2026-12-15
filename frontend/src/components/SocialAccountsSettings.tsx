@@ -8,7 +8,7 @@ import {Badge,Button,Empty,Modal,Notice} from './Elements';
 import './SocialAccountsSettings.css';
 
 type Provider={provider:string;name:string;platforms:string[];scopes:string[];approval_note:string;configured:boolean;redirect_uri:string};
-type SocialAccount={id:string;provider:string;platform:string;external_id:string;name:string;avatar_url?:string;scopes:string[];status:string;connected_at:string;token_expires_at?:string|null;capabilities:{publish:boolean;comments:boolean;insights:boolean;advertising:boolean}};
+type SocialAccount={id:string;provider:string;platform:string;external_id:string;name:string;avatar_url?:string;scopes:string[];status:string;connected_at:string;token_expires_at?:string|null;token_expired?:boolean;publish_ready?:boolean;capabilities:{publish:boolean;comments:boolean;insights:boolean;advertising:boolean}};
 type AccountData={providers:Provider[];accounts:SocialAccount[]};
 
 const providerCopy:any={
@@ -43,10 +43,35 @@ export default function SocialAccountsSettings(){
   const next=new URLSearchParams(params);next.delete('social');next.delete('provider');next.delete('reason');setParams(next,{replace:true});
   if(status==='connected')void load();
  },[params,setParams]);
+ useEffect(()=>{
+  const onMessage=(event:MessageEvent)=>{
+   if(event.origin!==window.location.origin||event.data?.type!=='rteq-social-oauth')return;
+   setBusyProvider('');
+   if(event.data.status==='connected'){
+    toast.success(tr('Social account connected.','Ο λογαριασμός κοινωνικού δικτύου συνδέθηκε.'));
+    void load();
+   }else{
+    toast.error(reasonCopy[event.data.reason]||tr('Social account connection failed.','Η σύνδεση του λογαριασμού απέτυχε.'));
+   }
+  };
+  window.addEventListener('message',onMessage);
+  return()=>window.removeEventListener('message',onMessage);
+ },[]);
  const connect=async(provider:string)=>{
   setBusyProvider(provider);
-  try{const result=await api<{authorization_url:string}>('/sales/social/oauth/'+provider+'/start');window.location.assign(result.authorization_url);}
-  catch(exception){error(exception);setBusyProvider('');}
+  // Open the window synchronously from the click so browser popup blockers
+  // allow the provider's own authorization/consent screen to appear.
+  const popup=window.open('about:blank','rteq-social-oauth','popup,width=620,height=760,resizable,scrollbars');
+  let closeWatch:number|undefined;
+  if(popup)closeWatch=window.setInterval(()=>{if(popup.closed){window.clearInterval(closeWatch);setBusyProvider('');}},500);
+  try{
+   const result=await api<{authorization_url:string}>('/sales/social/oauth/'+provider+'/start','POST');
+   if(popup&&!popup.closed)popup.location.href=result.authorization_url;
+   else window.location.assign(result.authorization_url);
+  }catch(exception){
+   if(closeWatch)window.clearInterval(closeWatch);
+   popup?.close();error(exception);setBusyProvider('');
+  }
  };
  const disconnectAccount=async()=>{
   if(!disconnect)return;setBusyDisconnect(true);

@@ -179,13 +179,14 @@ def test_start_social_oauth_creates_one_time_hashed_state_and_returns_only_autho
     monkeypatch.setattr(social, 'db', SimpleNamespace(sales_social_oauth_states=states))
     monkeypatch.setattr(social, 'require', AsyncMock())
     monkeypatch.setattr(social, 'rate_limit', AsyncMock())
-    result = asyncio.run(social.start_social_oauth('meta', user={'id': 'admin-1'}))
+    result = asyncio.run(social.start_social_oauth('meta', user={'id': 'admin-1', '_session': {'id': 'session-1'}}))
     query = parse_qs(urlparse(result['authorization_url']).query)
     state = query['state'][0]
     assert query['client_id'] == ['meta-app-id']
     assert query['redirect_uri'] == ['http://localhost/api/v1/sales/social/oauth/meta/callback']
     assert saved['state_hash'] == digest(state)
     assert saved['user_id'] == 'admin-1'
+    assert saved['session_id'] == 'session-1'
     assert saved['provider'] == 'meta'
     assert saved['expires_at'] > datetime.now(timezone.utc)
     assert 'meta-app-secret' not in result['authorization_url']
@@ -260,3 +261,89 @@ def test_social_post_saves_only_selected_account_metadata_and_platforms(monkeypa
     assert [row['name'] for row in result['account_snapshots']] == ['rteq.official', 'RTEQ LinkedIn']
     assert 'access_token' not in str(result)
     assert 'token_ciphertext' not in str(result)
+
+
+def test_publication_requires_explicit_gate_and_page_task(monkeypatch):
+    account = {'id': 'a', 'provider': 'meta', 'platform': 'facebook', 'status': 'connected',
+               'external_id': '123', 'token_ciphertext': 'encrypted',
+               'scopes': list(social.FACEBOOK_PUBLISH_SCOPES), 'page_tasks': ['CREATE_CONTENT']}
+    monkeypatch.setenv('META_APP_ID', 'test-id')
+    monkeypatch.setenv('META_APP_SECRET', 'test-secret')
+    monkeypatch.delenv('SOCIAL_FACEBOOK_PUBLISH_ENABLED', raising=False)
+    assert social._facebook_publish_blocker(account) == 'publishing_disabled'
+    monkeypatch.setenv('SOCIAL_FACEBOOK_PUBLISH_ENABLED', '1')
+    assert social._facebook_publish_blocker(account) is None
+    assert social._facebook_publish_blocker({**account, 'page_tasks': []}) == 'page_task_missing'
+    assert social._facebook_publish_blocker({**account, 'scopes': ['pages_manage_posts']}) == 'permissions_missing'
+    assert social._facebook_publish_blocker({**account, 'token_expires_at': '2000-01-01T00:00:00+00:00'}) == 'account_expired'
+
+
+def test_publication_due_rejects_missing_or_past_schedule():
+    moment = datetime.now(timezone.utc)
+    assert social._publication_due({}, 'now', moment) == moment.isoformat()
+    for value in (None, '2000-01-01T00:00:00+00:00', '2030-01-01T00:00:00'):
+        with pytest.raises(HTTPException):
+            social._publication_due({'scheduled_at': value}, 'scheduled', moment)
+    due = moment + timedelta(hours=1)
+    assert social._publication_due({'scheduled_at': due.isoformat()}, 'scheduled', moment) == due.isoformat()
+
+
+def test_facebook_payload_uses_canonical_product_campaign_link():
+    payload = social._facebook_post_payload({'id': 'p', 'product_slug': 'diagnostic-tool',
+        'language': 'en', 'channels': ['facebook'], 'caption': 'Product update', 'hashtags': ['RTEQ']})
+    assert payload['message'] == 'Product update\n\n#RTEQ'
+    assert payload['link'].startswith(social.ORIGIN + '/products/diagnostic-tool?')
+    assert 'utm_source=facebook' in payload['link']
+    assert payload['published'] == 'true'
+
+
+def test_worker_claims_only_approved_due_records_and_never_reclaims_uncertain(monkeypatch):
+    collection = SimpleNamespace(find_one_and_update=AsyncMock(), update_many=AsyncMock())
+    monkeypatch.setattr(social, 'db', SimpleNamespace(sales_social_posts=collection))
+    asyncio.run(social.claim_social_publication())
+    query, update = collection.find_one_and_update.await_args.args
+    assert query['status'] == 'queued'
+    assert '$lte' in query['publish_due_at']
+    assert update['$set']['status'] == 'publishing'
+    asyncio.run(social.recover_expired_social_publications())
+    query, update = collection.update_many.await_args.args
+    assert query['status'] == 'publishing'
+    assert update['$set']['status'] == 'publish_review'
+
+
+@pytest.mark.parametrize('provider_result, expected', [
+    ({'id': '123_456'}, 'published'),
+    ({}, 'publish_review'),
+    (RuntimeError('transport error'), 'publish_review'),
+])
+def test_worker_records_provider_confirmation_or_manual_review(monkeypatch, provider_result, expected):
+    post = {'id': 'p', 'publish_due_at': datetime.now(timezone.utc).isoformat(),
+            'publish_requested_by': 'u', 'product_id': 'product', 'product_slug': 'product',
+            'publish_account_id': 'a', 'channels': ['facebook'], 'caption': 'Update'}
+    monkeypatch.setattr(social, 'db', SimpleNamespace(users=SimpleNamespace(
+        find_one=AsyncMock(return_value={'id': 'u', 'roles': ['marketing']}))))
+    monkeypatch.setattr(social, 'attach_role_capability_overrides', AsyncMock())
+    monkeypatch.setattr(social, '_publication_account', AsyncMock(return_value={'id': 'a'}))
+    monkeypatch.setattr(social, 'published_product', AsyncMock(return_value={'product_slug': 'product'}))
+    send = AsyncMock(side_effect=provider_result) if isinstance(provider_result, Exception) else AsyncMock(return_value=provider_result)
+    monkeypatch.setattr(social, '_send_facebook_post', send)
+    finish = AsyncMock()
+    monkeypatch.setattr(social, '_finish_social_publication', finish)
+    asyncio.run(social.process_social_publication(post))
+    assert send.await_count == 1
+    assert finish.await_args.args[1] == expected
+    if expected == 'published':
+        assert finish.await_args.kwargs['provider_post_id'] == '123_456'
+
+
+def test_worker_rechecks_revoked_permissions_before_dispatch(monkeypatch):
+    post = {'id': 'p', 'publish_due_at': datetime.now(timezone.utc).isoformat(), 'publish_requested_by': 'u'}
+    monkeypatch.setattr(social, 'db', SimpleNamespace(users=SimpleNamespace(
+        find_one=AsyncMock(return_value={'id': 'u', 'roles': ['sales_rep']}))))
+    monkeypatch.setattr(social, 'attach_role_capability_overrides', AsyncMock())
+    send, finish = AsyncMock(), AsyncMock()
+    monkeypatch.setattr(social, '_send_facebook_post', send)
+    monkeypatch.setattr(social, '_finish_social_publication', finish)
+    asyncio.run(social.process_social_publication(post))
+    send.assert_not_awaited()
+    assert finish.await_args.args[1] == 'publish_failed'

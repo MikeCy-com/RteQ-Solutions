@@ -1,4 +1,10 @@
-export const BUSINESS_HINTS={
+export const BUSINESS_HINTS:Record<string,{en:string;el:string}>={
+ wallet_available:{en:'Available balance of service credits in your wallet, excluding credits currently reserved.',el:'Διαθέσιμο υπόλοιπο πιστωτικών μονάδων υπηρεσιών στο πορτοφόλι, χωρίς τις δεσμευμένες μονάδες.'},
+ open_tickets:{en:'Support tickets counted within your authorized workspace or customer account.',el:'Αιτήματα υποστήριξης που υπολογίζονται στο εξουσιοδοτημένο περιβάλλον ή στον λογαριασμό πελάτη σας.'},
+ registered_tools:{en:'Tool and licence entitlements associated with your customer account.',el:'Δικαιώματα εργαλείων και αδειών που συνδέονται με τον λογαριασμό πελάτη σας.'},
+ file_queue:{en:'File service orders in the dashboard scope. Open File Services to view their individual status.',el:'Παραγγελίες υπηρεσιών αρχείων στο εύρος του πίνακα. Ανοίξτε τις Υπηρεσίες Αρχείων για την κατάσταση κάθε παραγγελίας.'},
+ active_customers:{en:'Customers counted by this workspace dashboard, within your permitted customer scope.',el:'Πελάτες που υπολογίζονται στον πίνακα εργασίας, στο επιτρεπόμενο εύρος πελατών.'},
+ unread_messages:{en:'Unread message count for this workspace. Open Messages to review conversations.',el:'Αριθμός μη αναγνωσμένων μηνυμάτων στον χώρο εργασίας. Ανοίξτε τα Μηνύματα για τις συνομιλίες.'},
  gross_merchandise:{
   en:'Sum of immutable merchandise subtotals on verified-paid/refunded orders created in the selected period.',
   el:'Το άθροισμα των αμετάβλητων υποσυνόλων αξίας εμπορευμάτων από παραγγελίες με επαληθευμένη πληρωμή ή επιστροφή, που δημιουργήθηκαν στην επιλεγμένη περίοδο.',
@@ -28,7 +34,7 @@ export const BUSINESS_HINTS={
   el:'Επαληθευμένες εισπράξεις ηλεκτρονικού καταστήματος μέσω Stripe ή Revolut. Εξαιρούνται σύνδεσμοι πληρωμής τιμολογίων και πωλήσεις POS. Τα ποσά είναι σύνολα παραγγελιών μείον επιβεβαιωμένες επιστροφές και δεν αποτελούν εκκαθαρίσεις ή πληρωμές εμπόρου.',
  },
 };
-export function businessHint(key,language='en',fallback=''){
+export function businessHint(key:string,language='en',fallback=''){
  const row=BUSINESS_HINTS[key];
  return row?.[language==='el'?'el':'en']||fallback||'';
 }

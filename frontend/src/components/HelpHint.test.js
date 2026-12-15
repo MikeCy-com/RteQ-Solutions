@@ -3,8 +3,8 @@ import {createRoot} from 'react-dom/client';
 import HelpHint from './HelpHint';
 globalThis.IS_REACT_ACT_ENVIRONMENT=true;
 let root,container;
-beforeEach(()=>{container=document.createElement('div');root=createRoot(container);});
-afterEach(async()=>{await act(async()=>root.unmount());document.body.innerHTML='';});
+beforeEach(()=>{container=document.createElement('div');document.body.appendChild(container);root=createRoot(container);});
+afterEach(async()=>{await act(async()=>root.unmount());container.remove();});
 test('opens a compact accessible explanation when the exclamation hint is clicked',async()=>{
  await act(async()=>root.render(<HelpHint title="Net collected" content="Verified collected total including tax and shipping, less provider-confirmed refunds."/>));
  const trigger=container.querySelector('button');

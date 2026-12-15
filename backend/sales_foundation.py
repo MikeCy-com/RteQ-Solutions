@@ -66,6 +66,8 @@ async def initialize_sales():
     await db.sales_social_oauth_states.create_index('state_hash', unique=True, name='sales_social_oauth_state_hash')
     await db.sales_social_oauth_states.create_index('expires_at', expireAfterSeconds=0, name='sales_social_oauth_state_expiry')
     await db.sales_social_posts.create_index([('status', 1), ('scheduled_at', 1), ('id', 1)])
+    await db.sales_social_posts.create_index([('status', 1), ('publish_due_at', 1), ('id', 1)])
+    await db.sales_social_posts.create_index([('status', 1), ('publish_lease_until', 1)])
     await db.partner_profiles.create_index('organization_id', unique=True, name='partner_profile_by_organization')
     await db.partner_profiles.create_index([('status', 1), ('updated_at', -1), ('id', 1)], name='partner_profiles_by_status')
     while True:
