@@ -28,7 +28,7 @@ test('shows verified product performance and exports the selected month',async()
  const help=container.querySelector('button[aria-label="More information: Gross merchandise"]');
  expect(help).not.toBeNull();
  await act(async()=>help.click());
- expect(document.body.querySelector('[data-testid="help-hint-popover"]').textContent).toContain('immutable merchandise subtotals');
+ expect(document.body.querySelector('[data-testid="help-hint-popover"]').textContent).toContain('selected UTC payment month');
  await act(async()=>document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'})));
  expect(document.body.querySelector('[data-testid="help-hint-popover"]')).toBeNull();
  const month=container.querySelector('[data-testid="sales-product-report-month"]').value;
