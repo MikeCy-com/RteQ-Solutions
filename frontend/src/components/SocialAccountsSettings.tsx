@@ -9,7 +9,7 @@ import {Badge,Button,Empty,Modal,Notice} from './Elements';
 import './SocialAccountsSettings.css';
 
 type Provider={provider:string;name:string;platforms:string[];scopes:string[];approval_note:string;configured:boolean;redirect_uri:string};
-type SocialAccount={id:string;provider:string;platform:string;external_id:string;name:string;avatar_url?:string;scopes:string[];status:string;connected_at:string;token_expires_at?:string|null;token_expired?:boolean;publish_ready?:boolean;capabilities:{publish:boolean;comments:boolean;insights:boolean;advertising:boolean}};
+type SocialAccount={id:string;provider:string;platform:string;external_id:string;name:string;avatar_url?:string;scopes:string[];status:string;connected_at:string;token_expires_at?:string|null;token_expired?:boolean;publish_ready?:boolean;engagement_ready?:boolean;capabilities:{publish:boolean;comments:boolean;insights:boolean;advertising:boolean}};
 type AccountData={providers:Provider[];accounts:SocialAccount[]};
 
 const providerCopy:any={
@@ -104,7 +104,7 @@ export default function SocialAccountsSettings(){
      <div className="social-provider-accounts"><div className="social-provider-accounts-heading"><strong>{tr('Connected accounts','Συνδεδεμένοι λογαριασμοί')}</strong><span>{accounts.length}</span></div>
       {accounts.length?accounts.map(account=><div className="social-connected-account" key={account.id} data-testid={'social-account-'+account.id}>
        <div className="social-connected-avatar">{account.avatar_url?<img src={account.avatar_url} alt=""/>:<Glyph size={18}/>}</div>
-       <div className="social-connected-copy"><strong>{account.name}</strong><Badge value={account.token_expired?'expired':account.status}/><small>{platformCopy[account.platform]||account.platform} · ID {account.external_id}</small><div className="social-account-capabilities">{Object.entries(account.capabilities||{}).map(([key,value])=><span key={key} className={value?'is-enabled':'is-disabled'}><i/>{capabilityLabel(key)}</span>)}</div></div>
+       <div className="social-connected-copy"><strong>{account.name}</strong><Badge value={account.token_expired?'expired':account.status}/><small>{platformCopy[account.platform]||account.platform} · ID {account.external_id}</small><small>{tr('Provider-granted permissions (not feature readiness)','Δικαιώματα παρόχου (όχι ετοιμότητα λειτουργιών)')}</small><div className="social-account-capabilities">{Object.entries(account.capabilities||{}).map(([key,value])=><span key={key} className={value?'is-enabled':'is-disabled'}><i/>{capabilityLabel(key)}</span>)}</div><small>{account.publish_ready?tr('Facebook link publishing: ready','Δημοσίευση συνδέσμου Facebook: έτοιμη'):tr('Direct publishing: not enabled','Άμεση δημοσίευση: μη ενεργή')}</small><small>{account.engagement_ready?tr('Facebook engagement: ready','Αλληλεπίδραση Facebook: έτοιμη'):tr('Engagement: unavailable','Αλληλεπίδραση: μη διαθέσιμη')}</small></div>
        <Button variant="secondary small" disabled={busyDisconnect} onClick={()=>setDisconnect(account)}><Unplug size={14}/>{tr('Disconnect','Αποσύνδεση')}</Button>
       </div>):<p className="social-no-accounts">{tr('No accounts connected for this provider yet.','Δεν υπάρχουν ακόμη συνδεδεμένοι λογαριασμοί για αυτόν τον πάροχο.')}</p>}
      </div>

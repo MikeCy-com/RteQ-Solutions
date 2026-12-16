@@ -5,6 +5,8 @@ export const BUSINESS_HINTS:Record<string,{en:string;el:string}>={
  file_queue:{en:'File service orders in the dashboard scope. Open File Services to view their individual status.',el:'Παραγγελίες υπηρεσιών αρχείων στο εύρος του πίνακα. Ανοίξτε τις Υπηρεσίες Αρχείων για την κατάσταση κάθε παραγγελίας.'},
  active_customers:{en:'Customers counted by this workspace dashboard, within your permitted customer scope.',el:'Πελάτες που υπολογίζονται στον πίνακα εργασίας, στο επιτρεπόμενο εύρος πελατών.'},
  unread_messages:{en:'Unread message count for this workspace. Open Messages to review conversations.',el:'Αριθμός μη αναγνωσμένων μηνυμάτων στον χώρο εργασίας. Ανοίξτε τα Μηνύματα για τις συνομιλίες.'},
+ facebook_comments:{en:'Total top-level comments reported by Facebook for this post, subject to provider permissions and visibility. The list shows at most 25 text comments; replies are not included.',el:'Σύνολο σχολίων πρώτου επιπέδου που αναφέρει το Facebook, με βάση τα δικαιώματα και την ορατότητα. Η λίστα δείχνει έως 25 σχόλια κειμένου, χωρίς απαντήσεις.'},
+ facebook_reactions:{en:'Aggregate reactions reported by Facebook for this post. A dash means the provider did not return a verified count; it does not mean zero.',el:'Συνολικές αντιδράσεις που αναφέρει το Facebook για την ανάρτηση. Η παύλα σημαίνει ότι ο πάροχος δεν επέστρεψε επιβεβαιωμένο αριθμό, όχι μηδέν.'},
  gross_merchandise:{
   en:'Sum of immutable merchandise subtotals on verified-paid/refunded orders created in the selected period.',
   el:'Το άθροισμα των αμετάβλητων υποσυνόλων αξίας εμπορευμάτων από παραγγελίες με επαληθευμένη πληρωμή ή επιστροφή, που δημιουργήθηκαν στην επιλεγμένη περίοδο.',

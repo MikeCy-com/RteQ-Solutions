@@ -438,6 +438,7 @@ def _social_account_response(row):
         'token_expires_at': expiry,
         'token_expired': bool(expiry and expiry <= now()),
         'publish_ready': _facebook_publish_blocker(row) is None,
+        'engagement_ready': _facebook_engagement_blocker(row) is None,
     }
 
 
@@ -717,11 +718,9 @@ PUBLISH_LEASE_SECONDS = 120
 PUBLISH_MAX_LATENESS_SECONDS = 900
 
 
-def _facebook_publish_blocker(account):
+def _facebook_page_blocker(account):
     if account.get('provider') != 'meta' or account.get('platform') != 'facebook':
         return 'unsupported_platform'
-    if os.environ.get('SOCIAL_FACEBOOK_PUBLISH_ENABLED', '0') != '1':
-        return 'publishing_disabled'
     if not account.get('token_ciphertext') or account.get('status') != 'connected':
         return 'account_disconnected'
     if not re.fullmatch(r'[0-9]{1,40}', str(account.get('external_id') or '')):
@@ -733,12 +732,37 @@ def _facebook_publish_blocker(account):
                 return 'account_expired'
         except (ValueError, TypeError):
             return 'account_expired'
+    if not _social_provider_config('meta')['configured']:
+        return 'provider_not_configured'
+    return None
+
+
+def _facebook_publish_blocker(account):
+    if account.get('provider') != 'meta' or account.get('platform') != 'facebook':
+        return 'unsupported_platform'
+    if os.environ.get('SOCIAL_FACEBOOK_PUBLISH_ENABLED', '0') != '1':
+        return 'publishing_disabled'
+    blocker = _facebook_page_blocker(account)
+    if blocker:
+        return blocker
     if not FACEBOOK_PUBLISH_SCOPES <= set(account.get('scopes') or []):
         return 'permissions_missing'
     if not {'CREATE_CONTENT', 'PROFILE_PLUS_CREATE_CONTENT'} & set(account.get('page_tasks') or []):
         return 'page_task_missing'
-    if not _social_provider_config('meta')['configured']:
-        return 'provider_not_configured'
+    return None
+
+
+FACEBOOK_ENGAGEMENT_SCOPES = {'pages_read_engagement', 'pages_read_user_content', 'pages_show_list'}
+
+
+def _facebook_engagement_blocker(account):
+    blocker = _facebook_page_blocker(account)
+    if blocker:
+        return blocker
+    if not FACEBOOK_ENGAGEMENT_SCOPES <= set(account.get('scopes') or []):
+        return 'permissions_missing'
+    if not {'MODERATE', 'PROFILE_PLUS_MODERATE'} & set(account.get('page_tasks') or []):
+        return 'page_task_missing'
     return None
 
 
@@ -809,16 +833,96 @@ def _facebook_post_payload(post):
     return {'message': caption, 'link': ORIGIN + links[0]['path'], 'published': 'true'}
 
 
-async def _send_facebook_post(account, payload):
+def _facebook_graph_context(account):
     from cryptography.fernet import Fernet
     token = Fernet(os.environ['ENCRYPTION_KEY'].encode()).decrypt(account['token_ciphertext'].encode()).decode()
     version = _social_provider_config('meta')['graph_version']
     if not re.fullmatch(r'v[0-9]+\.[0-9]+', version):
         raise ValueError('invalid_graph_version')
+    return f"https://graph.facebook.com/{version}", {'Authorization': f'Bearer {token}'}
+
+
+async def _send_facebook_post(account, payload):
+    graph, headers = _facebook_graph_context(account)
     # No transparent retries or redirects for a non-idempotent provider write.
     return await _social_http_json('POST',
-        f"https://graph.facebook.com/{version}/{account['external_id']}/feed",
-        data=payload, headers={'Authorization': f'Bearer {token}'})
+        f"{graph}/{account['external_id']}/feed", data=payload, headers=headers)
+
+
+def _provider_count(edge):
+    summary = edge.get('summary') if isinstance(edge, dict) else None
+    count = summary.get('total_count') if isinstance(summary, dict) else None
+    return count if type(count) is int and count >= 0 else None
+
+
+async def _engagement_target(post):
+    # The caller supplies only the internal RTEQ post ID. Never accept a raw
+    # Graph object ID, account ID, provider URL or access token from the browser.
+    ids = post.get('account_ids') or []
+    snapshots = post.get('account_snapshots') or []
+    if (post.get('status') != 'published' or post.get('channels') != ['facebook']
+            or len(ids) != 1 or len(snapshots) != 1 or post.get('publish_account_id') != ids[0]):
+        fail(409, 'SOCIAL_ENGAGEMENT_NOT_PUBLISHED', 'Engagement is available for confirmed Facebook Page publications only.')
+    account = await db.sales_social_accounts.find_one({'id': ids[0], 'status': 'connected'}, {'_id': 0})
+    if not account or _facebook_engagement_blocker(account):
+        fail(409, 'SOCIAL_ENGAGEMENT_NOT_READY', 'Reconnect the Facebook Page with its required reading and moderation permissions.')
+    snapshot = snapshots[0]
+    page_id = str(account['external_id'])
+    external = post.get('provider_post_id')
+    if (snapshot.get('id') != account['id'] or snapshot.get('external_id') != account['external_id']
+            or snapshot.get('platform') != 'facebook' or snapshot.get('provider') != 'meta'
+            or not isinstance(external, str) or not re.fullmatch(re.escape(page_id) + r'_[0-9]{1,80}', external)):
+        fail(409, 'SOCIAL_ENGAGEMENT_TARGET_CHANGED', 'The confirmed provider post does not match the connected Page.')
+    return account, external
+
+
+@router.get('/posts/{post_id}/engagement', response_model=Result)
+async def social_post_engagement(post_id: str, user=Depends(current_user)):
+    """On-demand, read-only view of Page-visible comments and reaction count."""
+    await require(user, 'sales.social.manage')
+    if not staff(user):
+        fail(403, 'STAFF_REQUIRED', 'Only authorized staff can review engagement.')
+    post = await scoped_post(user, post_id)
+    account, external = await _engagement_target(post)
+    await rate_limit('social-engagement:' + user['id'], limit=12, seconds=60)
+    try:
+        graph, headers = _facebook_graph_context(account)
+        raw = await _social_http_json('GET', f'{graph}/{external}/comments',
+            params={'fields': 'message,created_time', 'filter': 'toplevel', 'limit': 25,
+                    'summary': 'total_count'}, headers=headers)
+        rows = raw.get('data')
+        if not isinstance(rows, list):
+            raise ValueError('invalid_comments_response')
+        # Render only the required fields. Do not retain comment text, profile
+        # identities, access tokens, raw errors or provider paging URLs in RTEQ.
+        comments = []
+        for row in rows[:25]:
+            if not isinstance(row, dict):
+                continue
+            message = row.get('message')
+            created = row.get('created_time')
+            if not isinstance(message, str) or not message.strip():
+                continue
+            comments.append({'message': message[:4000],
+                'created_at': created[:64] if isinstance(created, str) else None})
+        count = _provider_count(raw)
+        paging = raw.get('paging') or {}
+        more = (isinstance(paging, dict) and bool(paging.get('next'))) or len(rows) > 25
+    except Exception:
+        fail(502, 'SOCIAL_ENGAGEMENT_UNAVAILABLE', 'Facebook comments could not be retrieved. Check the Page connection and permissions.')
+    # An unavailable aggregate is unknown, not zero. Do not return reactor IDs.
+    reaction_count = None
+    try:
+        detail = await _social_http_json('GET', f'{graph}/{external}',
+            params={'fields': 'id,reactions.limit(0).summary(total_count)'}, headers=headers)
+        if detail.get('id') == external:
+            reaction_count = _provider_count(detail.get('reactions'))
+    except Exception:
+        pass
+    return {'post_id': post_id, 'provider': 'facebook', 'provider_post_id': external,
+            'comments': comments, 'comment_total': count, 'reaction_total': reaction_count,
+            'has_more_comments': bool(more or (count is not None and count > len(rows))),
+            'checked_at': now(), 'comment_limit': 25}
 
 
 async def claim_social_publication():

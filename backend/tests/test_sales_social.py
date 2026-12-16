@@ -348,3 +348,88 @@ def test_worker_rechecks_revoked_permissions_before_dispatch(monkeypatch):
     asyncio.run(social.process_social_publication(post))
     send.assert_not_awaited()
     assert finish.await_args.args[1] == 'publish_failed'
+
+
+def _connected_engagement_account(**changes):
+    return {'id': 'account-1', 'provider': 'meta', 'platform': 'facebook',
+            'external_id': '123', 'status': 'connected', 'token_ciphertext': 'encrypted',
+            'scopes': list(social.FACEBOOK_ENGAGEMENT_SCOPES), 'page_tasks': ['MODERATE'], **changes}
+
+
+def _confirmed_engagement_post(**changes):
+    return {'id': 'post-1', 'status': 'published', 'channels': ['facebook'],
+            'account_ids': ['account-1'], 'publish_account_id': 'account-1',
+            'provider_post_id': '123_456', 'account_snapshots': [
+                {'id': 'account-1', 'provider': 'meta', 'platform': 'facebook', 'external_id': '123'}],
+            **changes}
+
+
+def test_engagement_readiness_is_independent_of_publication_switch(monkeypatch):
+    monkeypatch.setenv('META_APP_ID', 'test-id')
+    monkeypatch.setenv('META_APP_SECRET', 'test-secret')
+    monkeypatch.setenv('SOCIAL_FACEBOOK_PUBLISH_ENABLED', '0')
+    account = _connected_engagement_account()
+    assert social._facebook_engagement_blocker(account) is None
+    assert social._facebook_publish_blocker(account) == 'publishing_disabled'
+    assert social._facebook_engagement_blocker(_connected_engagement_account(page_tasks=[])) == 'page_task_missing'
+    assert social._facebook_engagement_blocker(_connected_engagement_account(scopes=['pages_read_engagement'])) == 'permissions_missing'
+    assert social._facebook_engagement_blocker(_connected_engagement_account(token_expires_at='invalid')) == 'account_expired'
+
+
+@pytest.mark.parametrize('changes', [
+    {'status': 'planned'}, {'channels': ['instagram']},
+    {'provider_post_id': '999_456'}, {'provider_post_id': '123_456/likes'},
+    {'publish_account_id': 'other'}, {'account_snapshots': []},
+    {'account_snapshots': [{'id':'account-1','provider':'meta','platform':'facebook','external_id':'999'}]},
+])
+def test_engagement_rejects_unconfirmed_or_cross_page_targets(monkeypatch, changes):
+    monkeypatch.setenv('META_APP_ID', 'test-id')
+    monkeypatch.setenv('META_APP_SECRET', 'test-secret')
+    monkeypatch.setattr(social, 'db', SimpleNamespace(sales_social_accounts=SimpleNamespace(
+        find_one=AsyncMock(return_value=_connected_engagement_account()))))
+    send = AsyncMock()
+    monkeypatch.setattr(social, '_social_http_json', send)
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(social._engagement_target(_confirmed_engagement_post(**changes)))
+    assert error.value.status_code == 409
+    send.assert_not_awaited()
+
+
+def test_engagement_requires_manager_before_accessing_any_post(monkeypatch):
+    scoped = AsyncMock()
+    monkeypatch.setattr(social, 'scoped_post', scoped)
+    monkeypatch.setattr(social, 'require', AsyncMock(side_effect=HTTPException(403)))
+    with pytest.raises(HTTPException):
+        asyncio.run(social.social_post_engagement('post-1', user={'id':'rep','roles':['sales_rep']}))
+    scoped.assert_not_awaited()
+
+
+@pytest.mark.parametrize('reaction_response, expected', [
+    ({'id':'123_456','reactions':{'summary':{'total_count':7}}}, 7),
+    ({'id':'999_456','reactions':{'summary':{'total_count':7}}}, None),
+    ({'id':'123_456','reactions':{'summary':{'total_count':0}}}, 0),
+    (RuntimeError('provider unavailable'), None),
+])
+def test_engagement_returns_bounded_text_and_counts_without_provider_credentials(monkeypatch, reaction_response, expected):
+    account = _connected_engagement_account()
+    monkeypatch.setenv('META_APP_ID','test-id')
+    monkeypatch.setenv('META_APP_SECRET','test-secret')
+    monkeypatch.setattr(social,'db',SimpleNamespace(sales_social_accounts=SimpleNamespace(
+        find_one=AsyncMock(return_value=account))))
+    monkeypatch.setattr(social,'require',AsyncMock())
+    monkeypatch.setattr(social,'rate_limit',AsyncMock())
+    monkeypatch.setattr(social,'scoped_post',AsyncMock(return_value=_confirmed_engagement_post()))
+    monkeypatch.setattr(social,'_facebook_graph_context',lambda account: ('https://graph.facebook.com/v24.0',{'Authorization':'Bearer secret-fixture'}))
+    raw = {'data':[{'message':'Test comment','created_time':'2026-12-01T10:00:00+0000',
+                    'from':{'id':'private-id','name':'Private name'}}]*30,
+           'summary':{'total_count':32},'paging':{'next':'https://example.test/?access_token=secret-fixture'}}
+    provider = AsyncMock(side_effect=[raw,reaction_response])
+    monkeypatch.setattr(social,'_social_http_json',provider)
+    result = asyncio.run(social.social_post_engagement('post-1',user={'id':'manager','roles':['marketing']}))
+    assert len(result['comments']) == 25
+    assert result['comment_total'] == 32 and result['has_more_comments'] is True
+    assert result['reaction_total'] == expected
+    assert 'secret-fixture' not in str(result) and 'private-id' not in str(result) and 'Private name' not in str(result)
+    assert provider.await_args_list[0].args == ('GET','https://graph.facebook.com/v24.0/123_456/comments')
+    assert provider.await_args_list[1].args == ('GET','https://graph.facebook.com/v24.0/123_456')
+    assert provider.await_args_list[0].kwargs['params']['limit'] == 25
