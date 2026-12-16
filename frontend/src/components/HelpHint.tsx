@@ -6,7 +6,7 @@ type Props={title:string;content:string};
 
 export default function HelpHint({title,content}:Props){
  const[open,setOpen]=React.useState(false);
- const[position,setPosition]=React.useState({top:0,left:16,width:320,above:false});
+ const[position,setPosition]=React.useState({top:16,left:16,width:320,maxHeight:360});
  const root=React.useRef<HTMLSpanElement|null>(null);
  const trigger=React.useRef<HTMLButtonElement|null>(null);
  const panel=React.useRef<HTMLDivElement|null>(null);
@@ -14,15 +14,24 @@ export default function HelpHint({title,content}:Props){
  const updatePosition=React.useCallback(()=>{
   const rect=trigger.current?.getBoundingClientRect();
   if(!rect||typeof window==='undefined')return;
-  const width=Math.min(320,Math.max(220,window.innerWidth-32));
-  const left=Math.max(16,Math.min(rect.right-width,window.innerWidth-width-16));
-  const estimatedHeight=Math.min(260,window.innerHeight-32);
-  const above=rect.bottom+8+estimatedHeight>window.innerHeight-16&&rect.top>estimatedHeight+16;
-  setPosition({top:above?rect.top-8:rect.bottom+8,left,width,above});
+  const margin=12,gap=8;
+  const width=Math.max(1,Math.min(320,window.innerWidth-2*margin));
+  const left=Math.max(margin,Math.min(rect.right-width,window.innerWidth-width-margin));
+  const below=Math.max(0,window.innerHeight-margin-rect.bottom-gap);
+  const above=Math.max(0,rect.top-margin-gap);
+  const preferredHeight=Math.min(360,panel.current?.scrollHeight||260);
+  const placeAbove=below<preferredHeight&&above>below;
+  const available=placeAbove?above:below;
+  // At short viewport heights use the available viewport rather than clipping.
+  const maxHeight=Math.max(1,Math.min(360,window.innerHeight-2*margin,available>=100?available:window.innerHeight-2*margin));
+  const height=Math.min(preferredHeight,maxHeight);
+  const top=Math.max(margin,Math.min(placeAbove?rect.top-gap-height:rect.bottom+gap,window.innerHeight-margin-height));
+  setPosition(previous=>previous.top===top&&previous.left===left&&previous.width===width&&previous.maxHeight===maxHeight?previous:{top,left,width,maxHeight});
  },[]);
  React.useLayoutEffect(()=>{
   if(!open)return;
   updatePosition();
+  panel.current?.focus({preventScroll:true});
   window.addEventListener('resize',updatePosition);
   window.addEventListener('scroll',updatePosition,true);
   return()=>{
@@ -39,15 +48,17 @@ export default function HelpHint({title,content}:Props){
   };
   const onKeyDown=(event:KeyboardEvent)=>{
    if(event.key==='Escape'){
+    event.preventDefault();
+    event.stopPropagation();
     setOpen(false);
     trigger.current?.focus();
    }
   };
   document.addEventListener('pointerdown',onPointerDown);
-  document.addEventListener('keydown',onKeyDown);
+  document.addEventListener('keydown',onKeyDown,true);
   return()=>{
    document.removeEventListener('pointerdown',onPointerDown);
-   document.removeEventListener('keydown',onKeyDown);
+   document.removeEventListener('keydown',onKeyDown,true);
   };
  },[open]);
  if(!content?.trim())return null;
@@ -60,12 +71,12 @@ export default function HelpHint({title,content}:Props){
   </span>
   {open&&typeof document!=='undefined'&&createPortal(
    <div ref={panel} className="rteq-help-hint-panel" id={'help-hint-panel-'+id}
-    role="dialog" aria-label={title} data-testid="help-hint-popover"
-    style={{top:position.top,left:position.left,width:position.width,transform:position.above?'translateY(-100%)':undefined}}>
+    role="dialog" tabIndex={-1} aria-label={title} aria-describedby={'help-hint-description-'+id} data-testid="help-hint-popover"
+    style={{top:position.top,left:position.left,width:position.width,maxHeight:position.maxHeight}}>
     <div className="rteq-help-hint-panel-heading"><strong>{title}</strong>
-     <button type="button" aria-label="Close information" onClick={()=>setOpen(false)}>×</button>
+     <button type="button" aria-label="Close information" onClick={()=>{setOpen(false);trigger.current?.focus();}}>×</button>
     </div>
-    <div className="rteq-help-hint-panel-content">{content}</div>
+    <div id={'help-hint-description-'+id} className="rteq-help-hint-panel-content">{content}</div>
    </div>,document.body)}
  </>;
 }
