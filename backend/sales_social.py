@@ -13,8 +13,8 @@ from urllib.parse import quote, urlencode
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import Field, field_validator
 
-from auth import current_user
-from core import db, Input, Result, document, now, fail, require, audit, permissions, ORIGIN, digest, rate_limit
+from auth import current_user, attach_role_capability_overrides
+from core import db, Input, Result, document, now, fail, require, audit, permissions, ORIGIN, digest, rate_limit, staff
 
 router = APIRouter(prefix='/sales/social')
 SALES_ROLES = {'super_admin', 'admin', 'sales_manager', 'sales_rep', 'marketing'}
@@ -22,7 +22,8 @@ SALES_ROLES = {'super_admin', 'admin', 'sales_manager', 'sales_rep', 'marketing'
 
 class SocialPostInput(Input):
     product_id: str = Field(min_length=1, max_length=100)
-    channels: list[Literal['facebook', 'instagram', 'linkedin', 'whatsapp', 'email', 'tiktok']] = Field(min_length=1, max_length=6)
+    channels: list[Literal['facebook', 'instagram', 'linkedin', 'tiktok']] = Field(min_length=1, max_length=4)
+    account_ids: list[str] = Field(default_factory=list, max_length=10)
     language: Literal['en', 'el'] = 'en'
     caption: str = Field(min_length=1, max_length=5000)
     hashtags: list[str] = Field(default_factory=list, max_length=30)
@@ -34,6 +35,13 @@ class SocialPostInput(Input):
     def unique_channels(cls, value):
         if len(value) != len(set(value)):
             raise ValueError('Choose each social channel only once.')
+        return value
+
+    @field_validator('account_ids')
+    @classmethod
+    def unique_accounts(cls, value):
+        if len(value) != len(set(value)):
+            raise ValueError('Choose each connected social account only once.')
         return value
 
     @field_validator('caption')
@@ -142,9 +150,25 @@ def validate_product_asset(asset_url, approved_assets):
 async def prepared_values(body):
     product = await published_product(body.product_id)
     validate_product_asset(body.asset_url, product['approved_assets'])
+    if not body.account_ids:
+        fail(409, 'SOCIAL_ACCOUNT_REQUIRED', 'Connect a social account in Administration settings before creating a post plan.')
+    account_rows = await db.sales_social_accounts.find(
+        {'id': {'$in': body.account_ids}, 'status': 'connected'},
+        {'_id': 0, 'id': 1, 'provider': 1, 'platform': 1, 'external_id': 1, 'name': 1, 'scopes': 1},
+    ).to_list(len(body.account_ids))
+    if len(account_rows) != len(body.account_ids):
+        fail(409, 'SOCIAL_ACCOUNT_NOT_CONNECTED', 'One or more selected social accounts are no longer connected. Refresh the account list.')
+    selected_platforms = sorted({row['platform'] for row in account_rows})
+    if sorted(set(body.channels)) != selected_platforms:
+        fail(422, 'SOCIAL_CHANNEL_ACCOUNT_MISMATCH', 'Select one or more connected accounts for every selected social platform.')
+    account_snapshots = [{'id': row['id'], 'provider': row['provider'], 'platform': row['platform'],
+                          'external_id': row['external_id'], 'name': row.get('name') or row['platform']}
+                         for row in account_rows]
     return {
         **product,
         'channels': body.channels,
+        'account_ids': body.account_ids,
+        'account_snapshots': account_snapshots,
         'language': body.language,
         'caption': body.caption,
         'hashtags': body.hashtags,
@@ -163,7 +187,7 @@ async def scoped_post(user, post_id):
 
 
 def response_row(row):
-    return {**row, 'share_links': build_share_links(row)}
+    return {**{k: v for k, v in row.items() if k not in ('publish_claim', 'publish_lease_until')}, 'share_links': build_share_links(row)}
 
 
 def build_social_asset_pack(row, image_data=None):
@@ -189,7 +213,9 @@ def build_social_asset_pack(row, image_data=None):
         'share_links': links,
         'selected_asset_url': row.get('asset_url', ''),
         'embedded_asset': 'assets/product-image.webp' if image_data else None,
-        'publishing': 'manual; no social platform account is connected',
+        'account_ids': row.get('account_ids', []),
+        'account_snapshots': row.get('account_snapshots', []),
+        'publishing': 'internal content plan; direct provider publishing is enabled only where the provider app and granted permissions support it',
     }
     readme = [
         'RTEQ SOCIAL CAMPAIGN ASSET PACK',
@@ -199,7 +225,7 @@ def build_social_asset_pack(row, image_data=None):
         f'Channels: {", ".join(row.get("channels", []))}',
         '',
         'Copy the caption and hashtags from the copy folder and choose the tracking link for the target channel.',
-        'This archive does not publish or schedule posts. Confirm current product details and image usage before sharing.',
+        'This archive is a campaign handoff. A planned date is not a provider-side scheduled publication. Confirm current product details and image usage before sharing.',
     ]
     if row.get('asset_url') and not image_data:
         readme.extend(['', 'Selected image reference (not embedded):', row['asset_url']])
@@ -260,8 +286,8 @@ async def create_social_post(body: SocialPostInput, user=Depends(current_user)):
 async def update_social_post(post_id: str, body: SocialPostUpdate, user=Depends(current_user)):
     await require(user, 'sales.social.create')
     old = await scoped_post(user, post_id)
-    if old['status'] == 'cancelled':
-        fail(409, 'SOCIAL_POST_CANCELLED', 'Cancelled plans cannot be edited.')
+    if old['status'] not in ('draft', 'planned'):
+        fail(409, 'SOCIAL_POST_LOCKED', 'Only unpublished, unqueued plans can be edited.')
     if body.revision != old.get('revision', 1):
         fail(409, 'VERSION_CONFLICT', 'This social post plan changed. Reload before saving.')
     data = await prepared_values(body)
@@ -277,13 +303,15 @@ async def update_social_post(post_id: str, body: SocialPostUpdate, user=Depends(
 async def cancel_social_post(post_id: str, body: SocialPostCancel, user=Depends(current_user)):
     await require(user, 'sales.social.create')
     old = await scoped_post(user, post_id)
-    if old['status'] == 'cancelled':
-        fail(409, 'SOCIAL_POST_CANCELLED', 'This plan is already cancelled.')
+    if old['status'] not in ('draft', 'planned', 'queued'):
+        fail(409, 'SOCIAL_POST_LOCKED', 'A claimed, published or completed plan cannot be cancelled here.')
+    if old['status'] == 'queued':
+        await require(user, 'sales.social.manage')
     if body.revision != old.get('revision', 1):
         fail(409, 'VERSION_CONFLICT', 'This social post plan changed. Reload before saving.')
     updated_at = now()
     result = await db.sales_social_posts.update_one(
-        {'id': post_id, 'revision': body.revision, 'status': {'$ne': 'cancelled'}},
+        {'id': post_id, 'revision': body.revision, 'status': {'$in': ['draft', 'planned', 'queued']}},
         {'$set': {'status': 'cancelled', 'cancellation_reason': body.reason, 'cancelled_at': updated_at, 'updated_by': user['id'], 'updated_at': updated_at}, '$inc': {'revision': 1}},
     )
     if not result.modified_count:
@@ -409,6 +437,8 @@ def _social_account_response(row):
         'connected_at': row.get('connected_at') or row.get('created_at'),
         'token_expires_at': expiry,
         'token_expired': bool(expiry and expiry <= now()),
+        'publish_ready': _facebook_publish_blocker(row) is None,
+        'engagement_ready': _facebook_engagement_blocker(row) is None,
     }
 
 
@@ -442,7 +472,7 @@ def _social_expiry(seconds):
 
 async def _save_social_account(provider, platform, external_id, name, token,
                               scopes, *, expires_in=None, refresh_token=None,
-                              avatar_url=''):
+                              avatar_url='', page_tasks=None):
     if not external_id or not token:
         raise RuntimeError('social_account_identity_missing')
     existing = await db.sales_social_accounts.find_one(
@@ -456,6 +486,7 @@ async def _save_social_account(provider, platform, external_id, name, token,
         'refresh_token_ciphertext': _social_encrypt(refresh_token) if refresh_token else None,
         'token_expires_at': _social_expiry(expires_in),
         'scopes': sorted(set(scopes or [])), 'status': 'connected',
+        'page_tasks': sorted(set(page_tasks or [])),
         'connected_at': now(),
     }
     if existing:
@@ -486,17 +517,17 @@ async def _complete_meta_oauth(code, config):
     scopes = [item.get('permission') for item in permission_data.get('data', [])
               if item.get('status') == 'granted' and item.get('permission')]
     page_data = await _social_http_json('GET', f"{graph}/me/accounts", params={
-        'fields': 'id,name,access_token,instagram_business_account{id,username}',
+        'fields': 'id,name,access_token,tasks,instagram_business_account{id,username}',
         'limit': 100, 'access_token': user_token,
     })
     saved = 0
     for page in page_data.get('data', []):
-        page_token = page.get('access_token') or user_token
+        page_token = page.get('access_token')
         if not page.get('id') or not page_token:
             continue
         await _save_social_account('meta', 'facebook', page['id'],
             page.get('name') or 'Facebook Page', page_token, scopes,
-            expires_in=long_lived.get('expires_in'))
+            expires_in=long_lived.get('expires_in'), page_tasks=page.get('tasks') or [])
         saved += 1
         instagram = page.get('instagram_business_account') or {}
         if instagram.get('id'):
@@ -520,7 +551,7 @@ async def _complete_linkedin_oauth(code, config):
         raise RuntimeError('linkedin_token_missing')
     profile = await _social_http_json('GET', 'https://api.linkedin.com/v2/userinfo',
         headers={'Authorization': f"Bearer {access_token}"})
-    scopes = str(token.get('scope') or 'openid profile w_member_social').split()
+    scopes = str(token.get('scope') or '').replace(',', ' ').split()
     await _save_social_account('linkedin', 'linkedin', profile.get('sub'),
         profile.get('name') or 'LinkedIn member', access_token, scopes,
         expires_in=token.get('expires_in'), refresh_token=token.get('refresh_token'),
@@ -608,7 +639,7 @@ async def social_accounts_summary(user=Depends(current_user)):
     return {'accounts': accounts, 'connected_channels': sorted({row['platform'] for row in accounts})}
 
 
-@router.get('/oauth/{provider}/start', response_model=Result)
+@router.post('/oauth/{provider}/start', response_model=Result)
 async def start_social_oauth(provider: str, user=Depends(current_user)):
     await require(user, 'sales.social.manage')
     config = _social_provider_config(provider)
@@ -620,6 +651,7 @@ async def start_social_oauth(provider: str, user=Depends(current_user)):
     await db.sales_social_oauth_states.delete_many({'expires_at': {'$lte': datetime.now(timezone.utc)}})
     await db.sales_social_oauth_states.insert_one(document(
         state_hash=digest(state), provider=provider, user_id=user['id'],
+        session_id=user['_session']['id'],
         expires_at=datetime.now(timezone.utc) + timedelta(minutes=10)))
     from urllib.parse import urlencode
     params = {'response_type': 'code', 'client_id': config['client_id'],
@@ -641,9 +673,10 @@ async def complete_social_oauth(provider: str, code: str | None = None,
     if provider not in SOCIAL_OAUTH_PROVIDERS or not state:
         return _social_settings_callback_page('error', provider, 'invalid_state')
     state_row = await db.sales_social_oauth_states.find_one_and_delete({
-        'state_hash': digest(state), 'provider': provider, 'expires_at': {'$gt': datetime.now(timezone.utc)},
+        'state_hash': digest(state), 'provider': provider, 'user_id': user['id'],
+        'session_id': user['_session']['id'], 'expires_at': {'$gt': datetime.now(timezone.utc)},
     }, {'_id': 0})
-    if not state_row or state_row.get('user_id') != user['id']:
+    if not state_row:
         return _social_settings_callback_page('error', provider, 'invalid_state')
     await require(user, 'sales.social.manage')
     if error or not code:
@@ -675,3 +708,309 @@ async def disconnect_social_account(account_id: str, user=Depends(current_user))
     await audit(user, 'sales.social_account_disconnected', 'sales_social_account', account_id,
                 after={'provider': row.get('provider'), 'platform': row.get('platform')})
     return {'id': account_id, 'status': 'disconnected'}
+
+
+# Explicit publication approval, on the existing post record. Draft dates never
+# become live publications implicitly. The first adapter supports one Facebook
+# Page product-link post at a time; media/multi-provider posts remain plans.
+FACEBOOK_PUBLISH_SCOPES = {'pages_manage_posts', 'pages_read_engagement', 'pages_show_list'}
+PUBLISH_LEASE_SECONDS = 120
+PUBLISH_MAX_LATENESS_SECONDS = 900
+
+
+def _facebook_page_blocker(account):
+    if account.get('provider') != 'meta' or account.get('platform') != 'facebook':
+        return 'unsupported_platform'
+    if not account.get('token_ciphertext') or account.get('status') != 'connected':
+        return 'account_disconnected'
+    if not re.fullmatch(r'[0-9]{1,40}', str(account.get('external_id') or '')):
+        return 'invalid_page'
+    expiry = account.get('token_expires_at')
+    if expiry:
+        try:
+            if datetime.fromisoformat(expiry) <= datetime.now(timezone.utc):
+                return 'account_expired'
+        except (ValueError, TypeError):
+            return 'account_expired'
+    if not _social_provider_config('meta')['configured']:
+        return 'provider_not_configured'
+    return None
+
+
+def _facebook_publish_blocker(account):
+    if account.get('provider') != 'meta' or account.get('platform') != 'facebook':
+        return 'unsupported_platform'
+    if os.environ.get('SOCIAL_FACEBOOK_PUBLISH_ENABLED', '0') != '1':
+        return 'publishing_disabled'
+    blocker = _facebook_page_blocker(account)
+    if blocker:
+        return blocker
+    if not FACEBOOK_PUBLISH_SCOPES <= set(account.get('scopes') or []):
+        return 'permissions_missing'
+    if not {'CREATE_CONTENT', 'PROFILE_PLUS_CREATE_CONTENT'} & set(account.get('page_tasks') or []):
+        return 'page_task_missing'
+    return None
+
+
+FACEBOOK_ENGAGEMENT_SCOPES = {'pages_read_engagement', 'pages_read_user_content', 'pages_show_list'}
+
+
+def _facebook_engagement_blocker(account):
+    blocker = _facebook_page_blocker(account)
+    if blocker:
+        return blocker
+    if not FACEBOOK_ENGAGEMENT_SCOPES <= set(account.get('scopes') or []):
+        return 'permissions_missing'
+    if not {'MODERATE', 'PROFILE_PLUS_MODERATE'} & set(account.get('page_tasks') or []):
+        return 'page_task_missing'
+    return None
+
+
+class SocialPublishRequest(Input):
+    revision: int = Field(ge=1)
+    mode: Literal['now', 'scheduled']
+
+
+def _publication_due(post, mode, moment=None):
+    moment = moment or datetime.now(timezone.utc)
+    if mode == 'now':
+        return moment.isoformat()
+    value = post.get('scheduled_at')
+    try:
+        due = datetime.fromisoformat(value) if value else None
+        if due is None or due.tzinfo is None or due <= moment:
+            raise ValueError('invalid planned date')
+    except (ValueError, TypeError):
+        fail(422, 'SOCIAL_SCHEDULE_REQUIRED', 'Set a future planned date before approving scheduled publication.')
+    return due.astimezone(timezone.utc).isoformat()
+
+
+async def _publication_account(post):
+    ids = post.get('account_ids') or []
+    if len(ids) != 1 or post.get('channels') != ['facebook'] or post.get('asset_url'):
+        fail(409, 'SOCIAL_PUBLISH_FORMAT_UNSUPPORTED',
+             'Direct publishing currently supports one Facebook Page product-link post without a selected image.')
+    row = await db.sales_social_accounts.find_one({'id': ids[0], 'status': 'connected'}, {'_id': 0})
+    if not row or _facebook_publish_blocker(row):
+        fail(409, 'SOCIAL_PUBLISH_NOT_READY', 'Publishing is not enabled or the selected Facebook Page needs reconnecting or additional permissions.')
+    snapshots = post.get('account_snapshots') or []
+    if len(snapshots) != 1 or snapshots[0].get('id') != row['id'] or snapshots[0].get('external_id') != row['external_id'] or snapshots[0].get('platform') != 'facebook':
+        fail(409, 'SOCIAL_ACCOUNT_CHANGED', 'The selected account changed. Update the plan before publication.')
+    return row
+
+
+@router.post('/posts/{post_id}/publish', response_model=Result)
+async def approve_social_publication(post_id: str, body: SocialPublishRequest, user=Depends(current_user)):
+    await require(user, 'sales.social.manage')
+    if not staff(user):
+        fail(403, 'STAFF_REQUIRED', 'Only authorized staff can approve publication.')
+    post = await scoped_post(user, post_id)
+    if post.get('status') not in ('draft', 'planned') or post.get('revision') != body.revision:
+        fail(409, 'SOCIAL_POST_LOCKED', 'This plan is already queued, completed or has changed. Refresh first.')
+    due = _publication_due(post, body.mode)
+    account = await _publication_account(post)
+    product = await published_product(post['product_id'])
+    if product['product_slug'] != post['product_slug']:
+        fail(409, 'SOCIAL_PRODUCT_CHANGED', 'The product link changed. Update the plan first.')
+    values = {'status': 'queued', 'publish_due_at': due, 'publish_requested_by': user['id'],
+              'publish_requested_at': now(), 'publish_account_id': account['id'], 'updated_at': now()}
+    changed = await db.sales_social_posts.update_one(
+        {'id': post_id, 'revision': body.revision, 'status': {'$in': ['draft', 'planned']}},
+        {'$set': values, '$inc': {'revision': 1}})
+    if not changed.modified_count:
+        fail(409, 'VERSION_CONFLICT', 'The plan changed before approval. Refresh first.')
+    await audit(user, 'sales.social_publication_queued', 'sales_social_post', post_id,
+                after={'account_id': account['id'], 'due_at': due, 'mode': body.mode})
+    return response_row({**post, **values, 'revision': body.revision + 1})
+
+
+def _facebook_post_payload(post):
+    links = build_share_links(post)
+    if len(links) != 1 or links[0]['channel'] != 'facebook':
+        raise ValueError('unsupported_channel')
+    hashtags = ' '.join('#' + tag.lstrip('#') for tag in post.get('hashtags', []))
+    caption = post['caption'] + ('\n\n' + hashtags if hashtags else '')
+    return {'message': caption, 'link': ORIGIN + links[0]['path'], 'published': 'true'}
+
+
+def _facebook_graph_context(account):
+    from cryptography.fernet import Fernet
+    token = Fernet(os.environ['ENCRYPTION_KEY'].encode()).decrypt(account['token_ciphertext'].encode()).decode()
+    version = _social_provider_config('meta')['graph_version']
+    if not re.fullmatch(r'v[0-9]+\.[0-9]+', version):
+        raise ValueError('invalid_graph_version')
+    return f"https://graph.facebook.com/{version}", {'Authorization': f'Bearer {token}'}
+
+
+async def _send_facebook_post(account, payload):
+    graph, headers = _facebook_graph_context(account)
+    # No transparent retries or redirects for a non-idempotent provider write.
+    return await _social_http_json('POST',
+        f"{graph}/{account['external_id']}/feed", data=payload, headers=headers)
+
+
+def _provider_count(edge):
+    summary = edge.get('summary') if isinstance(edge, dict) else None
+    count = summary.get('total_count') if isinstance(summary, dict) else None
+    return count if type(count) is int and count >= 0 else None
+
+
+async def _engagement_target(post):
+    # The caller supplies only the internal RTEQ post ID. Never accept a raw
+    # Graph object ID, account ID, provider URL or access token from the browser.
+    ids = post.get('account_ids') or []
+    snapshots = post.get('account_snapshots') or []
+    if (post.get('status') != 'published' or post.get('channels') != ['facebook']
+            or len(ids) != 1 or len(snapshots) != 1 or post.get('publish_account_id') != ids[0]):
+        fail(409, 'SOCIAL_ENGAGEMENT_NOT_PUBLISHED', 'Engagement is available for confirmed Facebook Page publications only.')
+    account = await db.sales_social_accounts.find_one({'id': ids[0], 'status': 'connected'}, {'_id': 0})
+    if not account or _facebook_engagement_blocker(account):
+        fail(409, 'SOCIAL_ENGAGEMENT_NOT_READY', 'Reconnect the Facebook Page with its required reading and moderation permissions.')
+    snapshot = snapshots[0]
+    page_id = str(account['external_id'])
+    external = post.get('provider_post_id')
+    if (snapshot.get('id') != account['id'] or snapshot.get('external_id') != account['external_id']
+            or snapshot.get('platform') != 'facebook' or snapshot.get('provider') != 'meta'
+            or not isinstance(external, str) or not re.fullmatch(re.escape(page_id) + r'_[0-9]{1,80}', external)):
+        fail(409, 'SOCIAL_ENGAGEMENT_TARGET_CHANGED', 'The confirmed provider post does not match the connected Page.')
+    return account, external
+
+
+@router.get('/posts/{post_id}/engagement', response_model=Result)
+async def social_post_engagement(post_id: str, user=Depends(current_user)):
+    """On-demand, read-only view of Page-visible comments and reaction count."""
+    await require(user, 'sales.social.manage')
+    if not staff(user):
+        fail(403, 'STAFF_REQUIRED', 'Only authorized staff can review engagement.')
+    post = await scoped_post(user, post_id)
+    account, external = await _engagement_target(post)
+    await rate_limit('social-engagement:' + user['id'], limit=12, seconds=60)
+    try:
+        graph, headers = _facebook_graph_context(account)
+        raw = await _social_http_json('GET', f'{graph}/{external}/comments',
+            params={'fields': 'message,created_time', 'filter': 'toplevel', 'limit': 25,
+                    'summary': 'total_count'}, headers=headers)
+        rows = raw.get('data')
+        if not isinstance(rows, list):
+            raise ValueError('invalid_comments_response')
+        # Render only the required fields. Do not retain comment text, profile
+        # identities, access tokens, raw errors or provider paging URLs in RTEQ.
+        comments = []
+        for row in rows[:25]:
+            if not isinstance(row, dict):
+                continue
+            message = row.get('message')
+            created = row.get('created_time')
+            if not isinstance(message, str) or not message.strip():
+                continue
+            comments.append({'message': message[:4000],
+                'created_at': created[:64] if isinstance(created, str) else None})
+        count = _provider_count(raw)
+        paging = raw.get('paging') or {}
+        more = (isinstance(paging, dict) and bool(paging.get('next'))) or len(rows) > 25
+    except Exception:
+        fail(502, 'SOCIAL_ENGAGEMENT_UNAVAILABLE', 'Facebook comments could not be retrieved. Check the Page connection and permissions.')
+    # An unavailable aggregate is unknown, not zero. Do not return reactor IDs.
+    reaction_count = None
+    try:
+        detail = await _social_http_json('GET', f'{graph}/{external}',
+            params={'fields': 'id,reactions.limit(0).summary(total_count)'}, headers=headers)
+        if detail.get('id') == external:
+            reaction_count = _provider_count(detail.get('reactions'))
+    except Exception:
+        pass
+    return {'post_id': post_id, 'provider': 'facebook', 'provider_post_id': external,
+            'comments': comments, 'comment_total': count, 'reaction_total': reaction_count,
+            'has_more_comments': bool(more or (count is not None and count > len(rows))),
+            'checked_at': now(), 'comment_limit': 25}
+
+
+async def claim_social_publication():
+    from pymongo import ReturnDocument
+    moment = datetime.now(timezone.utc)
+    return await db.sales_social_posts.find_one_and_update(
+        {'status': 'queued', 'publish_due_at': {'$lte': moment.isoformat()}},
+        {'$set': {'status': 'publishing', 'publish_claim': secrets.token_urlsafe(24),
+                  'publish_lease_until': (moment + timedelta(seconds=PUBLISH_LEASE_SECONDS)).isoformat(),
+                  'updated_at': moment.isoformat()}, '$inc': {'revision': 1}},
+        sort=[('publish_due_at', 1), ('id', 1)], return_document=ReturnDocument.AFTER,
+        projection={'_id': 0})
+
+
+async def _finish_social_publication(post, status, **values):
+    changed = await db.sales_social_posts.update_one(
+        {'id': post['id'], 'status': 'publishing', 'publish_claim': post['publish_claim']},
+        {'$set': {'status': status, 'updated_at': now(), **values},
+         '$unset': {'publish_claim': '', 'publish_lease_until': ''}, '$inc': {'revision': 1}})
+    if changed.modified_count:
+        await audit(None, 'sales.social_publication_' + status, 'sales_social_post', post['id'],
+                    after={'requested_by': post.get('publish_requested_by'), 'status': status,
+                           'provider_post_id': values.get('provider_post_id'), 'failure_code': values.get('publish_failure_code')})
+
+
+async def process_social_publication(post):
+    # Revalidate authorization and target immediately before any external write.
+    # An error in this phase is known not to have published anything.
+    try:
+        due = datetime.fromisoformat(post['publish_due_at'])
+        if (datetime.now(timezone.utc) - due).total_seconds() > PUBLISH_MAX_LATENESS_SECONDS:
+            raise ValueError('schedule_missed')
+        actor = await db.users.find_one({'id': post['publish_requested_by'], 'status': 'active'}, {'_id': 0})
+        if not actor:
+            raise ValueError('approver_inactive')
+        await attach_role_capability_overrides(actor)
+        if not staff(actor) or not {'sales.social.manage', 'sales.social.view'} <= permissions(actor):
+            raise ValueError('approver_permission_revoked')
+        account = await _publication_account(post)
+        product = await published_product(post['product_id'])
+        if product['product_slug'] != post['product_slug'] or account['id'] != post['publish_account_id']:
+            raise ValueError('publication_target_changed')
+        payload = _facebook_post_payload(post)
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        await _finish_social_publication(post, 'publish_failed', publish_failure_code='preflight_failed')
+        return
+    # Do not begin a remote write if the claim no longer has sufficient time.
+    # Expired claims may already have been moved to manual review by a peer.
+    if datetime.fromisoformat(post['publish_lease_until']) <= datetime.now(timezone.utc) + timedelta(seconds=35):
+        await _finish_social_publication(post, 'publish_failed', publish_failure_code='lease_too_short')
+        return
+    try:
+        result = await asyncio.wait_for(_send_facebook_post(account, payload), timeout=30)
+        external_id = result.get('id')
+        if not isinstance(external_id, str) or not re.fullmatch(r'[0-9_]{1,120}', external_id):
+            raise ValueError('missing_provider_confirmation')
+    except asyncio.CancelledError:
+        # Lease recovery moves this to manual review; never send it twice.
+        raise
+    except Exception:
+        await _finish_social_publication(post, 'publish_review', publish_failure_code='provider_outcome_unknown')
+        return
+    await _finish_social_publication(post, 'published', provider_post_id=external_id, published_at=now())
+
+
+async def recover_expired_social_publications():
+    # A worker could have crashed after the remote provider accepted the post.
+    # Expired claims are never automatically requeued.
+    return await db.sales_social_posts.update_many(
+        {'status': 'publishing', 'publish_lease_until': {'$lte': now()}},
+        {'$set': {'status': 'publish_review', 'publish_failure_code': 'worker_outcome_unknown', 'updated_at': now()},
+         '$unset': {'publish_claim': '', 'publish_lease_until': ''}, '$inc': {'revision': 1}})
+
+
+async def run_social_publication_worker():
+    import logging
+    while True:
+        try:
+            await recover_expired_social_publications()
+            post = await claim_social_publication()
+            if post:
+                await process_social_publication(post)
+            else:
+                await asyncio.sleep(5)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logging.warning('social_publication_worker_failed error_type=%s', type(exc).__name__)
+            await asyncio.sleep(5)

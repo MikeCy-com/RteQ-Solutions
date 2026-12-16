@@ -7,6 +7,8 @@ import {useResourceEffect} from '../hooks';
 import {Level,LevelIcon,levelLabel,levels,Snapshot,useSystem} from '../components/SystemIndicator';
 import {labels} from '../components/statusLabels';
 import OperationalHealth from '../components/OperationalHealth';
+import HelpHint from '../components/HelpHint';
+import {businessHint} from '../business-hints';
 import '../system-status.css';
 
 const utcDay=(offset=0)=>new Date(Date.now()+offset*86400000).toISOString().slice(0,10);
@@ -47,7 +49,7 @@ function Current({data,el}:{data:Snapshot;el:boolean}){
  return <>
   <div className="ss-grid">
    <section className="ss-panel">
-    <div className="ss-row"><h2>{L('Services','Υπηρεσίες')}</h2>
+    <div className="ss-row"><h2>{L('Services','Υπηρεσίες')}<HelpHint title={L('Services','Υπηρεσίες')} content={businessHint('service_status',el?'el':'en')}/></h2>
      <label><input type="checkbox" checked={issuesOnly} onChange={e=>setIssuesOnly(e.target.checked)}/>{L('Issues only','Μόνο προβλήματα')}</label>
     </div>
     <div className="ss-columns ss-caption"><span>{L('Service','Υπηρεσία')}</span><span>{L('Check time','Διάρκεια')}</span><span>{L('Status','Κατάσταση')}</span></div>
@@ -84,7 +86,7 @@ function History({el,version}:{el:boolean;version:number}){
  const rows=report?.day===day?report:undefined;
  return <section className="ss-panel" data-testid="status-history">
   <div className="ss-row">
-   <h2><CalendarDays size={20}/>{L('Daily history','Ημερήσιο ιστορικό')}</h2>
+   <h2><CalendarDays size={20}/>{L('Daily history','Ημερήσιο ιστορικό')}<HelpHint title={L('Daily history','Ημερήσιο ιστορικό')} content={businessHint('status_history',el?'el':'en')}/></h2>
    <label>{L('Date','Ημερομηνία')} · UTC
     <input data-testid="history-day" type="date" min={utcDay(-29)} max={utcDay()} value={day} onChange={e=>{if(e.target.value&&e.target.validity.valid)pick(e.target.value);}}/>
    </label>

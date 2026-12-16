@@ -6,6 +6,8 @@ import {toast} from 'sonner';
 import {api} from '../api';
 import {useApp} from '../context';
 import {PageHeading,Button,Field,FormActions,Modal,Notice,Empty,Badge,DateText,Stat,Tabs} from '../components/Elements';
+import HelpHint from '../components/HelpHint';
+import {businessHint} from '../business-hints';
 import '../portal-commerce.css';
 import LoyaltyPoints from '../components/LoyaltyPoints';
 
@@ -52,9 +54,9 @@ export default function WalletPage(){
   {!ids.length?null:!cid?<p>{el?'Επιλέξτε συνδεδεμένο λογαριασμό.':'Select a linked account to view its wallet.'}</p>:failed?<Button onClick={()=>reload(v=>v+1)}>{el?'Επανάληψη':'Retry wallet'}</Button>:!d?<p role="status">{t('loading')}</p>:<>
   <Notice>{el?'Οι μονάδες RTEQ δεν είναι μετρητά. Η φόρτιση παραμένει σε εκκρεμότητα μέχρι έλεγχο πληρωμής από το οικονομικό τμήμα. Δεν γίνεται αυτόματη αγορά ή χρέωση κάρτας από αυτή τη σελίδα.':'RTEQ tokens are service credits, not cash. Funding is pending until Finance verifies payment. This page does not charge a card or instantly purchase tokens.'}</Notice>
   <div className="wallet-overview rq-balances">
-   <div className="wallet-balance"><div><WalletIcon size={25}/><span>{t('available')}</span></div><strong data-testid="wallet-available">{d?.available??0}<small>{t('tokens')}</small></strong><span className="wallet-brand">RTEQ</span></div>
-   <Stat label={t('reserved')} value={d?.reserved??0} icon="files" detail={t('tokens')}/>
-   <Stat label={el?'Φόρτιση σε αναμονή':'Funding pending'} value={pendingAmount} icon="wallet" detail={pending.length+' · '+(el?'Για έλεγχο':'Awaiting verification')}/>
+   <div className="wallet-balance"><div><WalletIcon size={25}/><span>{t('available')}<HelpHint title={t('available')} content={businessHint('wallet_available',language)}/></span></div><strong data-testid="wallet-available">{d?.available??0}<small>{t('tokens')}</small></strong><span className="wallet-brand">RTEQ</span></div>
+   <Stat label={t('reserved')} hint={businessHint('wallet_reserved',language)} value={d?.reserved??0} icon="files" detail={t('tokens')}/>
+   <Stat label={el?'Φόρτιση σε αναμονή':'Funding pending'} hint={businessHint('wallet_pending',language)} value={pendingAmount} icon="wallet" detail={pending.length+' · '+(el?'Για έλεγχο':'Awaiting verification')}/>
   </div>
   <div className="wallet-token-explainer" role="note">
    <span><ShieldCheck size={18}/>{el?'Διαθέσιμες μονάδες για νέα αιτήματα':'Available tokens can be used for new orders'}</span>

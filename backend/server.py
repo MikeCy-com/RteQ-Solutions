@@ -56,11 +56,12 @@ async def lifespan(app):
     ai_outbox_worker=asyncio.create_task(outbox_worker.run_ai_event_worker())
     file_scan_worker_task=asyncio.create_task(file_scan_worker.run_file_scan_worker())
     operational_alert_worker=asyncio.create_task(operational_alerts.run_monitor_worker())
+    social_publication_worker=asyncio.create_task(sales_social.run_social_publication_worker())
     try:
         yield
     finally:
-        for worker in (payment_worker,report_export_worker,account_email_worker,event_automation_worker,event_reconciliation_worker,mobile_push_worker,ai_outbox_worker,file_scan_worker_task,operational_alert_worker):worker.cancel()
-        for worker in (payment_worker,report_export_worker,account_email_worker,event_automation_worker,event_reconciliation_worker,mobile_push_worker,ai_outbox_worker,file_scan_worker_task,operational_alert_worker):
+        for worker in (payment_worker,report_export_worker,account_email_worker,event_automation_worker,event_reconciliation_worker,mobile_push_worker,ai_outbox_worker,file_scan_worker_task,operational_alert_worker,social_publication_worker):worker.cancel()
+        for worker in (payment_worker,report_export_worker,account_email_worker,event_automation_worker,event_reconciliation_worker,mobile_push_worker,ai_outbox_worker,file_scan_worker_task,operational_alert_worker,social_publication_worker):
             try:await worker
             except asyncio.CancelledError:pass
         client.close()

@@ -7,7 +7,7 @@ jest.mock('../../api',()=>({api:jest.fn(),download:jest.fn()}));
 jest.mock('../../context',()=>({useApp:()=>({language:'en',error:jest.fn()})}));
 jest.mock('../../hooks',()=>({useResourceEffect:(effect,deps)=>require('react').useEffect(effect,deps)}));
 jest.mock('../customer360/FinancePanel',()=>({money:(amount,currency)=>`${currency} ${(amount/100).toFixed(2)}`}));
-jest.mock('../Elements',()=>({Button:({children,...props})=>require('react').createElement('button',props,children)}));
+jest.mock('../Elements',()=>({Button:({children,...props})=>require('react').createElement('button',props,children),HelpHint:require('../HelpHint').default}));
 
 globalThis.IS_REACT_ACT_ENVIRONMENT=true;
 
@@ -25,6 +25,12 @@ test('shows verified product performance and exports the selected month',async()
  const flush=()=>new Promise(resolve=>setTimeout(resolve,0));
  await act(async()=>{root.render(<SalesProductPerformance canView refreshKey={0}/>);await flush();await flush();});
 
+ const help=container.querySelector('button[aria-label="More information: Gross merchandise"]');
+ expect(help).not.toBeNull();
+ await act(async()=>help.click());
+ expect(document.body.querySelector('[data-testid="help-hint-popover"]').textContent).toContain('selected UTC payment month');
+ await act(async()=>document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'})));
+ expect(document.body.querySelector('[data-testid="help-hint-popover"]')).toBeNull();
  const month=container.querySelector('[data-testid="sales-product-report-month"]').value;
  expect(api).toHaveBeenCalledWith(`/sales/reports/products?month=${month}&page=1&page_size=20`);
  const row=container.querySelector('[data-testid="sales-product-row-product-1-EUR"]');

@@ -1,8 +1,9 @@
-export const SOCIAL_CHANNELS=[['facebook','Facebook'],['instagram','Instagram'],['linkedin','LinkedIn'],['whatsapp','WhatsApp'],['email','Email'],['tiktok','TikTok']];
+export const SOCIAL_CHANNELS=[['facebook','Facebook'],['instagram','Instagram'],['linkedin','LinkedIn'],['tiktok','TikTok']];
 
 export const socialPostPayload=(editor)=>({
  product_id:editor.product_id,
  channels:editor.channels,
+ account_ids:editor.account_ids||[],
  language:editor.language,
  caption:editor.caption,
  hashtags:editor.hashtags.split(',').map(value=>value.trim()).filter(Boolean),

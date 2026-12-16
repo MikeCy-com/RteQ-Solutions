@@ -7,6 +7,8 @@ import {useApp} from '../context';
 import {api} from '../api';
 import {useResourceEffect} from '../hooks';
 import {PageHeading,Button,Tabs,Field,Modal,Notice,Empty,Badge,DateText} from '../components/Elements';
+import HelpHint from '../components/HelpHint';
+import {businessHint} from '../business-hints';
 import EmailOutbox from '../components/EmailOutbox';
 import DeliveryProviderSettings from '../components/DeliveryProviderSettings';
 import AiOutboxReview from '../components/AiOutboxReview';
@@ -190,7 +192,7 @@ function EmergencySessionRevocation(){
  </>;
 }
 
-function Sessions(){const{t,error}=useApp();const[rows,setRows]=useState<any[]>([]);const load=()=>api('/auth/sessions').then(setRows).catch(error);useResourceEffect(()=>{load();},[]);return <section className="detail-section"><h2>{t('active_sessions')}</h2>{rows.map(session=><div className="session-row" key={session.id} data-testid={'session-'+session.id}><ShieldCheck size={21}/><div><strong>{session.current?t('current_session'):t('active_sessions')}</strong><small><DateText value={session.created_at}/></small></div>{!session.current&&<Button variant="secondary small" data-testid={'revoke-session-'+session.id} onClick={async()=>{try{await api('/auth/sessions/'+session.id,'DELETE');load();}catch(e){error(e);}}}>{t('revoke')}</Button>}</div>)}</section>;}
+function Sessions(){const{t,error,language}=useApp();const[rows,setRows]=useState<any[]>([]);const load=()=>api('/auth/sessions').then(setRows).catch(error);useResourceEffect(()=>{load();},[]);return <section className="detail-section"><h2>{t('active_sessions')}<HelpHint title={t('active_sessions')} content={businessHint('active_sessions',language)}/></h2>{rows.map(session=><div className="session-row" key={session.id} data-testid={'session-'+session.id}><ShieldCheck size={21}/><div><strong>{session.current?t('current_session'):t('active_sessions')}</strong><small><DateText value={session.created_at}/></small></div>{!session.current&&<Button variant="secondary small" data-testid={'revoke-session-'+session.id} onClick={async()=>{try{await api('/auth/sessions/'+session.id,'DELETE');load();}catch(e){error(e);}}}>{t('revoke')}</Button>}</div>)}</section>;}
 
 function OperationalAlerts(){
  const{error,language}=useApp();
@@ -214,7 +216,7 @@ function OperationalAlerts(){
  return <>
   <OperationalHealth/>
   <section className="detail-section" data-testid="operations-alerts">
-   <header><div><h2>{text('Operational alerts','Ειδοποιήσεις λειτουργίας')}</h2><p>{text('API errors, authentication anomalies, payment webhooks and work queues are checked every 30 seconds.','Τα σφάλματα API, οι ασυνήθιστες αποτυχίες σύνδεσης, οι ειδοποιήσεις πληρωμών και οι ουρές εργασιών ελέγχονται κάθε 30 δευτερόλεπτα.')}</p></div><Button variant="secondary small" data-testid="refresh-operations-alerts" onClick={()=>{void load(true);}}>{text('Refresh','Ανανέωση')}</Button></header>
+   <header><div><h2>{text('Operational alerts','Ειδοποιήσεις λειτουργίας')}<HelpHint title={text('Operational alerts','Ειδοποιήσεις λειτουργίας')} content={businessHint('operational_alerts',language)}/></h2><p>{text('API errors, authentication anomalies, payment webhooks and work queues are checked every 30 seconds.','Τα σφάλματα API, οι ασυνήθιστες αποτυχίες σύνδεσης, οι ειδοποιήσεις πληρωμών και οι ουρές εργασιών ελέγχονται κάθε 30 δευτερόλεπτα.')}</p></div><Button variant="secondary small" data-testid="refresh-operations-alerts" onClick={()=>{void load(true);}}>{text('Refresh','Ανανέωση')}</Button></header>
    <nav className="operational-alert-filters" aria-label={text('Alert status','Κατάσταση ειδοποιήσεων')}>
     <Button type="button" variant={showResolved?'secondary small':'small'} data-testid="operations-active-alerts" onClick={()=>setShowResolved(false)}>{text('Active','Ενεργές')} ({activeAlerts.length})</Button>
     <Button type="button" variant={showResolved?'small':'secondary small'} data-testid="operations-resolved-alerts" onClick={()=>setShowResolved(true)}>{text('Resolved','Επιλυμένες')} ({resolvedAlerts.length})</Button>
